@@ -11,7 +11,6 @@ import {
   TrendingUp,
   Search,
   ArrowUpRight,
-  Eye,
   X,
 } from 'lucide-react'
 import {
@@ -23,6 +22,8 @@ import {
   filterMonthlyScheduleTasks,
   computeMonthlyKpiStats,
 } from './workOrdersMonthlyTimeline.js'
+import { MonthlyTimelineMachineCell } from './MonthlyTimelineMachineCell.jsx'
+import { MonthlyTaskDetailModal } from './MonthlyTaskDetailModal.jsx'
 
 const TYPE_META_BY_KEY = Object.fromEntries(JOB_TYPE_META.map((t) => [t.key, t]))
 
@@ -451,11 +452,9 @@ export function WorkOrdersMonthlyScheduleView({
                 <div className="w-10 shrink-0 py-2 px-1 text-center text-slate-400 border-r border-slate-200 dark:border-slate-800">
                   #
                 </div>
-                <div className="w-68 shrink-0 py-2 px-3 text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800">
-                  เครื่องจักร (M/C) · ลายผ้า (Design) · KI
-                </div>
-                <div className="w-40 shrink-0 py-2 px-2 text-center text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800">
-                  สถานะ / ช่าง
+                <div className="w-44 shrink-0 py-2 px-3 text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span>เครื่องจักร (M/C)</span>
+                  <span className="text-[10px] text-slate-400 font-normal">สถานะ</span>
                 </div>
 
                 {/* Day Columns Header */}
@@ -491,7 +490,6 @@ export function WorkOrdersMonthlyScheduleView({
                 ) : (
                   filteredTasks.map((task, idx) => {
                     const range = getTaskDayRange(task, selectedYear, selectedMonth, daysInMonth)
-                    const tm = TYPE_META_BY_KEY[task.jobType] || TYPE_META_BY_KEY.REPAIR
                     const isSelected = selectedTaskKey === task.key
 
                     return (
@@ -503,52 +501,16 @@ export function WorkOrdersMonthlyScheduleView({
                         }`}
                       >
                         {/* Index */}
-                        <div className="w-10 shrink-0 py-2 px-1 text-center text-slate-400 font-mono text-xs flex items-center justify-center border-r border-slate-200 dark:border-slate-800">
+                        <div className="w-10 shrink-0 py-1.5 px-1 text-center text-slate-400 font-mono text-xs flex items-center justify-center border-r border-slate-200 dark:border-slate-800">
                           {idx + 1}
                         </div>
 
-                        {/* Machine & Design & KI Info */}
-                        <div className="w-68 shrink-0 py-2 px-3 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-center min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-extrabold text-xs text-blue-600 dark:text-blue-400 font-mono">
-                              {task.mc}
-                            </span>
-                            {task.ki && (
-                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-bold text-slate-600 dark:text-slate-400">
-                                KI-{task.ki}
-                              </span>
-                            )}
-                            <span className="text-[10px] text-slate-400">· {tm.shortLabel}</span>
-                          </div>
-                          <div className="text-xs font-bold truncate mt-0.5" style={{ color: 'var(--text-900)' }} title={task.design || 'ไม่ระบุลายผ้า'}>
-                            🎨 {task.design || 'ไม่ระบุลายผ้า'}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                            {task.code} · {task.details}
-                          </div>
-                        </div>
-
-                        {/* Status / Tech / Action */}
-                        <div className="w-40 shrink-0 py-2 px-2.5 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-center gap-1 text-xs">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border truncate ${task.statusMeta?.badgeClass || 'badge-slate'}`}>
-                              {task.statusMeta?.label || task.status}
-                            </span>
-                            {onNavigateToTask && (
-                              <button
-                                type="button"
-                                onClick={() => onNavigateToTask(task)}
-                                className="text-slate-400 hover:text-blue-600 p-0.5 rounded cursor-pointer"
-                                title="เปิดดูใบสั่งงานนี้"
-                              >
-                                <ArrowUpRight size={13} />
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                            👷 {task.technicians || 'ยังไม่ระบุช่าง'}
-                          </div>
-                        </div>
+                        {/* Machine Name & Status (Clean, Orderly 1-Column) */}
+                        <MonthlyTimelineMachineCell
+                          task={task}
+                          isSelected={isSelected}
+                          onSelect={(t) => setSelectedTaskKey(selectedTaskKey === t.key ? null : t.key)}
+                        />
 
                         {/* 31 Calendar Days Gantt Grid */}
                         <div
@@ -706,73 +668,13 @@ export function WorkOrdersMonthlyScheduleView({
         </div>
       )}
 
-      {/* ── Task Detail Popover Panel (When a Task Bar is Clicked) ────── */}
+      {/* ── Task Detail Modal Popup (When Machine Name or Gantt Bar is Clicked) ────── */}
       {inspectedTask && (
-        <div
-          data-testid="inspected-task-panel"
-          className="p-4 rounded-2xl border-2 border-blue-500/70 bg-blue-50/50 dark:bg-slate-900/95 shadow-xl space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-600 text-white">
-              <Eye size={12} />
-              <span>รายละเอียดงาน: {inspectedTask.code}</span>
-            </span>
-            <div className="flex items-center gap-2">
-              {onNavigateToTask && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateToTask(inspectedTask)}
-                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <span>ไปที่ใบสั่งงาน</span>
-                  <ArrowUpRight size={13} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedTaskKey(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <div className="text-[10px] text-slate-400 font-bold">เครื่องจักร &amp; KI</div>
-              <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
-                {inspectedTask.mc} {inspectedTask.ki ? `· KI-${inspectedTask.ki}` : ''}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <div className="text-[10px] text-slate-400 font-bold">ลายผ้า (Design)</div>
-              <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-                🎨 {inspectedTask.design || 'ไม่ระบุลายผ้า'}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <div className="text-[10px] text-slate-400 font-bold">วันที่เริ่มงาน → จบงาน</div>
-              <div className="font-mono font-bold mt-0.5 text-slate-900 dark:text-slate-100">
-                {inspectedTask.startDate || '-'} → {inspectedTask.endDate || 'กำลังทำ'}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-              <div className="text-[10px] text-slate-400 font-bold">ช่างผู้รับผิดชอบ &amp; สถานะ</div>
-              <div className="font-bold mt-0.5 truncate text-slate-900 dark:text-slate-100">
-                👷 {inspectedTask.technicians || 'ยังไม่ระบุช่าง'} ({inspectedTask.statusMeta?.label})
-              </div>
-            </div>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs">
-            <div className="text-[10px] font-bold text-slate-400 mb-0.5">รายละเอียดงาน / ปัญหาที่บันทึก</div>
-            <div className="text-slate-800 dark:text-slate-200 leading-relaxed">{inspectedTask.details}</div>
-          </div>
-        </div>
+        <MonthlyTaskDetailModal
+          task={inspectedTask}
+          onClose={() => setSelectedTaskKey(null)}
+          onNavigateToTask={onNavigateToTask}
+        />
       )}
     </div>
   )

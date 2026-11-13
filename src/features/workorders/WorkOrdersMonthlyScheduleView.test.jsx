@@ -72,19 +72,26 @@ describe('WorkOrdersMonthlyScheduleView', () => {
     // November has 30 days
     expect(screen.getByText('30')).toBeInTheDocument()
 
-    // Rows and Bars for both machines & designs
+    // Rows and Bars for both machines
     const row1 = screen.getByTestId('gantt-row-WO-202611-001')
     expect(row1).toBeInTheDocument()
     expect(within(row1).getByText('SC-368M')).toBeInTheDocument()
-    expect(within(row1).getAllByText(/SINGLE JERSEY/).length).toBeGreaterThan(0)
-    expect(within(row1).getByText('KI-10459')).toBeInTheDocument()
+    expect(within(row1).getByText('เสร็จสิ้น')).toBeInTheDocument()
     expect(screen.getByTestId('gantt-bar-WO-202611-001')).toBeInTheDocument()
+
+    // Clicking machine name opens task detail modal with complete info (KI, Design, details)
+    fireEvent.click(screen.getByTestId('machine-btn-WO-202611-001'))
+    const modal1 = screen.getByTestId('inspected-task-panel')
+    expect(modal1).toBeInTheDocument()
+    expect(within(modal1).getByText('KI-10459')).toBeInTheDocument()
+    expect(within(modal1).getByText(/SINGLE JERSEY/)).toBeInTheDocument()
+    expect(within(modal1).getByText(/เปลี่ยนกระบอกเข็ม/)).toBeInTheDocument()
+    fireEvent.click(within(modal1).getByLabelText('ปิดหน้าต่างรายละเอียด'))
 
     const row2 = screen.getByTestId('gantt-row-WO-202611-002')
     expect(row2).toBeInTheDocument()
     expect(within(row2).getByText('LA341M')).toBeInTheDocument()
-    expect(within(row2).getAllByText(/RIB 1x1/).length).toBeGreaterThan(0)
-    expect(within(row2).getByText('KI-10512')).toBeInTheDocument()
+    expect(within(row2).getByText('กำลังทำ')).toBeInTheDocument()
     expect(screen.getByTestId('gantt-bar-WO-202611-002')).toBeInTheDocument()
 
     // Back button
