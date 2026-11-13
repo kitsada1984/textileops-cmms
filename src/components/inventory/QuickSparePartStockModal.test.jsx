@@ -1,6 +1,32 @@
-import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import QuickSparePartStockModal from './QuickSparePartStockModal'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+
+vi.mock('../../api/entities', () => ({
+  SparePartAPI: {
+    update: vi.fn().mockResolvedValue({ id: 'sp-1', Stock_Qty: 3 }),
+  },
+  StockTxnAPI: {
+    create: vi.fn().mockResolvedValue({ id: 'txn-1', TXN_Type: 'ADJUST' }),
+  },
+}))
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({
+    user: { name: 'Kitsada Auditor', username: 'kitsada' },
+  }),
+}))
+
+const mockToast = {
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+}
+vi.mock('../ui/Toast', () => ({
+  useToast: () => mockToast,
+}))
 
 describe('QuickSparePartStockModal', () => {
   const currentPart = {
@@ -8,7 +34,7 @@ describe('QuickSparePartStockModal', () => {
     Part_Code: 'SP-201',
     Part_Name_EN: 'Oil Filter OF-01',
     Stock_Qty: 5,
-    Min_Qty: 10,
+    Min_Qty: 4,
     Unit: 'ลูก',
     Unit_Price: 320,
     Location_Store: 'คลังหลัก A',
@@ -23,11 +49,15 @@ describe('QuickSparePartStockModal', () => {
       Part_Code: 'SP-201',
       Part_Name_EN: 'Oil Filter OF-01',
       Stock_Qty: 8,
-      Min_Qty: 10,
+      Min_Qty: 4,
       Unit: 'ลูก',
       Location_Store: 'คลังย่อยช่าง',
     },
   ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('renders multi-warehouse stock calculation and health gauge', () => {
     render(
@@ -39,13 +69,13 @@ describe('QuickSparePartStockModal', () => {
       />
     )
 
-    expect(screen.getByText('เช็คสต็อกและตำแหน่งจัดเก็บ (Stock Overview)')).toBeInTheDocument()
+    expect(screen.getByText('เช็คสต็อกและตรวจนับจริง (Stock Audit)')).toBeInTheDocument()
     expect(screen.getByText('SP-201')).toBeInTheDocument()
     expect(screen.getByText('Oil Filter OF-01')).toBeInTheDocument()
     // Total across both warehouses (5 + 8 = 13)
     expect(screen.getByText('13')).toBeInTheDocument()
     // Warehouse breakdown
-    expect(screen.getByText('คลังหลัก A')).toBeInTheDocument()
+    expect(screen.getAllByText('คลังหลัก A').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('คลังย่อยช่าง')).toBeInTheDocument()
   })
 
@@ -79,5 +109,139 @@ describe('QuickSparePartStockModal', () => {
     const reorderBtn = screen.getByRole('button', { name: /🛒 ขอซื้อ/ })
     fireEvent.click(reorderBtn)
     expect(onReorder).toHaveBeenCalledWith(currentPart)
+  })
+
+  it('handles matched physical count without stock adjustment (confirming accuracy)', () => {
+    const onClose = vi.fn()
+    render(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={currentPart}
+        allPartsData={allParts}
+      />
+    )
+
+    // Initial counted stock equals 5
+    expect(screen.getByText(/ยอดตรวจนับตรงกับระบบ \(5 ลูก\) — สต็อกถูกต้อง/)).toBeInTheDocument()
+
+    const confirmBtn = screen.getByRole('button', { name: /ยืนยันยอดสต็อกถูกต้อง/ })
+    fireEvent.click(confirmBtn)
+
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    expect(mockToast.info).toHaveBeenCalledWith(
+      'ยอดสต็อกถูกต้อง',
+      expect.stringContaining('SP-201 ยอดในระบบตรงกับสต็อกจริง (5 ลูก)')
+    )
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('submits physical stock adjustment when deficit (countedStock < currentStock)', async () => {
+    const onClose = vi.fn()
+    const onSuccess = vi.fn()
+
+    render(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={currentPart}
+        allPartsData={allParts}
+        onSuccess={onSuccess}
+      />
+    )
+
+    // Change count to 3 (deficit of -2)
+    const countInput = screen.getByLabelText('ยอดตรวจนับได้จริง')
+    fireEvent.change(countInput, { target: { value: '3' } })
+
+    // Verify discrepancy alert
+    expect(screen.getByText(/ยอดตรวจนับขาดไป 2 ลูก \(-2\)/)).toBeInTheDocument()
+
+    // Select reason preset
+    const presetBtn = screen.getByRole('button', { name: 'ปรับยอดสูญหาย/หาไม่พบ' })
+    fireEvent.click(presetBtn)
+
+    // Click submit adjust button
+    const submitBtn = screen.getByRole('button', { name: /บันทึกปรับยอดตามสต็อกจริง \(-2 ลูก\)/ })
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({
+        Stock_Qty: 3,
+        Status: 'LOW_STOCK', // 3 <= minStock (4)
+      }))
+
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+        TXN_Type: 'ADJUST',
+        Reference: 'เช็คสต๊อก',
+        Reference_Type: 'AUDIT',
+        Part_Code: 'SP-201',
+        Qty_Before: 5,
+        Qty_Change: -2,
+        Qty_After: 3,
+        Performed_By: 'Kitsada Auditor',
+        Note: expect.stringContaining('ปรับยอดสูญหาย/หาไม่พบ'),
+      }))
+
+      expect(mockToast.success).toHaveBeenCalledWith(
+        'ปรับยอดสต็อกสำเร็จ',
+        expect.stringContaining('อัปเดต SP-201 เป็น 3 ลูก (บันทึก: เช็คสต๊อก -2)')
+      )
+      expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({
+        partId: 'sp-1',
+        nextStock: 3,
+      }))
+      expect(onClose).toHaveBeenCalled()
+    })
+  })
+
+  it('submits physical stock adjustment when surplus (countedStock > currentStock)', async () => {
+    const onClose = vi.fn()
+    const onSuccess = vi.fn()
+
+    render(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={currentPart}
+        allPartsData={allParts}
+        onSuccess={onSuccess}
+      />
+    )
+
+    // Change count to 8 (surplus of +3)
+    const countInput = screen.getByLabelText('ยอดตรวจนับได้จริง')
+    fireEvent.change(countInput, { target: { value: '8' } })
+
+    // Verify discrepancy alert
+    expect(screen.getByText(/ยอดตรวจนับเกินมา 3 ลูก \(\+3\)/)).toBeInTheDocument()
+
+    // Click submit adjust button
+    const submitBtn = screen.getByRole('button', { name: /บันทึกปรับยอดตามสต็อกจริง \(\+3 ลูก\)/ })
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({
+        Stock_Qty: 8,
+        Status: 'IN_STOCK', // 8 > minStock (4)
+      }))
+
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+        TXN_Type: 'ADJUST',
+        Reference: 'เช็คสต๊อก',
+        Reference_Type: 'AUDIT',
+        Qty_Before: 5,
+        Qty_Change: 3,
+        Qty_After: 8,
+      }))
+
+      expect(mockToast.success).toHaveBeenCalledWith(
+        'ปรับยอดสต็อกสำเร็จ',
+        expect.stringContaining('อัปเดต SP-201 เป็น 8 ลูก (บันทึก: เช็คสต๊อก +3)')
+      )
+      expect(onSuccess).toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalled()
+    })
   })
 })

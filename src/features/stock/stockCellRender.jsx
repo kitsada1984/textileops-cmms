@@ -53,9 +53,10 @@ export function renderStockTxnTypeCell(val) {
 
 export function renderStockQtyChangeCell(val, row) {
   const delta = getSignedStockDelta(row.TXN_Type, val)
+  const abs = Math.abs(Number(val) || 0)
   return (
     <span className={`font-mono font-black text-xs ${delta > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-      {delta > 0 ? `+${Number(val).toLocaleString()}` : `-${Number(val).toLocaleString()}`}
+      {delta > 0 ? `+${abs.toLocaleString()}` : `-${abs.toLocaleString()}`}
     </span>
   )
 }

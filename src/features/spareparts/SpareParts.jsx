@@ -885,6 +885,12 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         onNavigateIssue={(p) => setIssueModalPart(p)}
         onNavigateReturn={(p) => setReturnModalPart(p)}
         onNavigateReorder={(p) => handle1ClickPR(p)}
+        onSuccess={({ partId, nextStock }) => {
+          load({ silent: true })
+          if (detailRec && (detailRec.id === partId || detailRec._id === partId)) {
+            setDetailRec((prev) => prev ? { ...prev, Stock_Qty: nextStock } : prev)
+          }
+        }}
       />
 
 

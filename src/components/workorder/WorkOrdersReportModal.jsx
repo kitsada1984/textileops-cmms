@@ -123,7 +123,9 @@ export default function WorkOrdersReportModal({
     }, { once: true })
     window.print()
     setTimeout(() => {
-      document.title = prevTitle
+      if (typeof document !== 'undefined') {
+        document.title = prevTitle
+      }
     }, 1000)
   }
 
