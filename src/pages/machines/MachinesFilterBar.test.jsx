@@ -1,0 +1,131 @@
+import React from 'react'
+import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import MachinesFilterBar from './MachinesFilterBar'
+
+const mockLogic = (overrides = {}) => ({
+  t: (k) => k,
+  canAdd: true,
+  loading: false,
+  load: vi.fn(),
+  stats: {
+    total: 93,
+    running: 93,
+    maintenance: 0,
+    uniqueLocations: 3,
+    locationStats: [
+      { name: 'GK1', count: 12 },
+      { name: 'GK3', count: 25 },
+      { name: 'GK4', count: 56 },
+    ],
+  },
+  typeStats: [
+    { type: 'S', label: 'Single (S)', shortLabel: 'Single · S', count: 54 },
+    { type: 'D', label: 'Double (D)', shortLabel: 'Double · D', count: 32 },
+    { type: 'Jac.', label: 'Jacquard (Jac.)', shortLabel: 'Jacquard · Jac.', count: 7 },
+  ],
+  search: '',
+  setSearch: vi.fn(),
+  filterSort: { sort: { key: '', dir: 'asc' }, filters: {} },
+  setFilterSort: vi.fn(),
+  FS_COLS: [],
+  displayRows: Array(93).fill({}),
+  data: Array(93).fill({}),
+  openNew: vi.fn(),
+  toggleLocationFilter: vi.fn(),
+  activeLocationFilters: [],
+  quickStatus: 'ALL',
+  setQuickStatus: vi.fn(),
+  quickType: 'ALL',
+  setQuickType: vi.fn(),
+  toggleTypeFilter: vi.fn(),
+  hasActiveFilters: false,
+  clearAllFilters: vi.fn(),
+  ...overrides,
+})
+
+describe('MachinesFilterBar', () => {
+  it('renders search input and multi-pill filters for zones and machine types', () => {
+    const logic = mockLogic()
+    render(<MachinesFilterBar logic={logic} />)
+
+    // Search input
+    expect(screen.getByPlaceholderText('mc_search_ph')).toBeInTheDocument()
+
+    // Zone Pills
+    expect(screen.getByRole('button', { name: /ทุกโซน/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /GK1 \(12\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /GK3 \(25\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /GK4 \(56\)/ })).toBeInTheDocument()
+
+    // Type Pills
+    expect(screen.getByRole('button', { name: /ทุกประเภท/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Single · S \(54\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Double · D \(32\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Jacquard · Jac\. \(7\)/ })).toBeInTheDocument()
+  })
+
+  it('triggers toggleLocationFilter when zone pill is clicked', () => {
+    const toggleLocationFilter = vi.fn()
+    const logic = mockLogic({ toggleLocationFilter })
+    render(<MachinesFilterBar logic={logic} />)
+
+    const gk3Btn = screen.getByRole('button', { name: /GK3 \(25\)/ })
+    fireEvent.click(gk3Btn)
+
+    expect(toggleLocationFilter).toHaveBeenCalledWith('GK3')
+  })
+
+  it('triggers toggleTypeFilter when machine type pill is clicked', () => {
+    const toggleTypeFilter = vi.fn()
+    const logic = mockLogic({ toggleTypeFilter })
+    render(<MachinesFilterBar logic={logic} />)
+
+    const singleBtn = screen.getByRole('button', { name: /Single · S \(54\)/ })
+    fireEvent.click(singleBtn)
+
+    expect(toggleTypeFilter).toHaveBeenCalledWith('S')
+  })
+
+  it('renders active tags and handles clear all filters', () => {
+    const clearAllFilters = vi.fn()
+    const setQuickStatus = vi.fn()
+    const setSearch = vi.fn()
+    const logic = mockLogic({
+      hasActiveFilters: true,
+      search: 'LA341',
+      quickStatus: 'RUNNING',
+      quickType: 'S',
+      activeLocationFilters: ['gk3'],
+      clearAllFilters,
+      setQuickStatus,
+      setSearch,
+      displayRows: Array(16).fill({}),
+    })
+
+    render(<MachinesFilterBar logic={logic} />)
+
+    // Displays active badges
+    expect(screen.getByText(/ค้นหา: "LA341"/)).toBeInTheDocument()
+    expect(screen.getByText(/สถานะ: ปกติ \(Running\)/)).toBeInTheDocument()
+    expect(screen.getByText(/📍 โซน: GK3/)).toBeInTheDocument()
+    expect(screen.getByText(/🧶 ประเภท: S/)).toBeInTheDocument()
+    expect(
+      screen.getByText((_, el) => el?.tagName === 'SPAN' && /แสดง\s*16\s*จาก 93 เครื่อง/.test(el.textContent || ''))
+    ).toBeInTheDocument()
+
+    // Clear all button
+    const clearBtn = screen.getByRole('button', { name: /ล้างตัวกรองทั้งหมด/ })
+    fireEvent.click(clearBtn)
+    expect(clearAllFilters).toHaveBeenCalled()
+
+    // Individual tag clears
+    const clearSearchBtn = screen.getByTitle('ยกเลิกตัวกรองคำค้นหา')
+    fireEvent.click(clearSearchBtn)
+    expect(setSearch).toHaveBeenCalledWith('')
+
+    const clearStatusBtn = screen.getByTitle('ล้างตัวกรองสถานะ')
+    fireEvent.click(clearStatusBtn)
+    expect(setQuickStatus).toHaveBeenCalledWith('ALL')
+  })
+})

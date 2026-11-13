@@ -203,6 +203,8 @@ export default function useMachinesLogic() {
   const { data, loading, load, save, remove } = useEntity(MachineAPI)
   const [search, setSearch] = useState('')
   const [filterSort, setFilterSort] = useState(INIT_FS)
+  const [quickStatus, setQuickStatus] = useState('ALL') // 'ALL' | 'RUNNING' | 'MAINTENANCE'
+  const [quickType, setQuickType] = useState('ALL') // 'ALL' | 'S' | 'D' | 'Jac.'
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState(EMPTY_MACHINE)
   const [saving, setSaving] = useState(false)
@@ -264,6 +266,50 @@ export default function useMachinesLogic() {
     if (loc) return [String(loc).toLowerCase()]
     return []
   }, [filterSort.filters?.Location])
+
+  // Dynamic Machine Type breakdown (S, D, Jac.)
+  const typeStats = useMemo(() => {
+    const counts = {}
+    data.forEach((m) => {
+      const type = String(m.Type || '').trim()
+      if (type) {
+        counts[type] = (counts[type] || 0) + 1
+      }
+    })
+    return Object.entries(counts)
+      .map(([type, count]) => ({
+        type,
+        label: TYPE_LABEL[type] ? `${TYPE_LABEL[type]} (${type})` : type,
+        shortLabel: TYPE_LABEL[type] || type,
+        count,
+      }))
+      .sort((a, b) => b.count - a.count)
+  }, [data])
+
+  const toggleStatusFilter = (statusVal) => {
+    setQuickStatus((prev) => (prev === statusVal ? 'ALL' : statusVal))
+  }
+
+  const toggleTypeFilter = (typeVal) => {
+    setQuickType((prev) => (prev === typeVal ? 'ALL' : typeVal))
+  }
+
+  const clearAllFilters = () => {
+    setSearch('')
+    setQuickStatus('ALL')
+    setQuickType('ALL')
+    setFilterSort({ sort: { key: '', dir: 'asc' }, filters: {} })
+  }
+
+  const hasActiveFilters = useMemo(() => {
+    const hasSearch = !!search?.trim()
+    const hasStatus = quickStatus !== 'ALL'
+    const hasType = quickType !== 'ALL'
+    const hasFilterSort = Object.values(filterSort.filters || {}).some((v) =>
+      Array.isArray(v) ? v.length > 0 : !!v
+    )
+    return hasSearch || hasStatus || hasType || hasFilterSort
+  }, [search, quickStatus, quickType, filterSort])
 
   const renderMachineImageUrl = (row) => {
     const imageUrl = getMachineImageUrl(row)
@@ -450,7 +496,20 @@ export default function useMachinesLogic() {
     })
   }, [FS_COLS])
 
-  const displayRows = useMemo(() => applyFilterSort(searched, FS_COLS, filterSort), [searched, FS_COLS, filterSort])
+  const baseFiltered = useMemo(() => {
+    let rows = searched
+    if (quickStatus === 'RUNNING') {
+      rows = rows.filter((m) => m.Status === 'RUNNING')
+    } else if (quickStatus === 'MAINTENANCE') {
+      rows = rows.filter((m) => m.Status === 'MAINTENANCE' || m.Status === 'STOP')
+    }
+    if (quickType && quickType !== 'ALL') {
+      rows = rows.filter((m) => String(m.Type || '').trim().toLowerCase() === quickType.toLowerCase())
+    }
+    return rows
+  }, [searched, quickStatus, quickType])
+
+  const displayRows = useMemo(() => applyFilterSort(baseFiltered, FS_COLS, filterSort), [baseFiltered, FS_COLS, filterSort])
   const summary = useMemo(() => buildMachineSummary(data), [data])
 
   const openNew = () => {
@@ -593,5 +652,14 @@ export default function useMachinesLogic() {
     stripMachineMeta,
     toggleLocationFilter,
     activeLocationFilters,
+    quickStatus,
+    setQuickStatus,
+    toggleStatusFilter,
+    quickType,
+    setQuickType,
+    toggleTypeFilter,
+    typeStats,
+    hasActiveFilters,
+    clearAllFilters,
   }
 }

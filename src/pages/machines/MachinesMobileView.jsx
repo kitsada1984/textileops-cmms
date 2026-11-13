@@ -52,21 +52,14 @@ export default function MachinesMobileView({ logic }) {
     setPreviewImageModal,
     toggleLocationFilter,
     activeLocationFilters,
+    quickStatus = 'ALL',
+    setQuickStatus,
+    quickType = 'ALL',
+    toggleTypeFilter,
+    typeStats = [],
+    hasActiveFilters,
+    clearAllFilters,
   } = logic
-
-  // Quick Status Filter State (for fast one-tap filtering on mobile)
-  const [quickStatus, setQuickStatus] = useState('ALL') // 'ALL' | 'RUNNING' | 'MAINTENANCE'
-
-  const filteredDisplayRows = React.useMemo(() => {
-    if (quickStatus === 'ALL') return displayRows
-    if (quickStatus === 'RUNNING') {
-      return displayRows.filter((m) => m.Status === 'RUNNING')
-    }
-    if (quickStatus === 'MAINTENANCE') {
-      return displayRows.filter((m) => m.Status === 'MAINTENANCE' || m.Status === 'STOP')
-    }
-    return displayRows
-  }, [displayRows, quickStatus])
 
   return (
     <div className="space-y-3 pb-28 machines-mobile-view select-none">
@@ -164,6 +157,57 @@ export default function MachinesMobileView({ logic }) {
         </div>
       )}
 
+      {/* ── 1.3 MACHINE TYPE QUICK CHIPS ────────────────────── */}
+      {typeStats?.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap pl-0.5 flex items-center gap-1 flex-shrink-0">
+            <Layers size={12} className="text-blue-500" /> ประเภท:
+          </span>
+          {typeStats.map((item) => {
+            const isActive = quickType?.toLowerCase() === item.type.toLowerCase()
+            return (
+              <button
+                key={item.type}
+                type="button"
+                onClick={() => toggleTypeFilter(item.type)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 ring-1.5 ring-blue-400'
+                    : 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 border border-slate-200/80 dark:border-slate-700/80'
+                }`}
+              >
+                <span>{item.shortLabel}</span>
+                <span
+                  className={`text-[10px] font-mono px-1 rounded ${
+                    isActive
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* ── 1.4 ACTIVE FILTER NOTICE & RESET (MOBILE) ───────── */}
+      {hasActiveFilters && (
+        <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 text-[11px]">
+          <span className="text-blue-800 dark:text-blue-300 font-semibold">
+            แสดง {displayRows.length} จาก {stats.total} เครื่อง
+          </span>
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="text-rose-600 dark:text-rose-400 font-bold hover:underline"
+          >
+            ล้างตัวกรอง
+          </button>
+        </div>
+      )}
+
       {/* ── 2. STICKY TOP SEARCH & FILTER BAR ─────────────────── */}
       <div className="sticky top-0 z-20 -mx-3 px-3 py-2 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 flex items-center gap-2 transition-colors">
         <div className="flex-1">
@@ -187,7 +231,7 @@ export default function MachinesMobileView({ logic }) {
             <RefreshCw size={30} className="animate-spin mx-auto mb-2 opacity-60 text-blue-500" />
             <p className="text-xs font-semibold">{t('loading')}</p>
           </div>
-        ) : filteredDisplayRows.length === 0 ? (
+        ) : displayRows.length === 0 ? (
           <div key="empty-state" className="rounded-2xl p-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/40 space-y-3">
             <Cpu size={36} className="mx-auto opacity-40 text-slate-400" />
             <p className="font-semibold text-xs text-slate-600 dark:text-slate-300">
@@ -210,7 +254,7 @@ export default function MachinesMobileView({ logic }) {
             )}
           </div>
         ) : (
-          filteredDisplayRows.map((m) => {
+          displayRows.map((m) => {
             const imageUrl = getMachineImageUrl(m)
             const isRunning = m.Status === 'RUNNING'
             const isMaintenance = m.Status === 'MAINTENANCE'

@@ -4,13 +4,11 @@
 
 import React from 'react'
 import {
-  Plus, Pencil, Trash2, RefreshCw, Cpu, Layers, MapPin,
+  Pencil, Trash2, Cpu, Layers, MapPin,
   CheckCircle2, AlertTriangle, FileText, Image as ImageIcon
 } from 'lucide-react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
-import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import MachinesFilterBar from './MachinesFilterBar'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatMcType, getMachineImageUrl } from './useMachinesLogic'
@@ -19,19 +17,11 @@ export default function MachinesTabletView({ logic }) {
   const [parentGrid] = useAutoAnimate()
   const {
     t,
-    canAdd,
     canEdit,
     canDelete,
     loading,
-    load,
     stats,
-    search,
-    setSearch,
-    filterSort,
-    setFilterSort,
-    FS_COLS,
     displayRows,
-    openNew,
     openEdit,
     del,
     setDetailRec,
@@ -39,42 +29,90 @@ export default function MachinesTabletView({ logic }) {
     setPreviewImageModal,
     toggleLocationFilter,
     activeLocationFilters,
+    quickStatus = 'ALL',
+    setQuickStatus,
+    toggleStatusFilter,
   } = logic
 
   return (
     <div className="space-y-4 machines-tablet-view">
-      {/* ── 1. KPI SUMMARY CARDS (2x2 Grid) ───────────────────── */}
+      {/* ── 1. KPI SUMMARY CARDS (Interactive) ───────────────── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="card p-3 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[10px] font-bold text-slate-500 uppercase">ทั้งหมด</div>
-            <div className="text-lg font-black mt-0.5">{stats.total} <span className="text-xs font-normal text-slate-400">เครื่อง</span></div>
+        {/* Card 1: All Machines (Interactive) */}
+        <button
+          type="button"
+          onClick={() => setQuickStatus('ALL')}
+          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'ALL'
+              ? 'border-2 border-blue-500 bg-gradient-to-br from-blue-50/50 to-white dark:from-blue-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-blue-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-blue-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+                <span className={`w-1.5 h-1.5 rounded-full ${quickStatus === 'ALL' ? 'bg-blue-600' : 'bg-slate-400'}`} />
+                ทั้งหมด
+              </div>
+              <div className="text-lg font-black mt-0.5" style={{ color: 'var(--text-900)' }}>
+                {stats.total} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              </div>
+            </div>
+            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
+              <Cpu size={16} />
+            </div>
           </div>
-          <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
-            <Cpu size={16} />
-          </div>
-        </div>
+        </button>
 
-        <div className="card p-3 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[10px] font-bold text-slate-500 uppercase">ปกติ (Running)</div>
-            <div className="text-lg font-black mt-0.5 text-emerald-600 dark:text-emerald-400">{stats.running}</div>
+        {/* Card 2: Running Status (Interactive) */}
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('RUNNING')}
+          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'RUNNING'
+              ? 'border-2 border-emerald-500 bg-gradient-to-br from-emerald-50/50 to-white dark:from-emerald-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-emerald-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-emerald-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                ปกติ (Running)
+              </div>
+              <div className="text-lg font-black mt-0.5 text-emerald-600 dark:text-emerald-400">{stats.running}</div>
+            </div>
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
+              <CheckCircle2 size={16} />
+            </div>
           </div>
-          <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
-            <CheckCircle2 size={16} />
-          </div>
-        </div>
+        </button>
 
-        <div className="card p-3 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[10px] font-bold text-slate-500 uppercase">ซ่อมบำรุง / หยุด</div>
-            <div className="text-lg font-black mt-0.5 text-amber-600 dark:text-amber-400">{stats.maintenance}</div>
+        {/* Card 3: Maintenance Status (Interactive) */}
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('MAINTENANCE')}
+          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'MAINTENANCE'
+              ? 'border-2 border-amber-500 bg-gradient-to-br from-amber-50/50 to-white dark:from-amber-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-amber-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                ซ่อมบำรุง / หยุด
+              </div>
+              <div className="text-lg font-black mt-0.5 text-amber-600 dark:text-amber-400">{stats.maintenance}</div>
+            </div>
+            <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
+              <AlertTriangle size={16} />
+            </div>
           </div>
-          <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-            <AlertTriangle size={16} />
-          </div>
-        </div>
+        </button>
 
+        {/* Card 4: Location / Zones */}
         <div className="card p-3 flex flex-col justify-between border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between">
             <div>
@@ -123,48 +161,8 @@ export default function MachinesTabletView({ logic }) {
         </div>
       </div>
 
-      {/* ── 2. TOOLBAR ────────────────────────────────────────── */}
-      <div className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800">
-        <div className="flex-1 max-w-sm">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder={t('mc_search_ph')}
-          />
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <FilterSortPanel
-            cols={FS_COLS}
-            value={filterSort}
-            onChange={setFilterSort}
-          />
-          <GoogleSheetSyncButton
-            type="machines"
-            data={displayRows}
-            label="Sheets"
-          />
-          <button
-            type="button"
-            onClick={load}
-            disabled={loading}
-            className="btn-outline p-2"
-            title="รีเฟรชข้อมูล"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          </button>
-          {canAdd && (
-            <button
-              type="button"
-              onClick={openNew}
-              className="btn-primary flex items-center gap-1 text-xs font-semibold px-2.5 py-2"
-            >
-              <Plus size={14} />
-              <span>เพิ่ม</span>
-            </button>
-          )}
-        </div>
-      </div>
+      {/* ── 2. NEW DEDICATED MACHINES FILTER BAR ───────────────── */}
+      <MachinesFilterBar logic={logic} />
 
       {/* ── 3. 2-COLUMN RESPONSIVE CARDS GRID ─────────────────── */}
       <div ref={parentGrid} className="grid grid-cols-1 sm:grid-cols-2 gap-3">

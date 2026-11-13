@@ -4,86 +4,138 @@
 
 import React from 'react'
 import {
-  Plus, Pencil, Trash2, RefreshCw, Cpu, Layers, MapPin,
+  Pencil, Trash2, Cpu, Layers, MapPin,
   CheckCircle2, AlertTriangle, ChevronDown, ChevronUp, FileText, Printer
 } from 'lucide-react'
-import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import MachinesFilterBar from './MachinesFilterBar'
 import { formatMcType } from './useMachinesLogic'
 
 export default function MachinesDesktopView({ logic }) {
   const {
     t,
-    canAdd,
     canEdit,
     canDelete,
     loading,
-    load,
     stats,
     summary,
     showSummary,
     setShowSummary,
-    search,
-    setSearch,
-    filterSort,
-    setFilterSort,
-    FS_COLS,
     displayRows,
     cols,
-    openNew,
     openEdit,
     del,
     setDetailRec,
     setPdfItem,
     toggleLocationFilter,
     activeLocationFilters,
+    quickStatus = 'ALL',
+    setQuickStatus,
+    toggleStatusFilter,
   } = logic
 
   return (
     <div className="space-y-5 machines-desktop-view">
       {/* ── 1. TOP KPI SUMMARY STATS CARDS ─────────────────── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="card p-4 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">เครื่องจักรทั้งหมด</div>
-            <div className="text-xl font-black mt-0.5" style={{ color: 'var(--text-900)' }}>
-              {stats.total} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+        {/* Card 1: All Machines (Interactive) */}
+        <button
+          type="button"
+          onClick={() => setQuickStatus('ALL')}
+          className={`card p-4 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'ALL'
+              ? 'border-2 border-blue-500 bg-gradient-to-br from-blue-50/50 to-white dark:from-blue-950/30 dark:to-slate-900 shadow-sm ring-2 ring-blue-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-blue-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${quickStatus === 'ALL' ? 'bg-blue-600' : 'bg-slate-400'}`} />
+                เครื่องจักรทั้งหมด
+              </div>
+              <div className="text-xl font-black mt-0.5" style={{ color: 'var(--text-900)' }}>
+                {stats.total} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              </div>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
+              <Cpu size={18} />
             </div>
           </div>
-          <div className="w-10 h-10 rounded-2xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
-            <Cpu size={18} />
+          <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+            <span>{quickStatus === 'ALL' ? '✓ กำลังแสดงทั้งหมด' : 'แตะเพื่อดูทั้งหมด'}</span>
+            <span className="text-[10px] font-mono font-bold text-blue-600 dark:text-blue-400">100%</span>
           </div>
-        </div>
+        </button>
 
-        <div className="card p-4 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">สถานะปกติ (Running)</div>
-            <div className="text-xl font-black mt-0.5 text-emerald-600 dark:text-emerald-400">
-              {stats.running} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+        {/* Card 2: Running Status (Interactive) */}
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('RUNNING')}
+          className={`card p-4 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'RUNNING'
+              ? 'border-2 border-emerald-500 bg-gradient-to-br from-emerald-50/50 to-white dark:from-emerald-950/30 dark:to-slate-900 shadow-sm ring-2 ring-emerald-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-emerald-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                สถานะปกติ (Running)
+              </div>
+              <div className="text-xl font-black mt-0.5 text-emerald-600 dark:text-emerald-400">
+                {stats.running} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              </div>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
+              <CheckCircle2 size={18} />
             </div>
           </div>
-          <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
-            <CheckCircle2 size={18} />
+          <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+            <span>{quickStatus === 'RUNNING' ? '✓ กรองเฉพาะเครื่องปกติ' : 'แตะเพื่อกรอง'}</span>
+            <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.2 rounded font-mono font-bold">
+              พร้อมใช้งาน
+            </span>
           </div>
-        </div>
+        </button>
 
-        <div className="card p-4 flex items-center justify-between border border-slate-200 dark:border-slate-800">
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">ซ่อมบำรุง / หยุด</div>
-            <div className="text-xl font-black mt-0.5 text-amber-600 dark:text-amber-400">
-              {stats.maintenance} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+        {/* Card 3: Maintenance Status (Interactive) */}
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('MAINTENANCE')}
+          className={`card p-4 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
+            quickStatus === 'MAINTENANCE'
+              ? 'border-2 border-amber-500 bg-gradient-to-br from-amber-50/50 to-white dark:from-amber-950/30 dark:to-slate-900 shadow-sm ring-2 ring-amber-400/20'
+              : 'border border-slate-200 dark:border-slate-800 hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between w-full">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500" />
+                ซ่อมบำรุง / หยุด
+              </div>
+              <div className="text-xl font-black mt-0.5 text-amber-600 dark:text-amber-400">
+                {stats.maintenance} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              </div>
+            </div>
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
+              <AlertTriangle size={18} />
             </div>
           </div>
-          <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-            <AlertTriangle size={18} />
+          <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+            <span>{quickStatus === 'MAINTENANCE' ? '✓ กรองเครื่องหยุดซ่อม' : 'แตะเพื่อกรอง'}</span>
+            <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 px-1.5 py-0.2 rounded font-mono font-bold">
+              {stats.maintenance > 0 ? `${stats.maintenance} เครื่อง` : '0% ขัดข้อง'}
+            </span>
           </div>
-        </div>
+        </button>
 
+        {/* Card 4: Location / Zones */}
         <div className="card p-4 flex flex-col justify-between border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">โซน / ตำแหน่ง</div>
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">โซน / ตำแหน่ง</div>
               <div className="text-xl font-black mt-0.5 text-indigo-600 dark:text-indigo-400">
                 {stats.uniqueLocations} <span className="text-xs font-normal text-slate-400">โซน</span>
               </div>
@@ -128,50 +180,8 @@ export default function MachinesDesktopView({ logic }) {
         </div>
       </div>
 
-      {/* ── 2. ACTION TOOLBAR ─────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 flex-1">
-          <div className="flex-1 max-w-sm">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t('mc_search_ph')}
-            />
-          </div>
-          <FilterSortPanel
-            cols={FS_COLS}
-            value={filterSort}
-            onChange={setFilterSort}
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <GoogleSheetSyncButton
-            type="machines"
-            data={displayRows}
-            label={t('sync_sheets') || 'Google Sheets'}
-          />
-          <button
-            type="button"
-            onClick={load}
-            disabled={loading}
-            className="btn-outline p-2"
-            title="รีเฟรชข้อมูล"
-          >
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-          </button>
-          {canAdd && (
-            <button
-              type="button"
-              onClick={openNew}
-              className="btn-primary flex items-center gap-1.5 text-xs font-semibold px-3 py-2"
-            >
-              <Plus size={15} />
-              <span>{t('mc_btn_add')}</span>
-            </button>
-          )}
-        </div>
-      </div>
+      {/* ── 2. NEW DEDICATED MACHINES FILTER BAR ───────────────── */}
+      <MachinesFilterBar logic={logic} />
 
       {/* ── 3. SUMMARY PILLS ─────────────────────────────────── */}
       {summary.length > 0 && (
