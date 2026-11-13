@@ -37,6 +37,7 @@ import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUti
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
 import { buildCylinderInspectionSync } from '../../utils/needleConditionSync'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
+import { sendPMReportLineNotification } from '../../utils/line'
 import { CENTER_CHECK_IMAGE_FOLDER } from './centerCheckParts.jsx'
 import { CenterCheckToolbar } from './centerCheckToolbar.jsx'
 import { CenterCheckTabs } from './centerCheckTabs.jsx'
@@ -705,6 +706,11 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
         await CenterCheckAPI.create(payload)
         toast.success('บันทึกการเช็คศูนย์เรียบร้อยแล้ว', `${payload.doc_no} (M/C: ${payload.mc})`)
       }
+
+      // Dispatch LINE Notification for Center Check & PM report
+      sendPMReportLineNotification(payload).catch((lineErr) => {
+        console.warn('CenterCheck LINE notification warning:', lineErr)
+      })
 
       // Auto-Sync Q3: Update matching cylinder's Last_Check_Date and status
       const targetSerial = payload.serial || formData.serial

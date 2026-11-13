@@ -147,7 +147,7 @@ export default function FilterSortPanel({ cols, columns, value = INIT_FS, onChan
         type="button"
         onClick={() => open ? cancelChanges() : openPanel()}
         style={{
-          display: 'flex',
+          display: 'inline-flex',
           alignItems: 'center',
           gap: 8,
           padding: '9px 14px',
@@ -156,6 +156,10 @@ export default function FilterSortPanel({ cols, columns, value = INIT_FS, onChan
           fontWeight: 800,
           cursor: 'pointer',
           outline: 'none',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+          flexWrap: 'nowrap',
+          minHeight: 44,
           transition: 'all 160ms ease',
           border: `1px solid ${total > 0 ? 'var(--accent)' : open ? 'var(--accent)' : 'var(--border)'}`,
           background: total > 0
@@ -167,8 +171,8 @@ export default function FilterSortPanel({ cols, columns, value = INIT_FS, onChan
             : '0 1px 3px rgba(0,0,0,0.04)',
         }}
       >
-        <SlidersHorizontal size={15} />
-        <span>ตัวกรอง</span>
+        <SlidersHorizontal size={15} style={{ flexShrink: 0 }} />
+        <span style={{ whiteSpace: 'nowrap', display: 'inline-block' }}>ตัวกรอง</span>
         {total > 0 && (
           <span style={{
             display: 'inline-flex',
@@ -183,6 +187,8 @@ export default function FilterSortPanel({ cols, columns, value = INIT_FS, onChan
             fontSize: 11,
             fontWeight: 900,
             lineHeight: 1,
+            flexShrink: 0,
+            whiteSpace: 'nowrap',
           }}>
             {total}
           </span>

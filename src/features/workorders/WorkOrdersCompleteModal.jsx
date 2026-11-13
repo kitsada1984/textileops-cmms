@@ -33,9 +33,9 @@ export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDu
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={canEditDate ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
               <div>
-                <label className="label">วันที่จบงาน * {!canEditDate && <span className="font-normal">(เฉพาะ admin แก้ไขได้)</span>}</label>
+                <label className="label">วันที่จบงาน * {!canEditDate && <span className="font-normal text-slate-500">(เฉพาะ admin แก้ไขได้)</span>}</label>
                 <input
                   type="date"
                   value={compEndDate}
@@ -45,23 +45,25 @@ export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDu
                   disabled={!canEditDate}
                 />
               </div>
-              <div>
-                <label className="label">เวลาจบงาน *</label>
-                <input
-                  type="time"
-                  value={compEndTime}
-                  onChange={(e) => setCompEndTime(e.target.value)}
-                  className="input font-mono"
-                  required
-                />
-              </div>
+              {canEditDate && (
+                <div>
+                  <label className="label">เวลาจบงาน *</label>
+                  <input
+                    type="time"
+                    value={compEndTime}
+                    onChange={(e) => setCompEndTime(e.target.value)}
+                    className="input font-mono"
+                    required
+                  />
+                </div>
+              )}
             </div>
 
             {/* Duration Breakdown with Sunday & Interruption Deduction */}
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-500">เวลารวมทั้งหมด (Gross):</span>
-                <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{compCalcDuration.grossDurationText || '—'}</span>
+                <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{compCalcDuration.grossDurationText || '-'}</span>
               </div>
               {compCalcDuration.offShiftMinutes > 0 && (
                 <div className="flex justify-between items-center text-xs">
@@ -95,10 +97,12 @@ export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDu
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center">
                 <span className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                   <CheckCircle2 size={13} />
-                  <span>👉 เวลาทำงานสุทธิ (ใช้คิด KPI):</span>
+                  <span>👉 เวลาทำงาน (ระยะเวลา):</span>
                 </span>
                 <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400 text-sm">
-                  {compCalcDuration.netDurationText || compCalcDuration.durationText}
+                  {typeof compCalcDuration === 'string'
+                    ? compCalcDuration
+                    : (compCalcDuration.daysText || (typeof compCalcDuration.daysCount === 'number' ? `${compCalcDuration.daysCount} วัน` : (compCalcDuration.netDurationText || compCalcDuration.durationText)))}
                 </span>
               </div>
             </div>

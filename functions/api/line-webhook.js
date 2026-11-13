@@ -43,7 +43,7 @@ function generateMagicCode(len = 10) {
   return out
 }
 
-const VIEWER_DEFAULT_PERMISSIONS = {
+export const VIEWER_DEFAULT_PERMISSIONS = {
   dashboard: ['view'],
   machines: ['view'],
   cylinders: ['view'],
@@ -58,7 +58,7 @@ const VIEWER_DEFAULT_PERMISSIONS = {
   logs: ['view'],
 }
 
-async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
+export async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
   const userId = lineProfile.userId
   const displayName = lineProfile.displayName || 'ผู้ใช้ LINE'
   const pictureUrl = lineProfile.pictureUrl || null
@@ -142,9 +142,13 @@ async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
 
   const newId = `usr_${crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Math.random().toString(36).slice(2, 18)}`
   let baseUsername = `line_${userId.slice(-6).toLowerCase()}`
-  const dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
+  let dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
   if (dup) {
     baseUsername = `line_${userId.slice(-10).toLowerCase()}`
+    dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
+    if (dup) {
+      baseUsername = `line_${userId.slice(-6).toLowerCase()}_${Math.floor(1000 + Math.random() * 9000)}`
+    }
   }
 
   await db
@@ -167,7 +171,7 @@ async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
     )
     .run()
 
-  return {
+  const newUser = {
     id: newId,
     username: baseUsername,
     full_name: displayName || baseUsername,
@@ -178,6 +182,34 @@ async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
     line_display_name: displayName,
     line_picture_url: pictureUrl,
   }
+
+  // Realtime SSE broadcast so active clients (Users Management page) update immediately
+  try {
+    await db
+      .prepare(
+        "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES ('users', 'INSERT', ?, ?, datetime('now'))"
+      )
+      .bind(newId, JSON.stringify(newUser))
+      .run()
+  } catch (changeErr) {
+    console.warn('Realtime change log insert failed:', changeErr?.message)
+  }
+
+  // Audit log entry for user creation
+  try {
+    const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
+    await db
+      .prepare(`
+        INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
+        VALUES (?, 'USER', 'CREATE', ?, NULL, NULL, ?, ?, 'ลงทะเบียนผู้ใช้ใหม่ผ่าน LINE อัตโนมัติ', datetime('now'))
+      `)
+      .bind(auditId, newId, JSON.stringify(newUser), displayName || baseUsername)
+      .run()
+  } catch (auditErr) {
+    console.warn('User creation audit log failed:', auditErr?.message)
+  }
+
+  return newUser
 }
 
 export async function onRequestOptions() {
@@ -279,7 +311,7 @@ export async function onRequestPost({ request, env }) {
     // Verify LINE webhook signature so forged events cannot mint login sessions.
     // Secret from Pages env first, D1 line_settings fallback. Without either,
     // warn loudly and continue (operator must set LINE_CHANNEL_SECRET to enforce).
-    const lineSecret = env?.LINE_CHANNEL_SECRET || settings.channel_secret || ''
+    const lineSecret = env?.LINE_CHANNEL_SECRET || settings.channel_secret || settings.login_channel_secret || ''
     if (lineSecret) {
       const signature = request.headers?.get?.('x-line-signature') || ''
       const valid = await verifyLineSignature(rawBody, signature, lineSecret)
@@ -291,7 +323,11 @@ export async function onRequestPost({ request, env }) {
         })
       }
     } else {
-      console.warn('LINE_CHANNEL_SECRET is not configured — skipping webhook signature verification')
+      console.warn('LINE_CHANNEL_SECRET is not configured - rejecting webhook (fail-closed)')
+      return new Response(JSON.stringify({ ok: false, error: 'Webhook signature not configured' }), {
+        status: 403,
+        headers: jsonHeaders,
+      })
     }
 
     let contacts = []
@@ -356,7 +392,7 @@ export async function onRequestPost({ request, env }) {
         }
 
         if (!appUser) {
-          // Account linking failed — tell the user in chat instead of leaving
+          // Account linking failed - tell the user in chat instead of leaving
           // the QR poll spinning until the session expires.
           if (replyToken && channelToken) {
             try {

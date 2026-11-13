@@ -15,6 +15,7 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  ShieldAlert,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import {
@@ -37,6 +38,7 @@ import { useToast } from '../../components/ui/Toast'
 import { syncRowsToGoogleSheet } from '../../utils/googleSheetsSync'
 import { SHEET_EXPORTS } from '../../utils/sheetExportConfigs'
 import { getAppBaseUrl, normalizeRepairRecord } from '../../utils/telegram'
+import { fetchLineQuota } from '../../utils/line'
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import { getWorkOrderDetails } from '../../pages/WorkOrders'
 
@@ -62,10 +64,20 @@ export default function Dashboard() {
   const [syncingAll, setSyncingAll] = useState(false)
   const [selectedRepair, setSelectedRepair] = useState(null)
   const [selectedWO, setSelectedWO] = useState(null)
+  const [lineQuotaAlert, setLineQuotaAlert] = useState(null)
 
   const loadDashboardData = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true)
     try {
+      fetchLineQuota()
+        .then((q) => {
+          if (q?.ok && q?.is_low_quota) {
+            setLineQuotaAlert(q)
+          } else {
+            setLineQuotaAlert(null)
+          }
+        })
+        .catch(() => {})
       const [m, w, p, s, r] = await Promise.allSettled([
         MachineAPI.list(),
         WorkOrderAPI.list(),
@@ -208,6 +220,39 @@ export default function Dashboard() {
           {syncingAll ? 'กำลังอัปเดต Sheet ALL...' : 'อัปเดต Sheet ALL'}
         </button>
       </div>
+
+      {/* ── LOW LINE QUOTA ALERT BANNER (< 10%) ───────────────────────────────── */}
+      {lineQuotaAlert && (
+        <div
+          className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 shadow-sm ${
+            lineQuotaAlert.level === 'critical'
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-200'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                lineQuotaAlert.level === 'critical' ? 'bg-rose-500 text-white' : 'bg-amber-500 text-white'
+              }`}
+            >
+              <ShieldAlert size={19} />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <span className="font-bold text-xs block">{lineQuotaAlert.warning_title}</span>
+              <p className="text-xs opacity-90 truncate sm:whitespace-normal">
+                {lineQuotaAlert.warning_message}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/settings"
+            className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-sm transition-colors text-slate-800 dark:text-slate-100"
+          >
+            ตั้งค่า LINE
+          </Link>
+        </div>
+      )}
 
       {/* ── 8-STAT CARDS SUMMARY (CLICKABLE TO RESPECTIVE PAGES) ───────────────── */}
       <DashboardStats stats={stats} t={t} statusLabel={statusLabel} />

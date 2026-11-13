@@ -7,6 +7,8 @@ import { REPORT_COLORS, REPORT_FONTS } from './reportTheme'
 export function PdfSignatures({ signatories, isExcluded, qrValue, docNo, currentDateStr }) {
   return (
     <div
+      data-pdf-section="sign"
+      data-section-title="ลายมือชื่อและผู้ตรวจสอบ"
       className={`mt-5 pt-4 space-y-3 ${isExcluded('sign') ? 'hidden' : ''}`}
       style={{ borderTop: `1px solid ${REPORT_COLORS.line}`, fontFamily: REPORT_FONTS.family, breakInside: 'avoid' }}
     >

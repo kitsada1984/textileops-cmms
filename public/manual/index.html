@@ -398,7 +398,7 @@
       </div>
       <div class="cover-meta-item">
         <strong>เวอร์ชันระบบ (App Version)</strong>
-        <span>v1.3.279 (Latest Enterprise Build)</span>
+        <span>v1.3.343 (Latest Enterprise Build)</span>
       </div>
       <div class="cover-meta-item">
         <strong>ฐานข้อมูลและความปลอดภัย</strong>
@@ -450,8 +450,8 @@
   </div>
 
   <div class="callout callout-blue">
-    <div class="callout-title">💡 เคล็ดลับการเข้าใช้งานครั้งแรก</div>
-    เมื่อผู้ใช้ล็อกอินผ่าน LINE เป็นครั้งแรก ระบบจะสร้างบัญชีผู้ใช้ชั่วคราวและแจ้งไปยังหัวหน้างาน (Supervisor) หรือ Admin เพื่อกำหนดแผนก สิทธิ์ และบทบาทให้ตรงกับหน้าที่
+    <div class="callout-title">💡 เคล็ดลับการเข้าใช้งานและลงทะเบียน LINE อัตโนมัติ</div>
+    เมื่อผู้ใช้ล็อกอินผ่าน LINE เป็นครั้งแรก หรือในกรณีที่บัญชีเคยถูกลบออกจากระบบแล้วล็อกอินเข้ามาใหม่ ระบบจะสร้างบัญชีผู้ใช้งานใหม่อัตโนมัติ (Auto Re-provisioning) พร้อมบันทึกประวัติการสร้างผู้ใช้และส่งสัญญาณ Realtime อัปเดตตารางผู้ใช้งานให้ Admin ทันที โดย Admin สามารถปรับเปลี่ยนบทบาทและสิทธิ์การใช้งานได้ตลอดเวลา
   </div>
 
   <!-- Chapter 1: Dashboard -->
@@ -522,6 +522,17 @@
       <div class="step-callout-item"><span class="step-badge">1</span><span><strong>เลือกเครื่องจักร:</strong> พิมพ์ค้นหาหรือเลือกเบอร์เครื่องจักรที่เกิดปัญหา</span></div>
       <div class="step-callout-item"><span class="step-badge">2</span><span><strong>ประเภทงาน & สาเหตุ:</strong> ระบุว่าเป็นงานแก้ไข (Repair), ปรับแบบ (Setup), หรือ PM พร้อมระบุสาเหตุ (คน, เครื่องจักร, วัตถุดิบ)</span></div>
       <div class="step-callout-item"><span class="step-badge">3</span><span><strong>ช่างผู้รับผิดชอบ:</strong> มอบหมายงานให้ช่าง ระบบจะส่งการแจ้งเตือนเข้า LINE ของช่างท่านนั้นทันที</span></div>
+    </div>
+  </div>
+
+  <div class="manual-figure">
+    <div class="manual-caption">การสแกน QR แจ้งซ่อมและตัวเลือกอาการเสียด่วน (QR Scan Repair & Quick Issue Options)</div>
+    <div class="step-callouts">
+      <div class="step-callout-item"><span class="step-badge">1</span><span><strong>สแกน QR แจ้งซ่อมโดยไม่ต้องล็อกอิน:</strong> พนักงานหน้างานสามารถสแกน QR จากป้ายกระบอกเพื่อแจ้งซ่อมได้ทันทีผ่านมือถือ</span></div>
+      <div class="step-callout-item"><span class="step-badge">2</span><span><strong>แยกโฟลว์งานทั่วไป vs งานยาก:</strong> เลือกระหว่าง "⚡ งานทั่วไป" (เลือกช่างตรง ระบบอนุมัติอัตโนมัติ แจ้งเข้าช่างทันที) หรือ "🛡️ งานยาก" (ส่งแจ้งเตือนหาหัวหน้างานเพื่ออนุมัติและมอบหมายช่าง)</span></div>
+      <div class="step-callout-item"><span class="step-badge">3</span><span><strong>ตัวเลือกอาการเสียด่วนตรงตามประเภทงาน:</strong> หน้ารายละเอียดปัญหาจะดึงรายการอาการเสียที่ตั้งค่าไว้มาแสดงผลตามประเภทงานโดยอัตโนมัติ (ไม่มีปุ่มแท็บซ้ำซ้อน) พร้อมปุ่มแตะเลือกอาการเสียและปุ่มล้างรายการ</span></div>
+      <div class="step-callout-item"><span class="step-badge">4</span><span><strong>ตั้งค่าตัวเลือกอาการเสียด่วน (Settings):</strong> ผู้ดูแลระบบสามารถเพิ่ม ลบ หรือจัดลำดับตัวเลือกอาการเสียแยกตามงานทั่วไปและงานยากได้ที่หน้าตั้งค่า พร้อมระบบบันทึกอัตโนมัติ (Auto-Save) ทันที</span></div>
+      <div class="step-callout-item"><span class="step-badge">5</span><span><strong>ระบบยิงแจ้งเตือน LINE อัตโนมัติระดับ Server-Side:</strong> เมื่อกดยืนยันแจ้งซ่อม ระบบ Cloudflare Worker จะดึง Token และ Line ID จากฐานข้อมูล D1 ส่ง Flex Message แจ้งเตือนตรงไปยัง LINE ของช่างผู้รับผิดชอบ และหัวหน้าช่างหรือกลุ่มช่างทันทีโดยไม่ต้องพึ่งพา Token ที่เครื่องผู้แจ้งซ่อม</span></div>
     </div>
   </div>
 
@@ -707,6 +718,38 @@
       <li>หากต้องรออะไหล่หรือไฟฟ้าดับ ให้กดปุ่ม <strong>"บันทึกขัดจังหวะ"</strong> เพื่อหยุดเวลา SLA ชั่วคราว</li>
       <li>เมื่อซ่อมเสร็จ ให้กด <strong>"จบงาน"</strong> พร้อมระบุอะไหล่ที่ใช้และให้หัวหน้าเซ็นรับรองผ่านหน้าจอ</li>
     </ol>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- หมวดการพิมพ์และส่งออก PDF ในรูปแบบ Desktop View -->
+  <h1>ภาคผนวก: การพิมพ์และจัดแต่งรายงาน PDF (Desktop View Report)</h1>
+  <p>ระบบรายงานของ TextileOps CMMS รองรับการเปิดแสดงผลในรูปแบบ Desktop View สัดส่วน A4 คมชัด ไม่ถูกบีบอัดบนหน้าจอมือถือ พร้อม 3 ฟังก์ชันการจัดแต่งเอกสารก่อนพิมพ์หรือบันทึก PDF:</p>
+
+  <div class="manual-figure">
+    <div class="step-callouts">
+      <div class="step-callout-item">
+        <span class="step-badge">1</span>
+        <span><strong>📋 ฟังก์ชันเลือกหัวข้อการพิมพ์ (Section Picker):</strong> กดปุ่ม "เลือกหัวข้อ" ที่แถบด้านบน เพื่อติ๊กเลือกเฉพาะหัวข้อที่ต้องการให้ออกในรายงาน หรือซ่อนหัวข้อที่ไม่จำเป็น พร้อมปุ่ม "พิมพ์ทั้งหมด" เพื่อเปิดใช้งานทุกส่วนในคลิกเดียว</span>
+      </div>
+      <div class="step-callout-item">
+        <span class="step-badge">2</span>
+        <span><strong>⚙️ ฟังก์ชันจัดลำดับหัวข้อการพิมพ์ (Section Reordering):</strong> กดปุ่ม "จัดลำดับหัวข้อ" เพื่อเปิดแผงจัดตำแหน่ง สามารถกดปุ่ม ▲ (เลื่อนขึ้น) หรือ ▼ (เลื่อนลง) ในแต่ละหัวข้อ เพื่อปรับสลับลำดับบล็อกข้อมูลในเอกสารได้ตามใจชอบ พร้อมปุ่ม "รีเซ็ตลำดับเดิม"</span>
+      </div>
+      <div class="step-callout-item">
+        <span class="step-badge">3</span>
+        <span><strong>📄 ฟังก์ชันจัดการหน้ากระดาษ (Page Layout Management):</strong>
+          <br>• <strong>ทิศทางกระดาษ:</strong> สลับระหว่าง "แนวตั้ง (Portrait)" และ "แนวนอน (Landscape)" ตามความเหมาะสมของตารางข้อมูล
+          <br>• <strong>ระยะขอบกระดาษ:</strong> เลือกปรับระยะขอบแบบ "ปกติ (12mm)", "กระชับ (6mm)", หรือ "กว้าง (20mm)"
+          <br>• <strong>บังคับขึ้นหน้าใหม่ (Page Break Before):</strong> ติ๊กเลือกหัวข้อที่ต้องการให้ขึ้นหน้าใหม่เสมอ ป้องกันไม่ให้ตารางหรือรูปถูกตัดแบ่งครึ่งหน้าอย่างไม่สวยงาม
+          <br>• <strong>เส้นกะระยะแบ่งหน้า A4:</strong> เปิดแสดงเส้นประจำลองตำแหน่งจุดตัดแบ่งหน้าของกระดาษ A4 บนหน้าจอ ทำให้มองเห็นล่วงหน้าทันทีก่อนสั่งพิมพ์จริง
+        </span>
+      </div>
+      <div class="step-callout-item">
+        <span class="step-badge">4</span>
+        <span><strong>📱 การเปิดรายงานตรงบนมือถือ (Direct Mobile Launch & Zero In-App Leaks):</strong> ระบบยกเลิกการแสดงหน้าต่างพรีวิวแบบเดิมบนแอพหลัก 100% โดยจะเปิดตรงเข้าสู่โหมด Desktop View สัดส่วน A4 ทันที และหากเบราว์เซอร์มือถือ (เช่น Chrome บน Android) บล็อกการเปิดหน้าต่างใหม่อัตโนมัติ ระบบจะมีกล่องแจ้งเตือนพร้อมปุ่ม "พิมพ์เอกสาร / บันทึก PDF (Desktop View)" ให้กดเปิดได้อย่างราบรื่นและปลอดภัย</span>
+      </div>
+    </div>
   </div>
 
 </div>

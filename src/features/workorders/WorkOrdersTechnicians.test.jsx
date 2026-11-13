@@ -39,4 +39,38 @@ describe('WorkOrdersTechnicians characterization', () => {
     expect(screen.getByText('ยังไม่มีรายชื่อในทะเบียนช่าง')).toBeInTheDocument()
     expect(screen.getByText('+ เพิ่มช่างคนแรก')).toBeInTheDocument()
   })
+
+  it('shows idle status badge when technician has no active job', () => {
+    renderTab({
+      techAvailabilityMap: {
+        'ช.ต๋อง': { isBusy: false },
+      },
+    })
+
+    expect(screen.getByText('🟢 ว่าง (พร้อมรับงาน)')).toBeInTheDocument()
+  })
+
+  it('shows occupied badge and triggers onSelectJob when clicked', () => {
+    const onSelectJob = vi.fn()
+    const jobRecord = { id: 'WO-99', MC: 'MC-08' }
+    renderTab({
+      techAvailabilityMap: {
+        'ช.ต๋อง': {
+          isBusy: true,
+          machineMc: 'MC-08',
+          refId: 'KI-999',
+          jobRecord,
+          source: 'WORK_ORDER',
+        },
+      },
+      onSelectJob,
+    })
+
+    const busyBtn = screen.getByText('🟡 เข้าเครื่อง MC-08').closest('button')
+    expect(busyBtn).toBeInTheDocument()
+    expect(screen.getByText('(KI-999)')).toBeInTheDocument()
+
+    fireEvent.click(busyBtn)
+    expect(onSelectJob).toHaveBeenCalledWith(jobRecord, 'WORK_ORDER')
+  })
 })

@@ -2,13 +2,29 @@
 // Shared auth helpers for D1 API endpoints.
 // NOTE: files starting with underscore are NOT routed by Pages Functions — safe as a library module.
 
+export const ALLOWED_ORIGINS = [
+  'https://textileops-cmms.pages.dev',
+  'https://textileops-cmms.vercel.app',
+  'http://localhost:5173',
+  'http://localhost:3000',
+]
+
 export const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': ALLOWED_ORIGINS[0],
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Last-Event-ID',
+  'Vary': 'Origin',
 }
 
-const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30 // 30 days
+// Echo the request Origin only when allowlisted; otherwise fall back to the
+// primary production origin. Never reflect arbitrary origins or '*'.
+export function corsHeaders(request) {
+  const origin = request?.headers?.get?.('Origin') || ''
+  const allow = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0]
+  return { ...CORS_HEADERS, 'Access-Control-Allow-Origin': allow }
+}
+
+const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7 // 7 days
 
 function getSecret(env) {
   const secret = env?.AUTH_SECRET
@@ -141,9 +157,9 @@ export function getBearerToken(request) {
   return new URL(request.url).searchParams.get('token') || ''
 }
 
-export function jsonResponse(data, status = 200) {
+export function jsonResponse(data, status = 200, request = null) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    headers: { 'Content-Type': 'application/json', ...(request ? corsHeaders(request) : CORS_HEADERS) },
   })
 }

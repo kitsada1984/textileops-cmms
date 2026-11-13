@@ -102,8 +102,9 @@ export default function Login() {
   const handleLineLoginRedirect = async () => {
     setMode('qr')
     setError('')
+    const isMobile = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
     const data = qrUrl ? { url: qrUrl, session_code: qrSessionCode } : await fetchLineQrUrl()
-    if (data?.url) {
+    if (data?.url && isMobile) {
       window.location.href = data.url
     }
   }
@@ -316,8 +317,12 @@ export default function Login() {
         {/* MODE: QR Code Scanner */}
         {mode === 'qr' && (
           <div className="flex flex-col items-center text-center py-2">
-            <div className="text-xs text-slate-300 font-medium mb-3 max-w-xs leading-relaxed">
+            <div className="text-xs text-slate-300 font-medium mb-2 max-w-xs leading-relaxed">
               สแกน QR Code ด้านล่างด้วยกล้องหรือแอป <span className="text-[#06C755] font-bold">LINE</span> แล้วกด <span className="text-white font-bold">&quot;ส่งข้อความ&quot;</span> ในแชท ระบบจะเข้าใช้งานให้อัตโนมัติทันที
+            </div>
+
+            <div className="text-[11px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 rounded-xl px-3 py-1.5 mb-3 max-w-xs leading-normal">
+              💡 <b>กรณีใช้งานบนมือถือ:</b> หากระบบเปิดห้องแชท LINE กรุณากดปุ่ม <b>&quot;ส่ง&quot; (ลูกศร)</b> ในห้องแชทเพื่อยืนยันตัวตน
             </div>
 
             {qrSessionCode && (

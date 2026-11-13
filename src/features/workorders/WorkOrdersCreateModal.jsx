@@ -1,10 +1,71 @@
-import { Check, Plus, Send, Wrench, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Check, Plus, Send, Wrench, X } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, isAdminUser } from './workOrderNormalize.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
+import { getTechnicianBadgeInfo, getAvailableTechniciansCount } from './workOrderTechAvailability.js'
+import { evaluateKiIntegrity, resolveKiAutofillUpdate } from './kiHistoryLookup.js'
+import { KiIntegrityAlert, KiSubmitConfirmBox, KiSuggestionDatalist } from './KiIntegrityAlert.jsx'
 
 // Create-work-order modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, handleStartJob, submittingStart, mc, setMc, ki, setKi, design, setDesign, jobType, setJobType, status, setStatus, problemCause, setProblemCause, rollNo, setRollNo, comment, setComment, selectedTechs, toggleTechSelection, technicians, inUseMachines, matchedActiveMachine, user }) {
+export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, handleStartJob, submittingStart, mc, setMc, ki, setKi, design, setDesign, jobType, setJobType, status, setStatus, problemCause, setProblemCause, rollNo, setRollNo, comment, setComment, selectedTechs, toggleTechSelection, technicians, inUseMachines, matchedActiveMachine, user, techAvailabilityMap = {}, kiHistoryIndex = null }) {
+  const lastAutoRef = useRef({ mc: '', design: '' })
+  const [pendingSubmitConfirm, setPendingSubmitConfirm] = useState(false)
+
+  useEffect(() => {
+    if (!createModalOpen) {
+      lastAutoRef.current = { mc: '', design: '' }
+      setPendingSubmitConfirm(false)
+    }
+  }, [createModalOpen])
+
+  const kiIntegrity = useMemo(() => {
+    return evaluateKiIntegrity({ index: kiHistoryIndex, ki, currentMc: mc, currentDesign: design })
+  }, [kiHistoryIndex, ki, mc, design])
+
+  const handleKiChange = (nextVal) => {
+    setKi(nextVal)
+    setPendingSubmitConfirm(false)
+    if (!kiHistoryIndex) return
+    const res = resolveKiAutofillUpdate({
+      index: kiHistoryIndex,
+      nextKi: nextVal,
+      currentMc: mc,
+      currentDesign: design,
+      lastAutoMc: lastAutoRef.current.mc,
+      lastAutoDesign: lastAutoRef.current.design,
+    })
+    lastAutoRef.current = { mc: res.nextLastAutoMc, design: res.nextLastAutoDesign }
+    if (res.nextMc !== mc) setMc(res.nextMc)
+    if (res.nextDesign !== design) setDesign(res.nextDesign)
+  }
+
+  const handleMcChange = (nextVal) => {
+    setMc(nextVal)
+    setPendingSubmitConfirm(false)
+  }
+
+  const handleDesignChange = (nextVal) => {
+    setDesign(nextVal)
+    setPendingSubmitConfirm(false)
+  }
+
+  const handleSelectPair = ({ mc: pickedMc, design: pickedDesign }) => {
+    if (pickedMc !== undefined) setMc(pickedMc)
+    if (pickedDesign !== undefined) setDesign(pickedDesign)
+    lastAutoRef.current = { mc: pickedMc || '', design: pickedDesign || '' }
+    setPendingSubmitConfirm(false)
+  }
+
+  const handleFormSubmit = (e) => {
+    if (kiIntegrity.hasAlert && !pendingSubmitConfirm) {
+      e?.preventDefault?.()
+      setPendingSubmitConfirm(true)
+      return
+    }
+    setPendingSubmitConfirm(false)
+    handleStartJob(e)
+  }
   return (
     <>
       {createModalOpen && (
@@ -42,7 +103,7 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
             </div>
 
             {/* Modal Body Form */}
-            <form onSubmit={handleStartJob} className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs">
+            <form onSubmit={handleFormSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden text-xs">
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
                 {/* 1. M/C, KI, Design, Roll No */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -60,7 +121,7 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                       list="wo-inuse-machines"
                       placeholder="เช่น DA-306M หรือพิมพ์ค้นหา"
                       value={mc}
-                      onChange={(e) => setMc(e.target.value)}
+                      onChange={(e) => handleMcChange(e.target.value)}
                       className="input font-mono font-bold uppercase"
                       required
                       autoFocus
@@ -85,12 +146,14 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                     <label className="label">รหัสงาน (KI) *</label>
                     <input
                       type="text"
+                      list="wo-ki-history"
                       placeholder="เช่น KI-9012"
                       value={ki}
-                      onChange={(e) => setKi(e.target.value)}
+                      onChange={(e) => handleKiChange(e.target.value)}
                       className="input font-mono font-bold uppercase"
                       required
                     />
+                    <KiSuggestionDatalist id="wo-ki-history" suggestions={kiHistoryIndex?.suggestions} />
                   </div>
                   <div>
                     <label className="label">แบบงาน (DESIGN)</label>
@@ -98,7 +161,7 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                       type="text"
                       placeholder="ระบุแบบงาน / ลายผ้า"
                       value={design}
-                      onChange={(e) => setDesign(e.target.value)}
+                      onChange={(e) => handleDesignChange(e.target.value)}
                       className="input"
                     />
                   </div>
@@ -114,6 +177,9 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                     />
                   </div>
                 </div>
+
+                {/* KI Auto-fill & Uniqueness Integrity Alert */}
+                <KiIntegrityAlert integrity={kiIntegrity} onSelectPair={handleSelectPair} />
 
                 {/* 2. ประเภท, สาเหตุปัญหา, รายละเอียด, สถานะ */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -183,36 +249,89 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                     </span>
                   </div>
 
+                  {getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200 font-semibold">
+                      <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้{isAdminUser(user) ? ' (Admin สามารถมอบหมายซ้อนได้)' : ''}</span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-48 overflow-y-auto">
                     {technicians.filter((t) => t.Status !== 'INACTIVE').map((tech, idx) => {
                       const isChecked = selectedTechs.includes(tech.Name)
+                      const isAdm = isAdminUser(user)
+                      const badge = getTechnicianBadgeInfo(tech.Name, techAvailabilityMap, {
+                        isAdmin: isAdm,
+                        currentAssignedTechs: selectedTechs,
+                      })
+                      const disabled = !badge.canSelect
+
                       return (
                         <button
                           key={idx}
                           type="button"
-                          onClick={() => toggleTechSelection(tech.Name)}
-                          className={`flex items-center gap-2 p-2 rounded-xl text-left text-xs font-semibold transition-all border cursor-pointer ${
-                            isChecked
-                              ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs'
-                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                          disabled={disabled}
+                          onClick={() => {
+                            if (!disabled) toggleTechSelection(tech.Name)
+                          }}
+                          className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
+                            disabled
+                              ? 'opacity-60 bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                              : isChecked
+                                ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs cursor-pointer'
+                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 cursor-pointer'
                           }`}
+                          title={disabled ? `ช่าง ${tech.Name} ${badge.label}` : ''}
                         >
-                          <div
-                            className={`w-4 h-4 rounded-md flex items-center justify-center border transition-all ${
-                              isChecked
-                                ? 'bg-blue-600 border-blue-600 text-white'
-                                : 'border-slate-300 dark:border-slate-600'
-                            }`}
-                          >
-                            {isChecked && <Check size={11} strokeWidth={3} />}
+                          <div className="flex items-center gap-2 w-full">
+                            <div
+                              className={`w-4 h-4 rounded-md flex items-center justify-center border transition-all shrink-0 ${
+                                isChecked
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {isChecked && <Check size={11} strokeWidth={3} />}
+                            </div>
+                            <span className="truncate">{tech.Name}</span>
                           </div>
-                          <span className="truncate">{tech.Name}</span>
+                          {badge.isBusy && (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono ${
+                                badge.color === 'amber'
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+                                  : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800'
+                              }`}
+                            >
+                              {badge.color === 'amber' ? '⚠️ ' : '🔴 '}{badge.label}
+                            </span>
+                          )}
+                          {!badge.isBusy && (
+                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">
+                              🟢 ว่าง
+                            </span>
+                          )}
                         </button>
                       )
                     })}
                   </div>
                 </div>
               </div>
+
+              {/* KI Mismatch 2-Step Confirmation Box */}
+              {pendingSubmitConfirm && kiIntegrity.hasAlert && (
+                <div className="px-5 py-2 border-t border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20 flex-shrink-0">
+                  <KiSubmitConfirmBox
+                    kiKey={kiIntegrity.matched?.displayKi || ki}
+                    submitting={submittingStart}
+                    onCancel={() => setPendingSubmitConfirm(false)}
+                    onConfirm={() => {
+                      setPendingSubmitConfirm(false)
+                      handleStartJob()
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Modal Footer Actions */}
               <div className="flex items-center justify-end gap-2 px-5 py-3 bg-slate-50 dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-800 flex-shrink-0">

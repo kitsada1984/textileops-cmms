@@ -1,13 +1,15 @@
 {
   "name": "textileops",
   "private": true,
-  "version": "1.3.279",
+  "version": "1.3.343",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "pages:deploy": "wrangler pages deploy dist --project-name textileops-cmms",
+    "pages:deploy": "npx wrangler pages deploy dist --project-name textileops-cmms",
+    "sync": "node scripts/sync-github.mjs",
+    "ship": "node scripts/ship.mjs",
     "supabase": "powershell -ExecutionPolicy Bypass -File .\\scripts\\supabase-local.ps1",
     "supabase:version": "powershell -ExecutionPolicy Bypass -File .\\scripts\\supabase-local.ps1 --version",
     "test": "vitest run",

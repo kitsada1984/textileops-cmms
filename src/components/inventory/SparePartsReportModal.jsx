@@ -1,4 +1,4 @@
-import { useRef, useState, useMemo } from 'react'
+import { useRef, useState, useMemo, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -13,12 +13,14 @@ import {
   Calendar,
   Eye,
   EyeOff,
+  ExternalLink,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import gemmaLogo from '../../assets/logo-gemma.png'
 import { getSparePartImageUrl, stripSparePartImageMeta } from '../../utils/sparePartImage'
 import { getPartStockStatus } from '../../utils/inventory'
 import { REPORT_TABLE, buildReportFilename } from '../ui/reportTheme'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 
 /**
  * Helper to get spare part display name (EN or TH)
@@ -77,8 +79,10 @@ export default function SparePartsReportModal({
   items = [],
   filterContext = '',
   currentUserName = '',
+  autoOpenDesktop = true,
 }) {
   const printRef = useRef(null)
+  const hasAutoOpenedRef = useRef(false)
   const [showThumbnails, setShowThumbnails] = useState(true)
 
   // Report calculations
@@ -112,8 +116,6 @@ export default function SparePartsReportModal({
     }
   }, [items])
 
-  if (!open) return null
-
   const handlePrint = () => {
     const prevTitle = document.title
     document.title = buildReportFilename()
@@ -125,6 +127,40 @@ export default function SparePartsReportModal({
       document.title = prevTitle
     }, 1000)
   }
+
+  const handleOpenDesktopWindow = () => {
+    if (!printRef.current) return null
+    const win = openInDesktopPrintWindow(printRef.current, {
+      title: 'รายงานตารางรายการอะไหล่และอุปกรณ์',
+      orientation: 'portrait',
+      docNo: `PARTS-${format(new Date(), 'yyyyMMdd')}`,
+      pageSize: 'A4',
+    })
+    if (win) {
+      onClose()
+    }
+    return win
+  }
+
+  // ── AUTO-LAUNCH DIRECT TO DESKTOP VIEW ──
+  useEffect(() => {
+    if (!open) {
+      hasAutoOpenedRef.current = false
+      return
+    }
+
+    if (autoOpenDesktop && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true
+      const timer = setTimeout(() => {
+        if (printRef.current) {
+          handleOpenDesktopWindow()
+        }
+      }, 60)
+      return () => clearTimeout(timer)
+    }
+  }, [open, autoOpenDesktop, showThumbnails])
+
+  if (!open) return null
 
   const printDateStr = format(new Date(), 'dd/MM/yyyy HH:mm')
 
@@ -163,6 +199,18 @@ export default function SparePartsReportModal({
           >
             {showThumbnails ? <Eye size={14} className="text-blue-400" /> : <EyeOff size={14} />}
             <span>{showThumbnails ? 'แสดงรูปภาพ' : 'ซ่อนรูปภาพ'}</span>
+          </button>
+
+          {/* Desktop View Button */}
+          <button
+            type="button"
+            onClick={handleOpenDesktopWindow}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
+            title="เปิดดูในหน้าต่างใหม่ (Desktop View) แสดงผลขนาดมาตรฐาน A4 คมชัด"
+          >
+            <ExternalLink size={14} className="text-blue-400" />
+            <span className="hidden sm:inline">เปิดดูหน้าใหม่ (Desktop View)</span>
+            <span className="sm:hidden">Desktop View</span>
           </button>
 
           {/* Print Button */}
@@ -275,7 +323,7 @@ export default function SparePartsReportModal({
         <div
           id="printable-spare-parts-report"
           ref={printRef}
-          className="w-full max-w-[210mm] min-h-[297mm] bg-white text-slate-900 p-4 sm:p-6 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative box-border"
+          className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] shrink-0 bg-white text-slate-900 p-4 sm:p-6 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative box-border"
         >
           {/* Top Decorative Header Accent */}
           <div className="absolute top-0 left-0 right-0 h-[4px] bg-gradient-to-r from-blue-700 via-indigo-600 to-blue-800" />

@@ -1125,3 +1125,178 @@ export function buildWorkOrderAssignedFlexMessage(job = {}, assignedTechs = [], 
     },
   }
 }
+
+/**
+ * Builds Flex Bubble for Pulled Technician on Job Interruption
+ * Sent directly to the technician when pulled from another machine/job.
+ */
+export function buildInterruptionAssignedFlexMessage({
+  job = {},
+  logEntry = {},
+  techName = '',
+  appBaseUrl = '',
+}) {
+  const machine = job.MC || job.mc || '-'
+  const jobId = job.Job_ID || job['Job ID'] || job.WO_ID || (job.id ? `JOB-${String(job.id).slice(0, 8)}` : 'JOB-MAIN')
+  const taskName = logEntry.task_name || 'งานแทรกด่วน'
+  const createdBy = logEntry.created_by || 'หัวหน้าช่าง'
+  const logId = logEntry.id || ''
+  const targetJobId = job.id || job.Job_ID || ''
+  const targetReqId = logEntry.target_req_id || ''
+  const targetSerial = logEntry.target_serial || ''
+  const targetMc = logEntry.target_mc || ''
+
+  const acceptUrl = buildPWALineUrl(appBaseUrl, '/workorders', {
+    action: 'accept_interrupt',
+    jobId: targetJobId,
+    logId: logId,
+    tech: techName || '',
+    ...(targetReqId ? { reqId: targetReqId } : {}),
+    ...(targetSerial ? { serial: targetSerial } : {}),
+    ...(targetMc ? { targetMc } : {}),
+    openExternalBrowser: 1,
+  })
+
+  const dashboardUrl = buildPWALineUrl(appBaseUrl, '/workorders', {
+    openExternalBrowser: 1,
+  })
+
+  const nowTime = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+
+  return {
+    type: 'flex',
+    altText: `⚡ งานแทรกด่วน: ดึงตัวช่าง ${techName || ''} ไปช่วย ${taskName}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#7c2d12',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              { type: 'text', text: 'TextileOps CMMS', color: '#fed7aa', size: 'xs', weight: 'bold' },
+              { type: 'text', text: '⚡ ดึงตัวแทรกงานด่วน', color: '#fdba74', size: 'xs', align: 'end', weight: 'bold' },
+            ],
+          },
+          {
+            type: 'text',
+            text: '🚨 แจ้งเตือนงานแทรกด่วน',
+            weight: 'bold',
+            size: 'lg',
+            color: '#ffffff',
+            margin: 'sm',
+          },
+          {
+            type: 'text',
+            text: `ดึงตัวจากเครื่อง: ${machine} (${jobId})`,
+            size: 'xs',
+            color: '#ffedd5',
+            margin: 'xs',
+          },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '18px',
+        backgroundColor: '#ffffff',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'box',
+                layout: 'baseline',
+                spacing: 'sm',
+                contents: [
+                  { type: 'text', text: 'ช่างที่ถูกดึงตัว:', color: '#c2410c', size: 'sm', weight: 'bold', flex: 4 },
+                  { type: 'text', text: techName || 'ช่างเทคนิค', wrap: true, color: '#9a3412', size: 'sm', weight: 'bold', flex: 6 },
+                ],
+              },
+              {
+                type: 'box',
+                layout: 'baseline',
+                spacing: 'sm',
+                contents: [
+                  { type: 'text', text: 'เครื่องจักรเดิม:', color: '#64748b', size: 'xs', flex: 4 },
+                  { type: 'text', text: machine, wrap: true, color: '#0f172a', size: 'xs', weight: 'bold', flex: 6 },
+                ],
+              },
+              {
+                type: 'box',
+                layout: 'vertical',
+                margin: 'md',
+                paddingAll: '12px',
+                backgroundColor: '#fff7ed',
+                cornerRadius: '8px',
+                borderColor: '#fed7aa',
+                borderWidth: '1px',
+                contents: [
+                  { type: 'text', text: '⚡ งานแทรกที่ต้องไปปฏิบัติ:', color: '#ea580c', size: 'xs', weight: 'bold' },
+                  { type: 'text', text: taskName, color: '#9a3412', size: 'sm', wrap: true, margin: 'xs', weight: 'bold' },
+                ],
+              },
+              {
+                type: 'box',
+                layout: 'baseline',
+                spacing: 'sm',
+                margin: 'sm',
+                contents: [
+                  { type: 'text', text: 'ผู้สั่งแทรกงาน:', color: '#94a3b8', size: 'xxs', flex: 4 },
+                  { type: 'text', text: createdBy, color: '#64748b', size: 'xxs', flex: 6 },
+                ],
+              },
+              {
+                type: 'box',
+                layout: 'baseline',
+                spacing: 'sm',
+                contents: [
+                  { type: 'text', text: 'เวลาสั่งการ:', color: '#94a3b8', size: 'xxs', flex: 4 },
+                  { type: 'text', text: `${nowTime} น.`, color: '#94a3b8', size: 'xxs', flex: 6 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        backgroundColor: '#f8fafc',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#ea580c',
+            action: {
+              type: 'uri',
+              label: '⚡ กดรับงานแทรกทันที',
+              uri: acceptUrl,
+            },
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '📊 หน้ารวมใบสั่งงาน',
+              uri: dashboardUrl,
+            },
+          },
+        ],
+      },
+    },
+  }
+}
+

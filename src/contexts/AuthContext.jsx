@@ -211,24 +211,23 @@ export function AuthProvider({ children }) {
       return result.user
     }
 
-    // Supabase fallback path
-    const hash = await hashPassword(password)
-    const { data, error } = await supabase
-      .from('users')
-      .select('id, username, full_name, role, status, permissions')
-      .eq('username', username.trim().toLowerCase())
-      .eq('password_hash', hash)
-      .single()
-
-    if (error || !data) throw new Error('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
-    if (data.status === 'inactive') throw new Error('บัญชีนี้ถูกปิดใช้งาน')
+    // Supabase fallback path — verified server-side so password hashes are
+    // never compared in (or returned to) the browser.
+    const res = await fetch('/api/supabase/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+    const result = await res.json().catch(() => ({}))
+    if (!res.ok || !result.ok) throw new Error(result.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
+    if (result.user.status === 'inactive') throw new Error('บัญชีนี้ถูกปิดใช้งาน')
 
     const info = normalizeUser({
-      id: data.id,
-      username: data.username,
-      full_name: data.full_name || data.username,
-      role: data.role,
-      permissions: data.permissions,
+      id: result.user.id,
+      username: result.user.username,
+      full_name: result.user.full_name || result.user.username,
+      role: result.user.role,
+      permissions: result.user.permissions,
     })
     localStorage.setItem('app_user', JSON.stringify(info))
     setUser(info)

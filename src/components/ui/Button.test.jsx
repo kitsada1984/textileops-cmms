@@ -1,0 +1,64 @@
+import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { Button, ButtonGroup } from './Button';
+
+describe('Button Design System Component', () => {
+  it('renders default button with standard classes', () => {
+    render(<Button>บันทึกข้อมูล</Button>);
+    const btn = screen.getByRole('button', { name: /บันทึกข้อมูล/i });
+    expect(btn).toBeInTheDocument();
+    expect(btn.className).toContain('btn-primary');
+  });
+
+  it('renders tile button with 56px tile classes', () => {
+    render(<Button size="tile" variant="secondary">เมนูหลัก</Button>);
+    const btn = screen.getByRole('button', { name: /เมนูหลัก/i });
+    expect(btn).toBeInTheDocument();
+    expect(btn.className).toContain('btn-tile-secondary');
+    expect(btn.querySelector('.btn-tile-text')).toBeInTheDocument();
+  });
+
+  it('renders compact table button with btn-sm', () => {
+    render(<Button size="sm" variant="danger">ลบแถว</Button>);
+    const btn = screen.getByRole('button', { name: /ลบแถว/i });
+    expect(btn).toBeInTheDocument();
+    expect(btn.className).toContain('btn-sm');
+  });
+
+  it('renders 40x40 icon button with btn-icon', () => {
+    render(<Button size="icon" aria-label="QR Code" icon={<span data-testid="qr-icon">QR</span>} />);
+    const btn = screen.getByRole('button', { name: /qr code/i });
+    expect(btn).toBeInTheDocument();
+    expect(btn.className).toContain('btn-icon');
+    expect(screen.getByTestId('qr-icon')).toBeInTheDocument();
+  });
+
+  it('automatically applies tile size when inside ButtonGroup', () => {
+    render(
+      <ButtonGroup>
+        <Button>ปุ่มที่ 1</Button>
+        <Button variant="outline">ปุ่มที่ 2</Button>
+      </ButtonGroup>
+    );
+
+    const btn1 = screen.getByRole('button', { name: /ปุ่มที่ 1/i });
+    const btn2 = screen.getByRole('button', { name: /ปุ่มที่ 2/i });
+
+    expect(btn1.className).toContain('btn-tile-primary');
+    expect(btn2.className).toContain('btn-tile-outline');
+  });
+
+  it('renders ButtonGroup with responsive grid classes', () => {
+    const { container } = render(
+      <ButtonGroup columns={4} gap="lg">
+        <Button>1</Button>
+      </ButtonGroup>
+    );
+    const group = container.firstChild;
+    expect(group.className).toContain('grid-cols-2');
+    expect(group.className).toContain('sm:grid-cols-3');
+    expect(group.className).toContain('md:grid-cols-4');
+    expect(group.className).toContain('gap-4');
+  });
+});

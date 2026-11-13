@@ -3,7 +3,8 @@ import { Check, Clock, History, Pause, Play, Trash2, Layers, FilePlus, Users, Bu
 import Modal from '../../components/ui/Modal'
 import { format } from 'date-fns'
 import { calculateDuration, calculateInterruptionTotal, formatMinutesToThai, RepairRequestAPI } from '../../api/entities'
-import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining } from './workOrderPendingMachines'
+import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining, parseInterruptionTargetFromTitle } from './workOrderPendingMachines'
+import { approveRepairRequest } from '../../modules/repair/repairLifecycle'
 import { InterruptionTechSelector } from './InterruptionTechSelector'
 import { InterruptionPendingMachinesList } from './InterruptionPendingMachinesList'
 import { InterruptionCreateNewCard } from './InterruptionCreateNewCard'
@@ -33,6 +34,35 @@ export function WorkOrdersInterruptionModal({
   const [activeTab, setActiveTab] = useState('presets')
   const [repairRequests, setRepairRequests] = useState([])
   const [selectedTechs, setSelectedTechs] = useState([])
+  const [selectedPendingTask, setSelectedPendingTask] = useState(null)
+  const [approvingId, setApprovingId] = useState(null)
+
+  const handleManualApprove = async (req, techs = []) => {
+    if (!req || approvingId) return
+    const idToApprove = req.id || req.request_no
+    setApprovingId(idToApprove)
+    try {
+      const techName = techs[0] || req.technician_name || 'ช่างประจำกะ'
+      await approveRepairRequest(idToApprove, {
+        status: 'APPROVED',
+        technician_name: techName,
+        approval_notes: `[งานแทรก] อนุมัติงานแทรกสำหรับช่าง ${techs.join(', ')}`,
+        approved_by: 'หัวหน้างาน (งานแทรก)',
+        approved_at: new Date().toISOString(),
+      })
+      setRepairRequests((prev) =>
+        prev.map((r) =>
+          r.id === req.id || r.request_no === req.request_no
+            ? { ...r, status: 'APPROVED', technician_name: techName }
+            : r
+        )
+      )
+    } catch (err) {
+      console.warn('Manual approve error:', err)
+    } finally {
+      setApprovingId(null)
+    }
+  }
 
   // Parse assigned technicians of the current machine
   const assignedTechs = useMemo(() => {
@@ -87,6 +117,8 @@ export function WorkOrdersInterruptionModal({
       } else {
         setActiveTab('presets')
       }
+    } else {
+      setSelectedPendingTask(null)
     }
   }, [interruptionModalOpen, pendingTasks.length])
 
@@ -108,7 +140,12 @@ export function WorkOrdersInterruptionModal({
         const triggerStart = (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
           if (handleStartInterruption) {
-            handleStartInterruption(title, { selectedTechs, noTechRemaining, ...extraOptions })
+            handleStartInterruption(title, {
+              selectedTechs,
+              noTechRemaining,
+              targetTask: extraOptions?.targetTask || selectedPendingTask,
+              ...extraOptions,
+            })
           }
         }
 
@@ -207,8 +244,8 @@ export function WorkOrdersInterruptionModal({
                     </div>
 
                     <div className="sm:col-span-2 pt-1 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-slate-500">ผลกระทบต่อเวลาทำงาน:</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-slate-500">ผลกระทบ:</span>
                         {activeInt.no_tech_remaining ? (
                           <span className="px-2 py-0.5 rounded text-[10px] font-black bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
                             🛑 ไม่มีช่างอยู่ (หยุดนับเวลาทำงานสุทธิ)
@@ -216,6 +253,15 @@ export function WorkOrdersInterruptionModal({
                         ) : (
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
                             👥 ยังมีช่างอื่นช่วยงาน
+                          </span>
+                        )}
+                        {activeInt.status === 'PENDING_ACCEPT' || !activeInt.accepted_at ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-black bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800 animate-pulse">
+                            ⏳ รอช่างกดรับงาน {activeTechs.length > 0 ? `(${activeTechs.join(', ')})` : ''}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800">
+                            ✅ ช่างกดรับงานแล้ว {activeInt.accepted_at ? `(${format(new Date(activeInt.accepted_at), 'HH:mm น.')})` : ''}
                           </span>
                         )}
                       </div>
@@ -234,7 +280,7 @@ export function WorkOrdersInterruptionModal({
                       title="ช่างทำงานแทรกเสร็จสิ้นและกลับมาประจำเครื่องนี้ (เริ่มนับเวลาต่อ)"
                     >
                       <Play size={16} />
-                      <span>▶️ ช่างกลับมาทำงานเดิม (คืนช่างเข้าใบงาน)</span>
+                      <span>▶️ คืนช่างเข้างานเดิม</span>
                     </button>
                     <button
                       type="button"
@@ -259,21 +305,24 @@ export function WorkOrdersInterruptionModal({
                     noTechRemaining={noTechRemaining}
                   />
 
-                  {/* Segmented Control Bar */}
-                  <div className="p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex gap-1">
+                  {/* Segmented Control Bar: Equal Width & Height Grid */}
+                  <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       onClick={() => setActiveTab('pending')}
-                      className={`flex-1 py-2 px-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 ${
+                      style={{ height: 40, minHeight: 40, maxHeight: 40 }}
+                      className={`w-full px-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                         activeTab === 'pending'
-                          ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs border border-amber-500/20 dark:border-amber-500/30'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-transparent'
                       }`}
+                      title="เครื่องมีงานค้าง"
+                      aria-label="งานค้าง"
                     >
-                      <Layers size={13} />
-                      <span>เครื่องมีงานค้าง</span>
+                      <Layers size={13} className="shrink-0" />
+                      <span className="whitespace-nowrap">งานค้าง</span>
                       {pendingTasks.length > 0 && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-extrabold">
+                        <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-extrabold leading-none shrink-0">
                           {pendingTasks.length}
                         </span>
                       )}
@@ -282,27 +331,33 @@ export function WorkOrdersInterruptionModal({
                     <button
                       type="button"
                       onClick={() => setActiveTab('create_new')}
-                      className={`flex-1 py-2 px-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 ${
+                      style={{ height: 40, minHeight: 40, maxHeight: 40 }}
+                      className={`w-full px-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                         activeTab === 'create_new'
-                          ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs border border-blue-500/20 dark:border-blue-500/30'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-transparent'
                       }`}
+                      title="เปิดใบสั่งงานใหม่"
+                      aria-label="งานใหม่"
                     >
-                      <FilePlus size={13} />
-                      <span>เปิดใบสั่งงานใหม่</span>
+                      <FilePlus size={13} className="shrink-0" />
+                      <span className="whitespace-nowrap">งานใหม่</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setActiveTab('presets')}
-                      className={`flex-1 py-2 px-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 ${
+                      style={{ height: 40, minHeight: 40, maxHeight: 40 }}
+                      className={`w-full px-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                         activeTab === 'presets'
-                          ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs border border-slate-300 dark:border-slate-600'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-transparent'
                       }`}
+                      title="ระบุเอง / ด่วน"
+                      aria-label="งานด่วน"
                     >
-                      <Clock size={13} />
-                      <span>ระบุเอง / ด่วน</span>
+                      <Clock size={13} className="shrink-0" />
+                      <span className="whitespace-nowrap">งานด่วน</span>
                     </button>
                   </div>
 
@@ -320,8 +375,9 @@ export function WorkOrdersInterruptionModal({
                         pendingTasks={pendingTasks}
                         selectedTechs={selectedTechs}
                         noTechRemaining={noTechRemaining}
-                        onSelectPendingTask={(title) => {
+                        onSelectPendingTask={(title, task) => {
                           setInterruptionTaskName(title)
+                          setSelectedPendingTask(task || null)
                           setActiveTab('presets')
                         }}
                         onStartImmediate={(title, extra) => {
@@ -459,6 +515,15 @@ export function WorkOrdersInterruptionModal({
                       const itemTechs = item.technicians || item.pulled_techs || []
                       const durationMins = item.duration_minutes || (item.start_time && item.end_time ? Math.floor((new Date(item.end_time) - new Date(item.start_time)) / 60000) : 0)
 
+                      const parsedTarget = parseInterruptionTargetFromTitle(item.task_name)
+                      const targetReqId = item.target_req_id || parsedTarget.reqNo
+                      const targetMc = item.target_mc || parsedTarget.mc
+
+                      const linkedReq = repairRequests.find((r) =>
+                        (targetReqId && (String(r.id) === String(targetReqId) || String(r.request_no) === String(targetReqId))) ||
+                        (!targetReqId && targetMc && String(r.machine_mc || r.MC || '').trim().toUpperCase() === String(targetMc).trim().toUpperCase() && String(r.status || '').toUpperCase() !== 'COMPLETED')
+                      )
+
                       return (
                         <div key={item.id || idx} className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
                           <div className="min-w-0 flex-1 space-y-1">
@@ -471,6 +536,42 @@ export function WorkOrdersInterruptionModal({
                                   <Users size={10} />
                                   <span>{itemTechs.join(', ')}</span>
                                 </span>
+                              )}
+
+                              {/* Acceptance Status Badge */}
+                              {item.status === 'PENDING_ACCEPT' || (itemTechs.length > 0 && !item.accepted_at && item.is_active) ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                  ⏳ รอช่างรับงาน
+                                </span>
+                              ) : item.accepted_at ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                  ✅ รับงานแล้ว
+                                </span>
+                              ) : null}
+
+                              {/* Interruption Job Approval Status Badge & Action */}
+                              {linkedReq && (linkedReq.status === 'APPROVED' || linkedReq.status === 'IN_PROGRESS') && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800">
+                                  ✅ อนุมัติงานแทรกแล้ว ({linkedReq.technician_name || itemTechs.join(', ') || 'ช่าง'})
+                                </span>
+                              )}
+
+                              {linkedReq && linkedReq.status === 'PENDING' && (
+                                <div className="inline-flex items-center gap-1">
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                                    ⚠️ รออนุมัติงานซ่อม
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleManualApprove(linkedReq, itemTechs)}
+                                    disabled={approvingId === (linkedReq.id || linkedReq.request_no)}
+                                    className="px-2 py-0.5 rounded text-[9.5px] font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1 shadow-xs"
+                                    title="กดอนุมัติงานแทรกนี้ทันที"
+                                  >
+                                    <Check size={10} />
+                                    <span>{approvingId === (linkedReq.id || linkedReq.request_no) ? 'กำลังอนุมัติ...' : '⚡ กดอนุมัติงานแทรกทันที'}</span>
+                                  </button>
+                                </div>
                               )}
 
                               {/* No Tech Remaining Impact Badge */}
@@ -488,9 +589,9 @@ export function WorkOrdersInterruptionModal({
                             </div>
 
                             <div className="text-[10.5px] text-slate-500 font-mono flex items-center gap-2 flex-wrap">
-                              <span>เริ่มหยุด: {item.start_time ? format(new Date(item.start_time), 'HH:mm น. (dd/MM)') : '—'}</span>
+                              <span>เริ่มหยุด: {item.start_time ? format(new Date(item.start_time), 'HH:mm น. (dd/MM)') : '-'}</span>
                               <span>•</span>
-                              <span>กลับมาทำงาน: {item.end_time ? format(new Date(item.end_time), 'HH:mm น. (dd/MM)') : (item.is_active ? '⏳ ยังไม่กลับมา' : '—')}</span>
+                              <span>กลับมาทำงาน: {item.end_time ? format(new Date(item.end_time), 'HH:mm น. (dd/MM)') : (item.is_active ? '⏳ ยังไม่กลับมา' : '-')}</span>
                             </div>
                           </div>
 

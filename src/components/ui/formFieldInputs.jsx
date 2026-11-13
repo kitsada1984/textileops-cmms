@@ -1,7 +1,7 @@
 import { normalizeFieldOptions } from './formFieldUtils'
 
 // Type-specific inputs + config resolution moved verbatim from FormField
-// (presentational branches only — hooks stay in the caller).
+// (presentational branches only - hooks stay in the caller).
 
 export function resolveFieldConfig({ wbCol, opts, rows, type, form, id, pathname }) {
   const val = form ? form[id] ?? '' : undefined
@@ -22,9 +22,9 @@ export function resolveFieldConfig({ wbCol, opts, rows, type, form, id, pathname
 export function FormSelectInput({ fieldId, val, set, effectiveOptions, currentOptionExists, disabled }) {
   return (
     <select id={fieldId} className="select" value={val ?? ''} onChange={e => set(e.target.value)} disabled={disabled}>
-      <option value="">—</option>
+      <option value="">-</option>
       {val !== '' && val !== undefined && !currentOptionExists && <option value={val}>{val}</option>}
-      {effectiveOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      {effectiveOptions.map(o => <option key={o.value} value={o.value} disabled={Boolean(o.disabled)}>{o.label}</option>)}
     </select>
   )
 }

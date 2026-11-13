@@ -1,13 +1,38 @@
 import { AlertTriangle, CheckCircle, XCircle } from 'lucide-react'
 
 // Status gates moved verbatim from StepComplete (returns JSX or null).
-export function getStepCompleteGate(request) {
+export function getStepCompleteGate(request, onApprove = null, approving = false) {
   if (request.status === 'PENDING') {
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <AlertTriangle size={52} style={{ color: '#f59e0b', margin: '0 auto 12px' }} />
         <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่สามารถปิดงานได้</div>
         <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>งานซ่อมนี้ยังไม่ได้รับการอนุมัติจากหัวหน้า กรุณารอการอนุมัติก่อน</div>
+        {typeof onApprove === 'function' && (
+          <div style={{ marginTop: 20 }}>
+            <button
+              type="button"
+              onClick={onApprove}
+              disabled={approving}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '12px 24px',
+                borderRadius: 12,
+                background: '#2563eb',
+                color: '#ffffff',
+                fontWeight: 800,
+                fontSize: 14,
+                border: 'none',
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+              }}
+            >
+              <span>{approving ? 'กำลังอนุมัติ...' : '⚡ อนุมัติและบันทึกผลซ่อมทันที'}</span>
+            </button>
+          </div>
+        )}
       </div>
     )
   }

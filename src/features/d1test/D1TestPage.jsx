@@ -2,11 +2,14 @@
 // Sandbox and Parallel Testing Page for Cloudflare D1 + Realtime SSE + Cloudflare Quota Monitor
 
 import React, { useState, useEffect, useRef, useMemo } from 'react'
+import clsx from 'clsx'
 import { 
   Database, RefreshCw, Radio, Zap, CheckCircle2, AlertTriangle, 
   Send, Layers, ArrowLeftRight, Clock, Plus, Trash2, Edit3, SlidersHorizontal,
-  Activity, HardDrive, ShieldCheck, Key, X, AlertCircle
+  Activity, HardDrive, ShieldCheck, Key, X, AlertCircle, MessageCircle
 } from 'lucide-react'
+import { LineQuotaMonitor } from '../settings/LineQuotaMonitor'
+import { loadLineSettingsDB, saveLineSettingsDB } from '../../utils/line'
 import { d1 } from '../../api/d1Client'
 import { supabase } from '../../supabase'
 import { getActiveDbProvider, setDbProvider } from '../../api/dbClient'
@@ -44,7 +47,7 @@ const DEFAULT_QUOTA_DATA = {
       limit: 5000000,
       percent: 0,
       level: 'normal',
-      readable_current: '—',
+      readable_current: '-',
       readable_limit: '5.00M',
       unit: 'แถว/วัน',
     },
@@ -54,7 +57,7 @@ const DEFAULT_QUOTA_DATA = {
       limit: 100000,
       percent: 0,
       level: 'normal',
-      readable_current: '—',
+      readable_current: '-',
       readable_limit: '100,000',
       unit: 'แถว/วัน',
     },
@@ -64,7 +67,7 @@ const DEFAULT_QUOTA_DATA = {
       limit: 5368709120,
       percent: 0,
       level: 'normal',
-      readable_current: '—',
+      readable_current: '-',
       readable_limit: '5.00 GB',
       unit: 'ไบต์',
     },
@@ -74,7 +77,7 @@ const DEFAULT_QUOTA_DATA = {
       limit: 100000,
       percent: 0,
       level: 'normal',
-      readable_current: '—',
+      readable_current: '-',
       readable_limit: '100,000',
       unit: 'ครั้ง/วัน',
     },
@@ -87,7 +90,54 @@ const DEFAULT_QUOTA_DATA = {
   },
 }
 
-export default function D1TestPage() {
+export default function D1TestPage({ initialTab }) {
+  const [activeTab, setActiveTab] = useState(() => {
+    if (initialTab) return initialTab
+    try {
+      if (typeof window !== 'undefined' && window.location?.search) {
+        const params = new URLSearchParams(window.location.search)
+        const tab = params.get('tab')
+        if (tab && ['quota', 'line_quota', 'sandbox'].includes(tab)) {
+          return tab
+        }
+      }
+    } catch (_) {}
+    return 'quota'
+  })
+
+  const [lineConfig, setLineConfig] = useState(null)
+
+  useEffect(() => {
+    let isMounted = true
+    loadLineSettingsDB()
+      .then((cfg) => {
+        if (isMounted && cfg) setLineConfig(cfg)
+      })
+      .catch(() => {})
+    return () => {
+      isMounted = false
+    }
+  }, [])
+
+  const handleUpdateLine = (updater) => {
+    setLineConfig((prev) => {
+      const next = typeof updater === 'function' ? updater(prev || {}) : updater
+      saveLineSettingsDB(next).catch(() => {})
+      return next
+    })
+  }
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab)
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const url = new URL(window.location.href)
+        url.searchParams.set('tab', tab)
+        window.history.replaceState({}, '', url.toString())
+      }
+    } catch (_) {}
+  }
+
   const [provider, setProvider] = useState(getActiveDbProvider())
   const [realtimeStatus, setRealtimeStatus] = useState('CONNECTING')
   const [events, setEvents] = useState([])
@@ -197,13 +247,13 @@ export default function D1TestPage() {
             return
           }
         }
-        setQuotaError('ดึงข้อมูลโควต้าไม่สำเร็จ (แสดงค่าตั้งต้น — ยังไม่ใช่ยอดจริง)')
-        addLog('⚠️ ดึงโควต้า Cloudflare ไม่สำเร็จ (แสดงค่าตั้งต้น — ยังไม่ใช่ยอดจริง)', 'warning')
+        setQuotaError('ดึงข้อมูลโควต้าไม่สำเร็จ (แสดงค่าตั้งต้น - ยังไม่ใช่ยอดจริง)')
+        addLog('⚠️ ดึงโควต้า Cloudflare ไม่สำเร็จ (แสดงค่าตั้งต้น - ยังไม่ใช่ยอดจริง)', 'warning')
         return
       }
     } catch (err) {
       setQuotaError(err.message)
-      addLog(`⚠️ ดึงโควต้า Cloudflare สดล้มเหลว (แสดงค่าตั้งต้น — ยังไม่ใช่ยอดจริง): ${err.message}`, 'warning')
+      addLog(`⚠️ ดึงโควต้า Cloudflare สดล้มเหลว (แสดงค่าตั้งต้น - ยังไม่ใช่ยอดจริง): ${err.message}`, 'warning')
     } finally {
       setQuotaLoading(false)
     }
@@ -281,102 +331,109 @@ export default function D1TestPage() {
   const quotas = quotaData?.quotas || DEFAULT_QUOTA_DATA.quotas
   const activity = quotaData?.activity_24h || DEFAULT_QUOTA_DATA.activity_24h
 
+  const renderConnectivityCards = () => (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+      {/* Realtime Status */}
+      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>REALTIME SSE STATUS</span>
+          <Radio size={18} style={{ color: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b' }} />
+        </div>
+        <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span style={{
+            display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%',
+            backgroundColor: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b',
+            boxShadow: realtimeStatus === 'SUBSCRIBED' ? '0 0 8px #10b981' : 'none'
+          }} />
+          {realtimeStatus === 'SUBSCRIBED'
+            ? 'เชื่อมต่อแล้ว (Connected)'
+            : realtimeStatus === 'PAUSED_IDLE'
+            ? 'พักการทำงาน (แท็บไม่ได้ใช้งาน)'
+            : realtimeStatus}
+        </div>
+        <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
+          {realtimeStatus === 'PAUSED_IDLE'
+            ? 'หยุดสตรีมชั่วคราวขณะสลับแท็บเพื่อประหยัดโควต้า Cloudflare'
+            : 'Server-Sent Events (SSE) Stream จาก Cloudflare Edge'}
+        </p>
+      </div>
+
+      {/* Cloudflare D1 Latency */}
+      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>CLOUDFLARE D1 LATENCY</span>
+          <Zap size={18} style={{ color: '#f97316' }} />
+        </div>
+        <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#f97316' }}>
+          {d1Latency ? `${d1Latency} ms` : 'ยังไม่ได้วัด'}
+        </div>
+        <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
+          ศูนย์ข้อมูล Edge ใกล้ที่สุด (Bangkok / Singapore)
+        </p>
+      </div>
+
+      {/* Supabase Latency */}
+      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>SUPABASE LATENCY</span>
+          <Database size={18} style={{ color: '#3b82f6' }} />
+        </div>
+        <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#3b82f6' }}>
+          {supabaseLatency ? `${supabaseLatency} ms` : 'ยังไม่ได้วัด'}
+        </div>
+        <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
+          Supabase Cloud Hosted DB (ap-southeast-1)
+        </p>
+      </div>
+    </div>
+  )
+
   return (
     <div style={{ padding: '24px', maxWidth: '1280px', margin: '0 auto', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '10px', margin: 0, color: '#0f172a' }}>
-            <Database style={{ color: '#f97316' }} size={28} />
-            Cloudflare D1 & Realtime Sandbox
-          </h1>
-          <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '14px' }}>
-            ระบบทดสอบคู่ขนาน (Parallel Testing) - ข้อมูลจริงแยกอิสระ ไม่กระทบ Production
-          </p>
-        </div>
+      {/* Sub-menu Tabs (Horizontal Slide Tab Strip) */}
+      <div
+        className="tab-strip mb-6 flex-nowrap"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
+        <button
+          type="button"
+          onClick={() => handleTabChange('quota')}
+          className={clsx(
+            'tab-pill whitespace-nowrap',
+            activeTab === 'quota' && 'tab-pill-active'
+          )}
+        >
+          <Activity size={16} />
+          <span>สถานะโควต้าฟรี (Cloudflare Quota)</span>
+        </button>
 
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          <button
-            onClick={runBenchmark}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-              backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px',
-              cursor: 'pointer', fontWeight: '500', color: '#334155'
-            }}
-          >
-            <Clock size={16} />
-            ทดสอบความเร็ว (Benchmark)
-          </button>
+        <button
+          type="button"
+          onClick={() => handleTabChange('line_quota')}
+          className={clsx(
+            'tab-pill whitespace-nowrap',
+            activeTab === 'line_quota' && 'tab-pill-active'
+          )}
+        >
+          <MessageCircle size={16} />
+          <span>lineโควต้า</span>
+        </button>
 
-          <button
-            onClick={triggerRealtimeTest}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-              backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '8px',
-              cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 2px 4px rgba(2,132,199,0.3)'
-            }}
-          >
-            <Send size={16} />
-            ส่ง Realtime Test Event
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => handleTabChange('sandbox')}
+          className={clsx(
+            'tab-pill whitespace-nowrap',
+            activeTab === 'sandbox' && 'tab-pill-active'
+          )}
+        >
+          <Database size={16} />
+          <span>D1 Sandbox ทดสอบ</span>
+        </button>
       </div>
 
-      {/* Top Cards: Latency & SSE */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-        {/* Realtime Status */}
-        <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>REALTIME SSE STATUS</span>
-            <Radio size={18} style={{ color: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b' }} />
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{
-              display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%',
-              backgroundColor: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b',
-              boxShadow: realtimeStatus === 'SUBSCRIBED' ? '0 0 8px #10b981' : 'none'
-            }} />
-            {realtimeStatus === 'SUBSCRIBED'
-              ? 'เชื่อมต่อแล้ว (Connected)'
-              : realtimeStatus === 'PAUSED_IDLE'
-              ? 'พักการทำงาน (แท็บไม่ได้ใช้งาน)'
-              : realtimeStatus}
-          </div>
-          <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
-            {realtimeStatus === 'PAUSED_IDLE'
-              ? 'หยุดสตรีมชั่วคราวขณะสลับแท็บเพื่อประหยัดโควต้า Cloudflare'
-              : 'Server-Sent Events (SSE) Stream จาก Cloudflare Edge'}
-          </p>
-        </div>
-
-        {/* Cloudflare D1 Latency */}
-        <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>CLOUDFLARE D1 LATENCY</span>
-            <Zap size={18} style={{ color: '#f97316' }} />
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#f97316' }}>
-            {d1Latency ? `${d1Latency} ms` : 'ยังไม่ได้วัด'}
-          </div>
-          <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
-            ศูนย์ข้อมูล Edge ใกล้ที่สุด (Bangkok / Singapore)
-          </p>
-        </div>
-
-        {/* Supabase Latency */}
-        <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>SUPABASE LATENCY</span>
-            <Database size={18} style={{ color: '#3b82f6' }} />
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#3b82f6' }}>
-            {supabaseLatency ? `${supabaseLatency} ms` : 'ยังไม่ได้วัด'}
-          </div>
-          <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
-            Supabase Cloud Hosted DB (ap-southeast-1)
-          </p>
-        </div>
-      </div>
+      {/* ── Sub-tab 1: สถานะโควต้าฟรี (Cloudflare Quotas & Resource Usage) ── */}
+      <div style={{ display: activeTab === 'quota' ? 'block' : 'none' }}>
 
       {/* Cloudflare Quotas & Resource Usage Section */}
       <div style={{
@@ -628,10 +685,67 @@ export default function D1TestPage() {
         </div>
       </div>
 
+      {/* Edge Connectivity & Latency Cards (rendered in quota tab) */}
+      {activeTab === 'quota' && renderConnectivityCards()}
+    </div>
+
+    {/* ── Sub-tab 2: lineโควต้า (LINE Messaging API Quota Monitor) ── */}
+    <div style={{ display: activeTab === 'line_quota' ? 'block' : 'none' }}>
+      <LineQuotaMonitor
+        isEnabled={true}
+        line={lineConfig}
+        setLine={handleUpdateLine}
+      />
+    </div>
+
+    {/* ── Sub-tab 3: D1 Sandbox ทดสอบ (Sandbox & Benchmark) ── */}
+    <div style={{ display: activeTab === 'sandbox' ? 'block' : 'none' }}>
+      {/* Sandbox Controls Bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+        <div>
+          <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Database size={20} style={{ color: '#f97316' }} />
+            ระบบทดสอบคู่ขนาน Cloudflare D1 & Realtime
+          </h2>
+          <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '13px' }}>
+            ข้อมูลจริงแยกอิสระ ทดสอบวัด Latency และ Event เรียลไทม์ โดยไม่กระทบ Production
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            onClick={runBenchmark}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
+              backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px',
+              cursor: 'pointer', fontWeight: '500', color: '#334155'
+            }}
+          >
+            <Clock size={16} />
+            ทดสอบความเร็ว (Benchmark)
+          </button>
+
+          <button
+            onClick={triggerRealtimeTest}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
+              backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '8px',
+              cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 2px 4px rgba(2,132,199,0.3)'
+            }}
+          >
+            <Send size={16} />
+            ส่ง Realtime Test Event
+          </button>
+        </div>
+      </div>
+
+      {/* Edge Connectivity & Latency Cards (rendered in sandbox tab) */}
+      {activeTab === 'sandbox' && renderConnectivityCards()}
+
       {/* Main Grid: Data Inspector & Realtime Events */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '20px' }}>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5" style={{ marginBottom: '24px' }}>
         {/* Left: Table Data Inspector */}
-        <div style={{ backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px' }}>
+        <div className="lg:col-span-2" style={{ backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Layers size={18} style={{ color: '#0ea5e9' }} />
@@ -749,6 +863,7 @@ export default function D1TestPage() {
           ))}
         </div>
       </div>
+    </div>
 
       {/* Cloudflare API Token Modal */}
       {showTokenModal && (

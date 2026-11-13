@@ -8,6 +8,7 @@ import { getDirectImageUrl, getImageFallbackUrls, getFullResolutionImageUrl } fr
 import { convertHeicDataUrlIfNeeded } from '../../utils/imageFileProcessor'
 import { getStatusStyle, buildSelectableItems, resolvePrintHeader } from './pdfPrintMeta'
 import { REPORT_COLORS, buildReportFilename } from './reportTheme'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 import { PdfReportCover } from './PdfReportCover'
 import { PdfSummaryCards } from './PdfSummaryCards'
 import { PdfReportChart } from './PdfReportChart'
@@ -189,8 +190,10 @@ export default function PdfPreviewModal({
     { title: 'หัวหน้างาน / ผู้ตรวจเช็ค', name: '', date: '' },
     { title: 'ผู้อนุมัติ / ผู้จัดการ', name: '', date: '' },
   ],
+  autoOpenDesktop = true,
 }) {
   const printRef = useRef(null)
+  const hasAutoOpenedRef = useRef(false)
 
   // ── PRINT SECTION SELECTION ──
   // null = print everything (default behavior, unchanged). Otherwise a Set of
@@ -211,10 +214,59 @@ export default function PdfPreviewModal({
     })
   const selectAllSections = () => setExcludedKeys(null)
 
-  // reset to "print everything" whenever a new document is opened
+  // ── PRINT SECTION REORDERING ──
+  const [orderedKeys, setOrderedKeys] = useState([])
+
+  // Reset order and selection whenever a new document is opened
   useEffect(() => {
-    if (open) setExcludedKeys(null)
-  }, [open, docNo])
+    if (open) {
+      setExcludedKeys(null)
+      setOrderedKeys(selectableItems.map((item) => item.key))
+    }
+  }, [open, docNo, selectableItems.length])
+
+  const moveSection = (key, direction) => {
+    setOrderedKeys((prevKeys) => {
+      const currentKeys = prevKeys.length ? [...prevKeys] : selectableItems.map((i) => i.key)
+      const idx = currentKeys.indexOf(key)
+      if (idx === -1) return prevKeys
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1
+      if (targetIdx < 0 || targetIdx >= currentKeys.length) return prevKeys
+      const temp = currentKeys[idx]
+      currentKeys[idx] = currentKeys[targetIdx]
+      currentKeys[targetIdx] = temp
+      return currentKeys
+    })
+  }
+
+  const reorderSection = (sourceKey, targetKey) => {
+    if (sourceKey === targetKey) return
+    setOrderedKeys((prevKeys) => {
+      const currentKeys = prevKeys.length ? [...prevKeys] : selectableItems.map((i) => i.key)
+      const srcIdx = currentKeys.indexOf(sourceKey)
+      const tgtIdx = currentKeys.indexOf(targetKey)
+      if (srcIdx === -1 || tgtIdx === -1) return prevKeys
+      const result = [...currentKeys]
+      const [removed] = result.splice(srcIdx, 1)
+      result.splice(tgtIdx, 0, removed)
+      return result
+    })
+  }
+
+  const resetSectionOrder = () => {
+    setOrderedKeys(selectableItems.map((i) => i.key))
+    setExcludedKeys(null)
+  }
+
+  const effectiveKeys = useMemo(() => {
+    const baseKeys = orderedKeys.length ? orderedKeys : selectableItems.map((i) => i.key)
+    const allKnown = new Set(selectableItems.map((i) => i.key))
+    const filtered = baseKeys.filter((k) => allKnown.has(k))
+    selectableItems.forEach((item) => {
+      if (!filtered.includes(item.key)) filtered.push(item.key)
+    })
+    return filtered
+  }, [orderedKeys, selectableItems])
 
   useEffect(() => {
     const onKey = (e) => {
@@ -233,6 +285,8 @@ export default function PdfPreviewModal({
 
   if (!open) return null
 
+  const [popupBlocked, setPopupBlocked] = useState(false)
+
   const handlePrint = () => {
     // Spec filename (report_{date}.pdf): browsers suggest document.title.
     const prevTitle = document.title
@@ -245,6 +299,42 @@ export default function PdfPreviewModal({
     setTimeout(restore, 1000)
   }
 
+  const handleOpenDesktopWindow = () => {
+    if (!printRef.current) return null
+    const win = openInDesktopPrintWindow(printRef.current, {
+      title,
+      docNo,
+      orientation: 'portrait',
+      pageSize: 'A4',
+    })
+    if (win) {
+      onClose()
+    }
+    return win
+  }
+
+  // ── AUTO-LAUNCH DIRECT TO DESKTOP VIEW ──
+  useEffect(() => {
+    if (!open) {
+      hasAutoOpenedRef.current = false
+      setPopupBlocked(false)
+      return
+    }
+
+    if (autoOpenDesktop && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true
+      const timer = setTimeout(() => {
+        if (printRef.current) {
+          const win = handleOpenDesktopWindow()
+          if (!win) {
+            setPopupBlocked(true)
+          }
+        }
+      }, 50)
+      return () => clearTimeout(timer)
+    }
+  }, [open, autoOpenDesktop])
+
   const { theme, currentDateStr, formattedDocDate, qrValue } = resolvePrintHeader({ docType, docDate, docNo })
   const statusCfg = getStatusStyle(status)
   const cssText = (value) => String(value ?? '')
@@ -253,13 +343,256 @@ export default function PdfPreviewModal({
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
 
+  const renderSectionContent = (key) => {
+    if (key.startsWith('sec-')) {
+      const idx = parseInt(key.replace('sec-', ''), 10)
+      const sec = sections[idx]
+      if (!sec) return null
+
+      return (
+        <div
+          key={key}
+          data-pdf-section={key}
+          data-section-title={sec.title || `ข้อมูลส่วนที่ ${idx + 1}`}
+          className="space-y-2 card"
+          style={{ breakInside: 'avoid' }}
+        >
+          {sec.title && <PdfSectionHeading title={sec.title} />}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {sec.fields?.map((f, fIdx) => (
+              <div
+                key={fIdx}
+                className={`${f.full ? 'col-span-2 sm:col-span-4' : 'col-span-1 sm:col-span-2'} p-2 rounded-lg`}
+                style={{ backgroundColor: REPORT_COLORS.zebra }}
+              >
+                <div className="text-[10px] font-bold uppercase tracking-tight mb-0.5" style={{ color: REPORT_COLORS.muted }}>
+                  {f.label}
+                </div>
+
+                {f.belts && Array.isArray(f.belts) ? (
+                  <div className="grid grid-cols-5 gap-1.5 mt-1">
+                    {f.belts.map((b) => (
+                      <div
+                        key={b.tape}
+                        className={`flex items-center justify-center gap-1 py-1 px-1 rounded-md border text-center font-bold text-[10.5px] ${
+                          b.checked
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : 'bg-slate-50 text-slate-400 border-slate-200'
+                        }`}
+                      >
+                        <span>เทป {b.tape}:</span>
+                        <span>{b.checked ? '☑ ผ่าน' : '☐'}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={`text-[11px] font-semibold break-words mt-0.5 leading-snug ${f.mono ? 'font-mono' : ''}`} style={{ color: REPORT_COLORS.ink }}>
+                    {f.value !== null && f.value !== undefined && f.value !== '' ? String(f.value) : '—'}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
+
+    if (key === 'table') {
+      return (
+        <PdfDataTable
+          key="table"
+          gateKey="table"
+          table={tableData}
+          themeAccent={REPORT_COLORS.accent}
+          isExcluded={isExcluded}
+        />
+      )
+    }
+
+    if (key === 'history') {
+      return (
+        <PdfDataTable
+          key="history"
+          gateKey="history"
+          table={historyTable}
+          themeAccent={REPORT_COLORS.accent}
+          isExcluded={isExcluded}
+        />
+      )
+    }
+
+    if (key === 'chart') {
+      return (
+        <div key="chart" data-pdf-section="chart" data-section-title="กราฟวิเคราะห์">
+          <PdfReportChart chart={chart} />
+        </div>
+      )
+    }
+
+    if (key === 'images') {
+      if (isExcluded('images')) return null
+      return (
+        <div key="images" data-pdf-section="images" data-section-title="รูปถ่ายตัวอย่างและชิ้นส่วน">
+          <PdfPhotoGallery images={images} docAccent={REPORT_COLORS.accent} />
+        </div>
+      )
+    }
+
+    if (key === 'remarks') {
+      if (isExcluded('remarks') || !remarks) return null
+      return (
+        <div
+          key="remarks"
+          data-pdf-section="remarks"
+          data-section-title="หมายเหตุและบันทึกเพิ่มเติม"
+          className="space-y-2 mt-4 card"
+          style={{ breakInside: 'avoid' }}
+        >
+          <PdfSectionHeading title="หมายเหตุและบันทึกเพิ่มเติม" />
+          <div
+            className="p-4 rounded-xl text-[11px] whitespace-pre-line leading-relaxed"
+            style={{ backgroundColor: '#fffaeb', borderLeft: `4px solid ${REPORT_COLORS.accent}`, color: REPORT_COLORS.ink }}
+          >
+            {remarks}
+          </div>
+        </div>
+      )
+    }
+
+    return null
+  }
+
+  const printableDocumentNode = (
+    <div
+      id="printable-pdf-document"
+      ref={printRef}
+      className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] bg-white text-slate-900 p-8 sm:p-12 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative overflow-visible shrink-0 mx-auto sm:mx-0"
+      style={{ boxSizing: 'border-box', colorScheme: 'light' }}
+    >
+      {/* Top Decorative Accent Line */}
+      <div
+        className="absolute top-0 left-0 right-0 h-[3px]"
+        style={{ background: REPORT_COLORS.accent }}
+      />
+
+      {/* ── COVER PAGE (opt-in) ── */}
+      <PdfReportCover cover={cover} currentDateStr={currentDateStr} />
+
+      {/* ── TOP HEADER ── */}
+      <PdfDocHeader theme={theme} title={title} docNo={docNo} formattedDocDate={formattedDocDate} status={status} statusCfg={statusCfg} priority={priority} currentDateStr={currentDateStr} />
+
+      {/* ── SUMMARY STAT CARDS (opt-in) ── */}
+      <PdfSummaryCards items={summary} />
+
+      {/* ── DYNAMIC REORDERABLE SECTION GROUPS ── */}
+      <div className="space-y-3">
+        {effectiveKeys.map((key) => {
+          if (isExcluded(key)) return null
+          return renderSectionContent(key)
+        })}
+
+        {/* Untitled sections (fallback for any unkeyed section) */}
+        {sections.map((sec, idx) => {
+          if (sec?.title) return null
+          if (isExcluded(`sec-${idx}`)) return null
+          return renderSectionContent(`sec-${idx}`)
+        })}
+
+        {/* Chart (opt-in if not keyed) */}
+        {!effectiveKeys.includes('chart') && <PdfReportChart chart={chart} />}
+      </div>
+
+      {/* ── BOTTOM SECTION: SIGNATURES & VERIFICATION ── */}
+      <PdfSignatures signatories={signatories} isExcluded={isExcluded} qrValue={qrValue} docNo={docNo} currentDateStr={currentDateStr} />
+    </div>
+  )
+
+  if (autoOpenDesktop) {
+    return createPortal(
+      <div id="pdf-preview-root" className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        {popupBlocked ? (
+          <div className="bg-slate-900 border border-slate-700/80 rounded-2xl p-6 max-w-sm w-full shadow-2xl text-center space-y-4 animate-in fade-in zoom-in-95">
+            <div className="w-14 h-14 rounded-2xl bg-blue-600/20 text-blue-400 flex items-center justify-center text-2xl mx-auto border border-blue-500/30 shadow-inner">
+              🖥️
+            </div>
+            <div>
+              <h3 className="text-white text-base font-extrabold tracking-tight">{title}</h3>
+              {docNo && (
+                <span className="inline-block px-2.5 py-0.5 mt-1.5 rounded bg-slate-800 text-blue-400 font-mono text-xs font-bold border border-slate-700">
+                  {docNo}
+                </span>
+              )}
+              <p className="text-xs text-slate-400 mt-2.5 leading-relaxed">
+                เบราว์เซอร์บล็อกการเปิดหน้าต่างใหม่อัตโนมัติ กรุณากดปุ่มด้านล่างเพื่อเปิดดูรายงานในรูปแบบ Desktop View สัดส่วน A4 คมชัด
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleOpenDesktopWindow()
+                }}
+                className="w-full py-3 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-xs font-black shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.98]"
+              >
+                <ExternalLink size={15} />
+                <span className="line-clamp-2">พิมพ์ / บันทึก PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors border border-slate-700/60"
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 px-5 py-3.5 bg-slate-900/95 border border-slate-700/80 rounded-2xl shadow-2xl text-slate-200 text-xs font-bold">
+            <span className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            <span>กำลังเตรียมพิมพ์เอกสาร / บันทึก PDF ในรูปแบบ Desktop View...</span>
+          </div>
+        )}
+
+        {/* Hidden offscreen printable DOM so printRef.current has the HTML */}
+        <div className="fixed -left-[9999px] top-0 opacity-0 pointer-events-none" aria-hidden="true">
+          {printableDocumentNode}
+        </div>
+      </div>,
+      document.body
+    )
+  }
+
   return createPortal(
     <div id="pdf-preview-root" className="fixed inset-0 z-[999] flex flex-col bg-slate-900/85 backdrop-blur-md overflow-y-auto">
       {/* ── TOP ACTION BAR (Hidden when printing) ── */}
-      <PdfTopBar title={title} docNo={docNo} theme={theme} handlePrint={handlePrint} onClose={onClose} />
+      <PdfTopBar
+        title={title}
+        docNo={docNo}
+        theme={theme}
+        handlePrint={handlePrint}
+        onOpenDesktopWindow={handleOpenDesktopWindow}
+        onClose={onClose}
+      />
 
-      {/* ── SECTION PICKER BAR (screen-only, never printed) ── */}
-      <PdfSectionPicker selectableItems={selectableItems} excludedKeys={excludedKeys} selectAllSections={selectAllSections} toggleSectionKey={toggleSectionKey} isExcluded={isExcluded} />
+      {/* ── AUTO-LAUNCH NOTICE PILL (Screen only) ── */}
+      <div className="bg-blue-950/80 border-b border-blue-800/60 px-4 py-2 text-center text-xs text-blue-200 flex items-center justify-center gap-2 print:hidden shadow-inner">
+        <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+        <span>ระบบเปิดรายงานในหน้าต่าง <strong>Desktop View</strong> ให้โดยอัตโนมัติ (หากหน้าต่างไม่เปิด กรุณาอนุญาตป๊อปอัป หรือกดปุ่ม <strong>"เปิดดูหน้าใหม่"</strong> ด้านบน)</span>
+      </div>
+
+      {/* ── SECTION PICKER & REORDERING BAR (screen-only, never printed) ── */}
+      <PdfSectionPicker
+        selectableItems={selectableItems}
+        excludedKeys={excludedKeys}
+        selectAllSections={selectAllSections}
+        toggleSectionKey={toggleSectionKey}
+        isExcluded={isExcluded}
+        orderedKeys={effectiveKeys}
+        moveSection={moveSection}
+        reorderSection={reorderSection}
+        resetOrder={resetSectionOrder}
+      />
 
       {/* ── PRINT STYLES ── */}
       <style>{`
@@ -378,104 +711,9 @@ export default function PdfPreviewModal({
         }
       `}</style>
 
-      {/* ── PREVIEW WRAPPER ── */}
-      <div id="pdf-preview-scroll" className="flex-1 p-4 sm:p-8 flex justify-center items-start">
-        {/* ── A4 PAPER SHEET ── */}
-        <div
-          id="printable-pdf-document"
-          ref={printRef}
-          className="w-full max-w-[210mm] min-h-[297mm] bg-white text-slate-900 p-8 sm:p-12 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative overflow-hidden"
-          style={{ boxSizing: 'border-box', colorScheme: 'light' }}
-        >
-          {/* Top Decorative Accent Line */}
-          <div
-            className="absolute top-0 left-0 right-0 h-[3px]"
-            style={{ background: REPORT_COLORS.accent }}
-          />
-
-          {/* ── COVER PAGE (opt-in) ── */}
-          <PdfReportCover cover={cover} currentDateStr={currentDateStr} />
-
-          {/* ── TOP HEADER ── */}
-          <PdfDocHeader theme={theme} title={title} docNo={docNo} formattedDocDate={formattedDocDate} status={status} statusCfg={statusCfg} priority={priority} currentDateStr={currentDateStr} />
-
-          {/* ── SUMMARY STAT CARDS (opt-in) ── */}
-          <PdfSummaryCards items={summary} />
-
-            {/* ── SECTION GROUPS ── */}
-            <div className="space-y-3">
-              {sections.map((sec, idx) => isExcluded(`sec-${idx}`) ? null : (
-                <div key={idx} className="space-y-2 card" style={{ breakInside: 'avoid' }}>
-                  {sec.title && (
-                    <PdfSectionHeading title={sec.title} />
-                  )}
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {sec.fields.map((f, fIdx) => (
-                      <div
-                        key={fIdx}
-                        className={`${f.full ? 'col-span-2 sm:col-span-4' : 'col-span-1 sm:col-span-2'} p-2 rounded-lg`}
-                        style={{ backgroundColor: REPORT_COLORS.zebra }}
-                      >
-                        <div className="text-[10px] font-bold uppercase tracking-tight mb-0.5" style={{ color: REPORT_COLORS.muted }}>
-                          {f.label}
-                        </div>
-
-                        {/* Interactive Belt Checks */}
-                        {f.belts && Array.isArray(f.belts) ? (
-                          <div className="grid grid-cols-5 gap-1.5 mt-1">
-                            {f.belts.map((b) => (
-                              <div
-                                key={b.tape}
-                                className={`flex items-center justify-center gap-1 py-1 px-1 rounded-md border text-center font-bold text-[10.5px] ${
-                                  b.checked
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : 'bg-slate-50 text-slate-400 border-slate-200'
-                                }`}
-                              >
-                                <span>เทป {b.tape}:</span>
-                                <span>{b.checked ? '☑ ผ่าน' : '☐'}</span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className={`text-[11px] font-semibold break-words mt-0.5 leading-snug ${f.mono ? 'font-mono' : ''}`} style={{ color: REPORT_COLORS.ink }}>
-                            {f.value !== null && f.value !== undefined && f.value !== '' ? String(f.value) : '—'}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-
-              <PdfDataTable gateKey='table' table={tableData} themeAccent={REPORT_COLORS.accent} isExcluded={isExcluded} />
-
-              <PdfDataTable gateKey='history' table={historyTable} themeAccent={REPORT_COLORS.accent} isExcluded={isExcluded} />
-
-              {/* ── CHART (opt-in) ── */}
-              <PdfReportChart chart={chart} />
-
-              {/* ── ATTACHED PHOTO GALLERY (STANDARDIZED PHOTO SHOWCASE) ── */}
-              {!isExcluded('images') && <PdfPhotoGallery images={images} docAccent={REPORT_COLORS.accent} />}
-
-              {/* ── REMARKS / NOTES ── */}
-              {!isExcluded('remarks') && remarks && (
-                <div className="space-y-2 mt-4 card" style={{ breakInside: 'avoid' }}>
-                  <PdfSectionHeading title="หมายเหตุและบันทึกเพิ่มเติม" />
-                  <div
-                    className="p-4 rounded-xl text-[11px] whitespace-pre-line leading-relaxed"
-                    style={{ backgroundColor: '#fffaeb', borderLeft: `4px solid ${REPORT_COLORS.accent}`, color: REPORT_COLORS.ink }}
-                  >
-                    {remarks}
-                  </div>
-                </div>
-              )}
-            </div>
-
-          {/* ── BOTTOM SECTION: SIGNATURES & VERIFICATION ── */}
-          <PdfSignatures signatories={signatories} isExcluded={isExcluded} qrValue={qrValue} docNo={docNo} currentDateStr={currentDateStr} />
-        </div>
+      {/* ── PREVIEW WRAPPER (Responsive with smooth horizontal panning on mobile so A4 proportions are never crushed) ── */}
+      <div id="pdf-preview-scroll" className="flex-1 p-2 sm:p-8 flex justify-start sm:justify-center items-start overflow-x-auto">
+        {printableDocumentNode}
       </div>
     </div>,
     document.body

@@ -7,7 +7,7 @@ export function WorkOrderJobTypeBadge({ job }) {
   return (
                         <td>
                           <span
-                            className={`badge ${
+                            className={`badge text-[9px] font-bold px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${
                               job.JobType === 'DESIGN'
                                 ? 'badge-purple'
                                 : job.JobType === 'PM'
@@ -16,6 +16,7 @@ export function WorkOrderJobTypeBadge({ job }) {
                                 ? 'badge-indigo'
                                 : 'badge-blue'
                             }`}
+                            style={{ height: 24, minHeight: 24, maxHeight: 24 }}
                           >
                             {job.JobType === 'DESIGN' ? '🎨 ปรับแบบ' : job.JobType === 'PM' ? '🧹 PM' : job.JobType === 'SETUP' ? '⚙️ เตรียมเครื่อง' : '🛠️ แก้ไข'}
                           </span>
@@ -31,7 +32,8 @@ export function WorkOrderProblemCell({ job }) {
                               const meta = getProblemCauseMeta(job.ProblemCause || job.problem_cause)
                               return (
                                 <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${meta.badgeClass}`}
+                                  className={`inline-flex items-center justify-center gap-1 px-2 rounded-full text-[9px] font-bold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
+                                  style={{ height: 24, minHeight: 24, maxHeight: 24 }}
                                   title={`สาเหตุปัญหา: ${meta.label}`}
                                 >
                                   <span>{meta.icon}</span>
@@ -81,7 +83,8 @@ export function WorkOrderStatusCell({ job, statusMeta, canEdit, handleQuickStatu
                             <select
                               value={statusMeta.value}
                               onChange={(e) => handleQuickStatusChange(job, e.target.value)}
-                              className={`badge ${statusMeta.badgeClass} cursor-pointer font-bold border-0 pr-5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/40`}
+                              className={`badge ${statusMeta.badgeClass} cursor-pointer font-bold border-0 pr-5 text-[9px] focus:outline-none focus:ring-2 focus:ring-blue-500/40`}
+                              style={{ height: 24, minHeight: 24, maxHeight: 24 }}
                               title="คลิกเพื่อเปลี่ยนสถานะใบสั่งงาน"
                               aria-label="สถานะใบสั่งงาน"
                             >
@@ -96,7 +99,10 @@ export function WorkOrderStatusCell({ job, statusMeta, canEdit, handleQuickStatu
                               ))}
                             </select>
                           ) : (
-                            <span className={`badge ${statusMeta.badgeClass}`}>
+                            <span
+                              className={`badge text-[9px] font-bold px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${statusMeta.badgeClass}`}
+                              style={{ height: 24, minHeight: 24, maxHeight: 24 }}
+                            >
                               {statusMeta.label}
                             </span>
                           )}
@@ -104,12 +110,40 @@ export function WorkOrderStatusCell({ job, statusMeta, canEdit, handleQuickStatu
   )
 }
 
+function parseJobHours(job, fallbackVal = 0) {
+  const candidate = job?.WorkingHoursDecimal ?? job?.Duration ?? fallbackVal
+  const hours = typeof candidate === 'number' ? candidate : parseFloat(candidate)
+  return Number.isFinite(hours) ? hours : 0
+}
+
+function hoursToThaiDays(hours) {
+  return `${Math.max(0, Math.floor(hours / 24))} วัน`
+}
+
+export function formatWorkOrderDurationDays(job, sla, isCompleted) {
+  if (job?.WorkingDurationText) {
+    const durText = String(job.WorkingDurationText)
+    if (durText.includes('วัน')) return durText
+    return hoursToThaiDays(parseJobHours(job, durText))
+  }
+  if (sla?.daysText) return sla.daysText
+  if (typeof sla?.daysCount === 'number') return `${sla.daysCount} วัน`
+  if (isCompleted) return hoursToThaiDays(parseJobHours(job, 0))
+  if (sla?.durationText) {
+    const slaDurationText = String(sla.durationText)
+    if (slaDurationText.includes('วัน')) return slaDurationText
+    const match = slaDurationText.match(/(\d+(?:\.\d+)?)\s*ชม/i)
+    if (match) return hoursToThaiDays(parseFloat(match[1]))
+  }
+  return '0 วัน'
+}
+
 export function WorkOrderDurationCell({ job, sla, isCompleted }) {
   return (
-                        <td className="font-mono" style={{ color: isCompleted ? 'var(--text-900)' : 'var(--text-400)' }}>
-                          <div className="font-bold text-xs">
-                            {job.WorkingDurationText || (isCompleted ? `${job.WorkingHoursDecimal} ชม.` : (sla.durationText && sla.durationText !== '—' ? sla.durationText : 'กำลังจับเวลา...'))}
-                          </div>
+    <td className="font-mono" style={{ color: isCompleted ? 'var(--text-900)' : 'var(--text-400)' }}>
+      <div className="font-bold text-xs">
+        {formatWorkOrderDurationDays(job, sla, isCompleted)}
+      </div>
                           {sla.offShiftHoursDecimal > 0 && (
                             <div className="text-[10px] text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5 mt-0.5 font-semibold">
                               <span>🌙 หักนอกกะ {sla.offShiftDurationText}</span>
@@ -175,11 +209,11 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                               <button
                                 type="button"
                                 onClick={() => openCompleteModal(job)}
-                                className="btn-success px-3 py-1.5 text-xs min-h-[44px] rounded-xl font-bold flex items-center gap-1"
+                                className="btn-success px-2.5 py-1 text-xs rounded-lg font-bold flex items-center gap-1 shadow-2xs"
+                                style={{ height: 32, minHeight: 32, maxHeight: 32 }}
                                 title="บันทึกจบงาน"
                               >
-                                <CheckCircle2 size={13} />
-                                <span>จบงาน</span>
+                                <span className="whitespace-nowrap font-bold">✓จบงาน</span>
                               </button>
                             )}
 

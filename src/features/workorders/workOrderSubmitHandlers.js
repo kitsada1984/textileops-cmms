@@ -36,7 +36,7 @@ export async function startJob({
       // Modern CMMS columns
       Job_ID: jobId,
       StartDate: startDate,
-      StartTime: startTimestamp,
+      StartTime: startTime,
       StartTimestamp: startTimestamp,
       MC: mc.trim(),
       KI: ki.trim(),
@@ -56,10 +56,10 @@ export async function startJob({
       // If created directly as completed
       ...(isComp ? {
         EndDate: startDate,
-        EndTime: startTimestamp,
+        EndTime: startTime,
         EndTimestamp: startTimestamp,
         DateEnd: startTimestamp,
-        WorkingDurationText: '0 ชม.',
+        WorkingDurationText: '0 วัน',
         WorkingHoursDecimal: 0,
         CompletedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
       } : {}),
@@ -134,16 +134,17 @@ export async function completeJob({
   try {
     const endTimestamp = new Date(`${compEndDate}T${compEndTime}:00`).toISOString()
     const durationResult = compCalcDuration
+    const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
 
     const payload = {
       ...compJob,
       EndDate: compEndDate,
-      EndTime: endTimestamp,
+      EndTime: compEndTime.length === 5 ? `${compEndTime}:00` : compEndTime,
       EndTimestamp: endTimestamp,
       DateEnd: endTimestamp,
       Duration: durationResult.netHoursDecimal,
       WorkingHoursDecimal: durationResult.netHoursDecimal,
-      WorkingDurationText: durationResult.netDurationText,
+      WorkingDurationText: daysText,
       GrossDurationHours: durationResult.grossHoursDecimal,
       GrossDurationText: durationResult.grossDurationText,
       OffShiftDurationHours: durationResult.offShiftHoursDecimal,
@@ -157,7 +158,7 @@ export async function completeJob({
     }
 
     await saveJob(payload)
-    toast.success('บันทึกจบงานสำเร็จ', `${compJob.Job_ID || compJob['Job ID']} (${durationResult.netDurationText})`)
+    toast.success('บันทึกจบงานสำเร็จ', `${compJob.Job_ID || compJob['Job ID']} (${daysText})`)
 
     // Auto-sync PM work order completion to Monthly PM Schedule (non-blocking async)
     if (String(payload.JobType || compJob?.JobType || '').toUpperCase() === 'PM') {

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { TelegramSettings } from './telegramSettings.jsx'
 import { LineSettings } from './lineSettings.jsx'
 import { AiVisionSettings } from './aiVisionSettings.jsx'
+import { RepairIssueSettings } from './repairIssueSettings.jsx'
 import { AdminSecurityModal } from './adminSecurityModal.jsx'
 import { db } from '../../api/dbClient'
 import {
@@ -544,6 +545,9 @@ export default function SettingsPage() {
 
       {/* ── GOOGLE GEMINI AI VISION SETTINGS ─────────────────────── */}
       <AiVisionSettings geminiKey={geminiKey} setGeminiKey={setGeminiKey} geminiModel={geminiModel} setGeminiModel={setGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
+
+      {/* ── REPAIR ISSUE OPTIONS SETTINGS (EASY vs COMPLEX) ───────── */}
+      <RepairIssueSettings canEdit={canEdit} />
 
 
       {/* Change password */}

@@ -36,14 +36,14 @@ export function WorkOrderCard({
           : 'border-blue-500/30 bg-white dark:bg-slate-900/90'
       }`}
     >
-      {/* Header: Job ID + Type Badge + Status Badge */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-sm font-black text-blue-600 dark:text-blue-400 tracking-tight truncate">
+      {/* Header: Job ID + Type Badge + Status Badge (Uniform 1-Row Layout, Height 24px, Font 9px) */}
+      <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-slate-100 dark:border-slate-800 flex-nowrap">
+        <div className="flex items-center gap-1.5 min-w-0 flex-nowrap shrink">
+          <span className="font-mono text-xs sm:text-sm font-black text-blue-600 dark:text-blue-400 tracking-tight truncate shrink min-w-0">
             {jobIdDisplay}
           </span>
           <span
-            className={`badge text-[10px] ${
+            className={`badge text-[9px] font-bold px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${
               job.JobType === 'DESIGN'
                 ? 'badge-purple'
                 : job.JobType === 'PM'
@@ -52,31 +52,41 @@ export function WorkOrderCard({
                 ? 'badge-indigo'
                 : 'badge-blue'
             }`}
+            style={{ height: 24, minHeight: 24, maxHeight: 24 }}
           >
             {job.JobType === 'DESIGN' ? '🎨 ปรับแบบ' : job.JobType === 'PM' ? '🧹 PM' : job.JobType === 'SETUP' ? '⚙️ เตรียมเครื่อง' : '🛠️ แก้ไข'}
           </span>
           {(job.ProblemCause || job.problem_cause) && (() => {
             const causeMeta = getProblemCauseMeta(job.ProblemCause || job.problem_cause)
             return (
-              <span className={`badge text-[10px] font-bold ${causeMeta.badgeClass}`} title={`สาเหตุปัญหา: ${causeMeta.label}`}>
-                {causeMeta.icon} {causeMeta.label}
+              <span
+                className={`badge text-[9px] font-bold px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${causeMeta.badgeClass}`}
+                style={{ height: 24, minHeight: 24, maxHeight: 24 }}
+                title={`สาเหตุปัญหา: ${causeMeta.label}`}
+              >
+                <span>{causeMeta.icon}</span>
+                <span>{causeMeta.label}</span>
               </span>
             )
           })()}
         </div>
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1.5 flex-shrink-0 flex-nowrap">
           {sla.activeInterruption && (
             <span
-              className={`badge text-[10px] font-bold animate-pulse ${
+              className={`badge text-[9px] font-bold px-2 animate-pulse whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${
                 sla.activeInterruption.no_tech_remaining
                   ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/40'
                   : 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40'
               }`}
+              style={{ height: 24, minHeight: 24, maxHeight: 24 }}
             >
               {sla.activeInterruption.no_tech_remaining ? '🛑 ไม่มีช่าง' : '⏸️ พักงาน'}
             </span>
           )}
-          <span className={`badge text-[10px] ${statusMeta.badgeClass}`}>
+          <span
+            className={`badge text-[9px] font-bold px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 ${statusMeta.badgeClass}`}
+            style={{ height: 24, minHeight: 24, maxHeight: 24 }}
+          >
             {statusMeta.label}
           </span>
         </div>

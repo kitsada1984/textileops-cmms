@@ -880,9 +880,12 @@ export function calculateDuration(
   if (!startTimestamp || !endTimestamp) {
     return {
       hoursDecimal: 0,
-      durationText: '—',
+      durationText: '0 วัน',
+      daysCount: 0,
+      daysText: '0 วัน',
+      grossTotalMinutes: 0,
       grossHoursDecimal: 0,
-      grossDurationText: '—',
+      grossDurationText: '-',
       sundayMinutes: 0,
       sundayHoursDecimal: 0,
       sundayDurationText: '0 นาที',
@@ -892,7 +895,7 @@ export function calculateDuration(
       lostHoursDecimal: 0,
       lostDurationText: '0 นาที',
       netHoursDecimal: 0,
-      netDurationText: '—',
+      netDurationText: '-',
       activeInterruption: null,
     }
   }
@@ -902,7 +905,10 @@ export function calculateDuration(
   if (isNaN(diffMs) || diffMs < 0) {
     return {
       hoursDecimal: 0,
-      durationText: '0 นาที',
+      durationText: '0 วัน',
+      daysCount: 0,
+      daysText: '0 วัน',
+      grossTotalMinutes: 0,
       grossHoursDecimal: 0,
       grossDurationText: '0 นาที',
       sundayMinutes: 0,
@@ -922,6 +928,8 @@ export function calculateDuration(
   const grossTotalMinutes = Math.floor(diffMs / (1000 * 60))
   const grossHoursDecimal = Math.round((grossTotalMinutes / 60) * 100) / 100
   const grossDurationText = formatMinutesToThai(grossTotalMinutes)
+  const daysCount = Math.max(0, Math.floor(grossTotalMinutes / (24 * 60)))
+  const daysText = `${daysCount} วัน`
 
   // 1. Sunday (Non-working factory day-off) deduction
   const sundayMinutes = excludeSunday ? calculateSundayMinutes(start, end) : 0
@@ -946,7 +954,10 @@ export function calculateDuration(
 
   return {
     hoursDecimal: netHoursDecimal,
-    durationText: netDurationText,
+    durationText: daysText,
+    daysCount,
+    daysText,
+    grossTotalMinutes,
     grossHoursDecimal,
     grossDurationText,
     sundayMinutes,

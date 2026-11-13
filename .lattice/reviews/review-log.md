@@ -540,3 +540,86 @@
 - **Result**: 0 critical, 0 warning, 0 suggestion
 - **Key findings**: brace-script truncated getJobInterruptions (leftover lines) — fixed; restored overwritten filters test
 - **Strengths**: 18 characterization tests green first run; residual-diff probes ALL-OK
+
+## 2026-11-08 — version-sync Cloudflare check
+- **Scope**: 4 files (src/version.js, package.json, public/sw.js, live sw.js), release protocol
+- **Atoms**: knowledge-priming, clean-code
+- **Result**: 0 critical, 0 warning, 1 suggestion
+- **Key findings**: local 3 จุดตรงกัน v1.3.279; live CACHE_NAME ตรงกัน; ไม่มี config override
+- **Strengths**: มี version.test.js + bump-version.mjs กันหลุด
+
+## 2026-11-08 — Security review (auth + API boundaries)
+- **Scope**: AuthContext, _auth.js, d1/query.js, line-webhook, secrets hygiene
+- **Atoms**: clean-code, secure-coding, architecture
+- **Result**: 1 critical, 3 warning, 2 suggestion
+- **Key findings**: Supabase unsalted SHA-256 client compare; CORS *; 30d token + URL fallback; LINE fail-open
+- **Strengths**: D1 parameterized + viewer block + fail-closed AUTH_SECRET + salted rehash
+
+## 2026-11-08 — Security review รอบ 2 (6 สกิล: semgrep + threat model + supply-chain)
+- **Scope**: 563 ไฟล์ (src/functions/api/scripts), trust boundaries ทั้งหมด
+- **Atoms**: secure-coding, clean-code + semgrep 124 rules + npm audit + threat-model
+- **Result**: 1 critical, 3 warning, 2 suggestion (คงเดิมจากรอบ 1); semgrep 0 findings; audit prod 4 moderate / dev 63
+- **Key findings**: Supabase SHA-256 เปลือย (T1); CORS */token 30d/LINE fail-open (T2-T4); dev critical ไม่ถึง prod
+- **Strengths**: D1 parameterized ครบ + fail-closed AUTH_SECRET + threat model ไฟล์แรกของโปรเจกต์
+
+## 2026-11-08 — Viewer default permissions (12 menus view-only)
+- **Scope**: userParts.jsx, Users.jsx, line callback + webhook, 1 new test
+- **Atoms**: clean-code, secure-coding, test-quality
+- **Result**: 0 critical, 0 warning, 0 suggestion
+- **Key findings**: backend viewer defaults already matched the 12 menus; admin-create form started empty — now starts at viewer default
+- **Strengths**: 6-test lock file (viewerDefaults.test.js) pins frontend + both backends to one map; 51 related tests green
+
+## 2026-11-08 — Deploy v1.3.281 (viewer default permissions)
+- **Scope**: bump 4 targets, build, Cloudflare deploy (Vercel งดตามสั่ง)
+- **Atoms**: clean-code, test-quality, verification-before-completion
+- **Result**: 0 critical, 0 warning, 0 suggestion; live sw.js = v1.3.281
+- **Key findings**: version.test 4/4 + viewerDefaults 6/6 + related 51/51 green; build exit 0
+- **Strengths**: bump-first-then-build held; Cloudflare-only deploy per user order
+
+## 2026-11-08 — Full bug audit (1305 tests + live parity)
+- **Scope**: full suite 192 files, Vercel vs Cloudflare live, trust boundaries re-check
+- **Atoms**: systematic-debugging, lattice-review (report-only, no code change)
+- **Result**: 1 critical, 3 warning, 3 suggestion; suite 1305/1305 green; semgrep 0 (earlier)
+- **Key findings**: unsalted Supabase hash (open); viewer read exposure (open); LINE fail-open (open); Vercel/Cloudflare drift 280/281
+- **Strengths**: full suite green; QR + env + permission defaults fixed and live on Cloudflare
+
+## 2026-11-08 — Security fix round v1.3.282 (server-side guards)
+- **Scope**: query.js, _auth.js + 8 endpoints, LINE fail-closed, supabase server login, .gitignore
+- **Atoms**: secure-coding, clean-code, test-quality (TDD red-green each fix)
+- **Result**: 0 critical, 0 warning, 0 suggestion; suite 1319/1319; eslint 0 errors; live v1.3.282
+- **Key findings**: password_hash/audit/secret-key leaks closed non-admin; CORS allowlisted; TTL 7d; LINE fail-closed
+- **Strengths**: every fix red-green verified; Vercel untouched per order
+
+## 2026-11-08 — Bug+security audit round 3 (post v1.3.282)
+- **Scope**: full suite, semgrep 124 rules/585 files, npm audit, live probes (CORS/endpoint/versions)
+- **Atoms**: hunt, systematic-debugging, lattice-review, ecc-security-review, think, tdd
+- **Result**: 0 critical open (fixed), 1 warning (LINE secret verify), 3 suggestion, 1 new finding (sheets-sync no auth)
+- **Key findings**: suite 1319/1319; semgrep 0; CORS verified live; supabase endpoint live-502 fail-closed (env missing)
+- **Strengths**: prior fixes hold on live; prod deps down to 2 moderate
+
+## 2026-11-08 — Fix sheets-sync auth + LINE verify (v1.3.283)
+- **Scope**: sheets-sync server+client, 1 new test, LINE code/env audit (no code change)
+- **Atoms**: TDD red-green, clean-code, secure-coding
+- **Result**: 0 critical open; suite 1322/1322; eslint 0 errors; live v1.3.283; probe no-auth → 401
+- **Key findings**: sheets-sync now Bearer-gated (server+client); LINE fail-closed live, D1 secret MISSING (env unverified)
+- **Strengths**: drive-upload pattern reused; fail-closed everywhere; no behavior change for logged-in users
+
+## 2026-11-09 — WorkOrders edit-modal date fields (admin-gated)
+- **Scope**: WorkOrdersEditModal + workOrderEdit helpers + WorkOrders.jsx prop, 1 new test
+- **Atoms**: clean-code, test-quality (TDD red-green)
+- **Result**: 0 critical, 0 warning, 0 suggestion; suite 1329/1329; eslint 0 errors (1 pre-existing complexity warn)
+- **Key findings**: date/time inputs mirror complete-modal convention; variants synced only on explicit time pick; payload logic untouched
+- **Strengths**: RED 6/6 first; legacy mixed formats never rewritten
+
+## 2026-11-09 — Recalculate Duration button (edit modal, admin-only)
+- **Scope**: WorkOrdersEditModal + workOrderEdit helper + 1 new test
+- **Atoms**: clean-code, test-quality (TDD red-green)
+- **Result**: 0 critical, 0 warning, 0 suggestion; suite 1334/1334; eslint 0 errors
+- **Key findings**: reuses computeCompleteDuration 1:1; no auto-save change; preview only
+- **Strengths**: RED 4/6 first; legacy formats never rewritten
+
+## 2026-11-09 — Deploy v1.3.284 (recalc Duration + edit-modal dates)
+- **Scope**: bump 4 targets, build, Cloudflare deploy (Vercel งดตามสั่ง)
+- **Atoms**: verification-before-completion
+- **Result**: live sw.js = v1.3.284; hard-refresh 1 ครั้งเพื่อรับเวอร์ชันใหม่
+- **Strengths**: bump-first-then-build held

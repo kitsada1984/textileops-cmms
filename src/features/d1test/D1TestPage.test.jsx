@@ -105,6 +105,22 @@ describe('D1TestPage - Pilot Page for TanStack Table Integration & Cloudflare Qu
             }),
         })
       }
+      if (url.includes('/api/line-quota')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              ok: true,
+              type: 'limited',
+              value: 200,
+              total_usage: 120,
+              remaining: 80,
+              percent_used: 60,
+              level: 'normal',
+              is_low_quota: false,
+            }),
+        })
+      }
       return Promise.reject(new Error(`Unhandled URL: ${url}`))
     })
   })
@@ -188,5 +204,53 @@ describe('D1TestPage - Pilot Page for TanStack Table Integration & Cloudflare Qu
     await waitFor(() => {
       expect(screen.queryByPlaceholderText(/เช่น cfoat_.../i)).not.toBeInTheDocument()
     })
+  })
+
+  it('renders slide menu tabs and switches between Quota, LINE Quota, and Sandbox views', async () => {
+    render(<D1TestPage />)
+
+    const quotaTab = screen.getByRole('button', { name: /สถานะโควต้าฟรี/i })
+    const lineQuotaTab = screen.getByRole('button', { name: /lineโควต้า/i })
+    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox ทดสอบ/i })
+
+    expect(quotaTab).toBeInTheDocument()
+    expect(lineQuotaTab).toBeInTheDocument()
+    expect(sandboxTab).toBeInTheDocument()
+    expect(quotaTab.className).toContain('tab-pill-active')
+    expect(lineQuotaTab.className).not.toContain('tab-pill-active')
+    expect(sandboxTab.className).not.toContain('tab-pill-active')
+
+    // Switch to lineโควต้า tab
+    fireEvent.click(lineQuotaTab)
+    expect(lineQuotaTab.className).toContain('tab-pill-active')
+    expect(quotaTab.className).not.toContain('tab-pill-active')
+    expect(sandboxTab.className).not.toContain('tab-pill-active')
+    expect(await screen.findByText('สถานะโควต้า LINE Messaging API')).toBeInTheDocument()
+
+    // Switch to Sandbox tab
+    fireEvent.click(sandboxTab)
+    expect(sandboxTab.className).toContain('tab-pill-active')
+    expect(lineQuotaTab.className).not.toContain('tab-pill-active')
+    expect(screen.getByText('ระบบทดสอบคู่ขนาน Cloudflare D1 & Realtime')).toBeInTheDocument()
+
+    // Switch back to Quota tab
+    fireEvent.click(quotaTab)
+    expect(quotaTab.className).toContain('tab-pill-active')
+    expect(sandboxTab.className).not.toContain('tab-pill-active')
+  })
+
+  it('supports initialTab prop for direct deep-linking to line_quota', async () => {
+    render(<D1TestPage initialTab="line_quota" />)
+
+    const lineQuotaTab = screen.getByRole('button', { name: /lineโควต้า/i })
+    expect(lineQuotaTab.className).toContain('tab-pill-active')
+    expect(await screen.findByText('สถานะโควต้า LINE Messaging API')).toBeInTheDocument()
+  })
+
+  it('supports initialTab prop for direct deep-linking to sandbox', () => {
+    render(<D1TestPage initialTab="sandbox" />)
+
+    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox ทดสอบ/i })
+    expect(sandboxTab.className).toContain('tab-pill-active')
   })
 })

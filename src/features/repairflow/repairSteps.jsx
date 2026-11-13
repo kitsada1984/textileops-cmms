@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { StepReportProblem } from './stepReportProblem.jsx'
 import { validateStepReportInput, buildStepReportPayload } from './stepReportPayload.js'
 import { StepReportTypeSelector } from './stepReportTypeSelector.jsx'
+import { DEFAULT_REPAIR_ISSUE_OPTIONS, loadRepairIssueOptions } from './repairIssueOptions.js'
 import { getStepCompleteGate } from './stepCompleteStatus.jsx'
 import { StepCompleteParts } from './stepCompleteParts.jsx'
 import { StepCompleteDuration } from './stepCompleteDuration.jsx'
@@ -9,6 +10,7 @@ import { loadTelegramSettingsDB } from '../../utils/telegram'
 import {
   createRepairRequest,
   completeRepairRequest,
+  approveRepairRequest,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
@@ -22,6 +24,8 @@ import {
 } from '../../api/entities'
 import { isItemInText, toggleItemInText } from '../../utils/textToggle'
 import { WORK_ORDER_STATUS_OPTIONS } from '../workorders/workOrderNormalize.js'
+import { buildTechnicianAvailabilityMap } from '../workorders/workOrderTechAvailability.js'
+import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate } from '../workorders/kiHistoryLookup.js'
 import {
   CheckCircle,
   ChevronRight,
@@ -57,7 +61,7 @@ export const COMMON_SOLUTIONS = [
   'ทำความสะอาดชุดส่งด้าย',
 ]
 
-export function Btn({ onClick, disabled, loading, children, variant = 'primary', style }) {
+export function Btn({ onClick, disabled, loading, children, variant = 'primary', style, className = '' }) {
   const styles = {
     primary: {
       background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
@@ -96,27 +100,32 @@ export function Btn({ onClick, disabled, loading, children, variant = 'primary',
       type="button"
       onClick={onClick}
       disabled={disabled || loading}
+      className={`btn-tile ${className}`.trim()}
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
         width: '100%',
-        minHeight: 48,
-        padding: '12px 20px',
-        borderRadius: 14,
+        height: 56,
+        minHeight: 56,
+        maxHeight: 56,
+        padding: '0 16px',
+        borderRadius: 12,
         fontSize: 15,
         fontWeight: 800,
+        lineHeight: 1.2,
         cursor: disabled || loading ? 'not-allowed' : 'pointer',
         opacity: disabled || loading ? 0.65 : 1,
         transition: 'all 180ms ease',
         touchAction: 'manipulation',
+        boxSizing: 'border-box',
         ...styles[variant],
         ...style,
       }}
     >
       {loading && <Loader size={18} style={{ animation: 'spin 1s linear infinite' }} />}
-      {children}
+      {typeof children === 'string' ? <span className="btn-tile-text">{children}</span> : children}
     </button>
   )
 }
@@ -252,7 +261,7 @@ export function StepHeader({ activeStep, title, subtitle }) {
 }
 
 /* ── Step 1: Report (แจ้งซ่อม) ────────────────────────────────────────────── */
-export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
+export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
   const [design, setDesign] = useState(cylinder?.Design || '')
   const [ki, setKi] = useState(cylinder?.KI !== undefined && cylinder?.KI !== null ? String(cylinder.KI) : '')
   const [rollNo, setRollNo] = useState('')
@@ -265,35 +274,131 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
   const [assignedTech, setAssignedTech] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [cooldown, setCooldown] = useState(0)
+  const [configuredIssues, setConfiguredIssues] = useState(DEFAULT_REPAIR_ISSUE_OPTIONS)
+  const [historyJobs, setHistoryJobs] = useState([])
+  const [historyRepairs, setHistoryRepairs] = useState([])
+  const [overrideMc, setOverrideMc] = useState('')
+  const [pendingKiConfirm, setPendingKiConfirm] = useState(false)
+  const lastAutoRef = useRef({ mc: '', design: '' })
+
+  const baseQrMc = String(cylinder?.NewMC || machine?.Mc || '').trim()
+  const effectiveMc = overrideMc || baseQrMc
+
+  const kiHistoryIndex = useMemo(
+    () => buildKiHistoryIndex(historyJobs, historyRepairs),
+    [historyJobs, historyRepairs]
+  )
+  const kiIntegrity = useMemo(
+    () => evaluateKiIntegrity({ index: kiHistoryIndex, ki, currentMc: effectiveMc, currentDesign: design }),
+    [kiHistoryIndex, ki, effectiveMc, design]
+  )
+
+  const handleKiChange = (nextVal) => {
+    setKi(nextVal)
+    setPendingKiConfirm(false)
+    const res = resolveKiAutofillUpdate({
+      index: kiHistoryIndex,
+      nextKi: nextVal,
+      currentMc: effectiveMc,
+      currentDesign: design,
+      lastAutoMc: lastAutoRef.current.mc,
+      lastAutoDesign: lastAutoRef.current.design,
+    })
+    lastAutoRef.current = { mc: res.nextLastAutoMc, design: res.nextLastAutoDesign }
+    if (!baseQrMc || overrideMc) {
+      const nextOverride = res.nextMc === baseQrMc ? '' : res.nextMc
+      if (nextOverride !== overrideMc) setOverrideMc(nextOverride)
+    }
+    if (res.nextDesign !== design) setDesign(res.nextDesign)
+  }
+
+  const handleSelectKiPair = ({ mc, design: pickedDesign }) => {
+    if (mc !== undefined) {
+      setOverrideMc(mc === baseQrMc ? '' : mc)
+    }
+    if (pickedDesign !== undefined) {
+      setDesign(pickedDesign)
+    }
+    lastAutoRef.current = { mc: mc || '', design: pickedDesign || '' }
+    setPendingKiConfirm(false)
+  }
+
+  useEffect(() => {
+    let active = true
+    loadRepairIssueOptions()
+      .then((opts) => {
+        if (active && opts) setConfiguredIssues(opts)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     if (cylinder?.Design && !design) setDesign(cylinder.Design)
     if (cylinder?.KI && !ki) setKi(String(cylinder.KI))
-  }, [cylinder])
+  }, [cylinder?.Design, cylinder?.KI])
 
   useEffect(() => {
-    Promise.allSettled([loadTelegramSettingsDB(), TechnicianAPI.list()]).then(([tgRes, techRes]) => {
+    Promise.allSettled([
+      loadTelegramSettingsDB(),
+      TechnicianAPI.list(),
+      WorkOrderAPI.list(),
+      RepairRequestAPI.list(),
+    ]).then(([tgRes, techRes, woRes, rrRes]) => {
       const tgTechs = tgRes.status === 'fulfilled' ? tgRes.value?.technicians || [] : []
       const regTechs =
         techRes.status === 'fulfilled' && Array.isArray(techRes.value)
           ? techRes.value.map((t) => ({ name: t.Name || t.name, chat_id: '' }))
           : []
+      const allJobs = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : []
+      const allRepairs = rrRes.status === 'fulfilled' && Array.isArray(rrRes.value) ? rrRes.value : []
+      setHistoryJobs(allJobs)
+      setHistoryRepairs(allRepairs)
+
+      const availMap = buildTechnicianAvailabilityMap({
+        technicians: [...tgTechs, ...regTechs],
+        allJobs,
+        repairRequests: allRepairs,
+      })
+
       const names = new Set()
       const merged = []
       for (const t of [...tgTechs, ...regTechs]) {
         if (t.name && !names.has(t.name)) {
           names.add(t.name)
-          merged.push(t)
+          const info = availMap[t.name]
+          merged.push({
+            ...t,
+            isBusy: Boolean(info?.isBusy),
+            machineMc: info?.machineMc || null,
+            jobId: info?.jobId || null,
+            refId: info?.refId || null,
+            source: info?.source || null,
+          })
         }
       }
       setTechList(merged)
     })
   }, [])
 
-  const submit = async () => {
-    if (saving) return
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [cooldown])
+
+  const submit = async ({ bypassKiConfirm = false } = {}) => {
+    if (saving || cooldown > 0) return
     const validationError = validateStepReportInput({ problem, reporter, repairType, assignedTech })
     if (validationError) return setError(validationError)
+    if (!bypassKiConfirm && kiIntegrity.hasAlert && !pendingKiConfirm) {
+      setPendingKiConfirm(true)
+      return
+    }
+    setPendingKiConfirm(false)
     setSaving(true)
     setError('')
     try {
@@ -318,6 +423,8 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
         requestNo,
         serial,
         cylinder,
+        machine,
+        machineMc: effectiveMc,
         design,
         ki,
         rollNo,
@@ -327,11 +434,22 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
         repairType,
         assignedTech,
       })
-      const { data } = await createRepairRequest(insertPayload, { cylinder })
+      const effectiveCylinder =
+        cylinder || machine || overrideMc
+          ? {
+              ...(cylinder || {}),
+              NewMC: effectiveMc || cylinder?.NewMC || machine?.Mc,
+              Location: cylinder?.Location || machine?.Location,
+            }
+          : cylinder
+      const { data } = await createRepairRequest(insertPayload, { cylinder: effectiveCylinder })
 
       onSubmitted(data)
     } catch (e) {
       setError(e.message)
+      if (e.status === 429 && Number(e.retryAfter) > 0) {
+        setCooldown(Number(e.retryAfter))
+      }
     }
     setSaving(false)
   }
@@ -384,7 +502,15 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
 
       <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
 
-        <StepReportTypeSelector repairType={repairType} setRepairType={setRepairType} techList={techList} assignedTech={assignedTech} setAssignedTech={setAssignedTech} inputStyle={inputStyle} />
+        <StepReportTypeSelector
+          repairType={repairType}
+          setRepairType={setRepairType}
+          techList={techList}
+          assignedTech={assignedTech}
+          setAssignedTech={setAssignedTech}
+          inputStyle={inputStyle}
+          machineMc={effectiveMc}
+        />
 
         
         {/* 2-Column Responsive Grid Layout: ซ้าย = ข้อมูลเครื่อง & งานผลิต & ผู้แจ้ง, ขวา = รายละเอียดปัญหา & อาการเสีย */}
@@ -408,23 +534,51 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
                   <Cpu size={16} style={{ color: '#60a5fa' }} />
-                  <span>M/C: <span style={{ color: '#93c5fd' }}>{cylinder?.NewMC || '—'}</span></span>
+                  <span>M/C: <span style={{ color: '#93c5fd' }}>{effectiveMc || '-'}</span></span>
+                  {overrideMc && (
+                    <span style={{ fontSize: 10, padding: '2px 7px', borderRadius: 6, background: 'rgba(245,158,11,0.22)', color: '#fde68a', fontWeight: 800 }}>
+                      ปรับจาก KI
+                    </span>
+                  )}
+                  {overrideMc && baseQrMc && (
+                    <button
+                      type="button"
+                      onClick={() => { setOverrideMc(''); setPendingKiConfirm(false) }}
+                      style={{
+                        fontSize: 10,
+                        padding: '2px 8px',
+                        borderRadius: 6,
+                        border: '1px solid rgba(148,163,184,0.45)',
+                        background: 'rgba(255,255,255,0.1)',
+                        color: '#e2e8f0',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      คืนค่า QR ({baseQrMc})
+                    </button>
+                  )}
                 </div>
                 <span style={{ color: '#475569' }}>|</span>
                 <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
-                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{serial || cylinder?.Serial_NOW || '—'}</span>
+                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{serial || cylinder?.Serial_NOW || machine?.Serial_NEW || '-'}</span>
                 </div>
-                {cylinder?.Location && (
+                {(cylinder?.Location || machine?.Location) && (
                   <>
                     <span style={{ color: '#475569' }}>|</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
-                      <MapPin size={13} style={{ color: '#f87171' }} /> {cylinder.Location}
+                      <MapPin size={13} style={{ color: '#f87171' }} /> {cylinder?.Location || machine?.Location}
                     </div>
                   </>
                 )}
-                {cylinder?.Standard && (
+                {(cylinder?.Standard || machine?.Type) && (
                   <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#e2e8f0', fontWeight: 700 }}>
-                    {cylinder.Standard}
+                    {cylinder?.Standard || machine?.Type}
+                  </span>
+                )}
+                {!cylinder && !machine && serial && (
+                  <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(245,158,11,0.2)', color: '#fcd34d', fontWeight: 700 }}>
+                    ⚠️ ไม่พบข้อมูลเครื่องในระบบ - กรุณาแจ้งชื่อเครื่องกับช่างเพิ่มเติม
                   </span>
                 )}
               </div>
@@ -461,7 +615,7 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
                   <input
                     type="text"
                     value={design}
-                    onChange={(e) => setDesign(e.target.value)}
+                    onChange={(e) => { setDesign(e.target.value); setPendingKiConfirm(false) }}
                     placeholder="กรอกชื่อลายผ้า / Design..."
                     style={inputStyle}
                   />
@@ -477,7 +631,7 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
                       type="number"
                       inputMode="numeric"
                       value={ki}
-                      onChange={(e) => setKi(e.target.value)}
+                      onChange={(e) => handleKiChange(e.target.value)}
                       placeholder="เช่น 12345"
                       style={{ ...inputStyle, fontFamily: 'monospace', fontWeight: 800 }}
                     />
@@ -497,6 +651,89 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
                     />
                   </div>
                 </div>
+
+                {kiIntegrity.status === 'MATCHED' && !kiIntegrity.hasAlert && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      color: '#065f46',
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    ✓ พบข้อมูลหลักของ KI {kiIntegrity.matched?.kiKey}: {[kiIntegrity.primaryMc ? `เครื่อง ${kiIntegrity.primaryMc}` : '', kiIntegrity.primaryDesign ? `Design ${kiIntegrity.primaryDesign}` : ''].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+
+                {kiIntegrity.hasAlert && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      background: '#fef2f2',
+                      border: '1.5px solid #fca5a5',
+                      color: '#991b1b',
+                      fontSize: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ fontWeight: 900 }}>⚠️ {kiIntegrity.alertTitle}</div>
+                    <div style={{ fontSize: 11.5, lineHeight: 1.4 }}>{kiIntegrity.alertDetails}</div>
+                    <div style={{ fontSize: 11, color: '#b91c1c' }}>{kiIntegrity.possibleCauses}</div>
+
+                    {kiIntegrity.hasHistoricalConflict && Array.isArray(kiIntegrity.variants) && kiIntegrity.variants.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                        {kiIntegrity.variants.map((v, idx) => (
+                          <button
+                            key={`${v.normMc}-${v.normDesign}-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectKiPair({ mc: v.mc, design: v.design })}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: 8,
+                              border: '1px solid #f87171',
+                              background: '#ffffff',
+                              color: '#991b1b',
+                              fontSize: 11,
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            ใช้ {v.mc || '-'} · {v.design || '-'}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      (kiIntegrity.primaryMc || kiIntegrity.primaryDesign) && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectKiPair({ mc: kiIntegrity.primaryMc, design: kiIntegrity.primaryDesign })}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: 8,
+                              border: '1px solid #f87171',
+                              background: '#ffffff',
+                              color: '#991b1b',
+                              fontSize: 11.5,
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            ใช้เครื่อง &amp; Design ตาม KI ({kiIntegrity.primaryMc || '-'} · {kiIntegrity.primaryDesign || '-'})
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -516,7 +753,82 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
           </div>
 
           {/* 👉 ฝั่งขวา: ปัญหาและรายละเอียดอาการเสีย (Problem & Issue Details) */}
-          <StepReportProblem problem={problem} setProblem={setProblem} urgency={urgency} setUrgency={setUrgency} error={error} saving={saving} submit={submit} COMMON_ISSUES={COMMON_ISSUES} inputStyle={inputStyle} />
+          <StepReportProblem
+            problem={problem}
+            setProblem={setProblem}
+            urgency={urgency}
+            setUrgency={setUrgency}
+            error={error}
+            saving={saving}
+            submit={submit}
+            repairType={repairType}
+            configuredIssues={configuredIssues}
+            COMMON_ISSUES={COMMON_ISSUES}
+            inputStyle={inputStyle}
+            cooldown={cooldown}
+            kiConfirmPanel={
+              pendingKiConfirm && kiIntegrity.hasAlert ? (
+                <div
+                  role="alertdialog"
+                  aria-label="ยืนยันการส่งใบแจ้งซ่อมที่มีข้อมูลขัดแย้ง"
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    background: '#fffbeb',
+                    border: '2px solid #f59e0b',
+                    color: '#78350f',
+                    fontSize: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontWeight: 900 }}>
+                    ⚠️ ข้อมูลเครื่องหรือ Design ไม่ตรงกับประวัติ KI {kiIntegrity.matched?.displayKi || ki}
+                  </div>
+                  <div style={{ fontSize: 11.5 }}>
+                    กรุณาตรวจสอบว่าไม่ได้สแกน QR ผิดเครื่อง หรือพิมพ์ KI / Design ผิดก่อนยืนยันส่ง
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPendingKiConfirm(false)}
+                      disabled={saving}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: 8,
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        color: '#334155',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      กลับไปแก้ไข
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => submit({ bypassKiConfirm: true })}
+                      disabled={saving}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: '#d97706',
+                        color: '#ffffff',
+                        fontSize: 12,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {saving ? 'กำลังส่ง...' : 'ยืนยันส่งต่อ'}
+                    </button>
+                  </div>
+                </div>
+              ) : null
+            }
+          />
 
 
         </div>
@@ -528,7 +840,11 @@ export function StepReport({ serial, cylinder, onSubmitted, onBack }) {
 }
 
 /* ── Step 3: Complete (บันทึกผลงานช่าง & ปิดงาน) ──────────────────────────── */
-export function StepComplete({ request, onUpdated }) {
+export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange }) {
+  const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
+  const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
+  const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
+  const fallbackStandard = request.cylinder_standard || cylinder?.Standard || null
   const [details, setDetails] = useState(request.repair_details || '')
   const [tech, setTech] = useState(request.technician_name || '')
   const [saving, setSaving] = useState(false)
@@ -581,7 +897,36 @@ export function StepComplete({ request, onUpdated }) {
     }
   }, [])
 
-  const statusGate = getStepCompleteGate(request)
+  const [approving, setApproving] = useState(false)
+  const handleQuickApprove = async () => {
+    if (approving) return
+    setApproving(true)
+    try {
+      const techName = request.technician_name || 'ช่างประจำกะ'
+      const { data } = await approveRepairRequest(
+        request.id || request.request_no,
+        {
+          status: 'APPROVED',
+          technician_name: techName,
+          approval_notes: '[ปลดล็อคด่วน] อนุมัติงานเพื่อเริ่มบันทึกผลการซ่อม',
+          approved_by: 'หัวหน้างาน (ปลดล็อคด่วน)',
+          approved_at: new Date().toISOString(),
+        },
+        { skipNotification: true }
+      )
+      if (typeof onRequestChange === 'function') {
+        onRequestChange(data)
+      } else if (onUpdated) {
+        onUpdated(data)
+      }
+    } catch (e) {
+      console.warn('Quick approve error:', e)
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  const statusGate = getStepCompleteGate(request, handleQuickApprove, approving)
   if (statusGate) return statusGate
 
   const handleAddCatalogPart = () => {
@@ -672,11 +1017,11 @@ export function StepComplete({ request, onUpdated }) {
         sunday_duration_hours: durationRes.sundayHoursDecimal,
         lost_duration_hours: lostHours,
         net_working_hours: netHours,
-        machine_mc: request.machine_mc,
-        cylinder_serial: request.cylinder_serial,
+        machine_mc: fallbackMc || request.machine_mc,
+        cylinder_serial: fallbackSerial || request.cylinder_serial,
       })
 
-      // 4. Auto-Sync Q1: Create the workorder row (only real DB columns —
+      // 4. Auto-Sync Q1: Create the workorder row (only real DB columns -
       //    unknown column names are stripped by the schema-retry loop, which
       //    used to leave work orders without WO_ID / technician / dates).
       try {
@@ -709,7 +1054,7 @@ export function StepComplete({ request, onUpdated }) {
       }
 
       // 5. Parts used are recorded as a note only (parts_used). Stock is
-      //    deducted by the store requisition flow — deducting here as well
+      //    deducted by the store requisition flow - deducting here as well
       //    would double-count the same withdrawal.
 
       onUpdated(data)
@@ -762,23 +1107,23 @@ export function StepComplete({ request, onUpdated }) {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
                   <Cpu size={16} style={{ color: '#60a5fa' }} />
-                  <span>M/C: <span style={{ color: '#93c5fd' }}>{request.machine_mc || '—'}</span></span>
+                  <span>M/C: <span style={{ color: '#93c5fd' }}>{fallbackMc || '-'}</span></span>
                 </div>
                 <span style={{ color: '#475569' }}>|</span>
                 <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
-                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{request.cylinder_serial || '—'}</span>
+                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{fallbackSerial || '-'}</span>
                 </div>
-                {request.cylinder_location && (
+                {(request.cylinder_location || fallbackLocation) && (
                   <>
                     <span style={{ color: '#475569' }}>|</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
-                      <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location}
+                      <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location || fallbackLocation}
                     </div>
                   </>
                 )}
-                {request.cylinder_standard && (
+                {(request.cylinder_standard || fallbackStandard) && (
                   <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#e2e8f0', fontWeight: 700 }}>
-                    {request.cylinder_standard}
+                    {request.cylinder_standard || fallbackStandard}
                   </span>
                 )}
               </div>
@@ -800,15 +1145,15 @@ export function StepComplete({ request, onUpdated }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>🎨 Design</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '-'}</span>
                 </div>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>🧾 KI</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI !== undefined && request.KI !== null && request.KI !== '' ? request.KI : '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI !== undefined && request.KI !== null && request.KI !== '' ? request.KI : '-'}</span>
                 </div>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>📦 เลขม้วน</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || request.roll_number || '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || request.roll_number || '-'}</span>
                 </div>
               </div>
             </div>

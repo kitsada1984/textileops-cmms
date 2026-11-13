@@ -3,13 +3,15 @@
 // SECURITY: requires Bearer token (see functions/api/_auth.js), no raw SQL,
 // identifier sanitization, mandatory filters for update/delete.
 
-import { CORS_HEADERS, jsonResponse, verifyAuthToken, getBearerToken } from '../_auth.js'
+import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken } from '../_auth.js'
+import { enforcePublicRepairRateLimit } from './rateLimit.js'
+import { dispatchServerRepairNotification } from '../line-dispatch.js'
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const BLOCKED_TABLES = new Set(['_d1_change_log'])
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 function assertIdent(name, label = 'identifier') {
@@ -21,6 +23,256 @@ function assertIdent(name, label = 'identifier') {
 
 function quoteIdent(name, label) {
   return `"${assertIdent(name, label)}"`
+}
+
+// --- Public scan reads (no token): narrow allowlist for /repair/:serial ───
+// Factory operators scan QR without an account. Only exact-serial (or long-core
+// suffix LIKE) reads on cylinders/machines are allowed; everything else 401s.
+// Rows are capped (PUBLIC_READ_LIMIT) so the endpoint cannot dump tables.
+const PUBLIC_SERIAL_TABLES = new Set(['cylinders', 'machines'])
+const PUBLIC_SERIAL_COLUMNS = new Set(['Serial_NOW', 'Serial_OLD', 'Serial_NEW', 'Mc'])
+const PUBLIC_READ_LIMIT = 5
+
+export function isPublicSerialRead({ table, action, filters }) {
+  if (String(action || 'select').toLowerCase() !== 'select') return false
+  if (!PUBLIC_SERIAL_TABLES.has(String(table))) return false
+  if (!Array.isArray(filters) || filters.length === 0) return false
+  for (const f of filters) {
+    if (!PUBLIC_SERIAL_COLUMNS.has(String(f?.column))) return false
+    const op = String(f?.op || 'eq').toLowerCase()
+    if (op === 'eq') {
+      if (typeof f.value !== 'string' || !f.value.trim()) return false
+    } else if (op === 'like' || op === 'ilike') {
+      // Suffix match, e.g. Serial_NEW LIKE '%AT23052601%' for 'AT23052601(DBW)'.
+      // Require a long literal core so '%' / '%ab%' cannot scrape the table.
+      const core = String(f.value || '').replace(/%/g, '').trim()
+      if (core.length < 4) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+// --- Public appconfigs reads (anon EASY & repair flow) ---
+// 1. key=technicians: public tech dropdown, stripped of PII fields (Line_ID, Telegram_ID, Phone)
+// 2. key=repair_issue_options: public quick symptom chips for EASY/COMPLEX repair scanning
+const PUBLIC_APPCONFIG_KEYS = new Set(['technicians', 'repair_issue_options'])
+const PUBLIC_TECH_KEY = 'technicians'
+const PUBLIC_TECH_FIELDS = new Set(['id', 'Technician_ID', 'Name', 'name', 'SkillLevel', 'Specialization', 'Status'])
+
+export function isPublicAppConfigRead({ table, action, select, filters }) {
+  if (String(action || 'select').toLowerCase() !== 'select') return false
+  if (String(table) !== 'appconfigs') return false
+  if (String(select || '').trim() !== 'value') return false
+  if (!Array.isArray(filters) || filters.length !== 1) return false
+  const [f] = filters
+  if (String(f?.column) !== 'key') return false
+  if (!['eq', 'is'].includes(String(f?.op || 'eq').toLowerCase())) return false
+  return PUBLIC_APPCONFIG_KEYS.has(String(f?.value || ''))
+}
+
+export function projectPublicTechnicians(value) {
+  let parsed = value
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return value
+    }
+  }
+  if (!Array.isArray(parsed)) return value
+  return JSON.stringify(
+    parsed.map((t) => {
+      if (!t || typeof t !== 'object') return t
+      const out = {}
+      for (const k of PUBLIC_TECH_FIELDS) {
+        if (t[k] !== undefined) out[k] = t[k]
+      }
+      return out
+    })
+  )
+}
+// --- Public repair submission (anon QR flow): repair_requests insert only ---
+// The QR scan page lets workers report a repair without logging in. This is a
+// narrow write exception: one row, repair_requests only, no batch, no update/
+// delete/upsert. The server enforces the fields, status rules, and request_no.
+const PUBLIC_REPAIR_TABLE = 'repair_requests'
+const PUBLIC_REPAIR_FIELDS = new Set([
+  'cylinder_serial',
+  'cylinder_location',
+  'cylinder_standard',
+  'problem_description',
+  'reported_by',
+  'status',
+  'technician_name',
+  'approval_notes',
+  'approved_at',
+  'approved_by',
+  'machine_mc',
+  'problem_cause',
+])
+const PUBLIC_REPAIR_MAX_TEXT = 4000
+const PUBLIC_REPAIR_MAX_NAME = 200
+const PUBLIC_REPAIR_STATUSES = new Set(['PENDING', 'APPROVED'])
+
+const cleanText = (value) => (value == null ? '' : String(value).trim())
+
+export function isPublicRepairInsertRequest({ table, action }) {
+  if (String(table) !== PUBLIC_REPAIR_TABLE) return false
+  return String(action || 'select').toLowerCase() === 'insert'
+}
+
+function publicRepairFieldError(data) {
+  if (Array.isArray(data)) return 'ไม่รองรับการส่งหลายรายการ'
+  if (!data || typeof data !== 'object') {
+    return 'ข้อมูลใบแจ้งซ่อมไม่ถูกต้อง'
+  }
+  const problem = cleanText(data.problem_description)
+  const reporter = cleanText(data.reported_by)
+  const serial = cleanText(data.cylinder_serial)
+  const mc = cleanText(data.machine_mc)
+  const tech = cleanText(data.technician_name)
+  const status = cleanText(data.status || 'PENDING').toUpperCase()
+
+  if (!problem) return 'กรุณาระบุรายละเอียดอาการเสีย'
+  if (problem.length > PUBLIC_REPAIR_MAX_TEXT) return 'รายละเอียดอาการเสียยาวเกินไป'
+  const longField = [...PUBLIC_REPAIR_FIELDS].find((key) => cleanText(data[key]).length > PUBLIC_REPAIR_MAX_TEXT)
+  if (longField) return 'ข้อมูลในใบแจ้งซ่อมยาวเกินไป'
+  if (!reporter) return 'กรุณาระบุชื่อผู้แจ้งซ่อม'
+  if (reporter.length > PUBLIC_REPAIR_MAX_NAME) return 'ชื่อผู้แจ้งซื้อยาวเกินไป'
+  if (!serial && !mc) return 'ไม่พบซีเรียลกระบอกหรือรหัสเครื่อง'
+  if (serial.length > PUBLIC_REPAIR_MAX_NAME || mc.length > PUBLIC_REPAIR_MAX_NAME) {
+    return 'ซีเรียลหรือรหัสเครื่องยาวเกินไป'
+  }
+  if (!PUBLIC_REPAIR_STATUSES.has(status)) return 'สถานะใบแจ้งซ่อมไม่ถูกต้อง'
+  if (status === 'APPROVED' && !tech) return 'งานง่ายต้องระบุชื่อช่างผู้รับผิดชอบ'
+  if (tech.length > PUBLIC_REPAIR_MAX_NAME) return 'ชื่อช่างยาวเกินไป'
+  return null
+}
+
+function buildPublicRepairPayload(data, now = new Date()) {
+  const out = {}
+  for (const key of PUBLIC_REPAIR_FIELDS) {
+    if (data[key] === undefined || data[key] === null) continue
+    out[key] = cleanText(data[key])
+  }
+  const status = cleanText(out.status || 'PENDING').toUpperCase()
+  out.status = status
+  if (status === 'APPROVED') {
+    out.approved_by = 'ผู้แจ้งซ่อม (งานง่าย)'
+    out.approved_at = now.toISOString()
+    out.approval_notes = 'งานทั่วไป/งานง่าย (เลือกช่างตรง)'
+  } else {
+    delete out.technician_name
+    delete out.approved_by
+    delete out.approved_at
+    delete out.approval_notes
+  }
+  return out
+}
+
+export function validatePublicRepairInsert(data) {
+  const error = publicRepairFieldError(data)
+  if (error) return { ok: false, error }
+  return { ok: true, value: buildPublicRepairPayload(data) }
+}
+
+export async function generatePublicRequestNo(db) {
+  const now = new Date(Date.now() + 7 * 60 * 60 * 1000) // Asia/Bangkok
+  const prefix = `RR${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}-`
+  try {
+    const row = await db
+      .prepare('SELECT request_no FROM repair_requests WHERE request_no LIKE ? ORDER BY request_no DESC LIMIT 1')
+      .bind(`${prefix}%`)
+      .first()
+    const seq = parseInt(String(row?.request_no || '').slice(prefix.length), 10) || 0
+    return `${prefix}${String(seq + 1).padStart(4, '0')}`
+  } catch {
+    return `${prefix}0001`
+  }
+}
+
+// --- Server-side data guards: never leak credentials to non-admin ---------
+const SECRET_SUBFIELD_RE = /^(.*_)?(token|secret|api_?key|client_secret|password|private(_key)?)$/i
+const SECRET_ROW_KEYS = new Set(['cfg_cloudflare_api_token'])
+const JSON_SECRET_KEYS = new Set(['line_settings', 'telegram_settings', 'gemini_settings'])
+
+export function isSecretAppConfigKey(key) {
+  const k = String(key || '')
+  if (SECRET_ROW_KEYS.has(k) || JSON_SECRET_KEYS.has(k)) return true
+  return /token|secret|api[_-]?key|client_secret|password|private/i.test(k)
+}
+
+// Redact secret subfields inside known JSON config values.
+// Returns the (possibly unchanged) value, or null when the whole row is secret.
+export function redactAppConfigValue(key, value) {
+  if (!JSON_SECRET_KEYS.has(String(key))) {
+    return isSecretAppConfigKey(key) ? null : value
+  }
+  if (typeof value !== 'string') return value
+  let parsed
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+  const out = Array.isArray(parsed) ? [...parsed] : { ...parsed }
+  for (const k of Object.keys(out)) {
+    if (SECRET_SUBFIELD_RE.test(k)) delete out[k]
+  }
+  return JSON.stringify(out)
+}
+
+function stripHashFields(row) {
+  if (!row || typeof row !== 'object') return row
+  const { password_hash, password_salt, ...safe } = row
+  return safe
+}
+
+// Strip/redact sensitive fields for non-admin readers. Admin sees everything.
+export function sanitizeRowForRole(table, row, role) {
+  if (!row || role === 'admin') return row
+  if (table === 'users') return stripHashFields(row)
+  if (table === 'appconfigs') {
+    const redacted = redactAppConfigValue(row.key, row.value)
+    if (redacted === null) return null
+    return redacted === row.value ? row : { ...row, value: redacted }
+  }
+  return row
+}
+
+function extractAppConfigKeys(data, filters) {
+  const keys = []
+  const push = (v) => {
+    if (typeof v === 'string' && v) keys.push(v)
+  }
+  if (Array.isArray(data)) data.forEach((d) => push(d?.key))
+  else push(data?.key)
+  if (Array.isArray(filters)) {
+    for (const f of filters) {
+      if (String(f?.column) === 'key') {
+        if (f?.op === 'eq' || f?.op === 'is') push(f.value)
+        else if (f?.op === 'in' && Array.isArray(f.value)) f.value.forEach(push)
+      }
+    }
+  }
+  return keys
+}
+
+// Write gate: admin can write anything; viewer nothing;
+// other roles cannot touch users table, and cannot touch secret appconfig keys
+// (prevents both secret theft via overwrite and secret clobbering via redacted read-back).
+export function canWriteTable(role, table, action, keysOrData, filters) {
+  if (role === 'admin') return true
+  if (role === 'viewer') return false
+  if (table === 'users') return false
+  if (table === 'appconfigs') {
+    const keys = Array.isArray(keysOrData) ? keysOrData : extractAppConfigKeys(keysOrData, filters)
+    if (keys.some(isSecretAppConfigKey)) return false
+  }
+  return true
 }
 
 function buildSelectColumns(select) {
@@ -92,41 +344,74 @@ function buildWhere(filters) {
 export async function onRequestPost(context) {
   const { request, env } = context
   const db = env.DB || env.textileops_db
+  // Request-bound responder: echoes the allowlisted Origin for this caller.
+  const jr = (d, s) => jsonResponse(d, s, request)
 
   if (!db) {
-    return jsonResponse({ data: null, error: 'D1 Database binding (DB) not configured' }, 500)
-  }
-
-  // Auth: every request must carry a valid token
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
-    return jsonResponse({ data: null, error: 'Unauthorized: missing or invalid token' }, 401)
+    return jr({ data: null, error: 'D1 Database binding (DB) not configured' }, 500)
   }
 
   let body
   try {
     body = await request.json()
   } catch (err) {
-    return jsonResponse({ data: null, error: 'Invalid JSON body: ' + err.message }, 400)
+    return jr({ data: null, error: 'Invalid JSON body: ' + err.message }, 400)
+  }
+
+  // Auth: every request must carry a valid token, except narrow public scan reads
+  // and the anon QR repair submission (repair_requests insert only).
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  let publicRead = false
+  let publicTechRoster = false
+  let publicRepairInsert = false
+  if (!auth) {
+    publicRead = isPublicSerialRead(body)
+    publicTechRoster = !publicRead && isPublicAppConfigRead(body)
+    publicRepairInsert = !publicRead && !publicTechRoster && isPublicRepairInsertRequest(body)
+    if (!publicRead && !publicTechRoster && !publicRepairInsert) {
+      return jr({ data: null, error: 'Unauthorized: missing or invalid token' }, 401)
+    }
+    if (publicRepairInsert) {
+      const limited = await enforcePublicRepairRateLimit({ context, request, env, db })
+      if (limited) return limited
+    }
+  }
+
+  if (publicRepairInsert) {
+    const validation = validatePublicRepairInsert(body.data)
+    if (!validation.ok) return jr({ data: null, error: validation.error }, 400)
+    validation.value.request_no = await generatePublicRequestNo(db)
+    body.data = validation.value
   }
 
   const { table, action = 'select', select = '*', filters = [], order, limit, offset, data, onConflict } = body
 
   try {
     if (!table) {
-      return jsonResponse({ data: null, error: 'Table name is required' }, 400)
+      return jr({ data: null, error: 'Table name is required' }, 400)
     }
     assertIdent(table, 'table name')
     if (BLOCKED_TABLES.has(table)) {
-      return jsonResponse({ data: null, error: 'Table not accessible' }, 403)
+      return jr({ data: null, error: 'Table not accessible' }, 403)
     }
 
     // Defense-in-depth: บล็อกคำสั่งแก้ไข/ลบ/เพิ่ม สำหรับบทบาท viewer
-    if (auth.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
-      return jsonResponse({
+    if (auth?.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
+      return jr({
         data: null,
         error: 'ไม่อนุญาต: บัญชีผู้ใช้นี้มีสิทธิ์ดูข้อมูลเท่านั้น (View Only) ไม่สามารถ เพิ่ม แก้ไข หรือลบข้อมูลได้',
       }, 403)
+    }
+
+    // Secret guard: non-admin may not write users table or secret appconfig keys.
+    // Public repair insert was already restricted to repair_requests + insert.
+    if (!publicRepairInsert && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
+      if (!canWriteTable(auth?.role, table, action, data, filters)) {
+        return jr({
+          data: null,
+          error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
+        }, 403)
+      }
     }
 
     const { whereSql, whereParams } = buildWhere(filters)
@@ -157,7 +442,7 @@ export async function onRequestPost(context) {
 
       const modInfo = TABLE_MODULE_MAP[table.toLowerCase()] || { code: table.toUpperCase(), label: table }
       const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
-      const actor = auth.username || auth.user || auth.uid || 'ผู้ใช้ระบบ'
+      const actor = auth?.username || auth?.user || auth?.uid || (publicRepairInsert ? 'ผู้แจ้งซ่อม (ไม่ระบุตัวตน)' : 'ผู้ใช้ระบบ')
 
       let comment = customComment
       if (!comment) {
@@ -171,8 +456,20 @@ export async function onRequestPost(context) {
         }
       }
 
-      const oldStr = oldValue != null ? (typeof oldValue === 'object' ? JSON.stringify(oldValue) : String(oldValue)) : null
-      const newStr = newValue != null ? (typeof newValue === 'object' ? JSON.stringify(newValue) : String(newValue)) : null
+      // Never persist credential material to the audit trail:
+      // password hashes would otherwise leak to anyone with logs view.
+      // Appconfigs values may embed API secrets — keep field names only.
+      let auditOld = oldValue
+      let auditNew = newValue
+      if (table === 'users') {
+        if (auditOld && typeof auditOld === 'object') auditOld = stripHashFields(auditOld)
+        if (auditNew && typeof auditNew === 'object') auditNew = stripHashFields(auditNew)
+      } else if (table === 'appconfigs') {
+        if (auditOld != null) auditOld = '[redacted config value]'
+        if (auditNew != null) auditNew = '[redacted config value]'
+      }
+      const oldStr = auditOld != null ? (typeof auditOld === 'object' ? JSON.stringify(auditOld) : String(auditOld)) : null
+      const newStr = auditNew != null ? (typeof auditNew === 'object' ? JSON.stringify(auditNew) : String(auditNew)) : null
 
       try {
         await db.prepare(
@@ -196,7 +493,10 @@ export async function onRequestPost(context) {
     // Helper: Log mutation to _d1_change_log for Realtime SSE streaming
     async function logRealtimeEvent(act, recId, recordData) {
       try {
-        const payloadStr = typeof recordData === 'object' ? JSON.stringify(recordData) : String(recordData || '')
+        // Broadcast reaches every authenticated role — strip secrets first.
+        const safe = sanitizeRowForRole(table, recordData, 'viewer')
+        const payloadData = safe === null ? { id: recId } : safe
+        const payloadStr = typeof payloadData === 'object' ? JSON.stringify(payloadData) : String(payloadData || '')
         await db.prepare(
           'INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES (?, ?, ?, ?, datetime(\'now\'))'
         ).bind(table, act.toUpperCase(), String(recId || ''), payloadStr).run()
@@ -217,8 +517,14 @@ export async function onRequestPost(context) {
       if (order && order.column) {
         query += ` ORDER BY ${quoteIdent(order.column, 'order column')} ${order.ascending === false ? 'DESC' : 'ASC'}`
       }
-      if (typeof limit === 'number') {
-        query += ` LIMIT ${limit}`
+      // Public scan reads are capped server-side: exact serials match ≤1 row,
+      // suffix LIKE matches a handful at most — never a table dump.
+      const effectiveLimit =
+        publicRead
+          ? (typeof limit === 'number' ? Math.min(limit, PUBLIC_READ_LIMIT) : PUBLIC_READ_LIMIT)
+          : limit
+      if (typeof effectiveLimit === 'number') {
+        query += ` LIMIT ${effectiveLimit}`
       }
       if (typeof offset === 'number') {
         query += ` OFFSET ${offset}`
@@ -226,14 +532,24 @@ export async function onRequestPost(context) {
 
       const stmt = db.prepare(query).bind(...whereParams)
       const res = await stmt.all()
-      return jsonResponse({ data: res.results || [], error: null })
+      let rows = (res.results || [])
+        .map((r) => sanitizeRowForRole(table, r, auth?.role || 'viewer'))
+        .filter((r) => r !== null)
+      // Public tech roster: strip PII fields server-side (Line_ID, Telegram_ID, Phone).
+      if (publicTechRoster) {
+        const isTechFilter = Array.isArray(filters) && filters.some((f) => String(f?.column) === 'key' && String(f?.value) === PUBLIC_TECH_KEY)
+        if (isTechFilter) {
+          rows = rows.map((r) => ({ ...r, value: projectPublicTechnicians(r.value) }))
+        }
+      }
+      return jr({ data: rows, error: null })
     }
 
     // A2) COUNT (for SettingsPage record counts)
     if (action === 'count') {
       const query = `SELECT COUNT(*) AS count FROM "${table}"${whereSql}`
       const res = await db.prepare(query).bind(...whereParams).first()
-      return jsonResponse({ data: null, count: res?.count ?? 0, error: null })
+      return jr({ data: null, count: res?.count ?? 0, error: null })
     }
 
     // Helper: value serialization (objects/arrays -> JSON string)
@@ -251,12 +567,12 @@ export async function onRequestPost(context) {
 
         for (const source of records) {
           if (!source || typeof source !== 'object') {
-            return jsonResponse({ data: null, error: 'Insert requires a record object' }, 400)
+            return jr({ data: null, error: 'Insert requires a record object' }, 400)
           }
           const rec = { ...source }
           const sourceKeys = Object.keys(rec).filter((k) => k !== '_id' && k !== 'id')
           if (sourceKeys.length === 0) {
-            return jsonResponse({ data: null, error: 'Insert requires at least one column value' }, 400)
+            return jr({ data: null, error: 'Insert requires at least one column value' }, 400)
           }
           if (!rec.id) rec.id = crypto.randomUUID()
           const keys = Object.keys(rec).filter((k) => k !== '_id')
@@ -277,21 +593,30 @@ export async function onRequestPost(context) {
           const recId = resRow.id || resRow.Technician_ID || resRow.WO_ID || resRow.ITEM || ''
           await logRealtimeEvent('INSERT', recId, resRow)
           await logAuditEvent('CREATE', recId, null, null, resRow, null)
+
+          if (table === 'repair_requests') {
+            try {
+              await dispatchServerRepairNotification(db, env, 'new_repair', resRow)
+              resRow.server_notified = true
+            } catch (notifErr) {
+              console.warn('[D1 Query] Batch repair notification warning:', notifErr.message)
+            }
+          }
         }
 
-        return jsonResponse({ data: inserted, error: null })
+        return jr({ data: inserted, error: null })
       }
 
       for (const source of records) {
         if (!source || typeof source !== 'object') {
-          return jsonResponse({ data: null, error: 'Insert requires a record object' }, 400)
+          return jr({ data: null, error: 'Insert requires a record object' }, 400)
         }
         const rec = { ...source }
         // A record with no real columns would silently insert an all-NULL row
         // (the id below is generated, so it must not count as a column value).
         const sourceKeys = Object.keys(rec).filter((k) => k !== '_id' && k !== 'id')
         if (sourceKeys.length === 0) {
-          return jsonResponse({ data: null, error: 'Insert requires at least one column value' }, 400)
+          return jr({ data: null, error: 'Insert requires at least one column value' }, 400)
         }
         // TEXT PRIMARY KEY accepts NULL in SQLite — always provide an id so
         // later update/delete by id can find the row.
@@ -310,21 +635,30 @@ export async function onRequestPost(context) {
         const recId = saved.id || saved.Technician_ID || saved.WO_ID || saved.ITEM || ''
         await logRealtimeEvent('INSERT', recId, saved)
         await logAuditEvent('CREATE', recId, null, null, saved, null)
+
+        if (table === 'repair_requests') {
+          try {
+            await dispatchServerRepairNotification(db, env, 'new_repair', saved)
+            saved.server_notified = true
+          } catch (notifErr) {
+            console.warn('[D1 Query] Repair notification warning:', notifErr.message)
+          }
+        }
       }
 
-      return jsonResponse({ data: Array.isArray(data) ? inserted : inserted[0], error: null })
+      return jr({ data: Array.isArray(data) ? inserted : inserted[0], error: null })
     }
 
     // C) UPDATE — filters are mandatory to prevent mass overwrite
     if (action === 'update') {
       if (!Array.isArray(filters) || filters.length === 0) {
-        return jsonResponse({ data: null, error: 'Update requires at least one filter' }, 400)
+        return jr({ data: null, error: 'Update requires at least one filter' }, 400)
       }
       const updateData = { ...data }
       delete updateData._id
       const keys = Object.keys(updateData)
       if (keys.length === 0) {
-        return jsonResponse({ data: null, error: 'No data to update' }, 400)
+        return jr({ data: null, error: 'No data to update' }, 400)
       }
       keys.forEach((k) => assertIdent(k, 'column name'))
 
@@ -366,15 +700,24 @@ export async function onRequestPost(context) {
           Object.keys(newDiff).length > 0 ? newDiff : row,
           null
         )
+
+        if (table === 'repair_requests' && row.status === 'APPROVED' && row.technician_name && oldRow.status !== 'APPROVED') {
+          try {
+            await dispatchServerRepairNotification(db, env, 'approve', row)
+            row.server_notified = true
+          } catch (notifErr) {
+            console.warn('[D1 Query] Repair approval notification warning:', notifErr.message)
+          }
+        }
       }
 
-      return jsonResponse({ data: updatedRows.length === 1 ? updatedRows[0] : updatedRows, error: null })
+      return jr({ data: updatedRows.length === 1 ? updatedRows[0] : updatedRows, error: null })
     }
 
     // D) DELETE — filters are mandatory
     if (action === 'delete') {
       if (!Array.isArray(filters) || filters.length === 0) {
-        return jsonResponse({ data: null, error: 'Delete requires at least one filter' }, 400)
+        return jr({ data: null, error: 'Delete requires at least one filter' }, 400)
       }
 
       let deletedRecs = []
@@ -393,7 +736,7 @@ export async function onRequestPost(context) {
         await logAuditEvent('DELETE', recId, null, r, null, null)
       }
 
-      return jsonResponse({ data: null, error: null })
+      return jr({ data: null, error: null })
     }
 
     // E) UPSERT — supports single record or array
@@ -434,7 +777,7 @@ export async function onRequestPost(context) {
           await logAuditEvent('UPDATE', recId, null, null, resRow, `บันทึกข้อมูล (Upsert) ใน ${TABLE_MODULE_MAP[table.toLowerCase()]?.label || table} (รหัส: ${recId})`)
         }
 
-        return jsonResponse({ data: savedRows, error: null })
+        return jr({ data: savedRows, error: null })
       }
 
       for (const source of records) {
@@ -460,12 +803,12 @@ export async function onRequestPost(context) {
         await logAuditEvent('UPDATE', recId, null, null, saved, `บันทึกข้อมูล (Upsert) ใน ${TABLE_MODULE_MAP[table.toLowerCase()]?.label || table} (รหัส: ${recId})`)
       }
 
-      return jsonResponse({ data: Array.isArray(data) ? savedRows : savedRows[0], error: null })
+      return jr({ data: Array.isArray(data) ? savedRows : savedRows[0], error: null })
     }
 
-    return jsonResponse({ data: null, error: `Unsupported action: ${action}` }, 400)
+    return jr({ data: null, error: `Unsupported action: ${action}` }, 400)
   } catch (err) {
     console.error('D1 Query Error:', err)
-    return jsonResponse({ data: null, error: err.message }, 500)
+    return jr({ data: null, error: err.message }, 500)
   }
 }

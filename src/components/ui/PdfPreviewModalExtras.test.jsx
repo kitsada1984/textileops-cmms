@@ -7,7 +7,7 @@ import PdfPreviewModal from './PdfPreviewModal'
 describe('PdfPreviewModal report extras', () => {
   it('renders plainly by default', () => {
     const { container } = render(
-      <PdfPreviewModal open onClose={() => {}} title="เอกสารทดสอบ" sections={[]} />
+      <PdfPreviewModal open onClose={() => {}} title="เอกสารทดสอบ" sections={[]} autoOpenDesktop={false} />
     )
 
     expect(screen.getAllByText('เอกสารทดสอบ').length).toBeGreaterThan(0)
@@ -25,6 +25,7 @@ describe('PdfPreviewModal report extras', () => {
         summary={[{ label: 'ทั้งหมด', value: 8, highlight: true }]}
         chart={{ title: 'ตามประเภท', data: [{ label: 'ซ่อม', value: 4 }] }}
         sections={[]}
+        autoOpenDesktop={false}
       />
     )
 
@@ -35,7 +36,7 @@ describe('PdfPreviewModal report extras', () => {
 
   it('suggests the spec filename on print', () => {
     vi.useFakeTimers()
-    render(<PdfPreviewModal open onClose={() => {}} title="เอกสารทดสอบ" sections={[]} />)
+    render(<PdfPreviewModal open onClose={() => {}} title="เอกสารทดสอบ" sections={[]} autoOpenDesktop={false} />)
     const prev = document.title
     window.print = vi.fn()
 

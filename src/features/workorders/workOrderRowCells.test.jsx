@@ -7,6 +7,7 @@ import {
   WorkOrderStatusCell,
   WorkOrderDurationCell,
   WorkOrderRowActions,
+  formatWorkOrderDurationDays,
 } from './workOrderRowCells'
 
 // Characterization: lock the table row cells exactly as the mapper rendered them.
@@ -221,5 +222,29 @@ describe('workOrderRowCells characterization', () => {
 
     expect(screen.queryByTitle('แก้ไขใบสั่งงาน')).toBeNull()
     expect(screen.queryByTitle('ลบใบสั่งงาน')).toBeNull()
+  })
+
+  it('formatWorkOrderDurationDays counts < 24h as 0 วัน and >= 24h as 1 วัน', () => {
+    // 1. Saved WorkingDurationText in days
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '0 วัน' }, {}, true)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '1 วัน' }, {}, true)).toBe('1 วัน')
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '2 วัน' }, {}, true)).toBe('2 วัน')
+
+    // 2. Legacy WorkingDurationText with hours converted to days
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '8 ชม.', WorkingHoursDecimal: 8 }, {}, true)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '26 ชม.', WorkingHoursDecimal: 26 }, {}, true)).toBe('1 วัน')
+
+    // 3. Completed job with hours
+    expect(formatWorkOrderDurationDays({ WorkingHoursDecimal: 12 }, {}, true)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({ WorkingHoursDecimal: 48 }, {}, true)).toBe('2 วัน')
+
+    // 4. In progress with SLA daysText
+    expect(formatWorkOrderDurationDays({}, { daysText: '0 วัน' }, false)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({}, { daysText: '1 วัน' }, false)).toBe('1 วัน')
+
+    // 5. Numeric WorkingDurationText or numeric Duration (e.g. synced repair rows) must not crash .includes()
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: 2.5, Duration: 2.5 }, {}, true)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: 28 }, {}, true)).toBe('1 วัน')
+    expect(formatWorkOrderDurationDays({}, { durationText: 14 }, false)).toBe('0 วัน')
   })
 })

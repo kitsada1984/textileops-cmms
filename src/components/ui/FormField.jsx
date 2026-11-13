@@ -38,8 +38,8 @@ export function FormFieldSelect({ children, options = [], className = '', id, ..
     <select id={targetId} className={`select ${className}`} {...props}>
       {children || (
         <>
-          <option value="">—</option>
-          {norm.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          <option value="">-</option>
+          {norm.map(o => <option key={o.value} value={o.value} disabled={Boolean(o.disabled)}>{o.label}</option>)}
         </>
       )}
     </select>

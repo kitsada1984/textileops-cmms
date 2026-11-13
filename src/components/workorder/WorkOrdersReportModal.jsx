@@ -1,4 +1,4 @@
-import { useRef, useState, useMemo } from 'react'
+import { useRef, useState, useMemo, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -28,6 +28,7 @@ import {
 import html2canvas from 'html2canvas'
 import { jsPDF } from 'jspdf'
 import { format } from 'date-fns'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 import gemmaLogo from '../../assets/logo-gemma.png'
 import {
   calculateSlaPerformance,
@@ -55,8 +56,10 @@ export default function WorkOrdersReportModal({
   filterContext = {},
   kpiTargets = {},
   currentUserName = '',
+  autoOpenDesktop = true,
 }) {
   const printRef = useRef(null)
+  const hasAutoOpenedRef = useRef(false)
   const [orientation, setOrientation] = useState('landscape') // 'landscape' | 'portrait'
   const [showSignatures, setShowSignatures] = useState(true)
   const [lineShareModalOpen, setLineShareModalOpen] = useState(false)
@@ -212,6 +215,38 @@ export default function WorkOrdersReportModal({
       setGeneratingPdf(false)
     }
   }
+
+  const handleOpenDesktopWindow = () => {
+    if (!printRef.current) return null
+    const win = openInDesktopPrintWindow(printRef.current, {
+      title: 'รายงานสรุปใบสั่งงาน (Work Orders Report)',
+      orientation,
+      docNo: `WO-REPORT-${format(new Date(), 'yyyyMMdd')}`,
+      pageSize: 'A4',
+    })
+    if (win) {
+      onClose()
+    }
+    return win
+  }
+
+  // ── AUTO-LAUNCH DIRECT TO DESKTOP VIEW ──
+  useEffect(() => {
+    if (!open) {
+      hasAutoOpenedRef.current = false
+      return
+    }
+
+    if (autoOpenDesktop && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true
+      const timer = setTimeout(() => {
+        if (printRef.current) {
+          handleOpenDesktopWindow()
+        }
+      }, 60)
+      return () => clearTimeout(timer)
+    }
+  }, [open, autoOpenDesktop, orientation])
 
   // ── CSV EXPORT HANDLER ─────────────────────────────────────────────
   const handleDownloadCsv = () => {
@@ -512,6 +547,18 @@ ${origin}`
             <span>พิมพ์รายงาน</span>
           </button>
 
+          {/* Desktop View Button */}
+          <button
+            type="button"
+            onClick={handleOpenDesktopWindow}
+            className="btn text-xs flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl font-bold cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98]"
+            title="เปิดดูในหน้าต่างใหม่ (Desktop View) แสดงผลได้สัดส่วน A4 สวยงาม"
+          >
+            <ExternalLink size={14} className="text-blue-400" />
+            <span className="hidden sm:inline">เปิดดูหน้าใหม่ (Desktop View)</span>
+            <span className="sm:hidden">Desktop View</span>
+          </button>
+
           {/* Close Button */}
           <button
             type="button"
@@ -525,11 +572,11 @@ ${origin}`
       </div>
 
       {/* ── PRINTABLE REPORT CONTAINER ─────────────────────────────────── */}
-      <div className="p-4 sm:p-8 w-full flex justify-center print:p-0">
+      <div className="p-2 sm:p-8 w-full flex justify-start sm:justify-center overflow-x-auto print:p-0">
         <div
           ref={printRef}
-          className={`bg-white text-slate-900 shadow-2xl rounded-2xl p-6 sm:p-8 w-full print:p-0 print:shadow-none print:rounded-none print:w-full font-report ${
-            orientation === 'landscape' ? 'max-w-[297mm]' : 'max-w-[210mm]'
+          className={`bg-white text-slate-900 shadow-2xl rounded-2xl p-6 sm:p-8 shrink-0 mx-auto sm:mx-0 print:p-0 print:shadow-none print:rounded-none print:w-full font-report ${
+            orientation === 'landscape' ? 'w-[297mm] min-w-[297mm] max-w-[297mm]' : 'w-[210mm] min-w-[210mm] max-w-[210mm]'
           }`}
           style={{ minHeight: orientation === 'landscape' ? '210mm' : '297mm' }}
         >

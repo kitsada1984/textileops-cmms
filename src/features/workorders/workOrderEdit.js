@@ -1,15 +1,96 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
+import { computeCompleteDuration } from './workOrderInterruptions.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
+
+// Date-time helpers for the edit modal. Mirror the complete-flow convention:
+// StartDate/EndDate = yyyy-MM-dd, StartTime/EndTime = ISO timestamp.
+export function combineDateTimeInput(dateStr, timeStr) {
+  const d = String(dateStr || '').trim()
+  const t = String(timeStr || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^\d{2}:\d{2}/.test(t)) return ''
+  const dt = new Date(`${d}T${t.slice(0, 5)}:00`)
+  if (Number.isNaN(dt.getTime())) return ''
+  return dt.toISOString()
+}
+
+export function toDateInputValue(v) {
+  const s = String(v || '').trim()
+  if (!s) return ''
+  if (s.includes('T')) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) {
+      const year = d.getFullYear()
+      const month = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${year}-${month}-${day}`
+    }
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
+export function toTimeInputValue(v) {
+  const s = String(v || '').trim()
+  if (!s) return ''
+  if (s.includes('T')) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) {
+      const hours = String(d.getHours()).padStart(2, '0')
+      const mins = String(d.getMinutes()).padStart(2, '0')
+      return `${hours}:${mins}`
+    }
+  }
+  const m = s.match(/(\d{2}):(\d{2})/)
+  return m ? `${m[1]}:${m[2]}` : ''
+}
+
+// Recompute Duration with the exact complete-flow formula (no new logic).
+// Returns null when dates are incomplete. Pure: reads editJob only.
+export function recomputeDurationForEdit(editJob) {
+  if (!editJob) return null
+  const endDate = toDateInputValue(editJob.EndDate)
+  const endTime = toTimeInputValue(editJob.EndTime)
+  if (!endDate || !endTime) return null
+  return computeCompleteDuration(editJob, endDate, endTime)
+}
+
+// Syncs edited DateStart/EndDate back onto StartDate/StartTimestamp/EndDate/EndTimestamp
+// so normalizeWorkOrderRow and dashboard monthly grouping reflect date edits right away.
+function syncEditedDateFields(editJob) {
+  const patch = {}
+  const startDateVal = toDateInputValue(editJob.DateStart)
+  if (startDateVal) {
+    patch.StartDate = startDateVal
+    const prevStartVal = toDateInputValue(editJob.StartTimestamp || editJob.StartDate)
+    if (editJob.StartTimestamp || (prevStartVal && prevStartVal !== startDateVal)) {
+      const startIso = combineDateTimeInput(startDateVal, toTimeInputValue(editJob.StartTime) || '08:00')
+      if (startIso) patch.StartTimestamp = startIso
+    }
+  }
+  const endDateVal = toDateInputValue(editJob.EndDate)
+  if (endDateVal) {
+    patch.EndDate = endDateVal
+    const prevEndVal = toDateInputValue(editJob.EndTimestamp || editJob.DateEnd)
+    if (editJob.EndTimestamp || (editJob.DateEnd && prevEndVal !== endDateVal)) {
+      const endIso = combineDateTimeInput(endDateVal, toTimeInputValue(editJob.EndTime) || '17:00')
+      if (endIso) {
+        patch.EndTimestamp = endIso
+        if (editJob.DateEnd) patch.DateEnd = endIso
+      }
+    }
+  }
+  return patch
+}
 
 export function buildEditJobPayload(editJob, editTechs, user) {
   const isComp = editJob.Status === 'COMPLETED' || editJob.Status === 'เสร็จสิ้น'
   const detailVal = editJob.Comment || editJob.Details || ''
   return {
     ...editJob,
+    ...syncEditedDateFields(editJob),
     Comment: detailVal,
     Details: detailVal,
     details: detailVal,
@@ -21,7 +102,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     ...(isComp && !editJob.EndDate ? {
       EndDate: format(new Date(), 'yyyy-MM-dd'),
-      EndTime: new Date().toISOString(),
+      EndTime: format(new Date(), 'HH:mm:ss'),
       EndTimestamp: new Date().toISOString(),
       DateEnd: new Date().toISOString(),
       CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข',

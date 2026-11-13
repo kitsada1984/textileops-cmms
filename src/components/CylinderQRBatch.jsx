@@ -3,11 +3,9 @@ import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
 import JSZip from 'jszip'
 import { X, Download, Printer, Loader, Settings2 } from 'lucide-react'
-import { QR_FIELDS, loadQRSettings } from '../utils/qrSettings'
+import { QR_FIELD_LABEL_MAP, loadQRSettings, buildQRDisplayRows, escapeHtml } from '../utils/qrSettings'
 import { getAppBaseUrl } from '../utils/telegram'
 import QRSettingsModal from './CylinderQRSettings'
-
-const FIELD_MAP = Object.fromEntries(QR_FIELDS.map(f => [f.key, f.label]))
 
 async function genSVG(value, size = 120) {
   return QRCode.toString(value, {
@@ -37,7 +35,12 @@ export async function downloadAllQRZip(cylinders, onProgress) {
   const url  = URL.createObjectURL(blob)
   const a    = document.createElement('a')
   a.href = url; a.download = 'CylinderQR_All.zip'
-  a.click(); URL.revokeObjectURL(url)
+  // Must be in DOM for mobile Chrome to honor the download
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  // Delay revoke so the download can start before the URL dies
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /* ── Print-all HTML page ─────────────────────────────────────────────────── */
@@ -57,17 +60,21 @@ export async function printAllQR(cylinders, onProgress) {
   }
 
   const rows = items.map(c => {
-    const extraMeta = cfg.displayFields
-      .map(key => c[key])
-      .filter(v => v != null && String(v).trim() !== '')
-      .map(v => `<div class="meta">${v}</div>`)
+    const metaRows = buildQRDisplayRows(c, cfg.displayFields)
+      .map((row, idx) => {
+        const isPrimary = row.key === 'NewMC' || idx === 0
+        return `
+        <div class="meta${isPrimary ? ' meta-primary' : ''}">
+          <span class="meta-k">${escapeHtml(row.label)}:</span>
+          <span class="meta-v">${escapeHtml(row.value)}</span>
+        </div>`
+      })
       .join('')
     return `
     <div class="label">
       <img src="data:image/svg+xml;base64,${c._b64}" width="${size}" height="${size}" />
       <div class="info">
-        <div class="serial">${c.Serial_NOW || '—'}</div>
-        ${extraMeta}
+        ${metaRows}
       </div>
     </div>`
   }).join('')
@@ -77,40 +84,64 @@ export async function printAllQR(cylinders, onProgress) {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Cylinder QR Codes — All</title>
+  <title>Cylinder QR Codes - All</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f5f7fc; padding: 20px; }
     h1 { font-size: 16px; font-weight: 800; color: #1a2745; margin-bottom: 16px; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
       gap: 12px;
     }
     .label {
-      background: #fff; border: 1.5px solid #d0d9ee;
-      border-radius: 12px; padding: 10px 10px 8px;
+      background: #fff; border: 1.5px solid #cbd5e1;
+      border-radius: 12px; padding: 10px 10px 9px;
       display: flex; flex-direction: column; align-items: center;
       page-break-inside: avoid; break-inside: avoid;
     }
-    .label img { width: 120px; height: 120px; display: block; }
-    .info { margin-top: 6px; text-align: center; width: 100%; }
-    .serial {
-      font-family: monospace; font-size: 13px; font-weight: 900;
-      color: #0f1d35; letter-spacing: -0.01em;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    .label img { width: ${size}px; max-width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: contain; display: block; }
+    .info {
+      margin-top: 7px; border-top: 1px solid #e2e8f0;
+      text-align: left; width: 100%;
+      display: table; border-collapse: collapse;
     }
     .meta {
-      font-size: 10px; color: #7a8fa8; margin-top: 1px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      font-size: 11px; line-height: 1.35; color: #0f1d35;
+      display: table-row;
+    }
+    .meta-k {
+      display: table-cell; width: 1%; white-space: nowrap;
+      padding: 2.5px 8px 2.5px 0;
+      color: #475569; font-weight: 600; vertical-align: top; text-align: left;
+    }
+    .meta-v {
+      display: table-cell;
+      padding: 2.5px 0;
+      color: #0f1d35; font-weight: 700; min-width: 0;
+      overflow-wrap: anywhere; vertical-align: top; text-align: left;
+    }
+    .meta:first-child .meta-k,
+    .meta:first-child .meta-v {
+      padding-top: 6px;
+    }
+    .meta:not(:last-child) .meta-k,
+    .meta:not(:last-child) .meta-v {
+      border-bottom: 1px dashed #f1f5f9;
+    }
+    .meta-primary {
+      font-size: 12px;
+    }
+    .meta-primary .meta-v {
+      font-weight: 900;
     }
     .footer {
-      margin-top: 20px; font-size: 10px; color: #aaa; text-align: center;
+      margin-top: 20px; font-size: 10px; color: #64748b; text-align: center;
     }
     @media print {
       body { background: #fff; padding: 8px; }
       h1 { margin-bottom: 8px; }
-      .label { border-color: #aaa; }
+      .label { border-color: #94a3b8; }
     }
     .no-print { margin-bottom: 16px; display: flex; gap: 8px; align-items: center; }
     .btn-p {
@@ -125,9 +156,9 @@ export async function printAllQR(cylinders, onProgress) {
 <body>
   <div class="no-print">
     <button class="btn-p" onclick="window.print()">🖨️ พิมพ์</button>
-    <span style="font-size:13px;color:#888;">QR Codes ทั้งหมด ${items.length} รายการ</span>
+    <span style="font-size:13px;color:#64748b;">QR Codes ทั้งหมด ${items.length} รายการ</span>
   </div>
-  <h1>Cylinder QR Codes — Gemma Knits · ${items.length} รายการ</h1>
+  <h1>Cylinder QR Codes - Gemma Knits · ${items.length} รายการ</h1>
   <div class="grid">${rows}</div>
   <div class="footer">TextileOps CMMS · Generated ${new Date().toLocaleString('th-TH')}</div>
 </body>
@@ -335,12 +366,17 @@ export default function BatchQRModal({ open, onClose, cylinders }) {
                 การแสดงผลปัจจุบัน
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(99,102,241,0.12)', color: '#6366f1', border: '1px solid rgba(99,102,241,0.2)' }}>
-                  Serial (เสมอ)
-                </span>
-                {cfg.displayFields.map(key => (
-                  <span key={key} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--text-700)', border: '1px solid var(--border)' }}>
-                    {FIELD_MAP[key] || key}
+                {cfg.displayFields.map((key, index) => (
+                  <span key={key} style={index === 0 ? {
+                    fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 99,
+                    background: 'rgba(99,102,241,0.12)', color: '#6366f1',
+                    border: '1px solid rgba(99,102,241,0.2)',
+                  } : {
+                    fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99,
+                    background: 'var(--bg-card)', color: 'var(--text-700)',
+                    border: '1px solid var(--border)',
+                  }}>
+                    {QR_FIELD_LABEL_MAP[key] || key}
                   </span>
                 ))}
                 {cfg.displayFields.length === 0 && (

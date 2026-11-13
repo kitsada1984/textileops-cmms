@@ -1,6 +1,11 @@
 // functions/api/line-notify.js
 // Cloudflare Pages Function: LINE Notification Relay Proxy (Zero CORS, Edge Execution)
 
+import {
+  dispatchServerRepairNotification,
+  dispatchServerPMNotification,
+} from './line-dispatch.js'
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
@@ -46,6 +51,33 @@ export async function onRequestPost({ request, env }) {
       body = await request.json()
     } catch {
       body = {}
+    }
+
+    const db = env?.DB || env?.textileops_db
+
+    // ── Mode 0: Server-Side Automated Repair Notifications ──
+    if (body.type === 'repair_new') {
+      const res = await dispatchServerRepairNotification(db, env, 'new_repair', body.request || body.record, body.cylinder)
+      return new Response(JSON.stringify(res), {
+        status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
+    }
+
+    if (body.type === 'repair_approve') {
+      const res = await dispatchServerRepairNotification(db, env, 'approve', body.request || body.record)
+      return new Response(JSON.stringify(res), {
+        status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
+    }
+
+    if (body.type === 'pm_report' || body.type === 'center_check') {
+      const res = await dispatchServerPMNotification(db, env, body.record || body.request || body.data)
+      return new Response(JSON.stringify(res), {
+        status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
     }
 
     const {

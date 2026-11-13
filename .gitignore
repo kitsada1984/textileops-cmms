@@ -20,6 +20,8 @@ supabase/.temp/
 .env
 # Local scratch / debug scripts (never commit)
 scratch/
+# Site backups (generated snapshots, may embed data)
+backups/
 # Build archives (never commit)
 *.zip
 # Local compare / debug bundles (generated, may embed keys)
@@ -51,3 +53,4 @@ Thumbs.db
 .skill-eval/
 .web-qa/node_modules/
 .web-qa/reports/
+static_analysis_semgrep_*/

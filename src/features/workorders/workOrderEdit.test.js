@@ -41,6 +41,31 @@ describe('workOrderEdit characterization', () => {
     expect(p.CompletedBy).toBeUndefined()
   })
 
+  it('syncs edited DateStart/EndDate to StartDate/StartTimestamp/DateEnd cleanly', () => {
+    const p = buildEditJobPayload(
+      {
+        Job_ID: 'J4',
+        Status: 'COMPLETED',
+        Details: 'ย้ายเดือน',
+        StartDate: '2026-10-05',
+        StartTime: '08:30:00',
+        StartTimestamp: '2026-10-05T01:30:00.000Z',
+        DateStart: '2026-11-12',
+        EndDate: '2026-11-13',
+        EndTime: '16:00:00',
+        DateEnd: '2026-10-06T09:00:00.000Z',
+      },
+      [],
+      user
+    )
+
+    expect(p.StartDate).toBe('2026-11-12')
+    expect(p.DateStart).toBe('2026-11-12')
+    expect(p.StartTimestamp).toContain('2026-11-12')
+    expect(p.EndDate).toBe('2026-11-13')
+    expect(p.DateEnd).toContain('2026-11-13')
+  })
+
   it('diffs newly added technicians against previous assignment', () => {
     expect(
       resolveNewlyAddedTechs({ Technicians: 'ช่างA, ช่างB' }, ['ช่างB', 'ช่างC'])

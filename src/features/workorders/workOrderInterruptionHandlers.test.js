@@ -74,6 +74,8 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const savedJob1 = d.saveJob.mock.calls[0][0]
     expect(savedJob1.Technicians).toBe('ช่าง2, ช่าง3')
     expect(savedJob1.Interruption_Logs[0].pulled_techs).toEqual(['ช่าง1'])
+    expect(savedJob1.Interruption_Logs[0].status).toBe('PENDING_ACCEPT')
+    expect(savedJob1.Interruption_Logs[0].accepted_at).toBeNull()
 
     const savedTarget = d.saveJob.mock.calls[1][0]
     expect(savedTarget.Technicians).toBe('ช่าง4, ช่าง1')

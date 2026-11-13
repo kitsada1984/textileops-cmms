@@ -29,6 +29,7 @@ import { useT } from '../../contexts/LanguageContext'
 import { getStatusMeta, matchesTimeFilter, StatusAnalyticsCard, DrilldownModal } from './reportParts.jsx'
 import { buildReportFilename } from '../../components/ui/reportTheme'
 import { ReportHeader } from './reportHeader.jsx'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 
 /* ─────────────────────────────────────────────────────────────
    MAIN REPORTS PAGE COMPONENT
@@ -227,6 +228,18 @@ export default function Reports() {
     }, 1000)
   }
 
+  // Handle Open in Desktop View window
+  const handleOpenDesktopWindow = () => {
+    const reportEl = document.querySelector('.space-y-6.pb-12')
+    if (!reportEl) return
+    openInDesktopPrintWindow(reportEl, {
+      title: 'รายงานวิเคราะห์และภาพรวมระบบ CMMS (Executive Report)',
+      orientation: 'landscape',
+      docNo: `RPT-${format(new Date(), 'yyyyMMdd')}`,
+      pageSize: 'A4',
+    })
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-80">
@@ -243,7 +256,15 @@ export default function Reports() {
       {/* ─────────────────────────────────────────────────────────────
           1. HEADER & ACTION CONTROLS BAR (Hidden on Print)
          ───────────────────────────────────────────────────────────── */}
-      <ReportHeader t={t} timeFilter={timeFilter} setTimeFilter={setTimeFilter} refreshing={refreshing} fetchData={fetchData} handlePrint={handlePrint} />
+      <ReportHeader
+        t={t}
+        timeFilter={timeFilter}
+        setTimeFilter={setTimeFilter}
+        refreshing={refreshing}
+        fetchData={fetchData}
+        handlePrint={handlePrint}
+        onOpenDesktopWindow={handleOpenDesktopWindow}
+      />
 
       {/* Printable Document Header (Only shows in Print Mode) */}
       <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4">

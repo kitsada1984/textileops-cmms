@@ -16,6 +16,8 @@ export function getJobInterruptions(job) {
 const EMPTY_COMPLETE_DURATION = {
   hoursDecimal: 0,
   durationText: '—',
+  daysCount: 0,
+  daysText: '0 วัน',
   grossHoursDecimal: 0,
   grossDurationText: '—',
   lostHoursDecimal: 0,

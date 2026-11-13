@@ -31,7 +31,7 @@ describe('WorkOrdersDailyLogModal characterization', () => {
   it('routes the save action', () => {
     const h = renderModal()
 
-    fireEvent.click(screen.getByText('💾 บันทึกความคืบหน้า'))
+    fireEvent.click(screen.getByRole('button', { name: /บันทึก/ }))
     expect(h.handleSaveDailyLog).toHaveBeenCalled()
   })
 
@@ -50,8 +50,29 @@ describe('WorkOrdersDailyLogModal characterization', () => {
   it('routes the cancel-job shortcut', () => {
     const h = renderModal()
 
-    fireEvent.click(screen.getByText('ยกเลิกงานนี้'))
+    fireEvent.click(screen.getByRole('button', { name: /ยกเลิก/ }))
     expect(h.openCancelJobConfirm).toHaveBeenCalled()
+  })
+
+  it('renders ปิด, ยกเลิก, and บันทึก with equal height (44px) and 3-column equal grid layout', () => {
+    renderModal({ canEdit: true })
+
+    const closeBtn = screen.getByRole('button', { name: 'ปิด' })
+    const cancelBtn = screen.getByRole('button', { name: 'ยกเลิก' })
+    const saveBtn = screen.getByRole('button', { name: 'บันทึก' })
+
+    expect(closeBtn).toBeInTheDocument()
+    expect(cancelBtn).toBeInTheDocument()
+    expect(saveBtn).toBeInTheDocument()
+
+    // Height contract: all 3 buttons have exact 44px style
+    expect(closeBtn.style.height).toBe('44px')
+    expect(cancelBtn.style.height).toBe('44px')
+    expect(saveBtn.style.height).toBe('44px')
+
+    // Width contract: all 3 buttons are inside grid-cols-3
+    const container = closeBtn.parentElement
+    expect(container.className).toContain('grid-cols-3')
   })
 
   it('renders nothing when closed', () => {

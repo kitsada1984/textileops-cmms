@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Cpu, Disc, ClipboardList, Calendar,
   Package, ShoppingCart, BarChart3, Settings,
   ScrollText, ArrowLeftRight, Users, Layers,
-  FileText, Database,
+  FileText, Database, Activity,
 } from 'lucide-react'
 
 const NAV_SECTIONS = [
@@ -43,7 +43,7 @@ const NAV_SECTIONS = [
     items: [
       { to: '/users',      icon: Users,           key: 'nav_users',      permKey: 'users' },
       { to: '/settings',   icon: Settings,        key: 'nav_settings',   permKey: 'settings' },
-      { to: '/d1-test',    icon: Database,        key: 'nav_d1_test',    permKey: 'settings' },
+      { to: '/d1-test',    icon: Activity,        key: 'nav_d1_test',    permKey: 'settings' },
     ]
   },
 ]

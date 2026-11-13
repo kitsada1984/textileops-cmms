@@ -1,4 +1,14 @@
 const SHEETS_SYNC_ENDPOINT = import.meta.env.VITE_SHEETS_SYNC_WEBHOOK || '/api/sheets-sync'
+const AUTH_TOKEN_KEY = 'textileops_auth_token'
+
+function authHeader() {
+  try {
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) || '' : ''
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  } catch {
+    return {}
+  }
+}
 
 function normalizeValue(value) {
   if (value === null || value === undefined) return ''
@@ -33,7 +43,7 @@ export async function syncRowsToGoogleSheet({ sheetName, columns = [], rows = []
 
   const res = await fetch(SHEETS_SYNC_ENDPOINT, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeader() },
     body: JSON.stringify({
       sheetName,
       columns: normalizedColumns,

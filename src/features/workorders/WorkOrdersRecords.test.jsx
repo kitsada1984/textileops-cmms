@@ -28,6 +28,10 @@ function renderTab(over = {}) {
     openInterruptionModal: vi.fn(), openPrintModal: vi.fn(),
     handleDeleteJob: vi.fn(), handleQuickStatusChange: vi.fn(),
     setCreateModalOpen: vi.fn(), setReportModalOpen: vi.fn(),
+    exportConfig: { sheetName: 'WorkOrders', columns: [], valueGetters: {} },
+    workOrderList: vi.fn().mockResolvedValue([]),
+    loadJobs: vi.fn(),
+    loadTechsAndSettings: vi.fn(),
     ...over,
   }
   render(<WorkOrdersRecords {...handlers} />)
@@ -40,6 +44,18 @@ describe('WorkOrdersRecords characterization', () => {
 
     expect(screen.getByPlaceholderText(/ค้นหา Job ID/)).toBeInTheDocument()
     expect(screen.getByText('JOB-001')).toBeInTheDocument()
+  })
+
+  it('renders Google Sheet sync and Refresh buttons in the search row and routes refresh action', () => {
+    const h = renderTab()
+
+    expect(screen.getByText('อัปเดต Sheet')).toBeInTheDocument()
+    const refreshBtn = screen.getByTitle('รีเฟรชข้อมูล')
+    expect(refreshBtn).toBeInTheDocument()
+
+    fireEvent.click(refreshBtn)
+    expect(h.loadJobs).toHaveBeenCalled()
+    expect(h.loadTechsAndSettings).toHaveBeenCalled()
   })
 
   it('routes the create and report actions', () => {

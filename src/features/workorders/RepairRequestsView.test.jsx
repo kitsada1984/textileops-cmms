@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import RepairRequests from './RepairRequests'
+import RepairRequests, { calculateRepairDaysDuration } from './RepairRequests'
 import { updateRepairRequest } from '../../modules/repair'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -21,7 +21,7 @@ vi.mock('../../contexts/LanguageContext', () => ({
 }))
 
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+  useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
@@ -111,17 +111,19 @@ describe('RepairRequests characterization', () => {
     }
   })
 
-  it('locks repair date fields for non-admin', async () => {
+  it('locks approved_at and hides completed_at for non-admin', async () => {
     useAuth.mockReturnValue({ user: { role: 'technician', full_name: 'Tech' }, refreshUser: vi.fn() })
-    render(<RepairRequests />)
+    const { rerender } = render(<RepairRequests />)
     await screen.findAllByText('รอแก้ไข')
 
     fireEvent.click(screen.getAllByTitle('แก้ไข')[0])
 
     expect(screen.getByLabelText('rr_field_approved_at')).toBeDisabled()
-    expect(screen.getByLabelText('rr_field_completed_at')).toBeDisabled()
+    expect(screen.queryByLabelText('rr_field_completed_at')).toBeNull()
 
     useAuth.mockReturnValue({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() })
+    rerender(<RepairRequests />)
+    expect(screen.getByLabelText('rr_field_completed_at')).not.toBeDisabled()
   })
 
   it('hides completed repairs by default and shows them when requested', async () => {
@@ -134,5 +136,49 @@ describe('RepairRequests characterization', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
 
     expect(screen.getAllByText('REQ-002').length).toBeGreaterThan(0)
+  })
+
+  it('calculateRepairDaysDuration counts < 24h as 0 วัน and >= 24h as 1 วัน', () => {
+    // 1. Same-day job < 24h -> 0 วัน
+    const sameDay = { created_at: '2026-11-10T08:00:00Z', completed_at: '2026-11-10T16:00:00Z', status: 'COMPLETED' }
+    expect(calculateRepairDaysDuration(sameDay)).toBe('0 วัน')
+
+    // 2. Overnight job exactly 24h -> 1 วัน
+    const oneDay = { created_at: '2026-11-10T08:00:00Z', completed_at: '2026-11-11T08:00:00Z', status: 'COMPLETED' }
+    expect(calculateRepairDaysDuration(oneDay)).toBe('1 วัน')
+
+    // 3. Multi-day job 50h -> 2 วัน
+    const twoDays = { created_at: '2026-11-10T08:00:00Z', completed_at: '2026-11-12T10:00:00Z', status: 'COMPLETED' }
+    expect(calculateRepairDaysDuration(twoDays)).toBe('2 วัน')
+
+    // 4. Missing inputs
+    expect(calculateRepairDaysDuration(null)).toBe('0 วัน')
+    expect(calculateRepairDaysDuration({})).toBe('0 วัน')
+  })
+
+  it('auto-fills machine_mc, Design, and shows KI mismatch alert on new RepairRequest create modal', async () => {
+    const passedJobs = [
+      { Job_ID: 'JOB-88', MC: 'DA-308M', KI: '8888', Design: 'PATTERN-X', StartTimestamp: '2026-11-01T08:00:00Z' },
+    ]
+    render(<RepairRequests passedJobs={passedJobs} />)
+    await screen.findAllByText('รอแก้ไข')
+
+    fireEvent.click(screen.getByText('แจ้งซ่อมใหม่'))
+    expect(await screen.findByText('สร้างใบแจ้งซ่อมใหม่')).toBeInTheDocument()
+
+    // Enter matching KI -> fills machine_mc and Design automatically without alert
+    fireEvent.change(screen.getByLabelText('🧾 KI'), { target: { value: '8888' } })
+    expect(screen.getByLabelText('เครื่องปัจจุบัน')).toHaveValue('DA-308M')
+    expect(screen.getByLabelText('🎨 Design (ลายผ้า)')).toHaveValue('PATTERN-X')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // Change machine_mc manually to something else -> raises KI integrity alert
+    fireEvent.change(screen.getByLabelText('เครื่องปัจจุบัน'), { target: { value: 'DA-999M' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(/รหัสเครื่อง \(M\/C\) ไม่ตรงกับประวัติของ KI 8888/)
+
+    // Click recovery button -> snaps back to KI record
+    fireEvent.click(screen.getByText(/ใช้ค่าหลักตาม KI/))
+    expect(screen.getByLabelText('เครื่องปัจจุบัน')).toHaveValue('DA-308M')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

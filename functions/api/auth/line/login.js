@@ -2,6 +2,7 @@
 // Cloudflare Pages Function: Initiate LINE Login (QR Bot Session + OAuth 2.1 + Magic Link Exchange)
 
 import { CORS_HEADERS, jsonResponse, createAuthToken } from '../../_auth.js'
+import { upsertLineUserInDb } from '../../line-webhook.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -59,11 +60,47 @@ export async function onRequestGet(context) {
       return jsonResponse({ ok: false, status: 'expired' }, 410)
     }
     if (sessionData.status === 'authenticated' && sessionData.token && sessionData.user) {
+      let activeUser = null
+      try {
+        if (sessionData.user.id) {
+          activeUser = await db
+            .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE id = ?')
+            .bind(sessionData.user.id)
+            .first()
+        }
+        if (!activeUser && sessionData.user.line_user_id) {
+          activeUser = await db
+            .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE line_user_id = ?')
+            .bind(sessionData.user.line_user_id)
+            .first()
+        }
+        if (!activeUser && sessionData.user.line_user_id) {
+          // User was deleted - auto re-provision on re-login!
+          const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+          activeUser = await upsertLineUserInDb(
+            db,
+            {
+              userId: sessionData.user.line_user_id,
+              displayName: sessionData.user.full_name || sessionData.user.line_display_name || sessionData.user.username,
+              pictureUrl: sessionData.user.line_picture_url || null,
+            },
+            lineSettings
+          )
+        }
+      } catch (checkErr) {
+        console.warn('Session user verification error:', checkErr?.message)
+      }
+
+      if (activeUser && typeof activeUser.permissions === 'string') {
+        try { activeUser.permissions = JSON.parse(activeUser.permissions) } catch {}
+      }
+
+      const finalUser = activeUser || sessionData.user
       return jsonResponse({
         ok: true,
         status: 'authenticated',
         token: sessionData.token,
-        user: sessionData.user,
+        user: finalUser,
         returnTo: sessionData.returnTo || '/',
       })
     }
@@ -79,10 +116,60 @@ export async function onRequestGet(context) {
       errUrl.searchParams.set('line_error', 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง')
       return Response.redirect(errUrl.toString(), 302)
     }
+
+    let activeUser = null
+    try {
+      if (magicData.user.id) {
+        activeUser = await db
+          .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE id = ?')
+          .bind(magicData.user.id)
+          .first()
+      }
+      if (!activeUser && magicData.user.line_user_id) {
+        activeUser = await db
+          .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE line_user_id = ?')
+          .bind(magicData.user.line_user_id)
+          .first()
+      }
+      if (!activeUser && magicData.user.line_user_id) {
+        // User was deleted - auto re-provision user now!
+        const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+        activeUser = await upsertLineUserInDb(
+          db,
+          {
+            userId: magicData.user.line_user_id,
+            displayName: magicData.user.full_name || magicData.user.line_display_name || magicData.user.username,
+            pictureUrl: magicData.user.line_picture_url || null,
+          },
+          lineSettings
+        )
+      }
+    } catch (e) {
+      console.warn('Magic link user verify error:', e?.message)
+    }
+
+    const appUser = activeUser || magicData.user
+    if (appUser.status === 'inactive') {
+      const errUrl = new URL('/', urlObj.origin)
+      errUrl.searchParams.set('line_error', 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+      return Response.redirect(errUrl.toString(), 302)
+    }
+
+    if (typeof appUser.permissions === 'string') {
+      try { appUser.permissions = JSON.parse(appUser.permissions) } catch {}
+    }
+
+    const freshToken = await createAuthToken(env, {
+      uid: appUser.id,
+      username: appUser.username,
+      role: appUser.role,
+      line_user_id: appUser.line_user_id,
+    })
+
     const targetUrl = new URL(magicData.returnTo || '/', urlObj.origin)
     targetUrl.searchParams.set('line_auth', 'success')
-    targetUrl.searchParams.set('line_token', magicData.token)
-    targetUrl.searchParams.set('line_user', JSON.stringify(magicData.user))
+    targetUrl.searchParams.set('line_token', freshToken)
+    targetUrl.searchParams.set('line_user', JSON.stringify(appUser))
     return Response.redirect(targetUrl.toString(), 302)
   }
 

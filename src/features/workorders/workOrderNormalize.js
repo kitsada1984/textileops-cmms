@@ -156,6 +156,40 @@ export function getLatestDailyLog(job = {}) {
   return sorted[sorted.length - 1]
 }
 
+export function extractLocalDate(v) {
+  if (!v) return ''
+  const s = String(v).trim()
+  if (s.includes('T')) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) {
+      const year = d.getFullYear()
+      const month = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${year}-${month}-${day}`
+    }
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
+export function extractLocalTime(v) {
+  if (!v) return ''
+  const s = String(v).trim()
+  if (s.includes('T')) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) {
+      const hours = String(d.getHours()).padStart(2, '0')
+      const mins = String(d.getMinutes()).padStart(2, '0')
+      const secs = String(d.getSeconds()).padStart(2, '0')
+      return `${hours}:${mins}:${secs}`
+    }
+  }
+  const m = s.match(/(\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (m) {
+    return m[3] !== undefined ? `${m[1]}:${m[2]}:${m[3]}` : `${m[1]}:${m[2]}:00`
+  }
+  return ''
+}
+
 // Pure row normalizer for work orders (moved verbatim out of the
 // WorkOrders component to meet the complexity gate; params only,
 // no component state, no side effects).
@@ -165,13 +199,30 @@ export function normalizeWorkOrderRow(r) {
   const comment = r.Comment || r['Comment'] || r.Problem || r.Detail || ''
   const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
-  const startTimestamp = r.StartTimestamp || r['Start Timestamp'] || r.DateStart || r.StartTime || ''
-  const endTimestamp = r.EndTimestamp || r['End Timestamp'] || r.DateEnd || r.EndTime || ''
-  const startDate = r.StartDate || r['Start Date'] || (typeof startTimestamp === 'string' && startTimestamp.includes('T') ? startTimestamp.slice(0, 10) : (r.StartDate || ''))
-  const startTime = r.StartTime || r['Start Time'] || (typeof startTimestamp === 'string' && startTimestamp.includes('T') ? startTimestamp.slice(11, 19) : (r.StartTime || ''))
-  const endDate = r.EndDate || r['End Date'] || (typeof endTimestamp === 'string' && endTimestamp.includes('T') ? endTimestamp.slice(0, 10) : (r.EndDate || ''))
-  const endTime = r.EndTime || r['End Time'] || (typeof endTimestamp === 'string' && endTimestamp.includes('T') ? endTimestamp.slice(11, 19) : (r.EndTime || ''))
-  const workingDurationText = r.WorkingDurationText || r['Working Duration Text'] || r.Duration || ''
+  const startTimestamp = r.StartTimestamp || r['Start Timestamp'] || r.DateStart || (typeof r.StartTime === 'string' && r.StartTime.includes('T') ? r.StartTime : '') || ''
+  const endTimestamp = r.EndTimestamp || r['End Timestamp'] || r.DateEnd || (typeof r.EndTime === 'string' && r.EndTime.includes('T') ? r.EndTime : '') || ''
+
+  const rawStartDate = r.StartDate || r['Start Date'] || ''
+  const startDate = (rawStartDate && !rawStartDate.includes('T')) ? rawStartDate : (extractLocalDate(startTimestamp || rawStartDate) || '')
+
+  const rawStartTime = r.StartTime || r['Start Time'] || ''
+  const startTime = (rawStartTime && !rawStartTime.includes('T')) ? rawStartTime : (extractLocalTime(startTimestamp || rawStartTime) || '')
+
+  const rawEndDate = r.EndDate || r['End Date'] || ''
+  const endDate = (rawEndDate && !rawEndDate.includes('T')) ? rawEndDate : (extractLocalDate(endTimestamp || rawEndDate) || '')
+
+  const rawEndTime = r.EndTime || r['End Time'] || ''
+  const endTime = (rawEndTime && !rawEndTime.includes('T')) ? rawEndTime : (extractLocalTime(endTimestamp || rawEndTime) || '')
+
+  const rawWorkingDuration = r.WorkingDurationText ?? r['Working Duration Text']
+  let workingDurationText = ''
+  if (rawWorkingDuration !== undefined && rawWorkingDuration !== null && rawWorkingDuration !== '') {
+    workingDurationText = String(rawWorkingDuration)
+  } else if (typeof r.Duration === 'number' && Number.isFinite(r.Duration) && r.Duration !== 0) {
+    workingDurationText = `${r.Duration} ชม.`
+  } else if (r.Duration) {
+    workingDurationText = String(r.Duration)
+  }
 
   return {
     ...r,

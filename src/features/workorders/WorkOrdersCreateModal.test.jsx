@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { WorkOrdersCreateModal } from './WorkOrdersCreateModal'
+import { buildKiHistoryIndex } from './kiHistoryLookup.js'
 
 // Characterization: lock the create-work-order modal exactly as WorkOrders rendered it.
 function renderModal(over = {}) {
@@ -42,5 +44,181 @@ describe('WorkOrdersCreateModal characterization', () => {
 
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setCreateModalOpen).toHaveBeenCalledWith(false)
+  })
+
+  it('disables occupied technician for non-admin user and displays busy badge', () => {
+    const techs = [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }]
+    const techAvailabilityMap = {
+      ช่างหนึ่ง: { isBusy: true, machineMc: 'MC-05' },
+    }
+    const h = renderModal({
+      technicians: techs,
+      techAvailabilityMap,
+      user: { username: 'operator', role: 'user' },
+    })
+
+    const techBtn = screen.getByText('ช่างหนึ่ง').closest('button')
+    expect(techBtn).toBeDisabled()
+    expect(screen.getByText('🔴 ติดเครื่อง MC-05')).toBeInTheDocument()
+
+    fireEvent.click(techBtn)
+    expect(h.toggleTechSelection).not.toHaveBeenCalled()
+  })
+
+  it('allows admin to override and select occupied technician with warning badge', () => {
+    const techs = [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }]
+    const techAvailabilityMap = {
+      ช่างหนึ่ง: { isBusy: true, machineMc: 'MC-05' },
+    }
+    const h = renderModal({
+      technicians: techs,
+      techAvailabilityMap,
+      user: { username: 'admin', role: 'admin' },
+    })
+
+    const techBtn = screen.getByText('ช่างหนึ่ง').closest('button')
+    expect(techBtn).not.toBeDisabled()
+    expect(screen.getByText('⚠️ ติดเครื่อง MC-05 (มอบหมายซ้อนได้)')).toBeInTheDocument()
+
+    fireEvent.click(techBtn)
+    expect(h.toggleTechSelection).toHaveBeenCalledWith('ช่างหนึ่ง')
+  })
+
+  it('shows warning alert banner when all technicians are occupied', () => {
+    const techs = [
+      { id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' },
+      { id: 't2', Name: 'ช่างสอง', Status: 'ACTIVE' },
+    ]
+    const techAvailabilityMap = {
+      ช่างหนึ่ง: { isBusy: true, machineMc: 'MC-01' },
+      ช่างสอง: { isBusy: true, machineMc: 'MC-02' },
+    }
+    renderModal({
+      technicians: techs,
+      techAvailabilityMap,
+      user: { username: 'admin', role: 'admin' },
+    })
+
+    expect(
+      screen.getByText(/ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้/)
+    ).toBeInTheDocument()
+  })
+
+  it('auto-fills blank M/C and Design when typing a known KI without raising an alert', () => {
+    const kiHistoryIndex = buildKiHistoryIndex([
+      { Job_ID: 'JOB-1', MC: 'DA-306M', KI: 'KI-1819', Design: 'JACQUARD-01', StartTimestamp: '2026-10-01T08:00:00Z' },
+    ], [])
+
+    function Wrapper() {
+      const [mc, setMc] = useState('')
+      const [ki, setKi] = useState('')
+      const [design, setDesign] = useState('')
+      return (
+        <WorkOrdersCreateModal
+          createModalOpen
+          setCreateModalOpen={vi.fn()}
+          handleStartJob={vi.fn()}
+          submittingStart={false}
+          mc={mc}
+          setMc={setMc}
+          ki={ki}
+          setKi={setKi}
+          design={design}
+          setDesign={setDesign}
+          jobType="REPAIR"
+          setJobType={vi.fn()}
+          status="IN_PROGRESS"
+          setStatus={vi.fn()}
+          problemCause=""
+          setProblemCause={vi.fn()}
+          rollNo=""
+          setRollNo={vi.fn()}
+          comment=""
+          setComment={vi.fn()}
+          selectedTechs={[]}
+          toggleTechSelection={vi.fn()}
+          technicians={[]}
+          inUseMachines={[]}
+          matchedActiveMachine={null}
+          user={{ username: 'admin' }}
+          kiHistoryIndex={kiHistoryIndex}
+        />
+      )
+    }
+
+    render(<Wrapper />)
+    fireEvent.change(screen.getByPlaceholderText('เช่น KI-9012'), { target: { value: '1819' } })
+
+    expect(screen.getByPlaceholderText('เช่น DA-306M หรือพิมพ์ค้นหา')).toHaveValue('DA-306M')
+    expect(screen.getByPlaceholderText('ระบุแบบงาน / ลายผ้า')).toHaveValue('JACQUARD-01')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('DA-306M')
+  })
+
+  it('shows integrity alert, recovery button, and 2-step confirm guard when M/C or Design mismatches KI history', () => {
+    const kiHistoryIndex = buildKiHistoryIndex([
+      { Job_ID: 'JOB-1', MC: 'DA-306M', KI: '1819', Design: 'JACQUARD-01', StartTimestamp: '2026-10-01T08:00:00Z' },
+    ], [])
+    const handleStartJob = vi.fn()
+
+    function Wrapper() {
+      const [mc, setMc] = useState('DA-999M')
+      const [ki, setKi] = useState('')
+      const [design, setDesign] = useState('')
+      return (
+        <WorkOrdersCreateModal
+          createModalOpen
+          setCreateModalOpen={vi.fn()}
+          handleStartJob={handleStartJob}
+          submittingStart={false}
+          mc={mc}
+          setMc={setMc}
+          ki={ki}
+          setKi={setKi}
+          design={design}
+          setDesign={setDesign}
+          jobType="REPAIR"
+          setJobType={vi.fn()}
+          status="IN_PROGRESS"
+          setStatus={vi.fn()}
+          problemCause=""
+          setProblemCause={vi.fn()}
+          rollNo=""
+          setRollNo={vi.fn()}
+          comment=""
+          setComment={vi.fn()}
+          selectedTechs={[]}
+          toggleTechSelection={vi.fn()}
+          technicians={[]}
+          inUseMachines={[]}
+          matchedActiveMachine={null}
+          user={{ username: 'admin' }}
+          kiHistoryIndex={kiHistoryIndex}
+        />
+      )
+    }
+
+    render(<Wrapper />)
+    fireEvent.change(screen.getByPlaceholderText('เช่น KI-9012'), { target: { value: '1819' } })
+
+    // Existing manual MC stays untouched, Design is filled, Alert banner renders
+    expect(screen.getByPlaceholderText('เช่น DA-306M หรือพิมพ์ค้นหา')).toHaveValue('DA-999M')
+    expect(screen.getByPlaceholderText('ระบุแบบงาน / ลายผ้า')).toHaveValue('JACQUARD-01')
+    expect(screen.getByRole('alert')).toHaveTextContent('รหัสเครื่อง (M/C) ไม่ตรงกับประวัติของ KI')
+
+    // First submit triggers confirmation prompt instead of saving immediately
+    const submitBtn = screen.getByText('ยืนยันเปิดใบสั่งงาน (เริ่มงาน)').closest('button')
+    fireEvent.submit(submitBtn.closest('form'))
+    expect(handleStartJob).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    // Clicking "ใช้ค่าหลักตาม KI" resolves mismatch and closes confirm box
+    fireEvent.click(screen.getByText(/ใช้ค่าหลักตาม KI/))
+    expect(screen.getByPlaceholderText('เช่น DA-306M หรือพิมพ์ค้นหา')).toHaveValue('DA-306M')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    fireEvent.submit(submitBtn.closest('form'))
+    expect(handleStartJob).toHaveBeenCalledTimes(1)
   })
 })

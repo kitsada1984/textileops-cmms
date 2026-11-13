@@ -1,10 +1,93 @@
+import { useState } from 'react'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isAdminUser } from './workOrderNormalize.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
+import { toDateInputValue, toTimeInputValue, combineDateTimeInput, recomputeDurationForEdit } from './workOrderEdit.js'
+import { getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
+
+// Date-time section extracted to keep the modal under the complexity gate.
+// Same admin gate + input convention as WorkOrdersCompleteModal.
+function EditDateFields({ editJob, setEditJob, canEditDate }) {
+  const hint = !canEditDate && <span className="font-normal">(เฉพาะ admin แก้ไขได้)</span>
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div>
+        <label className="label">วันเริ่มงาน {hint}</label>
+        <input
+          type="date"
+          aria-label="วันเริ่มงาน"
+          value={toDateInputValue(editJob.DateStart)}
+          onChange={(e) => setEditJob({ ...editJob, DateStart: e.target.value })}
+          className="input font-mono"
+          disabled={!canEditDate}
+        />
+      </div>
+      <div>
+        <label className="label">เวลาเริ่มงาน</label>
+        <input
+          type="time"
+          aria-label="เวลาเริ่มงาน"
+          value={toTimeInputValue(editJob.StartTime)}
+          onChange={(e) => {
+            const iso = combineDateTimeInput(toDateInputValue(editJob.DateStart), e.target.value)
+            setEditJob({ ...editJob, StartTime: iso })
+          }}
+          className="input font-mono"
+          disabled={!canEditDate}
+        />
+      </div>
+      <div>
+        <label className="label">วันจบงาน {hint}</label>
+        <input
+          type="date"
+          aria-label="วันจบงาน"
+          value={toDateInputValue(editJob.EndDate)}
+          onChange={(e) => setEditJob({ ...editJob, EndDate: e.target.value })}
+          className="input font-mono"
+          disabled={!canEditDate}
+        />
+      </div>
+      <div>
+        <label className="label">เวลาจบงาน</label>
+        <input
+          type="time"
+          aria-label="เวลาจบงาน"
+          value={toTimeInputValue(editJob.EndTime)}
+          onChange={(e) => {
+            const iso = combineDateTimeInput(toDateInputValue(editJob.EndDate), e.target.value)
+            setEditJob({ ...editJob, EndTime: iso, EndTimestamp: iso, DateEnd: iso })
+          }}
+          className="input font-mono"
+          disabled={!canEditDate}
+        />
+      </div>
+    </div>
+  )
+}
 
 // Edit-job modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine }) {
+export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {} }) {
+  const [durationPreview, setDurationPreview] = useState(null)
+  const handleRecalc = () => {
+    const d = recomputeDurationForEdit(editJob)
+    if (!d) return
+    setDurationPreview(d)
+    setEditJob({
+      ...editJob,
+      Duration: d.netHoursDecimal,
+      WorkingHoursDecimal: d.netHoursDecimal,
+      WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
+      GrossDurationHours: d.grossHoursDecimal,
+      GrossDurationText: d.grossDurationText,
+      OffShiftDurationHours: d.offShiftHoursDecimal,
+      OffShiftDurationText: d.offShiftDurationText,
+      SundayDurationHours: d.sundayHoursDecimal,
+      SundayDurationText: d.sundayDurationText,
+      LostDurationHours: d.lostHoursDecimal,
+      LostDurationText: d.lostDurationText,
+    })
+  }
   return (
     <>
       {editModalOpen && editJob && (
@@ -123,6 +206,31 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
               </div>
             </div>
 
+            <EditDateFields editJob={editJob} setEditJob={setEditJob} canEditDate={canEditDate} />
+
+            {canEditDate && (
+              <div className="flex flex-col gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold" style={{ color: 'var(--text-700)' }}>
+                    คำนวณ Duration ใหม่ (สูตรเดียวกับตอนจบงาน)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRecalc}
+                    className="btn-outline"
+                    style={{ fontSize: 11, padding: '4px 12px' }}
+                  >
+                    คำนวณ Duration ใหม่
+                  </button>
+                </div>
+                {durationPreview && (
+                  <div data-testid="duration-preview" className="font-mono text-[11px]" style={{ color: 'var(--text-700)' }}>
+                    รวม: {durationPreview.grossDurationText} · สุทธิ: {durationPreview.netDurationText}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div>
               <label className="label">รายละเอียด / อาการเสียงานซ่อม</label>
               <input
@@ -147,28 +255,61 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
             {/* Technicians Checklist */}
             <div className="space-y-1.5">
               <label className="label">ช่างปรับผู้ปฏิบัติงาน</label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-36 overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
                 {technicians.map((t, idx) => {
                   const isChecked = editTechs.includes(t.Name)
+                  const isAdm = canEditDate || isAdminUser(user)
+                  const badge = getTechnicianBadgeInfo(t.Name, techAvailabilityMap, {
+                    isAdmin: isAdm,
+                    currentAssignedTechs: editTechs,
+                  })
+                  const disabled = !badge.canSelect
+
                   return (
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => toggleEditTechSelection(t.Name)}
-                      className={`flex items-center gap-2 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
-                        isChecked
-                          ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                      disabled={disabled}
+                      onClick={() => {
+                        if (!disabled) toggleEditTechSelection(t.Name)
+                      }}
+                      className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
+                        disabled
+                          ? 'opacity-60 bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                          : isChecked
+                            ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs cursor-pointer'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-300 cursor-pointer'
                       }`}
+                      title={disabled ? `ช่าง ${t.Name} ${badge.label}` : ''}
                     >
-                      <div
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                          isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'
-                        }`}
-                      >
-                        {isChecked && <Check size={10} strokeWidth={3} />}
+                      <div className="flex items-center gap-2 w-full">
+                        <div
+                          className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                            isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'
+                          }`}
+                        >
+                          {isChecked && <Check size={10} strokeWidth={3} />}
+                        </div>
+                        <span className="truncate">{t.Name}</span>
                       </div>
-                      <span className="truncate">{t.Name}</span>
+                      {badge.isBusy && (
+                        <span
+                          className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
+                            badge.color === 'blue'
+                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                              : badge.color === 'amber'
+                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                          }`}
+                        >
+                          {badge.color === 'blue' ? '🛠️ ' : badge.color === 'amber' ? '⚠️ ' : '🔴 '}{badge.label}
+                        </span>
+                      )}
+                      {!badge.isBusy && (
+                        <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-normal">
+                          🟢 ว่าง
+                        </span>
+                      )}
                     </button>
                   )
                 })}

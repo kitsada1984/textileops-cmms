@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo } from 'react'
+import React, { useRef, useState, useMemo, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -14,11 +14,13 @@ import {
   MapPin,
   FileText,
   BarChart3,
+  ExternalLink,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 import gemmaLogo from '../../assets/logo-gemma.png'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 import { THAI_MONTHS, getItemDayRange, getStatusMeta, resolveEffectiveActualEnd } from './PMMonthlyScheduleView'
 import { REPORT_TABLE, buildReportFilename } from '../ui/reportTheme'
 
@@ -32,8 +34,10 @@ export default function PMMonthlyPrintModal({
   daysPerMachine = 3,
   locationFilter = 'ALL',
   currentUserName = '',
+  autoOpenDesktop = true,
 }) {
   const printRef = useRef(null)
+  const hasAutoOpenedRef = useRef(false)
   const [downloading, setDownloading] = useState(false)
   const [viewMode, setViewMode] = useState('timeline') // 'timeline' (default) vs 'list'
 
@@ -57,8 +61,6 @@ export default function PMMonthlyPrintModal({
     return days
   }, [year, month, daysInMonth])
 
-  if (!open) return null
-
   const monthName = THAI_MONTHS[month - 1] || `เดือนที่ ${month}`
   const buddhistYear = year + 543
   const documentCode = `PM-SCH-${year}${String(month).padStart(2, '0')}`
@@ -80,6 +82,40 @@ export default function PMMonthlyPrintModal({
       document.title = prevTitle
     }, 1000)
   }
+
+  const handleOpenDesktopWindow = () => {
+    if (!printRef.current) return null
+    const win = openInDesktopPrintWindow(printRef.current, {
+      title: `แผนผัง PM ประจำเดือน ${monthName} ${buddhistYear}`,
+      orientation: 'landscape',
+      docNo: documentCode,
+      pageSize: 'A4',
+    })
+    if (win) {
+      onClose()
+    }
+    return win
+  }
+
+  // ── AUTO-LAUNCH DIRECT TO DESKTOP VIEW ──
+  useEffect(() => {
+    if (!open) {
+      hasAutoOpenedRef.current = false
+      return
+    }
+
+    if (autoOpenDesktop && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true
+      const timer = setTimeout(() => {
+        if (printRef.current) {
+          handleOpenDesktopWindow()
+        }
+      }, 60)
+      return () => clearTimeout(timer)
+    }
+  }, [open, autoOpenDesktop, monthName, documentCode])
+
+  if (!open) return null
 
   const handleDownloadPdf = async () => {
     const element = printRef.current
@@ -240,6 +276,17 @@ export default function PMMonthlyPrintModal({
             <Printer size={15} />
             <span className="hidden sm:inline">พิมพ์เอกสาร (A4)</span>
             <span className="sm:hidden">พิมพ์</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenDesktopWindow}
+            className="flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold border border-slate-700 shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer shrink-0 min-h-[44px]"
+            title="เปิดดูในหน้าต่างใหม่ (Desktop View) แสดงผลได้สัดส่วนแนวนอน A4 สวยงาม"
+          >
+            <ExternalLink size={14} className="text-blue-400" />
+            <span className="hidden md:inline">เปิดดูหน้าใหม่ (Desktop View)</span>
+            <span className="md:hidden">Desktop View</span>
           </button>
 
           <button

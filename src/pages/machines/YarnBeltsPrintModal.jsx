@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -8,10 +8,12 @@ import {
   Cpu,
   MapPin,
   Calendar,
+  ExternalLink,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import gemmaLogo from '../../assets/logo-gemma.png'
 import { REPORT_TABLE, buildReportFilename } from '../../components/ui/reportTheme'
+import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 
 export default function YarnBeltsPrintModal({
   open = false,
@@ -19,8 +21,42 @@ export default function YarnBeltsPrintModal({
   data = {},
   locationFilter = 'ALL',
   currentUserName = '',
+  autoOpenDesktop = true,
 }) {
   const printRef = useRef(null)
+  const hasAutoOpenedRef = useRef(false)
+
+  const handleOpenDesktopWindow = () => {
+    if (!printRef.current) return null
+    const win = openInDesktopPrintWindow(printRef.current, {
+      title: 'รายงานสายพานส่งด้าย เทป 1-5',
+      orientation: 'portrait',
+      docNo: 'BELT-REPORT',
+      pageSize: 'A4',
+    })
+    if (win) {
+      onClose()
+    }
+    return win
+  }
+
+  // ── AUTO-LAUNCH DIRECT TO DESKTOP VIEW ──
+  useEffect(() => {
+    if (!open) {
+      hasAutoOpenedRef.current = false
+      return
+    }
+
+    if (autoOpenDesktop && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true
+      const timer = setTimeout(() => {
+        if (printRef.current) {
+          handleOpenDesktopWindow()
+        }
+      }, 60)
+      return () => clearTimeout(timer)
+    }
+  }, [open, autoOpenDesktop])
 
   if (!open) return null
 
@@ -74,6 +110,17 @@ export default function YarnBeltsPrintModal({
           >
             <Printer size={16} />
             <span>พิมพ์เอกสาร / บันทึก PDF (A4)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenDesktopWindow}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold border border-slate-700 shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+            title="เปิดดูในหน้าใหม่ (Desktop View) แสดงผลได้สัดส่วน A4 สวยงาม"
+          >
+            <ExternalLink size={14} className="text-blue-400" />
+            <span className="hidden sm:inline">เปิดดูหน้าใหม่ (Desktop View)</span>
+            <span className="sm:hidden">Desktop View</span>
           </button>
 
           <button
@@ -145,12 +192,12 @@ export default function YarnBeltsPrintModal({
       `}</style>
 
       {/* ── PREVIEW CONTAINER ───────────────────────────────────── */}
-      <div className="flex-1 w-full p-4 sm:p-8 flex justify-center items-start">
+      <div className="flex-1 w-full p-2 sm:p-8 flex justify-start sm:justify-center items-start overflow-x-auto">
         {/* ── A4 PAPER SHEET ─────────────────────────────────────── */}
         <div
           id="printable-yarn-belts-report"
           ref={printRef}
-          className="w-full max-w-[210mm] min-h-[297mm] bg-white text-slate-900 p-6 sm:p-9 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative overflow-hidden"
+          className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[297mm] bg-white text-slate-900 p-6 sm:p-9 shadow-2xl rounded-sm border border-slate-200 flex flex-col justify-between font-report relative overflow-visible shrink-0 mx-auto sm:mx-0"
           style={{ boxSizing: 'border-box' }}
         >
           {/* Top Decorative Header Accent */}

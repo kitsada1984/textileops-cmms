@@ -50,6 +50,43 @@ describe('d1Client - execute query paths', () => {
     expect(res.error.message).toBe('boom')
   })
 
+  it('exposes status and retryAfter for a 429 response', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: { get: (name) => (name === 'Retry-After' ? '537' : null) },
+      json: async () => ({
+        error: 'ส่งคำขอถี่เกินไป กรุณารอ 537 วินาทีแล้วลองใหม่',
+        retry_after: 537,
+      }),
+    })
+    const client = new D1Client({ apiUrl: '/api/d1/query' })
+
+    const res = await client.from('repair_requests').insert({ problem_description: 'x' }).execute()
+
+    expect(res.data).toBeNull()
+    expect(res.error.status).toBe(429)
+    expect(res.error.retryAfter).toBe(537)
+    expect(res.error.message).toMatch(/537 วินาที/)
+  })
+
+  it('falls back to the Retry-After header when the body omits retry_after', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: { get: (name) => (name === 'Retry-After' ? '120' : null) },
+      json: async () => ({ error: 'too many' }),
+    })
+    const client = new D1Client({ apiUrl: '/api/d1/query' })
+
+    const res = await client.from('repair_requests').insert({ problem_description: 'x' }).execute()
+
+    expect(res.error.status).toBe(429)
+    expect(res.error.retryAfter).toBe(120)
+  })
+
   it('unwraps single() to the first row', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,

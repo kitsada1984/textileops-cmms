@@ -12,6 +12,7 @@ describe('PdfPreviewModal characterization', () => {
     docNo: 'DOC-1',
     sections: [{ title: 'ข้อมูลทั่วไป', fields: [{ label: 'MC', value: 'DA-1' }] }],
     signatories: [{ title: 'ผู้จัดทำ', name: 'ช่างA', date: '2026-01-01' }],
+    autoOpenDesktop: false,
   }
 
   it('renders the top bar with doc identity', () => {
@@ -45,5 +46,31 @@ describe('PdfPreviewModal characterization', () => {
     render(<PdfPreviewModal {...base} />)
 
     expect(screen.getByText('ช่างA')).toBeInTheDocument()
+  })
+
+  it('allows opening reorder drawer and reordering sections dynamically', () => {
+    render(
+      <PdfPreviewModal
+        {...base}
+        sections={[
+          { title: 'หัวข้อ 1', fields: [{ label: 'F1', value: 'V1' }] },
+          { title: 'หัวข้อ 2', fields: [{ label: 'F2', value: 'V2' }] },
+        ]}
+      />
+    )
+
+    // Open reordering drawer
+    const reorderBtn = screen.getByText(/จัดลำดับหัวข้อ/)
+    expect(reorderBtn).toBeInTheDocument()
+    fireEvent.click(reorderBtn)
+
+    expect(screen.getByText('จัดลำดับและเลือกหัวข้อการพิมพ์')).toBeInTheDocument()
+    expect(screen.getByText('รีเซ็ตลำดับเดิม')).toBeInTheDocument()
+  })
+
+  it('renders direct Desktop View loader when autoOpenDesktop is true', () => {
+    render(<PdfPreviewModal {...base} autoOpenDesktop={true} />)
+
+    expect(screen.getByText(/กำลังเตรียม.*ในรูปแบบ Desktop View/)).toBeInTheDocument()
   })
 })

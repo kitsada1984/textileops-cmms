@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { WorkOrdersDashboard } from './WorkOrdersDashboard'
 
@@ -48,5 +48,194 @@ describe('WorkOrdersDashboard characterization', () => {
 
     fireEvent.click(screen.getByTitle(/เครื่องจักร:/))
     expect(h.handleDrilldownByCause).toHaveBeenCalledWith('เครื่องจักร')
+  })
+})
+
+const liveAllJobs = [
+  {
+    id: 1,
+    Job_ID: 'WO-001',
+    WO_ID: 'WO-001',
+    MC: 'DA-301M',
+    JobType: 'REPAIR',
+    Status: 'COMPLETED',
+    StartDate: '2026-01-12',
+    EndDate: '2026-01-12',
+    StartTimestamp: '2026-01-12T08:00:00',
+    EndTimestamp: '2026-01-12T10:00:00',
+    WorkingHoursDecimal: 2,
+    Technicians: 'ช่างเอ',
+    ProblemCause: 'เครื่องจักร',
+    Details: 'ซ่อมชุดป้อนด้ายเสร็จแล้ว',
+  },
+  {
+    id: 2,
+    Job_ID: 'WO-002',
+    WO_ID: 'WO-002',
+    MC: 'DB-344M',
+    JobType: 'PM',
+    Status: 'CANCELLED',
+    StartDate: '2026-03-08',
+    EndDate: '',
+    StartTimestamp: '2026-03-08T09:00:00',
+    Technicians: 'ช่างบี',
+    ProblemCause: 'คน',
+    Details: 'ยกเลิกแผนล้างเครื่องรอบด่วน',
+  },
+  {
+    id: 3,
+    Job_ID: 'WO-RR-202603-001',
+    WO_ID: 'WO-RR-202603-001',
+    MC: 'DC-102',
+    JobType: 'REPAIR',
+    Status: 'COMPLETED',
+    StartDate: '2026-03-18',
+    EndDate: '2026-03-18',
+    StartTimestamp: '2026-03-18T08:00:00',
+    EndTimestamp: '2026-03-18T11:00:00',
+    WorkingHoursDecimal: 3,
+    Technicians: 'ช่างซี',
+    Details: 'เปลี่ยนเข็มที่ซิงค์จากใบแจ้งซ่อม',
+    Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-202603-001', req_id: 701 }),
+  },
+]
+
+const liveRepairRequests = [
+  // Already synced as WO-RR-202603-001 -> deduplicated
+  {
+    id: 701,
+    request_no: 'RR-202603-001',
+    machine_mc: 'DC-102',
+    status: 'COMPLETED',
+    problem_description: 'เข็มหัก (ซิงค์แล้ว)',
+    created_at: '2026-03-17T08:00:00',
+  },
+  // Un-synced active repair request -> must show in PENDING
+  {
+    id: 702,
+    request_no: 'RR-202603-002',
+    machine_mc: 'DD-205',
+    status: 'PENDING',
+    problem_description: 'น้ำมันรั่วซึมใต้ถาด',
+    created_at: '2026-03-22T09:30:00',
+  },
+]
+
+describe('WorkOrdersDashboard live 2-source & interactive controls', () => {
+  it('merges deduplicated Work Orders and Repair Requests including COMPLETED and CANCELLED', () => {
+    render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={liveAllJobs}
+        repairRequests={liveRepairRequests}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('แสดงผล 4 / 4 งาน (ใบสั่งงาน + แจ้งซ่อมทุกสถานะ)')).toBeInTheDocument()
+    expect(screen.getByTestId('tracking-row-WO-001')).toBeInTheDocument()
+    expect(screen.getByTestId('tracking-row-WO-002')).toBeInTheDocument()
+    expect(screen.getByTestId('tracking-row-WO-RR-202603-001')).toBeInTheDocument()
+    expect(screen.getByTestId('tracking-row-RR-202603-002')).toBeInTheDocument()
+  })
+
+  it('recalculates monthly progress bars and KPI totals when date range changes', () => {
+    render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={liveAllJobs}
+        repairRequests={liveRepairRequests}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    const marBarBefore = screen.getByTestId('month-bar-3')
+    expect(within(marBarBefore).getByText('1/3')).toBeInTheDocument()
+    expect(within(marBarBefore).getByText('33%')).toBeInTheDocument()
+
+    // Restrict range to March only -> drops WO-001 from Jan
+    fireEvent.change(screen.getByLabelText('ตั้งแต่'), { target: { value: '2026-03-01' } })
+    fireEvent.change(screen.getByLabelText('ถึง'), { target: { value: '2026-03-31' } })
+
+    expect(screen.getByText('แสดงผล 3 / 4 งาน (ใบสั่งงาน + แจ้งซ่อมทุกสถานะ)')).toBeInTheDocument()
+    expect(within(screen.getByTestId('month-bar-1')).getByText('0/0')).toBeInTheDocument()
+    expect(within(screen.getByTestId('month-bar-3')).getByText('1/3')).toBeInTheDocument()
+  })
+
+  it('shows hover popovers for both monthly progress bars and tracking rows, and routes navigation', () => {
+    const onNavigateToTask = vi.fn()
+    render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={liveAllJobs}
+        repairRequests={liveRepairRequests}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+        onNavigateToTask={onNavigateToTask}
+      />
+    )
+
+    // Hover March bar -> shows month hover popover
+    fireEvent.mouseEnter(screen.getByTestId('month-bar-3'))
+    const monthPopover = screen.getByTestId('month-hover-popover')
+    expect(monthPopover).toHaveTextContent('มีนาคม 2569')
+    expect(monthPopover).toHaveTextContent('3 งาน')
+
+    // Hover specific task row -> updates detail popover & allows navigation
+    fireEvent.mouseEnter(screen.getByTestId('tracking-row-WO-002'))
+    const taskPopover = screen.getByTestId('task-detail-popover')
+    expect(taskPopover).toHaveTextContent('WO-002')
+    expect(taskPopover).toHaveTextContent('ยกเลิกแผนล้างเครื่องรอบด่วน')
+    expect(taskPopover).toHaveTextContent('ช่างบี')
+
+    fireEvent.click(within(taskPopover).getByRole('button', { name: /ไปที่รายการ/ }))
+    expect(onNavigateToTask).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'WO-002', source: 'WORK_ORDER' })
+    )
+  })
+
+  it('filters tracking table via quick chip & status pipeline pill', () => {
+    render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={liveAllJobs}
+        repairRequests={liveRepairRequests}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /ยกเลิก \(1\)/ }))
+    expect(screen.getByTestId('tracking-row-WO-002')).toBeInTheDocument()
+    expect(screen.queryByTestId('tracking-row-WO-001')).not.toBeInTheDocument()
+  })
+
+  it('transitions to monthly schedule view when opening monthly progress and returns to overview', () => {
+    render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={liveAllJobs}
+        repairRequests={liveRepairRequests}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    // Click March month bar to select March
+    fireEvent.click(screen.getByTestId('month-bar-3'))
+
+    // In MonthHoverPopover, click button to open monthly schedule
+    const openBtn = screen.getByRole('button', { name: /เปิดดูแผนความคืบหน้าเครื่อง & Design/ })
+    fireEvent.click(openBtn)
+
+    // Now in WorkOrdersMonthlyScheduleView
+    expect(screen.getByText(/ความคืบหน้ารายเดือน: มีนาคม 2569/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /กลับภาพรวมทั้งปี/ })).toBeInTheDocument()
+
+    // Click back to overview
+    fireEvent.click(screen.getByRole('button', { name: /กลับภาพรวมทั้งปี/ }))
+    expect(screen.getByText('จุดคอขวดรายสถานะ (รวมรออนุมัติ เสร็จสิ้น และยกเลิก)')).toBeInTheDocument()
   })
 })

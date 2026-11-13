@@ -221,18 +221,25 @@ export function CylinderCard({
     : (c.Serial_NOW || '—')
   const clean = ['STANDARD', 'SCRAP', 'REPAIR', 'RESERVE'].includes(display)
   const isInUse = c.Machine_Ref && String(c.Machine_Ref).startsWith('In-use')
+  const currentMachine = String(c.NewMC || '').trim()
 
   return (
     <div
       onClick={() => onDetail(c)}
       className="card p-3 border-l-4 border-l-blue-500 border-slate-200 dark:border-slate-800 transition-all active:scale-[0.99] cursor-pointer shadow-xs hover:shadow-md"
     >
-      {/* Top Header: Serial_NOW, Machine_Ref, Status */}
+      {/* Top Header: NewMC, Location, Machine_Ref, Status */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-base font-black text-blue-600 dark:text-blue-400 tracking-tight truncate">
-            {c.Serial_NOW || '—'}
-          </span>
+          {currentMachine ? (
+            <span className="font-mono text-base font-black text-blue-600 dark:text-blue-400 tracking-tight truncate">
+              {currentMachine}
+            </span>
+          ) : (
+            <span className="font-mono text-sm font-bold text-slate-400 dark:text-slate-500 italic tracking-tight truncate">
+              ไม่มีเครื่อง
+            </span>
+          )}
           {c.Location && (
             <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold flex-shrink-0">
               {c.Location}
@@ -279,7 +286,7 @@ export function CylinderCard({
             </span>
             {c.Needle && <span>เข็ม: {c.Needle}</span>}
             {c.Feeder && <span>Feeder: {c.Feeder}</span>}
-            {c.NewMC && <span className="text-slate-400">Mc: {c.NewMC}</span>}
+            {c.Serial_NOW && <span className="text-slate-400">SN: {c.Serial_NOW}</span>}
           </div>
         </div>
       </div>

@@ -23,6 +23,7 @@ import {
   buildPreset,
   buildTechnicianPreset,
   buildSupervisorPreset,
+  buildViewerPreset,
   EMPTY,
 } from './userParts.jsx'
 
@@ -418,6 +419,10 @@ export default function UsersPage() {
                   <button className="btn-outline" style={{fontSize:11,padding:'4px 12px'}}
                     onClick={() => setForm(p => ({...p, permissions: buildPreset(['view'])}))}>
                     ดูอย่างเดียวทุกเมนู
+                  </button>
+                  <button className="btn-outline" style={{fontSize:11,padding:'4px 12px'}}
+                    onClick={() => setForm(p => ({...p, permissions: buildViewerPreset()}))}>
+                    เริ่มต้น 12 เมนู (ดูอย่างเดียว)
                   </button>
                   <button className="btn-outline" style={{fontSize:11,padding:'4px 12px'}}
                     onClick={() => setForm(p => ({...p, permissions: {}}))}>

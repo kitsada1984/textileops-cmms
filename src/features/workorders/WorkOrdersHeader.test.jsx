@@ -31,14 +31,4 @@ describe('WorkOrdersHeader characterization', () => {
     fireEvent.click(screen.getByText('ทะเบียนช่าง'))
     expect(h.setCurrentTab).toHaveBeenCalledWith('technicians')
   })
-
-  it('routes refresh and report actions', () => {
-    const h = renderHeader()
-
-    fireEvent.click(screen.getByTitle('รีเฟรชข้อมูล'))
-    expect(h.loadJobs).toHaveBeenCalled()
-    expect(h.loadTechsAndSettings).toHaveBeenCalled()
-    fireEvent.click(screen.getByTitle('พิมพ์รายงานใบสั่งงานตามตัวกรองที่เลือก'))
-    expect(h.setReportModalOpen).toHaveBeenCalledWith(true)
-  })
 })

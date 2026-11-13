@@ -358,8 +358,8 @@ export default function Cylinders() {
   const [detailRec, setDetailRec] = useState(null)
   const [qrRec, setQrRec] = useState(null)
   const [batchQrOpen, setBatchQrOpen] = useState(false)
-  const [showMachineRefSummary, setShowMachineRefSummary] = useState(true)
-  const [showSummary, setShowSummary] = useState(true)
+  const [showMachineRefSummary, setShowMachineRefSummary] = useState(false)
+  const [showSummary, setShowSummary] = useState(false)
 
   const summary = useMemo(() => buildCylinderSummary(data, { onlyInUse: specOnlyInUse }), [data, specOnlyInUse])
   const machineRefSummary = useMemo(() => buildMachineRefSummary(data), [data])
@@ -580,49 +580,48 @@ export default function Cylinders() {
   return (
     <div className="space-y-5">
       {/* ── SUB-TAB NAVIGATION: 1. รายการกระบอก | 2. พิมพ์ Tack | 3. พิมพ์ Tack Spare ── */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div
+        className="tab-strip mb-4 pb-2 sm:pb-1.5 flex-nowrap"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         <button
           type="button"
           onClick={() => setActiveTab('list')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-            activeTab === 'list'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
+          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'list' ? 'tab-pill-active' : ''}`}
         >
-          <Disc size={15} />
-          <span>รายการกระบอก</span>
-          <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-            activeTab === 'list' ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-          }`}>{data.length}</span>
+          <Disc size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">รายการกระบอก</span>
+          <span className={`tab-pill-badge shrink-0 ${activeTab === 'list' ? 'bg-white/20 text-white' : ''}`}>
+            {data.length}
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('print_machine_tag')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${
             activeTab === 'print_machine_tag'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30 scale-[1.02]'
+              : ''
           }`}
         >
-          <Tag size={15} />
-          <span>พิมพ์ Tack</span>
-          <span className="text-[10px] opacity-80 font-mono">(20x7cm เครื่องปัจจุบัน)</span>
+          <Tag size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">พิมพ์ Tack</span>
+          <span className="text-[10px] opacity-80 font-mono whitespace-nowrap shrink-0">(20x7cm เครื่องปัจจุบัน)</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('print_tag')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${
             activeTab === 'print_tag'
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-500/30 scale-[1.02]'
+              : ''
           }`}
         >
-          <Tag size={15} />
-          <span>พิมพ์ Tack Spare</span>
-          <span className="text-[10px] opacity-80 font-mono">(A4 แนวนอน)</span>
+          <Tag size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">พิมพ์ Tack Spare</span>
+          <span className="text-[10px] opacity-80 font-mono whitespace-nowrap shrink-0">(A4 แนวนอน)</span>
         </button>
       </div>
 
@@ -744,11 +743,11 @@ export default function Cylinders() {
               <button
                 type="button"
                 onClick={() => setSelectedMachineRef('')}
-                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
                 title="กดเพื่อล้างการกรอง"
               >
-                <span>กรอง: <strong>{selectedMachineRef}</strong></span>
-                <span className="text-amber-600 dark:text-amber-400 font-black text-xs">✕</span>
+                <span className="whitespace-nowrap">กรอง: <strong>{selectedMachineRef}</strong></span>
+                <span className="text-amber-600 dark:text-amber-400 font-black text-xs shrink-0">✕</span>
               </button>
             )}
           </div>
@@ -856,11 +855,11 @@ export default function Cylinders() {
                 <button
                   type="button"
                   onClick={() => setSelectedGroup('')}
-                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                   title="คลิกเพื่อล้างตัวกรองกลุ่มสเปกนี้"
                 >
-                  <span>ล้างตัวกรอง ({selectedGroup.replace(/\|/g, ', ')})</span>
-                  <X size={12} />
+                  <span className="whitespace-nowrap">ล้างตัวกรอง ({selectedGroup.replace(/\|/g, ', ')})</span>
+                  <X size={12} className="shrink-0" />
                 </button>
               )}
             </div>

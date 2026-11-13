@@ -63,6 +63,9 @@ export function extractSingleRepairRequestPending(req) {
     technicians: String(req.technician_name || '').trim(),
     createdAt: req.created_at || '',
     priority: req.priority || 'NORMAL',
+    reqId: req.id || req.request_no || id,
+    cylinder_serial: req.cylinder_serial || '',
+    raw: req,
   }
 }
 
@@ -134,8 +137,26 @@ export function filterPendingTasks(tasks = [], search = '', typeFilter = 'ALL') 
 export function buildInterruptionTaskNameFromPending(task) {
   if (!task) return ''
   const sourceName = task.source === 'REPAIR_REQUEST' ? 'แจ้งซ่อม' : 'ใบงาน'
-  const snippet = task.details ? ` (${task.details.slice(0, 30)})` : ''
+  const cleanDetails = String(task.details || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .trim()
+  const snippet = cleanDetails ? ` (${cleanDetails.slice(0, 30)})` : ''
   return `[งานแทรก] ${task.mc}: ${sourceName} ${task.refId}${snippet}`
+}
+
+/**
+ * Intelligently parses target machine MC and repair request number (e.g. RR202611-0035) from an interruption task name.
+ */
+export function parseInterruptionTargetFromTitle(taskName = '') {
+  if (!taskName) return { reqNo: null, mc: null }
+  const reqMatch = String(taskName).match(/RR\d{6}-\d{4}|REQ-[\w-]+/i)
+  const mcMatch =
+    String(taskName).match(/\[งานแทรก\]\s*([^:\s]+)/i) ||
+    String(taskName).match(/(?:เครื่อง|M\/C|MC)\s*[:\s]*([A-Za-z0-9_-]+)/i)
+  return {
+    reqNo: reqMatch ? reqMatch[0] : null,
+    mc: mcMatch ? mcMatch[1].trim() : null,
+  }
 }
 
 /**

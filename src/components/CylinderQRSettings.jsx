@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Check, RotateCcw } from 'lucide-react'
-import { QR_FIELDS, QR_DEFAULTS, loadQRSettings, saveQRSettings } from '../utils/qrSettings'
+import { QR_FIELDS, QR_DEFAULTS, QR_FIELD_LABEL_MAP, loadQRSettings, saveQRSettings } from '../utils/qrSettings'
+
+const QR_FIELD_ORDER = new Map(QR_FIELDS.map((f, index) => [f.key, index]))
 
 const SIZE_OPTS = [
   { value: 100, label: 'เล็ก', desc: '100 px' },
@@ -12,15 +14,20 @@ const SIZE_OPTS = [
 export default function QRSettingsModal({ open, onClose }) {
   const [cfg, setCfg] = useState(loadQRSettings)
 
+  useEffect(() => {
+    if (open) setCfg(loadQRSettings())
+  }, [open])
+
   if (!open) return null
 
   const toggleField = (key) => {
-    setCfg(s => ({
-      ...s,
-      displayFields: s.displayFields.includes(key)
+    setCfg(s => {
+      const next = s.displayFields.includes(key)
         ? s.displayFields.filter(k => k !== key)
-        : [...s.displayFields, key],
-    }))
+        : [...s.displayFields, key]
+      next.sort((a, b) => (QR_FIELD_ORDER.get(a) ?? 999) - (QR_FIELD_ORDER.get(b) ?? 999))
+      return { ...s, displayFields: next }
+    })
   }
 
   const handleSave = () => {
@@ -28,7 +35,7 @@ export default function QRSettingsModal({ open, onClose }) {
     onClose()
   }
 
-  const handleReset = () => setCfg({ ...QR_DEFAULTS })
+  const handleReset = () => setCfg({ ...QR_DEFAULTS, displayFields: [...QR_DEFAULTS.displayFields] })
 
   return createPortal(
     <>
@@ -123,24 +130,14 @@ export default function QRSettingsModal({ open, onClose }) {
                 </span>
               </div>
 
-              {/* Always-on: Serial */}
+              {/* QR Payload notice */}
               <div style={{
-                padding: '10px 14px', borderRadius: 11, marginBottom: 6,
+                padding: '9px 14px', borderRadius: 11, marginBottom: 8,
                 background: 'rgba(99,102,241,0.06)',
                 border: '1px solid rgba(99,102,241,0.2)',
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                fontSize: 11, color: 'var(--text-600)', lineHeight: 1.5,
               }}>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-800)' }}>Serial ปัจจุบัน</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-400)', marginTop: 1 }}>Serial_NOW · แสดงเสมอ (ข้อมูลใน QR)</div>
-                </div>
-                <div style={{
-                  width: 22, height: 22, borderRadius: 7, flexShrink: 0,
-                  background: '#6366f1',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  <Check size={12} strokeWidth={3} style={{ color: '#fff' }} />
-                </div>
+                ข้อมูลที่ฝังใน QR Code ใช้ลิงก์แจ้งซ่อมของ <strong style={{ color: 'var(--text-800)' }}>Serial ปัจจุบัน (Serial_NOW)</strong> เสมอ สามารถเลือกคอลัมน์ข้อความบนป้ายสติกเกอร์ได้จากรายการด้านล่าง
               </div>
 
               {/* Toggleable fields */}
@@ -202,14 +199,16 @@ export default function QRSettingsModal({ open, onClose }) {
               background: 'var(--bg-page)', border: '1px solid var(--border-subtle)',
               fontSize: 11, color: 'var(--text-500)', lineHeight: 1.6,
             }}>
-              ลำดับการแสดง: <strong style={{ color: 'var(--text-700)' }}>Serial</strong>
-              {cfg.displayFields.length > 0 && (
-                <> → {cfg.displayFields.map((k, i) => (
+              ลำดับการแสดง:{' '}
+              {cfg.displayFields.length > 0 ? (
+                cfg.displayFields.map((k, i) => (
                   <span key={k}>
-                    <strong style={{ color: 'var(--text-700)' }}>{k}</strong>
+                    <strong style={{ color: 'var(--text-700)' }}>{QR_FIELD_LABEL_MAP[k] || k}</strong>
                     {i < cfg.displayFields.length - 1 && ' → '}
                   </span>
-                ))}</>
+                ))
+              ) : (
+                <strong style={{ color: 'var(--text-400)' }}>ไม่ได้เลือกคอลัมน์แสดงผล</strong>
               )}
             </div>
           </div>

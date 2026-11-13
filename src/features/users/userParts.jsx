@@ -330,5 +330,16 @@ export function buildSupervisorPreset() {
   return out
 }
 
+/* ─── Viewer default (12 operational menus, view-only) ───────────────────────
+   Must stay in sync with VIEWER_DEFAULT_PERMISSIONS in
+   functions/api/auth/line/callback.js and functions/api/line-webhook.js */
+export const VIEWER_MENU_KEYS = ['dashboard', 'machines', 'cylinders', 'workorders', 'pm', 'designbom', 'needlestock', 'spareparts', 'purchasing', 'stock', 'reports', 'logs']
+
+export function buildViewerPreset() {
+  const out = {}
+  VIEWER_MENU_KEYS.forEach(k => { out[k] = ['view'] })
+  return out
+}
+
 /* ─── Main page ───────────────────────────────────────────────────────── */
-export const EMPTY = { username: '', password: '', full_name: '', role: 'user', status: 'active', permissions: {} }
+export const EMPTY = { username: '', password: '', full_name: '', role: 'user', status: 'active', permissions: buildViewerPreset() }

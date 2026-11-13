@@ -36,7 +36,11 @@ export function PdfDataTable({ gateKey, table, themeAccent, isExcluded, headerFi
   return (
     <>
       {!isExcluded(gateKey) && table && table.rows && table.rows.length > 0 && (
-        <div className="space-y-2 mt-4">
+        <div
+          data-pdf-section={gateKey}
+          data-section-title={table.title || (gateKey === 'history' ? 'ประวัติย้อนหลัง' : 'ตารางข้อมูลหลัก')}
+          className="space-y-2 mt-4"
+        >
           {table.title && (
             <PdfSectionHeading title={table.title} accent={themeAccent} />
           )}

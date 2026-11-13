@@ -6,6 +6,7 @@ import {
   buildRepairCompletedFlexMessage,
   buildTestFlexMessage,
   buildWorkOrderAssignedFlexMessage,
+  buildInterruptionAssignedFlexMessage,
 } from './lineFlexBuilder'
 import {
   loadLineSettings,
@@ -13,6 +14,10 @@ import {
   DEFAULT_LINE_SETTINGS,
   resolveTechniciansLineIds,
   notifyLineWorkOrderAssigned,
+  notifyLineNewRepair,
+  notifyLineTechnician,
+  notifyLineInterruptionAssigned,
+  getTechnicianLineId,
   isValidLineTargetId,
   namesMatch,
 } from './line'
@@ -240,6 +245,20 @@ describe('Work Order LINE Notifications', () => {
     expect(namesMatch('Kitsada (กริช)', 'กริช')).toBe(true)
     expect(namesMatch('🍓ศ.สพ.คนเพชรบูรณ์🍓', 'ศ.สพ.คนเพชรบูรณ์')).toBe(true)
     expect(namesMatch('ช่างหนึ่ง', 'หนึ่ง')).toBe(true)
+    expect(namesMatch('Kitsada (หนึ่ง)', 'kitsada(ช่าง)')).toBe(false)
+    expect(namesMatch('kitsada(ช่าง)', 'kitsada (ช่าง)')).toBe(true)
+  })
+
+  it('resolves technician Line ID with exact match priority over same base names', () => {
+    const cfg = {
+      technicians: [
+        { name: 'Kitsada (หนึ่ง)', user_id: 'U66f2b207af94e739c10a3cf937af2965' },
+        { name: 'kitsada(ช่าง)', user_id: 'Uc25ed474096368484a90164c4403c98d' },
+      ],
+    }
+    expect(getTechnicianLineId(cfg, 'kitsada(ช่าง)')).toBe('Uc25ed474096368484a90164c4403c98d')
+    expect(getTechnicianLineId(cfg, 'kitsada (ช่าง)')).toBe('Uc25ed474096368484a90164c4403c98d')
+    expect(getTechnicianLineId(cfg, 'Kitsada (หนึ่ง)')).toBe('U66f2b207af94e739c10a3cf937af2965')
   })
 
   it('resolves technicians from in-memory objects and system users, ignoring invalid UUIDs', async () => {
@@ -311,5 +330,131 @@ describe('Work Order LINE Notifications', () => {
       'U66f2b207af94e739c10a3cf937af2965',
       'Ub378d0152701fafc1a3605cabf2e73e4',
     ])
+  })
+})
+
+describe('Repair LINE Notification Client Helpers', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('skips duplicate notification if server_notified flag is present', async () => {
+    const resNew = await notifyLineNewRepair({ id: 'r1', server_notified: true }, null)
+    expect(resNew.ok).toBe(true)
+    expect(resNew.skipped).toBe(true)
+    expect(resNew.reason).toContain('Already notified by server')
+
+    const resTech = await notifyLineTechnician({ id: 'r1', technician_name: 'ช่างหนึ่ง', server_notified: true })
+    expect(resTech.ok).toBe(true)
+    expect(resTech.skipped).toBe(true)
+    expect(resTech.reason).toContain('Already notified by server')
+  })
+
+  it('relays new repair to serverless proxy when client lacks direct token', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, sent: { supervisors: 1, technician: 1 } }),
+    })
+    globalThis.fetch = mockFetch
+
+    const res = await notifyLineNewRepair(
+      {
+        id: 'r2',
+        request_no: 'RR202611-0099',
+        machine_mc: 'MC-10',
+        cylinder_serial: 'CYL-99',
+        problem_description: 'เข็มหัก',
+        repair_type: 'EASY',
+        technician_name: 'ช่างหนึ่ง',
+      },
+      null,
+      true
+    )
+
+    expect(res.ok).toBe(true)
+    const lineCall = mockFetch.mock.calls.find((c) => String(c[0]).includes('/api/line-notify'))
+    expect(lineCall).toBeTruthy()
+    const fetchBody = JSON.parse(lineCall[1].body)
+    expect(fetchBody.type).toBe('repair_new')
+    expect(fetchBody.isEasy).toBe(true)
+    expect(fetchBody.request.technician_name).toBe('ช่างหนึ่ง')
+  })
+
+  it('relays technician assignment to serverless proxy when client lacks token', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, sent: { technician: 1 } }),
+    })
+    globalThis.fetch = mockFetch
+
+    const res = await notifyLineTechnician({
+      id: 'r3',
+      request_no: 'RR202611-0100',
+      technician_name: 'ช.ต๋อง',
+      status: 'APPROVED',
+    })
+
+    expect(res.ok).toBe(true)
+    const lineCall = mockFetch.mock.calls.find((c) => String(c[0]).includes('/api/line-notify'))
+    expect(lineCall).toBeTruthy()
+    const fetchBody = JSON.parse(lineCall[1].body)
+    expect(fetchBody.type).toBe('repair_approve')
+    expect(fetchBody.request.technician_name).toBe('ช.ต๋อง')
+  })
+
+  it('buildInterruptionAssignedFlexMessage builds valid Flex with instant accept URL', () => {
+    const job = { id: 'job-123', MC: 'DA-301M', Job_ID: 'WO-2026-99' }
+    const logEntry = { id: 'INT-999', task_name: 'ไปช่วยเปลี่ยนกระบอก MC-201', created_by: 'หัวหน้าสมหมาย' }
+    const flex = buildInterruptionAssignedFlexMessage({
+      job,
+      logEntry,
+      techName: 'สมชาย',
+      appBaseUrl: 'https://cmms.gemmaknits.com',
+    })
+
+    expect(flex.type).toBe('flex')
+    expect(flex.altText).toContain('ดึงตัวช่าง สมชาย')
+    expect(flex.altText).toContain('ไปช่วย ไปช่วยเปลี่ยนกระบอก MC-201')
+    expect(flex.contents.header.contents[1].text).toContain('แจ้งเตือนงานแทรกด่วน')
+
+    const footerButtons = flex.contents.footer.contents
+    const acceptBtn = footerButtons[0]
+    expect(acceptBtn.action.label).toContain('กดรับงานแทรกทันที')
+    expect(acceptBtn.action.uri).toContain('action=accept_interrupt')
+    expect(acceptBtn.action.uri).toContain('jobId=job-123')
+    expect(acceptBtn.action.uri).toContain('logId=INT-999')
+    expect(acceptBtn.action.uri).toContain(`tech=${encodeURIComponent('สมชาย')}`)
+  })
+
+  it('notifyLineInterruptionAssigned sends Flex message to resolved technician LINE ID', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true }),
+    })
+    globalThis.fetch = mockFetch
+
+    const job = { id: 'job-100', MC: 'DA-101', Job_ID: 'WO-100' }
+    const logEntry = { id: 'INT-1', task_name: 'ช่วยแก้ผ้าหนา' }
+
+    const res = await notifyLineInterruptionAssigned({
+      job,
+      logEntry,
+      pulledTechs: ['สมชาย'],
+      extra: {
+        technicians: [
+          { Name: 'สมชาย', Line_ID: 'U11111111111111111111111111111111' },
+        ],
+      },
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.sentCount).toBe(1)
+    const lineCall = mockFetch.mock.calls.find((c) => String(c[0]).includes('/api/line-notify'))
+    expect(lineCall).toBeTruthy()
+    const fetchBody = JSON.parse(lineCall[1].body)
+    expect(fetchBody.type).toBe('flex')
+    expect(fetchBody.targetId).toBe('U11111111111111111111111111111111')
+    expect(fetchBody.messages[0].altText).toContain('ดึงตัวช่าง สมชาย')
   })
 })

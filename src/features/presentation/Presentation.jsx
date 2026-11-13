@@ -1726,7 +1726,7 @@ export default function Presentation() {
                         className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm font-bold cursor-pointer transition-all active:scale-95"
                       >
                         <QrCode size={16} />
-                        <span>ทดลองเปิดหน้าแจ้งซ่อมจริงของเครื่อง MC-12</span>
+                        <span className="line-clamp-2">เปิดแจ้งซ่อม MC-12</span>
                         <ExternalLink size={14} />
                       </button>
                     </div>

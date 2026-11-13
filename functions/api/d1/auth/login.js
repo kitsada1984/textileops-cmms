@@ -1,29 +1,30 @@
 // functions/api/d1/auth/login.js
 // Cloudflare Pages Function: D1-native login (username + SHA-256 password hash stored in users table)
 
-import { CORS_HEADERS, jsonResponse, verifyPasswordHash, maybeRehashPassword, createAuthToken } from '../../_auth.js'
+import { corsHeaders, jsonResponse, verifyPasswordHash, maybeRehashPassword, createAuthToken } from '../../_auth.js'
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 export async function onRequestPost(context) {
   const { request, env } = context
+  const jr = (d, s) => jsonResponse(d, s, request)
   const db = env.DB || env.textileops_db
 
-  if (!db) return jsonResponse({ ok: false, error: 'D1 Database binding (DB) not configured' }, 500)
+  if (!db) return jr({ ok: false, error: 'D1 Database binding (DB) not configured' }, 500)
 
   let body
   try {
     body = await request.json()
   } catch {
-    return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400)
+    return jr({ ok: false, error: 'Invalid JSON body' }, 400)
   }
 
   const username = String(body.username || '').trim().toLowerCase()
   const password = String(body.password || '')
   if (!username || !password) {
-    return jsonResponse({ ok: false, error: 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน' }, 400)
+    return jr({ ok: false, error: 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน' }, 400)
   }
 
   try {
@@ -33,8 +34,8 @@ export async function onRequestPost(context) {
       .first()
 
     const valid = row && await verifyPasswordHash(password, row.password_hash, row.password_salt)
-    if (!valid) return jsonResponse({ ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }, 401)
-    if (row.status === 'inactive') return jsonResponse({ ok: false, error: 'บัญชีนี้ถูกปิดใช้งาน' }, 403)
+    if (!valid) return jr({ ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }, 401)
+    if (row.status === 'inactive') return jr({ ok: false, error: 'บัญชีนี้ถูกปิดใช้งาน' }, 403)
 
     // Dual-verify migration: upgrade legacy unsalted hashes on successful login.
     await maybeRehashPassword(db, row, password)
@@ -66,9 +67,9 @@ export async function onRequestPost(context) {
       console.warn('Login audit log failed:', auditErr?.message)
     }
 
-    return jsonResponse({ ok: true, token, user })
+    return jr({ ok: true, token, user })
   } catch (err) {
     console.error('Login failed:', err?.message)
-    return jsonResponse({ ok: false, error: 'เกิดข้อผิดพลาดของระบบ กรุณาลองใหม่อีกครั้ง' }, 500)
+    return jr({ ok: false, error: 'เกิดข้อผิดพลาดของระบบ กรุณาลองใหม่อีกครั้ง' }, 500)
   }
 }

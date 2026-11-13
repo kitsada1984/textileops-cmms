@@ -102,7 +102,7 @@ async function runWithSchemaRetry(payload, executeQuery) {
     const errMsg = String(lastResult.error.message || '')
     const missingCol = findMissingColumn(errMsg)
     if (missingCol && missingCol in currentPayload) {
-      console.warn(`[RepairLifecycle] Column '${missingCol}' not found in DB schema — removing and retrying (attempt ${retryCount})`)
+      console.warn(`[RepairLifecycle] Column '${missingCol}' not found in DB schema - removing and retrying (attempt ${retryCount})`)
       delete currentPayload[missingCol]
       lastResult = await executeQuery(currentPayload)
     } else {
@@ -173,9 +173,13 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
     approved_by: String(approvalPayload.approved_by || 'Supervisor').trim(),
   }
 
-  const { data: updatedData } = await runWithSchemaRetry(payload, (p) =>
-    db.from('repair_requests').update(p).eq('id', id).select().single()
-  )
+  const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
+  const idField = isReqNo ? 'request_no' : 'id'
+
+  const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
+    const q = db.from('repair_requests').update(p).eq(idField, id).select()
+    return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+  })
 
   const normalized = normalizeRepairRecord({
     ...(updatedData || {}),
@@ -217,9 +221,13 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     ...(completionPayload.cylinder_serial ? { cylinder_serial: completionPayload.cylinder_serial } : {}),
   }
 
-  const { data: updatedData } = await runWithSchemaRetry(payload, (p) =>
-    db.from('repair_requests').update(p).eq('id', id).select().single()
-  )
+  const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
+  const idField = isReqNo ? 'request_no' : 'id'
+
+  const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
+    const q = db.from('repair_requests').update(p).eq(idField, id).select()
+    return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+  })
 
   const normalized = normalizeRepairRecord({
     ...(updatedData || {}),

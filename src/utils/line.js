@@ -13,6 +13,7 @@ import {
   buildSpareNeedleRequestFlexMessage,
   buildTestFlexMessage,
   buildWorkOrderAssignedFlexMessage,
+  buildInterruptionAssignedFlexMessage,
 } from './lineFlexBuilder'
 
 const STORAGE_KEY = 'line_settings'
@@ -35,6 +36,8 @@ export const DEFAULT_LINE_SETTINGS = {
   notify_on_approve: true,
   notify_on_complete: true,
   notify_on_workorder: true,
+  quota_warning_threshold: 15,
+  quota_notify_supervisor: true,
   // LINE Login (OAuth 2.1)
   login_enabled: true,
   login_channel_id: '',
@@ -167,19 +170,78 @@ export function getNeedleKeeperLineIds(cfg) {
   return getSupervisorLineIds(cfg)
 }
 
+export function normalizeNameForExact(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/\s*\(\s*/g, '(')
+    .replace(/\s*\)\s*/g, ')')
+}
+
 export function getTechnicianLineId(cfg, technicianName) {
-  const norm = (s) => String(s || '').trim().toLowerCase()
-  const target = norm(technicianName)
-  const match = cfg.technicians?.find(t => norm(t.name) === target)
-  if (match?.user_id?.trim()) return match.user_id.trim()
+  if (!technicianName) return null
+  const normTech = String(technicianName || '').trim()
+  if (!normTech) return null
+
+  const normExactTarget = normalizeNameForExact(normTech)
+
+  // 1. Exact match from cfg.technicians
+  if (Array.isArray(cfg?.technicians)) {
+    const exactMatch = cfg.technicians.find((t) => {
+      const raw = t?.user_id || t?.Line_ID || t?.line_id
+      return normalizeNameForExact(t?.name || t?.Name) === normExactTarget && isValidLineTargetId(raw)
+    })
+    if (exactMatch) {
+      const raw = exactMatch.user_id || exactMatch.Line_ID || exactMatch.line_id
+      return raw.trim()
+    }
+  }
+
+  // 2. Exact match from localStorage technicians table
   try {
     const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
-    const reg = stored.find(t => norm(t.Name) === target || norm(t.name) === target)
-    if (reg?.Line_ID?.trim() || reg?.line_id?.trim()) return (reg.Line_ID || reg.line_id).trim()
+    if (Array.isArray(stored)) {
+      const exactMatch = stored.find((t) => {
+        const rawId = t?.Line_ID || t?.line_id || t?.user_id
+        return normalizeNameForExact(t?.Name || t?.name) === normExactTarget && isValidLineTargetId(rawId)
+      })
+      if (exactMatch) {
+        const raw = exactMatch.Line_ID || exactMatch.line_id || exactMatch.user_id
+        return raw.trim()
+      }
+    }
   } catch {}
-  if (cfg.target_group_id?.trim()) return cfg.target_group_id.trim()
-  const supers = getSupervisorLineIds(cfg)
-  return supers[0] || null
+
+  // 3. Fuzzy match from cfg.technicians via namesMatch
+  if (Array.isArray(cfg?.technicians)) {
+    const match = cfg.technicians.find((t) => {
+      const raw = t?.user_id || t?.Line_ID || t?.line_id
+      return namesMatch(t?.name || t?.Name, normTech) && isValidLineTargetId(raw)
+    })
+    if (match) {
+      const raw = match.user_id || match.Line_ID || match.line_id
+      return raw.trim()
+    }
+  }
+
+  // 4. Fuzzy match from localStorage technicians table via namesMatch
+  try {
+    const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
+    if (Array.isArray(stored)) {
+      const match = stored.find((t) => {
+        const rawId = t?.Line_ID || t?.line_id || t?.user_id
+        return namesMatch(t?.Name || t?.name, normTech) && isValidLineTargetId(rawId)
+      })
+      if (match) {
+        const raw = match.Line_ID || match.line_id || match.user_id
+        return raw.trim()
+      }
+    }
+  } catch {}
+
+  // STRICT RULE: Never fall back to supervisor or group for a technician!
+  return null
 }
 
 /**
@@ -223,62 +285,83 @@ export async function sendLineNotification(payload) {
  */
 export async function notifyLineNewRepair(request, cylinder, isEasyRepair = false) {
   try {
+    // 0. If already dispatched by Cloudflare server-side Worker, skip duplicate
+    if (request?.server_notified) {
+      return { ok: true, skipped: true, reason: 'Already notified by server' }
+    }
+
     const cfg = await loadLineSettingsDB()
-    if (!cfg.is_enabled || !cfg.notify_on_new_request) {
+    if (cfg.is_enabled === false || cfg.notify_on_new_request === false) {
       return { ok: false, skipped: true, reason: 'LINE notification disabled' }
     }
 
-    const easy = isEasyRepair || request.repair_type === 'EASY' || (request.status === 'APPROVED' && request.technician_name)
-    const effectiveProvider = (cfg.provider === 'line_oa' || (cfg.channel_access_token && !cfg.notify_token)) ? 'line_oa' : 'line_notify'
+    const easy = Boolean(
+      isEasyRepair ||
+      request.repair_type === 'EASY' ||
+      request.status === 'APPROVED' ||
+      (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+    )
 
-    if (effectiveProvider === 'line_oa') {
-      if (!cfg.channel_access_token) {
-        return { ok: false, skipped: true, reason: 'LINE Channel Access Token not configured' }
-      }
-
-      const targetIds = getSupervisorLineIds(cfg)
-      if (!targetIds.length) {
-        return { ok: false, skipped: true, reason: 'No Supervisor LINE User IDs or Group ID configured' }
-      }
-
-      const flexMsg = buildRepairRequestFlexMessage(request, cylinder, cfg.app_base_url, easy)
-
-      const results = await Promise.all(
-        targetIds.map(targetId =>
-          sendLineNotification({
+    // SCENARIO 1 (EASY): NEVER notify supervisors! Route directly to technician!
+    if (easy) {
+      if (request.technician_name) {
+        const targetId = getTechnicianLineId(cfg, request.technician_name)
+        if (cfg.channel_access_token && targetId && targetId.startsWith('U')) {
+          const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url, true)
+          return await sendLineNotification({
             type: 'flex',
             token: cfg.channel_access_token,
             targetId,
             messages: [flexMsg],
           })
-        )
-      )
+        }
+        return await sendLineNotification({
+          type: 'repair_new',
+          request,
+          cylinder,
+          isEasy: true,
+        })
+      }
+      return { ok: true, skipped: true, reason: 'EASY repair without designated technician' }
+    }
 
-      return results[0] || { ok: true }
+    // SCENARIO 2 (COMPLEX): Notify supervisor personal LINE only
+    const effectiveProvider = (cfg.provider === 'line_oa' || (cfg.channel_access_token && !cfg.notify_token)) ? 'line_oa' : 'line_notify'
+
+    if (effectiveProvider === 'line_oa') {
+      // Relay to serverless proxy: server enforces exact 1 target to supervisor personal LINE
+      return await sendLineNotification({
+        type: 'repair_new',
+        request,
+        cylinder,
+        isEasy: false,
+      })
     } else {
       if (!cfg.notify_token) {
-        return { ok: false, skipped: true, reason: 'LINE Notify Token not configured' }
+        return await sendLineNotification({
+          type: 'repair_new',
+          request,
+          cylinder,
+          isEasy: false,
+        })
       }
 
-      const serial = request.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '—'
-      const machine = request.machine_mc || cylinder?.NewMC || '—'
+      const serial = request.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '-'
+      const machine = request.machine_mc || cylinder?.NewMC || '-'
       const design = request.Design || cylinder?.Design
       const ki = (request.KI !== undefined && request.KI !== null && request.KI !== '') ? request.KI : cylinder?.KI
       const rollNo = request.roll_no || request.RollNo || request.roll_number
       const problem = request.problem_description || 'ไม่มีรายละเอียด'
       const reporter = request.reported_by || 'เจ้าหน้าที่'
       const appUrl = resolveAppBaseUrl(cfg.app_base_url)
-      const stepTarget = easy ? 'view' : 'approve'
-      const directUrl = `${appUrl}/repair/${encodeURIComponent(serial)}?req=${encodeURIComponent(request.id || '')}&step=${stepTarget}&openExternalBrowser=1`
+      const directUrl = `${appUrl}/repair/${encodeURIComponent(serial)}?req=${encodeURIComponent(request.id || '')}&step=approve&openExternalBrowser=1`
 
-      const header = easy ? `\n⚡ [แจ้งซ่อมทั่วไป - เลือกช่างตรง]` : `\n🚨 [แจ้งซ่อมใหม่]`
-      const techLine = (easy && request.technician_name) ? `\nช่างผู้รับผิดชอบ: ${request.technician_name}` : ''
-      const statusLine = easy ? `\nสถานะ: อนุมัติอัตโนมัติ (งานง่าย)` : ''
+      const header = `\n🚨 [แจ้งซ่อมใหม่ - รออนุมัติ]`
       const designLine = design ? `\nDesign: ${design}` : ''
       const kiLine = (ki !== undefined && ki !== null && ki !== '') ? `\nKI: ${ki}` : ''
       const rollLine = rollNo ? `\nเลขม้วน: ${rollNo}` : ''
 
-      const textMessage = `${header}\nเครื่อง: ${machine}\nกระบอก: ${serial}${techLine}${statusLine}${designLine}${kiLine}${rollLine}\nอาการ: ${problem}\nผู้แจ้ง: ${reporter}\n👉 แตะเปิดรับงาน PWA: ${directUrl}`
+      const textMessage = `${header}\nเครื่อง: ${machine}\nกระบอก: ${serial}${designLine}${kiLine}${rollLine}\nอาการ: ${problem}\nผู้แจ้ง: ${reporter}\n👉 แตะเปิดรับงาน PWA: ${directUrl}`
 
       return await sendLineNotification({
         type: 'notify',
@@ -297,38 +380,56 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
  */
 export async function notifyLineTechnician(request) {
   try {
+    // 0. If already dispatched by Cloudflare server-side Worker, skip duplicate
+    if (request?.server_notified) {
+      return { ok: true, skipped: true, reason: 'Already notified by server' }
+    }
+
+    if (!request?.technician_name) {
+      return { ok: false, skipped: true, reason: 'No technician name specified' }
+    }
+
     const cfg = await loadLineSettingsDB()
-    if (!cfg.is_enabled || !cfg.notify_on_approve) {
+    if (cfg.is_enabled === false || cfg.notify_on_approve === false) {
       return { ok: false, skipped: true, reason: 'LINE notification on approve disabled' }
     }
 
     const effectiveProvider = (cfg.provider === 'line_oa' || (cfg.channel_access_token && !cfg.notify_token)) ? 'line_oa' : 'line_notify'
 
     if (effectiveProvider === 'line_oa') {
-      if (!cfg.channel_access_token) {
-        return { ok: false, skipped: true, reason: 'LINE Channel Access Token not configured' }
-      }
-
       const targetId = getTechnicianLineId(cfg, request.technician_name)
-      if (!targetId) {
-        return { ok: false, skipped: true, reason: `No LINE User ID found for technician: ${request.technician_name}` }
+
+      // If client has token and resolved technician personal Line ID (starts with U)
+      if (cfg.channel_access_token && targetId && targetId.startsWith('U')) {
+        const isEasy = Boolean(
+          request.repair_type === 'EASY' ||
+          request.status === 'APPROVED' ||
+          (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+        )
+        const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url, isEasy)
+        return await sendLineNotification({
+          type: 'flex',
+          token: cfg.channel_access_token,
+          targetId,
+          messages: [flexMsg],
+        })
       }
 
-      const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url)
-
+      // Relay to serverless proxy: server resolves technician LINE ID from D1 users table
       return await sendLineNotification({
-        type: 'flex',
-        token: cfg.channel_access_token,
-        targetId,
-        messages: [flexMsg],
+        type: 'repair_approve',
+        request,
       })
     } else {
       if (!cfg.notify_token) {
-        return { ok: false, skipped: true, reason: 'LINE Notify Token not configured' }
+        return await sendLineNotification({
+          type: 'repair_approve',
+          request,
+        })
       }
 
-      const serial = request.cylinder_serial || '—'
-      const machine = request.machine_mc || '—'
+      const serial = request.cylinder_serial || '-'
+      const machine = request.machine_mc || '-'
       const tech = request.technician_name || 'ช่างเทคนิค'
       const notes = request.approval_notes ? ` (หมายเหตุ: ${request.approval_notes})` : ''
       const appUrl = resolveAppBaseUrl(cfg.app_base_url)
@@ -389,8 +490,8 @@ export async function notifyLineCompleted(request) {
         return { ok: false, skipped: true, reason: 'LINE Notify Token not configured' }
       }
 
-      const serial = request.cylinder_serial || '—'
-      const machine = request.machine_mc || '—'
+      const serial = request.cylinder_serial || '-'
+      const machine = request.machine_mc || '-'
       const details = request.repair_details || 'ซ่อมบำรุงเรียบร้อย'
       const parts = request.parts_used ? ` (อะไหล่: ${request.parts_used})` : ''
       const tech = request.completed_by || request.technician_name || 'ช่างเทคนิค'
@@ -553,11 +654,11 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
     const textMessage = [
       `\n🪡 [ขอเบิกเข็ม Spare ประจำเครื่อง]`,
       `📋 เลขที่: ${snr.request_no || snr.id}`,
-      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '—'} (กระบอก: ${serial})`,
-      `📐 Gauge: ${snr.gauge || cylinder?.Gauge || '—'}`,
+      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '-'} (กระบอก: ${serial})`,
+      `📐 Gauge: ${snr.gauge || cylinder?.Gauge || '-'}`,
       `👷 ผู้ขอเบิก: ${snr.technician_name} (${snr.shift || 'กะเช้า'})`,
       `📌 รายการ Track ที่ต้องการ:`,
-      trackLines.join('\n') || '— ตามระบุ —',
+      trackLines.join('\n') || '- ตามระบุ -',
       snr.request_comment ? `💬 หมายเหตุ: ${snr.request_comment}` : '',
       `👉 แตะเพื่อจัดเตรียมเข็ม: ${directUrl}`,
     ].filter(Boolean).join('\n')
@@ -629,11 +730,11 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
     const textMessage = [
       `\n📦 [เข็ม Spare จัดเตรียมเรียบร้อยแล้ว]`,
       `📋 เลขที่: ${snr.request_no || snr.id}`,
-      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '—'}`,
+      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '-'}`,
       `👷 ผู้ขอเบิก: ${snr.technician_name}`,
       `👨‍💼 ผู้จ่ายเข็ม: ${snr.issuer_name || 'สโตร์เข็ม'}`,
       `🎯 รายการเข็มที่จัดเตรียม:`,
-      issuedList || '— ตามรายการที่ขอ —',
+      issuedList || '- ตามรายการที่ขอ -',
       snr.issuer_comment ? `💬 หมายเหตุ: ${snr.issuer_comment}` : '',
       `👉 แตะเพื่อตรวจสอบและกดรับทราบ: ${directUrl}`,
     ].filter(Boolean).join('\n')
@@ -655,7 +756,7 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
           messages: [flexMsg],
         })
         if (!res.ok) {
-          // LINE Notify cannot render flex — fall back to plain text
+          // LINE Notify cannot render flex - fall back to plain text
           return await sendLineNotification({
             type: 'text',
             token: cfg.channel_access_token,
@@ -690,7 +791,7 @@ export async function notifyLineSpareNeedleReceived(snr, cylinder) {
     const textMessage = [
       `\n🎉 [รับเข็ม Spare เรียบร้อย - ปิดงาน]`,
       `📋 เลขที่: ${snr.request_no || snr.id}`,
-      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '—'}`,
+      `🏭 เครื่อง: ${snr.machine_mc || cylinder?.Machine || '-'}`,
       `👷 ผู้รับเข็ม: ${snr.technician_name}`,
       `⏰ เวลารับเข็ม: ${new Date(snr.acknowledged_at || Date.now()).toLocaleString('th-TH')}`,
       `✅ สถานะ: ปิดงานเบิกเข็ม Spare สมบูรณ์`,
@@ -747,14 +848,20 @@ export function isValidLineTargetId(id) {
 }
 
 /**
- * Flexible name matching: ignores title prefixes (Mr., นาย, ช่าง), parentheses/nicknames, emojis, case, whitespace
+ * Flexible name matching: ignores title prefixes (Mr., นาย, ช่าง), emojis, case, whitespace
+ * Crucially: Distinguishes between different parenthetical suffixes (e.g. "(หนึ่ง)" vs "(ช่าง)")
+ * so two people with the same base name but different roles/nicknames never collide.
  */
 export function namesMatch(name1, name2) {
   if (!name1 || !name2) return false
+  const n1 = normalizeNameForExact(name1)
+  const n2 = normalizeNameForExact(name2)
+  if (n1 === n2) return true
+
   const clean = (s) =>
     String(s || '')
       .toLowerCase()
-      .replace(/^(mr\.|mr|miss|mrs|ช่าง|นาย|นางสาว|นาง)\s+/i, '')
+      .replace(/^(mr\.|mr|miss|mrs|ช่าง|นาย|นางสาว|นาง|ช\.)\s*/i, '')
       .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -763,14 +870,31 @@ export function namesMatch(name1, name2) {
   const c2 = clean(name2)
   if (!c1 || !c2) return false
   if (c1 === c2) return true
-  if (c1.length > 2 && c2.length > 2) {
-    if (c1.includes(c2) || c2.includes(c1)) return true
+
+  // Check parenthetical tags e.g. (หนึ่ง) vs (ช่าง)
+  const p1Match = String(name1).match(/\(([^)]+)\)/)
+  const p2Match = String(name2).match(/\(([^)]+)\)/)
+  const p1 = p1Match ? clean(p1Match[1]) : null
+  const p2 = p2Match ? clean(p2Match[1]) : null
+
+  // If BOTH have parentheses and their contents differ, they are distinct entities!
+  if (p1Match && p2Match && p1 !== p2) {
+    return false
   }
 
+  // If one has nickname in parens and the other matches that nickname
+  if (p1 && (p1 === c2 || c2.includes(p1) || p1.includes(c2))) return true
+  if (p2 && (p2 === c1 || c1.includes(p2) || p2.includes(c1))) return true
+
+  // If only one has parens, match on base name only if base names match
   const base1 = clean(String(name1).replace(/\([^)]*\)/g, ''))
   const base2 = clean(String(name2).replace(/\([^)]*\)/g, ''))
   if (base1 && base2 && (base1 === base2 || (base1.length > 2 && base2.length > 2 && (base1.includes(base2) || base2.includes(base1))))) {
     return true
+  }
+
+  if (c1.length > 2 && c2.length > 2) {
+    if (c1.includes(c2) || c2.includes(c1)) return true
   }
 
   return false
@@ -778,25 +902,20 @@ export function namesMatch(name1, name2) {
 
 /**
  * Finds the best matching item from a list by name:
- * 1. Exact string match (trimmed)
- * 2. Case-insensitive exact string match (trimmed)
- * 3. Loose/fuzzy match via namesMatch
+ * 1. Normalized exact match (ignores spacing difference around parentheses)
+ * 2. Loose/fuzzy match via namesMatch
  */
 export function findTechByName(list, targetName, getName = (t) => t?.Name || t?.name) {
   if (!Array.isArray(list) || !targetName) return null
   const target = String(targetName).trim()
   if (!target) return null
-  const targetLower = target.toLowerCase()
+  const normExactTarget = normalizeNameForExact(target)
 
-  // 1. Exact match
-  const exact = list.find((item) => String(getName(item) || '').trim() === target)
+  // 1. Normalized exact match
+  const exact = list.find((item) => normalizeNameForExact(getName(item)) === normExactTarget)
   if (exact) return exact
 
-  // 2. Case-insensitive exact match
-  const exactCi = list.find((item) => String(getName(item) || '').trim().toLowerCase() === targetLower)
-  if (exactCi) return exactCi
-
-  // 3. Fuzzy match via namesMatch
+  // 2. Fuzzy match via namesMatch
   return list.find((item) => namesMatch(getName(item), target)) || null
 }
 
@@ -804,23 +923,15 @@ function findUserByName(users, targetName) {
   if (!Array.isArray(users) || !targetName) return null
   const target = String(targetName).trim()
   if (!target) return null
-  const targetLower = target.toLowerCase()
+  const normExactTarget = normalizeNameForExact(target)
 
-  // 1. Exact match on full_name, line_display_name, or username
+  // 1. Normalized exact match on full_name, line_display_name, or username
   const exact = users.find((u) =>
-    [u?.full_name, u?.line_display_name, u?.username].some((n) => String(n || '').trim() === target)
+    [u?.full_name, u?.line_display_name, u?.username].some((n) => normalizeNameForExact(n) === normExactTarget)
   )
   if (exact) return exact
 
-  // 2. Case-insensitive exact match
-  const exactCi = users.find((u) =>
-    [u?.full_name, u?.line_display_name, u?.username].some(
-      (n) => String(n || '').trim().toLowerCase() === targetLower
-    )
-  )
-  if (exactCi) return exactCi
-
-  // 3. Fuzzy match via namesMatch
+  // 2. Fuzzy match via namesMatch
   return (
     users.find(
       (u) =>
@@ -1054,7 +1165,7 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
         : 'line_notify'
 
     const jobId = jobData.Job_ID || jobData['Job ID'] || jobData.WO_ID || (jobData.id ? `JOB-${String(jobData.id).slice(0, 8)}` : 'JOB-NEW')
-    const mc = jobData.MC || jobData.mc || '—'
+    const mc = jobData.MC || jobData.mc || '-'
     const ki = (jobData.KI !== undefined && jobData.KI !== null && jobData.KI !== '') ? String(jobData.KI) : ''
     const design = jobData.Design || jobData.design || ''
     const rollNo = jobData.RollNo || jobData.roll_no || ''
@@ -1150,4 +1261,194 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
     return { ok: false, error: err.message }
   }
 }
+
+/**
+ * Fetches real-time LINE Messaging API quota and monthly consumption stats.
+ * Connects via Cloudflare Edge Function (/api/line-quota).
+ */
+export async function fetchLineQuota() {
+  try {
+    const res = await fetch('/api/line-quota', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    })
+    const data = await res.json()
+    return data
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.message || 'ไม่สามารถเชื่อมต่อระบบตรวจสอบโควต้า LINE ได้',
+    }
+  }
+}
+
+/**
+ * Sends a test low-quota alert notification to the supervisor's LINE account.
+ * Connects via Cloudflare Edge Function (/api/line-quota POST).
+ */
+export async function sendLineQuotaAlertTest() {
+  try {
+    const res = await fetch('/api/line-quota', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ action: 'test_alert' }),
+    })
+    const data = await res.json()
+    return data
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.message || 'ไม่สามารถส่งข้อความแจ้งเตือนทดสอบได้',
+    }
+  }
+}
+
+/**
+ * Dispatches a PM or Center Check completion notification to LINE.
+ * Connects via Cloudflare Edge Function (/api/line-notify).
+ */
+export async function sendPMReportLineNotification(pmRecord) {
+  try {
+    const res = await fetch('/api/line-notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        type: 'pm_report',
+        record: pmRecord,
+      }),
+    })
+    const data = await res.json()
+    return data
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.message || 'ไม่สามารถส่งข้อความแจ้งเตือนผล PM ไปยัง LINE ได้',
+    }
+  }
+}
+
+/**
+ * Sends Interruption Assignment Notification to LINE
+ * - Pushes Flex Message directly to each pulled technician
+ * - Includes direct instant accept URL
+ */
+export async function notifyLineInterruptionAssigned({
+  job,
+  logEntry,
+  pulledTechs = [],
+  extra = {},
+}) {
+  try {
+    if (!job || !logEntry) return { ok: false, skipped: true, reason: 'No job or log entry' }
+
+    let techList = []
+    if (Array.isArray(pulledTechs)) {
+      techList = pulledTechs.map((s) => String(s || '').trim()).filter(Boolean)
+    } else if (typeof pulledTechs === 'string' && pulledTechs.trim()) {
+      techList = pulledTechs.split(',').map((s) => s.trim()).filter(Boolean)
+    }
+
+    if (techList.length === 0) {
+      return { ok: false, skipped: true, reason: 'No technicians pulled for interruption' }
+    }
+
+    const cfg = await loadLineSettingsDB()
+    if (!cfg.is_enabled) {
+      return { ok: false, skipped: true, reason: 'LINE notification disabled' }
+    }
+
+    const effectiveProvider =
+      cfg.provider === 'line_oa' || (cfg.channel_access_token && !cfg.notify_token)
+        ? 'line_oa'
+        : 'line_notify'
+
+    if (effectiveProvider === 'line_oa') {
+      const resolvedTechs = await resolveTechniciansLineIds(cfg, techList, extra)
+      const recipientMap = new Map()
+
+      for (const t of resolvedTechs) {
+        if (isValidLineTargetId(t.userId)) {
+          recipientMap.set(t.userId, t.name)
+        }
+      }
+
+      if (recipientMap.size === 0) {
+        console.warn('[notifyLineInterruptionAssigned] No valid LINE recipient IDs found for:', techList)
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'no_line_id',
+          techsWithoutLine: techList,
+        }
+      }
+
+      const results = await Promise.all(
+        Array.from(recipientMap.entries()).map(([targetId, techName]) => {
+          const flexMsg = buildInterruptionAssignedFlexMessage({
+            job,
+            logEntry,
+            techName,
+            appBaseUrl: cfg.app_base_url,
+          })
+          return sendLineNotification({
+            type: 'flex',
+            token: cfg.channel_access_token?.trim() || undefined,
+            targetId,
+            messages: [flexMsg],
+          })
+        })
+      )
+
+      const successCount = results.filter((r) => r.ok).length
+      return {
+        ok: successCount > 0,
+        sentCount: successCount,
+        results,
+      }
+    } else {
+      // Fallback for LINE Notify mode
+      const appUrl = resolveAppBaseUrl(cfg.app_base_url)
+      const targetJobId = job.id || job.Job_ID || ''
+      const logId = logEntry.id || ''
+      const targetReqId = logEntry.target_req_id || ''
+      const targetSerial = logEntry.target_serial || ''
+      const targetMc = logEntry.target_mc || ''
+      const reqParam = targetReqId ? `&reqId=${encodeURIComponent(targetReqId)}` : ''
+      const serialParam = targetSerial ? `&serial=${encodeURIComponent(targetSerial)}` : ''
+      const mcParam = targetMc ? `&targetMc=${encodeURIComponent(targetMc)}` : ''
+      const directUrl = `${appUrl}/workorders?action=accept_interrupt&jobId=${encodeURIComponent(targetJobId)}&logId=${encodeURIComponent(logId)}${reqParam}${serialParam}${mcParam}&openExternalBrowser=1`
+
+      const machine = job.MC || job.mc || '-'
+      const task = logEntry.task_name || 'งานแทรกด่วน'
+      const techStr = techList.join(', ')
+
+      const textMessage = `\n⚡ [แจ้งเตือนงานแทรกด่วน - ดึงตัวช่าง]\nช่างที่ถูกดึงตัว: ${techStr}\nเครื่องจักรเดิม: ${machine}\nงานแทรกที่ต้องไปทำ: ${task}\n👉 แตะกดรับงานแทรกทันที: ${directUrl}`
+
+      const res = await sendLineNotification({
+        type: 'notify',
+        notifyToken: cfg.notify_token?.trim() || undefined,
+        textMessage,
+      })
+
+      return {
+        ok: res.ok,
+        sentCount: res.ok ? 1 : 0,
+        results: [res],
+      }
+    }
+  } catch (err) {
+    console.warn('[LINE Interruption Notify Error]', err)
+    return { ok: false, error: err.message }
+  }
+}
+
+
+
+
 

@@ -1,5 +1,6 @@
-import { Check, ChevronDown, ChevronUp, ClipboardList, Clock, PieChart, Plus, Printer, RotateCcw, Tag, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, ClipboardList, Clock, PieChart, Plus, Printer, RefreshCw, RotateCcw, Tag, X } from 'lucide-react'
 import SearchInput from '../../components/ui/SearchInput'
+import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog } from './workOrderNormalize.js'
 import { calculateSlaPerformance } from '../../api/entities'
 import { getProblemCauseMeta } from '../../constants/problemCause'
@@ -7,16 +8,16 @@ import { WorkOrderCard } from './WorkOrderCard.jsx'
 import { WorkOrderJobTypeBadge, WorkOrderProblemCell, WorkOrderDetailsCell, WorkOrderStatusCell, WorkOrderDurationCell, WorkOrderRowActions } from './workOrderRowCells.jsx'
 
 // Records tab content moved verbatim from WorkOrders (props only).
-export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeCounts, statusCounts, causeCounts, WORK_ORDER_TYPE_OPTIONS, search, setSearch, typeFilters, setTypeFilters, statusFilters, setStatusFilters, causeFilter, setCauseFilter, showDeleted, setShowDeleted, isTypeFilterOpen, isStatusFilterOpen, isCauseFilterOpen, toggleTypeFilterOpen, toggleStatusFilterOpen, toggleCauseFilterOpen, toggleTypeFilter, toggleStatusFilter, toggleCauseFilter, canAdd, canEdit, canDelete, isMobile, isTablet, isDesktop, openEditModal, openCompleteModal, openDailyLogModal, openInterruptionModal, openPrintModal, handleDeleteJob, handleQuickStatusChange, setCreateModalOpen, setReportModalOpen }) {
+export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeCounts, statusCounts, causeCounts, WORK_ORDER_TYPE_OPTIONS, search, setSearch, typeFilters, setTypeFilters, statusFilters, setStatusFilters, causeFilter, setCauseFilter, showDeleted, setShowDeleted, isTypeFilterOpen, isStatusFilterOpen, isCauseFilterOpen, toggleTypeFilterOpen, toggleStatusFilterOpen, toggleCauseFilterOpen, toggleTypeFilter, toggleStatusFilter, toggleCauseFilter, canAdd, canEdit, canDelete, isMobile, isTablet, isDesktop, openEditModal, openCompleteModal, openDailyLogModal, openInterruptionModal, openPrintModal, handleDeleteJob, handleQuickStatusChange, setCreateModalOpen, setReportModalOpen, exportConfig, workOrderList, loadJobs, loadTechsAndSettings }) {
   // Reset-all returns the status filter to its pre-ticked default.
   const statusIsDefault = isDefaultStatusSelection(statusFilters)
   return (
         <div className="space-y-6">
           {/* Search & Filter Toolbar */}
           <div className="card p-3.5 sm:p-4 space-y-3 text-xs shadow-xs">
-            {/* Top Row: Search Input + Actions in Scrollable/Responsive Row */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex-1 w-full">
+            {/* Row 1: Search Input + Sheet Sync + Refresh in Same Row */}
+            <div className="flex items-center gap-2 w-full">
+              <div className="flex-1 min-w-0">
                 <SearchInput
                   value={search}
                   onChange={setSearch}
@@ -25,59 +26,84 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                 />
               </div>
 
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap w-full sm:w-auto">
-                {canAdd && (
-                  <button
-                    type="button"
-                    onClick={() => setCreateModalOpen(true)}
-                    className="btn-primary text-xs px-3.5 py-2 min-h-[44px] flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer flex-shrink-0"
-                    title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
-                  >
-                    <Plus size={15} />
-                    <span>เปิดใบสั่งงาน</span>
-                  </button>
-                )}
+              {exportConfig && (
+                <GoogleSheetSyncButton
+                  sheetName={exportConfig.sheetName}
+                  columns={exportConfig.columns}
+                  fetchRows={workOrderList}
+                  valueGetters={exportConfig.valueGetters}
+                  className="btn-outline text-xs px-2.5 sm:px-3 py-2 min-h-[44px] h-[44px] flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer rounded-xl font-semibold shadow-xs"
+                />
+              )}
 
+              <button
+                type="button"
+                onClick={() => {
+                  loadJobs?.()
+                  loadTechsAndSettings?.()
+                }}
+                className="btn-outline text-xs px-2.5 sm:px-3 py-2 min-h-[44px] h-[44px] flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer rounded-xl font-semibold shadow-xs"
+                title="รีเฟรชข้อมูล"
+                aria-label="รีเฟรชข้อมูล"
+              >
+                <RefreshCw size={14} className={`shrink-0 ${jobsLoading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">รีเฟรช</span>
+              </button>
+            </div>
+
+            {/* Row 2: Action Buttons (Create, Print, Reset, Show Deleted) */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap w-full">
+              {canAdd && (
                 <button
                   type="button"
-                  onClick={() => setReportModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors font-bold text-xs shadow-2xs flex-shrink-0 cursor-pointer"
-                  title="พิมพ์รายงานใบสั่งงานตามเงื่อนไขที่กรองบนหน้าเว็บ"
+                  onClick={() => setCreateModalOpen(true)}
+                  className="btn-primary text-xs px-3.5 py-2 min-h-[44px] flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer flex-shrink-0"
+                  title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
                 >
-                  <Printer size={13} />
-                  <span>พิมพ์รายงาน</span>
-                  <span className="px-1.5 py-0.2 rounded-full bg-blue-200/80 dark:bg-blue-900/70 text-[10px]">
-                    {filteredJobs.length}
-                  </span>
+                  <Plus size={15} />
+                  <span>เปิดใบสั่งงาน</span>
                 </button>
+              )}
 
-                {(typeFilters.length > 0 || !statusIsDefault || Boolean(causeFilter) || search.trim()) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTypeFilters([])
-                      setStatusFilters(DEFAULT_ACTIVE_STATUS_FILTERS)
-                      setCauseFilter('')
-                      setSearch('')
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs flex-shrink-0 cursor-pointer"
-                    title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
-                  >
-                    <RotateCcw size={12} />
-                    <span>ล้างตัวกรอง</span>
-                  </button>
-                )}
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors font-bold text-xs shadow-2xs flex-shrink-0 cursor-pointer"
+                title="พิมพ์รายงานใบสั่งงานตามเงื่อนไขที่กรองบนหน้าเว็บ"
+              >
+                <Printer size={13} />
+                <span>พิมพ์รายงาน</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-200/80 dark:bg-blue-900/70 text-[10px]">
+                  {filteredJobs.length}
+                </span>
+              </button>
 
-                <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2.5 py-1.5 min-h-[44px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium flex-shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={showDeleted}
-                    onChange={(e) => setShowDeleted(e.target.checked)}
-                    className="rounded text-blue-600 focus:ring-0"
-                  />
-                  <span>รายการที่ลบ</span>
-                </label>
-              </div>
+              {(typeFilters.length > 0 || !statusIsDefault || Boolean(causeFilter) || search.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeFilters([])
+                    setStatusFilters(DEFAULT_ACTIVE_STATUS_FILTERS)
+                    setCauseFilter('')
+                    setSearch('')
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs flex-shrink-0 cursor-pointer"
+                  title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
+                >
+                  <RotateCcw size={12} />
+                  <span>ล้างตัวกรอง</span>
+                </button>
+              )}
+
+              <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2.5 py-1.5 min-h-[44px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium flex-shrink-0">
+                <input
+                  type="checkbox"
+                  checked={showDeleted}
+                  onChange={(e) => setShowDeleted(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-0"
+                />
+                <span>รายการที่ลบ</span>
+              </label>
             </div>
 
             {/* Filter Cards Section — 3 Independent Collapsible Cards */}

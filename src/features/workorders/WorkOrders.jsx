@@ -15,6 +15,8 @@ import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCause
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption } from './workOrderInterruptionHandlers.js'
+import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
+import { approveRepairRequest } from '../../modules/repair/repairLifecycle.js'
 import { saveDailyLog, confirmCancelJob, deleteDailyLog } from './workOrderDailyLogHandlers.js'
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
@@ -48,15 +50,19 @@ import {
 } from 'lucide-react'
 import { format } from 'date-fns'
 import useEntity from '../../hooks/useEntity'
+import { useRealtimeTables } from '../../api/realtimeSync'
 import {
   WorkOrderAPI,
   TechnicianAPI,
+  RepairRequestAPI,
   AuditLogAPI,
   WO_JOB_TYPE,
   TECH_SKILL_LEVELS,
   TECH_SPECIALIZATIONS,
   calculateSlaPerformance,
 } from '../../api/entities'
+import { buildTechnicianAvailabilityMap, parseTechNames } from './workOrderTechAvailability.js'
+import { buildKiHistoryIndex } from './kiHistoryLookup.js'
 import { useT } from '../../contexts/LanguageContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import useDeviceView from '../../hooks/useDeviceView'
@@ -458,6 +464,19 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     drilldownByCause({ causeKey, setCauseFilter, setCurrentTab })
   }
 
+  const handleNavigateFromDashboard = (task) => {
+    if (!task) return
+    if (task.source === 'REPAIR_REQUEST') {
+      setCurrentTab('repair_requests')
+      return
+    }
+    setTypeFilters([])
+    setStatusFilters([])
+    setCauseFilter('')
+    setSearch(task.code || '')
+    setCurrentTab('records')
+  }
+
   // Deep Link support (?job=JOB-XXXX or ?wo=JOB-XXXX)
   useDeepLinkSearch(setSearch)
 
@@ -529,6 +548,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [interruptionManualMins, setInterruptionManualMins] = useState('')
   const [interruptionManualNotes, setInterruptionManualNotes] = useState('')
   const [showManualAdd, setShowManualAdd] = useState(false)
+  const [interruptionTargetInfo, setInterruptionTargetInfo] = useState(null)
   const [activeTimerSeconds, setActiveTimerSeconds] = useState(0)
 
   useEffect(() => {
@@ -571,6 +591,24 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       ) || targetTask.raw || null
     }
 
+    let derivedTargetInfo = interruptionTargetInfo
+    if (!derivedTargetInfo && targetTask) {
+      derivedTargetInfo = {
+        reqId: targetTask.reqId || targetTask.raw?.id || (targetTask.source === 'REPAIR_REQUEST' ? targetTask.refId : null) || null,
+        serial: targetTask.cylinder_serial || targetTask.raw?.cylinder_serial || null,
+        mc: targetTask.mc || null,
+      }
+    }
+    if (!derivedTargetInfo && name) {
+      const parsed = parseInterruptionTargetFromTitle(name)
+      if (parsed.reqNo || parsed.mc) {
+        derivedTargetInfo = {
+          reqId: parsed.reqNo,
+          mc: parsed.mc,
+        }
+      }
+    }
+
     await startInterruption({
       interruptionJob,
       taskName: name,
@@ -578,12 +616,16 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       selectedTechs,
       noTechRemaining,
       targetJob,
+      targetInfo: derivedTargetInfo,
       saveJob,
       setInterruptionJob,
       setInterruptionTaskName,
       toast,
       user,
+      technicians,
+      systemUsers,
     })
+    setInterruptionTargetInfo(null)
   }
 
   // Stop live interruption timer
@@ -663,12 +705,259 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // KPI Breakdown Calculations
   const kpiStats = useMemo(() => computeKpiStats(allJobs, kpiTargets), [allJobs, kpiTargets])
 
-  // Handle Technician checkbox toggle
+  // Handle URL deep link action=interrupt (เด้งเข้าเว็บเปิดป๊อปอัพแทรกงานอัตโนมัติ)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !allJobs || allJobs.length === 0) return
+    try {
+      const searchParams = new URLSearchParams(window.location.search)
+      if (searchParams.get('action') === 'interrupt') {
+        const targetJobId = searchParams.get('jobId')
+        const targetTech = searchParams.get('tech')
+        const targetMc = searchParams.get('targetMc')
+        const targetReqId = searchParams.get('reqId')
+        const targetSerial = searchParams.get('serial')
+
+        let targetJob = null
+        if (targetJobId) {
+          targetJob = allJobs.find(
+            (j) =>
+              String(j.id) === String(targetJobId) ||
+              String(j.WO_ID) === String(targetJobId) ||
+              String(j.wo_id) === String(targetJobId)
+          )
+        }
+        if (!targetJob && targetTech) {
+          targetJob = allJobs.find((j) => {
+            const status = String(j.Status || j.status || '').toUpperCase()
+            if (status !== 'IN_PROGRESS') return false
+            const tNames = parseTechNames(j.Technicians || j.technicians)
+            return tNames.includes(targetTech)
+          })
+        }
+        if (!targetJob) {
+          targetJob = allJobs.find((j) => String(j.Status || j.status || '').toUpperCase() === 'IN_PROGRESS')
+        }
+
+        if (targetJob) {
+          setCurrentTab('records')
+          setInterruptionTargetInfo({
+            reqId: targetReqId || null,
+            serial: targetSerial || null,
+            mc: targetMc || null,
+          })
+          openInterruptionModal(targetJob)
+          if (targetMc) {
+            setInterruptionTaskName(`งานแทรก: ซ่อมเครื่อง ${targetMc}`)
+          }
+          const nextUrl = window.location.pathname
+          window.history.replaceState({}, '', nextUrl)
+        }
+      }
+
+      // Handle URL deep link action=accept_interrupt (ช่างแตะรับงานแทรกทันทีจาก LINE)
+      if (searchParams.get('action') === 'accept_interrupt') {
+        const targetJobId = searchParams.get('jobId')
+        const targetLogId = searchParams.get('logId')
+        const techName = searchParams.get('tech')
+        const urlReqId = searchParams.get('reqId')
+        const urlSerial = searchParams.get('serial')
+        const urlMc = searchParams.get('targetMc')
+
+        const triggerRedirectToComplete = (logRef) => {
+          const parsed = parseInterruptionTargetFromTitle(logRef?.task_name)
+          const finalReqId = urlReqId || logRef?.target_req_id || parsed.reqNo
+          const finalSerial = urlSerial || logRef?.target_serial
+          const finalMc = urlMc || logRef?.target_mc || parsed.mc
+
+          let resolvedReqId = finalReqId
+          let resolvedSerial = finalSerial
+
+          const resolveAndGo = async () => {
+            try {
+              if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
+                const rrList = await RepairRequestAPI.list()
+                if (Array.isArray(rrList)) {
+                  const match = rrList.find(
+                    (r) =>
+                      (resolvedReqId &&
+                        (String(r.id) === String(resolvedReqId) ||
+                          String(r.request_no) === String(resolvedReqId))) ||
+                      (!resolvedReqId &&
+                        finalMc &&
+                        String(r.machine_mc || r.MC || '').trim().toUpperCase() ===
+                          String(finalMc).trim().toUpperCase() &&
+                        String(r.status || '').trim().toUpperCase() !== 'COMPLETED')
+                  )
+                  if (match) {
+                    resolvedReqId = resolvedReqId || match.id || match.request_no
+                    resolvedSerial = resolvedSerial || match.cylinder_serial
+
+                    // Auto-approve if the repair request was still in PENDING status
+                    if (match.status === 'PENDING') {
+                      try {
+                        await approveRepairRequest(
+                          resolvedReqId,
+                          {
+                            status: 'APPROVED',
+                            technician_name: techName || 'ช่างประจำกะ',
+                            approval_notes: '[งานแทรก] ช่างกดรับงานแทรกผ่าน LINE อัตโนมัติ',
+                            approved_by: 'หัวหน้างาน (งานแทรก)',
+                            approved_at: new Date().toISOString(),
+                          },
+                          { skipNotification: true }
+                        )
+                      } catch (apprErr) {
+                        console.warn('Auto-approve on accept warning:', apprErr)
+                      }
+                    }
+                  }
+                }
+              }
+            } catch (e) {
+              console.warn('Failed to resolve repair request for redirect:', e)
+            }
+
+            if (resolvedReqId) {
+              const redirectSerial = resolvedSerial || finalMc || 'MCH'
+              const completeUrl = `/repair/${encodeURIComponent(redirectSerial)}?req=${encodeURIComponent(resolvedReqId)}&step=complete`
+              setTimeout(() => {
+                window.location.href = completeUrl
+              }, 400)
+            } else if (resolvedSerial || finalMc) {
+              const redirectSerial = resolvedSerial || finalMc
+              const completeUrl = `/repair/${encodeURIComponent(redirectSerial)}?step=complete`
+              setTimeout(() => {
+                window.location.href = completeUrl
+              }, 400)
+            }
+          }
+
+          resolveAndGo()
+        }
+
+        let targetJob = null
+        if (targetJobId) {
+          targetJob = allJobs.find(
+            (j) =>
+              String(j.id) === String(targetJobId) ||
+              String(j.Job_ID) === String(targetJobId) ||
+              String(j.WO_ID) === String(targetJobId) ||
+              String(j.wo_id) === String(targetJobId)
+          )
+        }
+
+        if (targetJob) {
+          const logs = getJobInterruptions(targetJob)
+          const logIdx = logs.findIndex((l) => String(l.id) === String(targetLogId))
+
+          if (logIdx !== -1) {
+            const log = logs[logIdx]
+            const alreadyAccepted =
+              (techName && log.accepted_techs?.includes(techName)) ||
+              (log.status === 'ACCEPTED' && !techName)
+
+            if (!alreadyAccepted) {
+              const nowStr = new Date().toISOString()
+              const updatedAcceptedTechs = Array.from(
+                new Set([...(log.accepted_techs || []), techName].filter(Boolean))
+              )
+              const updatedLog = {
+                ...log,
+                status: 'ACCEPTED',
+                accepted_at: log.accepted_at || nowStr,
+                accepted_by: log.accepted_by || techName || user?.full_name || 'ช่างเทคนิค',
+                accepted_techs: updatedAcceptedTechs,
+              }
+
+              const updatedLogs = [...logs]
+              updatedLogs[logIdx] = updatedLog
+              const updatedJob = { ...targetJob, Interruption_Logs: updatedLogs }
+
+              saveJob(updatedJob)
+                .then(() => {
+                  toast.success('⚡ รับงานแทรกสำเร็จ', `${log.task_name} (เครื่อง ${targetJob.MC || '-'})`)
+                  triggerRedirectToComplete(updatedLog)
+                })
+                .catch((err) => {
+                  toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err.message)
+                  triggerRedirectToComplete(log)
+                })
+            } else {
+              toast.info('คุณได้รับงานแทรกนี้ไปแล้ว', log.task_name)
+              triggerRedirectToComplete(log)
+            }
+          } else {
+            triggerRedirectToComplete(null)
+          }
+        } else {
+          triggerRedirectToComplete(null)
+        }
+        window.history.replaceState({}, '', window.location.pathname)
+      }
+    } catch (e) {
+      console.warn('Interruption deep link handling error:', e)
+    }
+  }, [allJobs])
+
+  // Unified Real-Time Availability Engine across Work Orders and Repair Requests
+  const [repairRequests, setRepairRequests] = useState([])
+
+  const loadRepairRequests = async () => {
+    if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
+      try {
+        const res = await RepairRequestAPI.list()
+        if (Array.isArray(res)) setRepairRequests(res)
+      } catch (err) {
+        console.warn('Failed to load repair requests for tech availability:', err)
+      }
+    }
+  }
+
+  useEffect(() => {
+    loadRepairRequests()
+  }, [rawJobs, currentTab])
+
+  useRealtimeTables(['repair_requests'], loadRepairRequests, {
+    debounceMs: 250,
+    syncOnFocus: true,
+  })
+
+  // Real-time Availability Maps
+  const techAvailabilityMap = useMemo(() => {
+    return buildTechnicianAvailabilityMap({
+      technicians,
+      allJobs,
+      repairRequests,
+    })
+  }, [technicians, allJobs, repairRequests])
+
+  const kiHistoryIndex = useMemo(() => {
+    return buildKiHistoryIndex(allJobs, repairRequests)
+  }, [allJobs, repairRequests])
+
+  const editTechAvailabilityMap = useMemo(() => {
+    return buildTechnicianAvailabilityMap({
+      technicians,
+      allJobs,
+      repairRequests,
+      currentJobId: editJob?.id || editJob?.WO_ID || editJob?.wo_id,
+    })
+  }, [technicians, allJobs, repairRequests, editJob])
+
+  // Handle Technician checkbox toggle with Admin override feedback
   const toggleTechSelection = (techName) => {
+    const isAdding = !selectedTechs.includes(techName)
+    if (isAdding && techAvailabilityMap[techName]?.isBusy && isAdminUser(user)) {
+      toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${techAvailabilityMap[techName].machineMc})`)
+    }
     setSelectedTechs((prev) => toggleMultiFilterValue(prev, techName))
   }
 
   const toggleEditTechSelection = (techName) => {
+    const isAdding = !editTechs.includes(techName)
+    if (isAdding && editTechAvailabilityMap[techName]?.isBusy && isAdminUser(user)) {
+      toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc})`)
+    }
     setEditTechs((prev) => toggleMultiFilterValue(prev, techName))
   }
 
@@ -807,34 +1096,110 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   return (
     <div className="space-y-6">
       {/* ── Top Header & Sub-Tabs Navigation ──────────────────── */}
-      <WorkOrdersHeader currentTab={currentTab} setCurrentTab={setCurrentTab} exportConfig={exportConfig} filteredJobs={filteredJobs} allJobs={allJobs} technicians={technicians} jobsLoading={jobsLoading} loadJobs={loadJobs} loadTechsAndSettings={loadTechsAndSettings} setReportModalOpen={setReportModalOpen} workOrderList={WorkOrderAPI.list} />
+      <WorkOrdersHeader currentTab={currentTab} setCurrentTab={setCurrentTab} allJobs={allJobs} technicians={technicians} />
 
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB: REPAIR REQUESTS (แจ้งซ่อม) ────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'repair_requests' && (
-        <RepairRequests />
+        <RepairRequests
+          passedTechnicians={technicians}
+          passedJobs={allJobs}
+          passedAvailabilityMap={techAvailabilityMap}
+          onOpenInterruptionModal={openInterruptionModal}
+        />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB 1: DASHBOARD & KPI BREAKDOWN ─────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'dashboard' && (
-        <WorkOrdersDashboard kpiStats={kpiStats} setKpiModalOpen={setKpiModalOpen} handleDrilldownByCause={handleDrilldownByCause} />
+        <WorkOrdersDashboard
+          kpiStats={kpiStats}
+          allJobs={allJobs}
+          repairRequests={repairRequests}
+          kpiTargets={kpiTargets}
+          setKpiModalOpen={setKpiModalOpen}
+          handleDrilldownByCause={handleDrilldownByCause}
+          onNavigateToTask={handleNavigateFromDashboard}
+        />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB 2: WORK ORDERS & CREATE WORK ORDER ──────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'records' && (
-        <WorkOrdersRecords filteredJobs={filteredJobs} jobsLoading={jobsLoading} kpiTargets={kpiTargets} typeCounts={typeCounts} statusCounts={statusCounts} causeCounts={causeCounts} WORK_ORDER_TYPE_OPTIONS={WORK_ORDER_TYPE_OPTIONS} search={search} setSearch={setSearch} typeFilters={typeFilters} setTypeFilters={setTypeFilters} statusFilters={statusFilters} setStatusFilters={setStatusFilters} causeFilter={causeFilter} setCauseFilter={setCauseFilter} showDeleted={showDeleted} setShowDeleted={setShowDeleted} isTypeFilterOpen={isTypeFilterOpen} isStatusFilterOpen={isStatusFilterOpen} isCauseFilterOpen={isCauseFilterOpen} toggleTypeFilterOpen={toggleTypeFilterOpen} toggleStatusFilterOpen={toggleStatusFilterOpen} toggleCauseFilterOpen={toggleCauseFilterOpen} toggleTypeFilter={toggleTypeFilter} toggleStatusFilter={toggleStatusFilter} toggleCauseFilter={toggleCauseFilter} canAdd={canAdd} canEdit={canEdit} canDelete={canDelete} isMobile={isMobile} isTablet={isTablet} isDesktop={isDesktop} openEditModal={openEditModal} openCompleteModal={openCompleteModal} openDailyLogModal={openDailyLogModal} openInterruptionModal={openInterruptionModal} openPrintModal={openPrintModal} handleDeleteJob={handleDeleteJob} handleQuickStatusChange={handleQuickStatusChange} setCreateModalOpen={setCreateModalOpen} setReportModalOpen={setReportModalOpen} />
+        <WorkOrdersRecords
+          filteredJobs={filteredJobs}
+          jobsLoading={jobsLoading}
+          kpiTargets={kpiTargets}
+          typeCounts={typeCounts}
+          statusCounts={statusCounts}
+          causeCounts={causeCounts}
+          WORK_ORDER_TYPE_OPTIONS={WORK_ORDER_TYPE_OPTIONS}
+          search={search}
+          setSearch={setSearch}
+          typeFilters={typeFilters}
+          setTypeFilters={setTypeFilters}
+          statusFilters={statusFilters}
+          setStatusFilters={setStatusFilters}
+          causeFilter={causeFilter}
+          setCauseFilter={setCauseFilter}
+          showDeleted={showDeleted}
+          setShowDeleted={setShowDeleted}
+          isTypeFilterOpen={isTypeFilterOpen}
+          isStatusFilterOpen={isStatusFilterOpen}
+          isCauseFilterOpen={isCauseFilterOpen}
+          toggleTypeFilterOpen={toggleTypeFilterOpen}
+          toggleStatusFilterOpen={toggleStatusFilterOpen}
+          toggleCauseFilterOpen={toggleCauseFilterOpen}
+          toggleTypeFilter={toggleTypeFilter}
+          toggleStatusFilter={toggleStatusFilter}
+          toggleCauseFilter={toggleCauseFilter}
+          canAdd={canAdd}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          isMobile={isMobile}
+          isTablet={isTablet}
+          isDesktop={isDesktop}
+          openEditModal={openEditModal}
+          openCompleteModal={openCompleteModal}
+          openDailyLogModal={openDailyLogModal}
+          openInterruptionModal={openInterruptionModal}
+          openPrintModal={openPrintModal}
+          handleDeleteJob={handleDeleteJob}
+          handleQuickStatusChange={handleQuickStatusChange}
+          setCreateModalOpen={setCreateModalOpen}
+          setReportModalOpen={setReportModalOpen}
+          exportConfig={exportConfig}
+          workOrderList={WorkOrderAPI.list}
+          loadJobs={loadJobs}
+          loadTechsAndSettings={loadTechsAndSettings}
+        />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB 3: TECHNICIANS REGISTRY ──────────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'technicians' && (
-        <WorkOrdersTechnicians technicians={technicians} unregisteredLineUsers={unregisteredLineUsers} canAdd={canAdd} canEdit={canEdit} canDelete={canDelete} openAddTech={openAddTech} openEditTech={openEditTech} handleDeleteTech={handleDeleteTech} />
+        <WorkOrdersTechnicians
+          technicians={technicians}
+          unregisteredLineUsers={unregisteredLineUsers}
+          canAdd={canAdd}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          openAddTech={openAddTech}
+          openEditTech={openEditTech}
+          handleDeleteTech={handleDeleteTech}
+          techAvailabilityMap={techAvailabilityMap}
+          onSelectJob={(jobRecord, source) => {
+            if (source === 'REPAIR') {
+              setCurrentTab('repair_requests')
+            } else if (jobRecord) {
+              openEditModal(jobRecord)
+            }
+          }}
+        />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
@@ -852,7 +1217,22 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersCompleteModal completeModalOpen={completeModalOpen} compJob={compJob} compCalcDuration={compCalcDuration} compEndDate={compEndDate} compEndTime={compEndTime} compSubmitting={compSubmitting} setCompEndDate={setCompEndDate} setCompEndTime={setCompEndTime} setCompleteModalOpen={setCompleteModalOpen} handleCompleteJob={handleCompleteJob} openInterruptionModal={openInterruptionModal} canEditDate={isAdminUser(user)} />
 
       {/* 2. Edit Job Modal */}
-      <WorkOrdersEditModal editModalOpen={editModalOpen} editJob={editJob} editTechs={editTechs} editSubmitting={editSubmitting} setEditJob={setEditJob} setEditModalOpen={setEditModalOpen} handleEditJob={handleEditJob} toggleEditTechSelection={toggleEditTechSelection} technicians={technicians} inUseMachines={inUseMachines} matchedEditActiveMachine={matchedEditActiveMachine} />
+      <WorkOrdersEditModal
+        editModalOpen={editModalOpen}
+        editJob={editJob}
+        editTechs={editTechs}
+        editSubmitting={editSubmitting}
+        setEditJob={setEditJob}
+        setEditModalOpen={setEditModalOpen}
+        handleEditJob={handleEditJob}
+        toggleEditTechSelection={toggleEditTechSelection}
+        technicians={technicians}
+        inUseMachines={inUseMachines}
+        matchedEditActiveMachine={matchedEditActiveMachine}
+        canEditDate={isAdminUser(user)}
+        user={user}
+        techAvailabilityMap={editTechAvailabilityMap}
+      />
 
       {/* 3. Add / Edit Technician Modal */}
       <WorkOrderTechModal techModalOpen={techModalOpen} setTechModalOpen={setTechModalOpen} editingTechId={editingTechId} techForm={techForm} setTechForm={setTechForm} selectedUserId={selectedUserId} systemUsers={systemUsers} technicians={technicians} handleSaveTech={handleSaveTech} handleSelectUserForTech={handleSelectUserForTech} />
@@ -876,7 +1256,36 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         <WorkOrdersCancelModal cancelJobModalOpen={cancelJobModalOpen} dailyLogJob={dailyLogJob} cancelJobReason={cancelJobReason} setCancelJobReason={setCancelJobReason} cancellingJobSubmitting={cancellingJobSubmitting} setCancelJobModalOpen={setCancelJobModalOpen} handleConfirmCancelJob={handleConfirmCancelJob} />
 
       {/* ── CREATE WORK ORDER MODAL (ป๊อปอัพเปิดใบสั่งงาน) ── */}
-        <WorkOrdersCreateModal createModalOpen={createModalOpen} setCreateModalOpen={setCreateModalOpen} handleStartJob={handleStartJob} submittingStart={submittingStart} mc={mc} setMc={setMc} ki={ki} setKi={setKi} design={design} setDesign={setDesign} jobType={jobType} setJobType={setJobType} status={status} setStatus={setStatus} problemCause={problemCause} setProblemCause={setProblemCause} rollNo={rollNo} setRollNo={setRollNo} comment={comment} setComment={setComment} selectedTechs={selectedTechs} toggleTechSelection={toggleTechSelection} technicians={technicians} inUseMachines={inUseMachines} matchedActiveMachine={matchedActiveMachine} user={user} />
+        <WorkOrdersCreateModal
+          createModalOpen={createModalOpen}
+          setCreateModalOpen={setCreateModalOpen}
+          handleStartJob={handleStartJob}
+          submittingStart={submittingStart}
+          mc={mc}
+          setMc={setMc}
+          ki={ki}
+          setKi={setKi}
+          design={design}
+          setDesign={setDesign}
+          jobType={jobType}
+          setJobType={setJobType}
+          status={status}
+          setStatus={setStatus}
+          problemCause={problemCause}
+          setProblemCause={setProblemCause}
+          rollNo={rollNo}
+          setRollNo={setRollNo}
+          comment={comment}
+          setComment={setComment}
+          selectedTechs={selectedTechs}
+          toggleTechSelection={toggleTechSelection}
+          technicians={technicians}
+          inUseMachines={inUseMachines}
+          matchedActiveMachine={matchedActiveMachine}
+          user={user}
+          techAvailabilityMap={techAvailabilityMap}
+          kiHistoryIndex={kiHistoryIndex}
+        />
 
       {/* Shared In-use Machines Datalist for Autocomplete in Create/Edit Work Order */}
       <WorkOrdersMachineDatalist inUseMachines={inUseMachines} />

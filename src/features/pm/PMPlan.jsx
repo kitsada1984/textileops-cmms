@@ -1086,11 +1086,11 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               e.stopPropagation()
               handleStartCenterCheck(row, 'Double')
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition-all shadow-sm shadow-indigo-500/20 whitespace-nowrap"
+            className="btn-sm text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition-all shadow-sm shadow-indigo-500/20 whitespace-nowrap"
             title="เปิดฟอร์มเช็คศูนย์ Double Jersey พร้อมดึงข้อมูลเครื่องนี้อัตโนมัติ"
           >
             <Target size={13} />
-            <span>เช็คศูนย์ Double Jersey</span>
+            <span className="line-clamp-2">เช็คศูนย์ Double Jersey</span>
           </button>
         )
       }
@@ -1103,11 +1103,11 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               e.stopPropagation()
               handleStartCenterCheck(row, 'Single')
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all shadow-sm shadow-blue-500/20 whitespace-nowrap"
+            className="btn-sm text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all shadow-sm shadow-blue-500/20 whitespace-nowrap"
             title="เปิดฟอร์มเช็คศูนย์ Single Jersey พร้อมดึงข้อมูลเครื่องนี้อัตโนมัติ"
           >
             <Target size={13} />
-            <span>เช็คศูนย์ Single Jersey</span>
+            <span className="line-clamp-2">เช็คศูนย์ Single Jersey</span>
           </button>
         )
       }

@@ -34,4 +34,12 @@ describe('WorkOrderCard characterization', () => {
     fireEvent.click(screen.getByTitle('ลบ'))
     expect(h.onDelete).toHaveBeenCalledWith(job)
   })
+
+  it('displays duration in days only and strips hours notation from SLA badge', () => {
+    renderCard()
+
+    expect(screen.getByText('ระยะเวลา & SLA:')).toBeInTheDocument()
+    expect(screen.getByText(/วัน/)).toBeInTheDocument()
+    expect(screen.queryByText(/ชม\./)).toBeNull()
+  })
 })

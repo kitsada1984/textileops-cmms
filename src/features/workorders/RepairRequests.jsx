@@ -1,12 +1,15 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { RepairStatusRow, isFinishedRepairStatus } from './repairStatusRow.jsx'
 import { isAdminUser } from './workOrderNormalize.js'
 import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
+import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
 import { Wrench, RefreshCw, ArrowUpRight, Pencil, Trash2, Plus, QrCode, FileText } from 'lucide-react'
 import { format } from 'date-fns'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
-import { RepairRequestAPI, CylinderAPI, WorkOrderAPI, REPAIR_STATUS } from '../../api/entities'
+import { RepairRequestAPI, CylinderAPI, WorkOrderAPI, TechnicianAPI, REPAIR_STATUS } from '../../api/entities'
+import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import SearchInput from '../../components/ui/SearchInput'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
@@ -72,7 +75,17 @@ function fmt(dt) {
   try { return format(new Date(dt), 'dd/MM/yy HH:mm') } catch { return dt }
 }
 
-export default function RepairRequests() {
+export function calculateRepairDaysDuration(row) {
+  if (!row) return '0 วัน'
+  const start = row.approved_at || row.created_at
+  if (!start) return '0 วัน'
+  const end = row.completed_at || (row.status === 'COMPLETED' ? (row.updated_at || new Date().toISOString()) : new Date().toISOString())
+  const diffMs = Math.max(0, new Date(end) - new Date(start))
+  const days = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)))
+  return `${days} วัน`
+}
+
+export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null } = {}) {
   const { t } = useT()
   const { user } = useAuth()
   const { canAdd, canEdit, canDelete } = usePagePerms('workorders')
@@ -87,6 +100,65 @@ export default function RepairRequests() {
   const [cylinders, setCylinders] = useState([])
   const [filterSort, setFilterSort] = useState(INIT_FS)
   const [qrModalCylinder, setQrModalCylinder] = useState(null)
+  const [pendingKiConfirm, setPendingKiConfirm] = useState(false)
+  const lastAutoRef = useRef({ mc: '', design: '', serial: '' })
+
+  // Availability & Unified Tech Pool synchronization
+  const [internalTechs, setInternalTechs] = useState(passedTechnicians || [])
+  const [internalJobs, setInternalJobs] = useState(passedJobs || [])
+
+  useEffect(() => {
+    if (passedTechnicians && passedTechnicians.length > 0) {
+      setInternalTechs(passedTechnicians)
+    } else {
+      TechnicianAPI.list().then((res) => {
+        if (Array.isArray(res)) setInternalTechs(res)
+      }).catch(() => {})
+    }
+  }, [passedTechnicians])
+
+  useEffect(() => {
+    if (passedJobs && passedJobs.length > 0) {
+      setInternalJobs(passedJobs)
+    } else {
+      WorkOrderAPI.list().then((res) => {
+        if (Array.isArray(res)) setInternalJobs(res)
+      }).catch(() => {})
+    }
+  }, [passedJobs])
+
+  const availabilityMap = useMemo(() => {
+    if (passedAvailabilityMap && Object.keys(passedAvailabilityMap).length > 0) {
+      return passedAvailabilityMap
+    }
+    return buildTechnicianAvailabilityMap({
+      technicians: internalTechs,
+      allJobs: internalJobs,
+      repairRequests: data || [],
+      currentRepairId: form?.id || form?.request_no,
+    })
+  }, [passedAvailabilityMap, internalTechs, internalJobs, data, form?.id, form?.request_no])
+
+  const techOptions = useMemo(() => {
+    if (!internalTechs || internalTechs.length === 0) return null
+    const isEasy = form?.repair_type === 'EASY' || (!form?.repair_type && form?.status === 'APPROVED')
+    return internalTechs
+      .filter((t) => t.Status !== 'INACTIVE')
+      .map((t) => {
+        const info = availabilityMap[t.Name]
+        const isBusy = Boolean(info?.isBusy)
+        const isSelf = form.technician_name === t.Name
+        // งานทั่วไป: เลือกได้ทุกคนไม่ว่าจะว่างหรือไม่ว่าง
+        // งานยาก: เลือกได้เฉพาะช่างที่ว่าง หรือช่างคนเดิม หรือ admin
+        const canSelect = isEasy ? true : (!isBusy || isSelf || isAdminUser(user))
+        const mcText = info?.machineMc ? `(ติดเครื่อง ${info.machineMc})` : '(ติดงาน)'
+        return {
+          value: t.Name,
+          label: isBusy ? `${t.Name} ${mcText}${!isEasy ? ' [ไม่ว่าง]' : ''}` : `${t.Name} (ว่าง)`,
+          disabled: !canSelect,
+        }
+      })
+  }, [internalTechs, availabilityMap, form?.technician_name, form?.repair_type, form?.status, user])
   // Default view shows pending repairs only (completed hidden).
   // Persisted so the user does not re-filter on every visit.
   const [showFinished, setShowFinished] = useState(() => {
@@ -122,6 +194,8 @@ export default function RepairRequests() {
 
   const handleSerialChange = (val) => {
     const cyl = cylMap[val]
+    lastAutoRef.current = { ...lastAutoRef.current, serial: '' }
+    setPendingKiConfirm(false)
     setForm(p => ({
       ...p,
       cylinder_serial:   val,
@@ -131,8 +205,97 @@ export default function RepairRequests() {
     }))
   }
 
+  const isCreateMode = !(form?._id || form?.id)
+  const kiHistoryIndex = useMemo(() => buildKiHistoryIndex(internalJobs, data), [internalJobs, data])
+  const kiIntegrity = useMemo(() => {
+    if (!modal || !isCreateMode) return null
+    return evaluateKiIntegrity({
+      index: kiHistoryIndex,
+      ki: form.KI,
+      currentMc: form.machine_mc,
+      currentDesign: form.Design,
+    })
+  }, [modal, isCreateMode, kiHistoryIndex, form.KI, form.machine_mc, form.Design])
+
+  const handleKiChange = (nextVal) => {
+    setPendingKiConfirm(false)
+    if (!isCreateMode) {
+      setForm(p => ({ ...p, KI: nextVal }))
+      return
+    }
+    setForm(p => {
+      const res = resolveKiAutofillUpdate({
+        index: kiHistoryIndex,
+        nextKi: nextVal,
+        currentMc: p.machine_mc,
+        currentDesign: p.Design,
+        lastAutoMc: lastAutoRef.current.mc,
+        lastAutoDesign: lastAutoRef.current.design,
+      })
+
+      let nextSerial = p.cylinder_serial || ''
+      let nextLocation = p.cylinder_location || ''
+      let nextStandard = p.cylinder_standard || ''
+      let nextLastSerial = lastAutoRef.current.serial
+
+      const serialWasAuto = Boolean(lastAutoRef.current.serial) && nextSerial === lastAutoRef.current.serial
+      if (!nextSerial || serialWasAuto) {
+        const matchedCyl = res.nextMc ? findCylinderByMachine(cylinders, res.nextMc) : null
+        if (matchedCyl) {
+          nextSerial = matchedCyl.Serial_NOW || ''
+          nextLocation = matchedCyl.Location || ''
+          nextStandard = matchedCyl.Standard || ''
+          nextLastSerial = nextSerial
+        } else if (serialWasAuto && !res.nextMc) {
+          nextSerial = ''
+          nextLocation = ''
+          nextStandard = ''
+          nextLastSerial = ''
+        }
+      }
+
+      lastAutoRef.current = {
+        mc: res.nextLastAutoMc,
+        design: res.nextLastAutoDesign,
+        serial: nextLastSerial,
+      }
+
+      return {
+        ...p,
+        KI: nextVal,
+        machine_mc: res.nextMc,
+        Design: res.nextDesign,
+        cylinder_serial: nextSerial,
+        cylinder_location: nextLocation,
+        cylinder_standard: nextStandard,
+      }
+    })
+  }
+
+  const handleSelectKiPair = ({ mc, design }) => {
+    const matchedCyl = mc ? findCylinderByMachine(cylinders, mc) : null
+    lastAutoRef.current = {
+      mc: mc || '',
+      design: design || '',
+      serial: matchedCyl?.Serial_NOW || '',
+    }
+    setPendingKiConfirm(false)
+    setForm(p => ({
+      ...p,
+      ...(mc ? { machine_mc: mc } : {}),
+      ...(design ? { Design: design } : {}),
+      ...(matchedCyl ? {
+        cylinder_serial: matchedCyl.Serial_NOW || p.cylinder_serial,
+        cylinder_location: matchedCyl.Location || p.cylinder_location,
+        cylinder_standard: matchedCyl.Standard || p.cylinder_standard,
+      } : {}),
+    }))
+  }
+
   const openAdd = () => {
     const userName = user?.full_name || user?.username || ''
+    lastAutoRef.current = { mc: '', design: '', serial: '' }
+    setPendingKiConfirm(false)
     setForm({
       ...EMPTY,
       reported_by: userName,
@@ -142,6 +305,8 @@ export default function RepairRequests() {
   }
 
   const openEdit = (r) => {
+    lastAutoRef.current = { mc: '', design: '', serial: '' }
+    setPendingKiConfirm(false)
     setForm({
       ...EMPTY,
       ...r,
@@ -160,7 +325,7 @@ export default function RepairRequests() {
   // status change to COMPLETED behaves identically from either path.
   const syncCompletedRepair = async (savedRecord, wasCompleted, fallback = {}) => {
     // Notify LINE/Telegram when a request is closed from this form
-    // (the QR flow already notifies on completion — keep both in sync).
+    // (the QR flow already notifies on completion - keep both in sync).
     if (savedRecord && savedRecord.status === 'COMPLETED' && !wasCompleted) {
       dispatchRepairCompletedNotification(savedRecord).catch((err) => {
         console.warn('[RepairRequests] Completion notify warning:', err)
@@ -201,7 +366,7 @@ export default function RepairRequests() {
     }
   }
 
-  const submit = async () => {
+  const submit = async ({ bypassKiConfirm = false } = {}) => {
     if (saving) return
     const isEdit = !!(form._id || form.id)
     const existing = isEdit
@@ -209,6 +374,12 @@ export default function RepairRequests() {
       : null
     const serialForSave = form.cylinder_serial || existing?.cylinder_serial || ''
     if (!serialForSave) return toast.warning('กรุณากรอกข้อมูล', 'ไม่พบซีเรียลกระบอกสำหรับบันทึกรายการนี้')
+    if (!isEdit && !bypassKiConfirm && kiIntegrity?.hasAlert && !pendingKiConfirm) {
+      setPendingKiConfirm(true)
+      toast.warning('พบความขัดแย้งของรหัส KI', kiIntegrity.alertTitle)
+      return
+    }
+    setPendingKiConfirm(false)
     setSaving(true)
     try {
       // New records get a running monthly number automatically (the field
@@ -222,10 +393,21 @@ export default function RepairRequests() {
         }
       }
 
+      let completedAt = form.completed_at
+      if (form.status === 'COMPLETED' && !completedAt) {
+        completedAt = new Date().toISOString()
+      }
+      let completedBy = form.completed_by
+      if (form.status === 'COMPLETED' && !completedBy) {
+        completedBy = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
+      }
+
       let payload = sanitizeRepairRequestPayload({
         ...form,
         ...(requestNo ? { request_no: requestNo } : {}),
         cylinder_serial: serialForSave,
+        ...(completedAt ? { completed_at: completedAt } : {}),
+        ...(completedBy ? { completed_by: completedBy } : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           Design: form.Design,
           KI: form.KI,
@@ -278,8 +460,15 @@ export default function RepairRequests() {
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
-      const { data: saved } = await updateRepairRequest(id, { status: nextStatus })
-      const savedRecord = { ...rec, ...(saved || {}), status: nextStatus }
+      const updateData = { status: nextStatus }
+      if (nextStatus === 'COMPLETED' && !rec.completed_at) {
+        updateData.completed_at = new Date().toISOString()
+        if (!rec.completed_by) {
+          updateData.completed_by = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
+        }
+      }
+      const { data: saved } = await updateRepairRequest(id, updateData)
+      const savedRecord = { ...rec, ...(saved || {}), ...updateData }
       await syncCompletedRepair(savedRecord, wasCompleted, rec)
       setDetailRec(savedRecord)
       await load()
@@ -310,6 +499,7 @@ export default function RepairRequests() {
     { field:'status',              label: t('status'),                 type:'select'   },
     { field:'reported_by',         label: t('rr_field_reported_by'),  type:'text'     },
     { field:'technician_name',     label: t('wo_th_tech'),            type:'text'     },
+    { field:'working_duration',    label: 'ระยะเวลา',                 type:'text'     },
     { field:'created_at',          label: t('rr_field_created_at'),   type:'datetime' },
     { field:'completed_at',        label: t('rr_field_completed_at'), type:'datetime' },
   ]
@@ -412,6 +602,14 @@ export default function RepairRequests() {
       const r = val || row.roll_no || row.RollNo || row.roll_number
       return r ? <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#059669' }}>{String(r)}</span> : <span style={{ color: 'var(--text-400)' }}>-</span>
     }
+    if (col.field === 'working_duration' || col.field === 'duration') {
+      const daysText = calculateRepairDaysDuration(row)
+      return (
+        <span className="font-mono font-bold text-xs" style={{ color: row.status === 'COMPLETED' ? 'var(--text-900)' : 'var(--text-500)' }}>
+          {daysText}
+        </span>
+      )
+    }
     if (col.field === 'created_at' || col.field === 'completed_at' || col.type === 'datetime')
       return <span style={{ fontSize:11, color: col.field === 'completed_at' && val ? '#10b981' : 'var(--text-500)' }}>{fmt(val)}</span>
     if (col.type === 'textarea' || col.field === 'problem_description')
@@ -474,6 +672,7 @@ export default function RepairRequests() {
         { label: t('rr_field_parts_used'),     value: detailRec.parts_used },
         { label: t('rr_field_completed_by'),   value: detailRec.completed_by },
         { label: t('rr_field_completed_at'),   value: fmt(detailRec.completed_at) },
+        { label: 'ระยะเวลาทำงาน (Duration)',   value: calculateRepairDaysDuration(detailRec) },
       ].filter(f => f.value),
     },
   ].filter(g => g.fields.length > 0) : []
@@ -594,9 +793,9 @@ export default function RepairRequests() {
 
               {/* Machine & Serial & Design/KI/Roll Info */}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 dark:text-slate-300 font-semibold mb-2">
-                <span>🏭 M/C: <strong className="text-slate-900 dark:text-white">{r.machine_mc || '—'}</strong></span>
+                <span>🏭 M/C: <strong className="text-slate-900 dark:text-white">{r.machine_mc || '-'}</strong></span>
                 <span>•</span>
-                <span>ซีเรียล: <strong className="text-blue-600 dark:text-blue-400">{r.cylinder_serial || '—'}</strong></span>
+                <span>ซีเรียล: <strong className="text-blue-600 dark:text-blue-400">{r.cylinder_serial || '-'}</strong></span>
                 {r.Design && (
                   <>
                     <span>•</span>
@@ -630,65 +829,80 @@ export default function RepairRequests() {
               </div>
 
               {/* Footer: Tech & Quick Actions */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700/60" onClick={e => e.stopPropagation()}>
-                <div className="text-xs text-slate-500">
-                  {r.technician_name ? (
-                    <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold">
-                      👨‍🔧 {r.technician_name}
-                    </span>
-                  ) : (
-                    <span className="text-amber-500 font-medium">รอระบุช่าง</span>
-                  )}
+              <div className="pt-2.5 mt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-2" onClick={e => e.stopPropagation()}>
+                {/* ── Top Row: Tech & Duration ── */}
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {r.technician_name ? (
+                      <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold">
+                        👨‍🔧 {r.technician_name}
+                      </span>
+                    ) : (
+                      <span className="text-amber-500 font-medium">รอระบุช่าง</span>
+                    )}
+                  </div>
+                  <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                    ⏱️ {calculateRepairDaysDuration(r)}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300"
-                    onClick={() => {
-                      const matchCyl = cylMap[r.cylinder_serial] || cylinders.find((c) => c.Serial_NOW === r.cylinder_serial || c.Serial_OLD === r.cylinder_serial) || { Serial_NOW: r.cylinder_serial, NewMC: r.machine_mc, Location: r.cylinder_location }
-                      setQrModalCylinder(matchCyl)
-                    }}
-                    title="QR Code"
-                  >
-                    <QrCode size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
-                    onClick={() => setPdfItem(r)}
-                    title="PDF"
-                  >
-                    <FileText size={14} />
-                  </button>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300"
-                      onClick={() => openEdit(r)}
-                      title="แก้ไข"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                  )}
-                  {canDelete && (
-                    <button
-                      type="button"
-                      className="p-1.5 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
-                      onClick={() => del(r._id || r.id)}
-                      title="ลบ"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
+
+                {/* ── Bottom Row: Dedicated Uniform Action Bar (Height 40px) ── */}
+                <div className="flex items-center gap-1.5 w-full">
+                  {/* Primary Action Button: Open Repair Flow */}
                   <a
                     href={`${baseUrl}/repair/${r.cylinder_serial}?req=${r.id}&step=view`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="เปิดหน้าแจ้งซ่อม"
-                    className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+                    title="เปิดหน้าระบบแจ้งซ่อม / ตรวจรับงาน"
+                    className="h-10 px-3 flex-1 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition-all truncate"
                   >
-                    <ArrowUpRight size={14} />
+                    <Wrench size={15} className="shrink-0" />
+                    <span className="truncate">ตรวจรับ/ดูงานซ่อม</span>
+                    <ArrowUpRight size={13} className="shrink-0 opacity-70" />
                   </a>
+
+                  {/* Uniform 40x40 px Tool Buttons */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      className="w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center shrink-0 transition-colors"
+                      onClick={() => {
+                        const matchCyl = cylMap[r.cylinder_serial] || cylinders.find((c) => c.Serial_NOW === r.cylinder_serial || c.Serial_OLD === r.cylinder_serial) || { Serial_NOW: r.cylinder_serial, NewMC: r.machine_mc, Location: r.cylinder_location }
+                        setQrModalCylinder(matchCyl)
+                      }}
+                      title="QR Code"
+                    >
+                      <QrCode size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="w-10 h-10 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center shrink-0 transition-colors"
+                      onClick={() => setPdfItem(r)}
+                      title="PDF"
+                    >
+                      <FileText size={16} />
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center shrink-0 transition-colors"
+                        onClick={() => openEdit(r)}
+                        title="แก้ไข"
+                      >
+                        <Pencil size={16} />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        className="w-10 h-10 rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/60 flex items-center justify-center shrink-0 transition-colors"
+                        onClick={() => del(r._id || r.id)}
+                        title="ลบ"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -825,11 +1039,11 @@ export default function RepairRequests() {
       />
 
       {/* Edit / Create Modal */}
-      <Modal open={modal} onClose={() => setModal(false)}
+      <Modal open={modal} onClose={() => { setPendingKiConfirm(false); setModal(false) }}
         title={form._id || form.id ? 'แก้ไขใบแจ้งซ่อม' : 'สร้างใบแจ้งซ่อมใหม่'} size="lg"
         footer={<>
-          <button className="btn-outline" onClick={() => setModal(false)}>{t('cancel')}</button>
-          <button className="btn-primary" onClick={submit} disabled={saving}>{saving ? t('saving') : t('save')}</button>
+          <button className="btn-outline" onClick={() => { setPendingKiConfirm(false); setModal(false) }}>{t('cancel')}</button>
+          <button className="btn-primary" onClick={() => submit()} disabled={saving}>{saving ? t('saving') : t('save')}</button>
         </>}
       >
         {user && (
@@ -867,29 +1081,55 @@ export default function RepairRequests() {
               <F form={form} setForm={setForm} label="เลขที่ใบแจ้งซ่อม" id="request_no" placeholder="สร้างอัตโนมัติ" />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <F form={form} setForm={setForm} label="เครื่องปัจจุบัน" id="machine_mc" />
+              <F form={form} setForm={setForm} label="เครื่องปัจจุบัน" id="machine_mc" onChange={(v) => { setPendingKiConfirm(false); setForm(p => ({ ...p, machine_mc: v })) }} />
               <F form={form} setForm={setForm} label={t('cyl_th_loc')} id="cylinder_location" />
             </div>
-            <F form={form} setForm={setForm} label="🎨 Design (ลายผ้า)" id="Design" placeholder="ระบุลายผ้า / Design..." />
+            <F form={form} setForm={setForm} label="🎨 Design (ลายผ้า)" id="Design" placeholder="ระบุลายผ้า / Design..." onChange={(v) => { setPendingKiConfirm(false); setForm(p => ({ ...p, Design: v })) }} />
             <div className="grid grid-cols-2 gap-2">
               <F form={form} setForm={setForm} label="ประเภทงาน" id="repair_type" opts={REPAIR_TYPE_OPTIONS} useBuilder={false} />
               <F form={form} setForm={setForm} label="ความสำคัญ" id="priority" opts={REPAIR_PRIORITY_OPTIONS} useBuilder={false} />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <F form={form} setForm={setForm} label="🧾 KI" id="KI" type="number" placeholder="ตัวเลข KI..." />
+              <F form={form} setForm={setForm} label="🧾 KI" id="KI" type="number" placeholder="ตัวเลข KI..." onChange={handleKiChange} />
               <F form={form} setForm={setForm} label="📦 เลขม้วน" id="roll_no" type="number" placeholder="เลขม้วน..." />
             </div>
+            {isCreateMode && <KiIntegrityAlert integrity={kiIntegrity} onSelectPair={handleSelectKiPair} />}
             <div className="grid grid-cols-2 gap-2">
               <F form={form} setForm={setForm} label={t('rr_field_reported_by')} id="reported_by" />
-              <F form={form} setForm={setForm} label={t('wo_th_tech')} id="technician_name" />
+              <F form={form} setForm={setForm} label={t('wo_th_tech')} id="technician_name" opts={techOptions || undefined} useBuilder={false} />
             </div>
+            {form?.repair_type === 'COMPLEX' && (
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 bg-blue-50/70 dark:bg-blue-950/30 p-2 rounded-xl border border-blue-200/70 dark:border-blue-900/40 flex items-center justify-between flex-wrap gap-1">
+                <span>🛡️ งานยาก: เลือกได้เฉพาะช่างที่ว่าง</span>
+                {onOpenInterruptionModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const busyTech = internalTechs.find((t) => availabilityMap[t.Name]?.isBusy)
+                      const busyJob = busyTech ? availabilityMap[busyTech.Name]?.jobRecord : null
+                      if (busyJob) {
+                        onOpenInterruptionModal(busyJob)
+                      } else if (internalJobs && internalJobs.length > 0) {
+                        const anyActive = internalJobs.find((j) => String(j.Status || j.status).toUpperCase() === 'IN_PROGRESS')
+                        if (anyActive) onOpenInterruptionModal(anyActive)
+                      }
+                    }}
+                    className="text-[11px] font-bold text-amber-600 hover:text-amber-700 dark:text-amber-400 underline cursor-pointer"
+                  >
+                    ⚡ เปิดบันทึกแทรกงาน (ดึงช่าง)
+                  </button>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <F form={form} setForm={setForm} label={t('rr_field_approved_by')} id="approved_by" />
               <F form={form} setForm={setForm} label={t('rr_field_approved_at')} id="approved_at" type="datetime-local" disabled={!isAdminUser(user)} />
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className={isAdminUser(user) ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
               <F form={form} setForm={setForm} label={t('rr_field_completed_by')} id="completed_by" />
-              <F form={form} setForm={setForm} label={t('rr_field_completed_at')} id="completed_at" type="datetime-local" disabled={!isAdminUser(user)} />
+              {isAdminUser(user) && (
+                <F form={form} setForm={setForm} label={t('rr_field_completed_at')} id="completed_at" type="datetime-local" />
+              )}
             </div>
           </div>
 
@@ -905,6 +1145,16 @@ export default function RepairRequests() {
             <F form={form} setForm={setForm} label={t('rr_field_parts_used')} id="parts_used" placeholder="เช่น เข็ม 2 เล่ม, ซีลยาง..." />
           </div>
         </div>
+        {isCreateMode && pendingKiConfirm && kiIntegrity?.hasAlert && (
+          <div className="mt-4">
+            <KiSubmitConfirmBox
+              kiKey={kiIntegrity.matched?.displayKi || form.KI}
+              submitting={saving}
+              onCancel={() => setPendingKiConfirm(false)}
+              onConfirm={() => submit({ bypassKiConfirm: true })}
+            />
+          </div>
+        )}
       </Modal>
 
       {/* QR Code Modal for Scanning/Printing */}

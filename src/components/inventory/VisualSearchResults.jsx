@@ -65,7 +65,7 @@ export function VisualSearchResults({ capturedImage, isSearching, searchResult, 
               >
                 <span className="flex items-center gap-1.5">
                   <Binary size={14} className="text-blue-500" />
-                  <span>ข้อมูลทางเทคนิคของเวกเตอร์ (Vector Inspector & Latency)</span>
+                  <span className="line-clamp-2">ข้อมูลเทคนิคเวกเตอร์</span>
                 </span>
                 {showVectorInspector ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>

@@ -118,5 +118,33 @@ describe('Machines Views - Zone/Location Breakdown and Filter', () => {
       fireEvent.click(gk1Btn)
       expect(toggleLocationFilter).toHaveBeenCalledWith('GK1')
     })
+
+    it('renders uniform height and width for PDF, Edit, and Delete buttons on mobile cards', () => {
+      const logic = createMockLogic({
+        displayRows: [
+          {
+            id: 'm1',
+            Mc: 'SB361-M',
+            Location: 'GK1',
+            Status: 'RUNNING',
+            Serial_NEW: 'M1524215',
+            Type: 'Single',
+            Manufacturer: 'Mayer',
+            Diameter: 36,
+            Gauge: 32,
+          },
+        ],
+      })
+      render(<MachinesMobileView logic={logic} />)
+
+      const pdfBtn = screen.getByRole('button', { name: /PDF/i })
+      const editBtn = screen.getByRole('button', { name: /แก้ไข/i })
+      const deleteBtn = screen.getByRole('button', { name: /ลบ/i })
+
+      for (const btn of [pdfBtn, editBtn, deleteBtn]) {
+        expect(btn.className).toContain('w-16')
+        expect(btn.className).toContain('h-9')
+      }
+    })
   })
 })

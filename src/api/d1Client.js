@@ -42,11 +42,14 @@ async function executeCountQuery(apiUrl, headers, payload) {
 
 async function parseErrorBody(res) {
   let errMsg = `${res.status} ${res.statusText}`
+  const headerRetry = Number(res.headers?.get?.('Retry-After')) || 0
+  let retryAfter = headerRetry
   try {
     const errJson = await res.json()
     if (errJson?.error) errMsg = errJson.error
+    retryAfter = Number(errJson?.retry_after ?? headerRetry) || 0
   } catch {}
-  return { data: null, error: { message: errMsg } }
+  return { data: null, error: { message: errMsg, status: res.status, retryAfter } }
 }
 
 function normalizeSingleResult(data, isSingle) {

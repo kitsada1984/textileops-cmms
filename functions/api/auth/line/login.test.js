@@ -39,4 +39,43 @@ describe('line login QR url', () => {
     expect(res.status).toBe(404)
     expect(data.status).toBe('expired')
   })
+
+  it('re-provisions a deleted user when exchanged via magic token', async () => {
+    const run = vi.fn(async () => ({}))
+    const prepare = vi.fn((sql) => ({
+      bind: (...args) => ({
+        first: async () => {
+          if (sql.includes('FROM appconfigs') && args[0] === 'line_magic_MAGICTOKEN123') {
+            return {
+              value: JSON.stringify({
+                token: 'old-token',
+                user: { id: 'usr_deleted', line_user_id: 'U999999', full_name: 'Test ReLogin' },
+                returnTo: '/dashboard',
+              }),
+            }
+          }
+          if (sql.includes('FROM appconfigs') && args[0] === 'line_settings') {
+            return { value: JSON.stringify({ login_default_role: 'user' }) }
+          }
+          if (sql.includes('FROM users WHERE')) return null
+          return null
+        },
+        run,
+        all: async () => ({ results: [] }),
+      }),
+    }))
+
+    const res = await onRequestGet({
+      request: getRequest('magic_token=MAGICTOKEN123'),
+      env: { DB: { prepare }, AUTH_SECRET: 'test-secret' },
+    })
+
+    expect(res.status).toBe(302)
+    const location = res.headers.get('Location')
+    expect(location).toContain('line_auth=success')
+    expect(location).toContain('line_token=')
+    expect(location).toContain('line_user=')
+    // Verification that INSERT INTO users was called to re-provision the deleted user
+    expect(prepare).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'))
+  })
 })

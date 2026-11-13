@@ -2,10 +2,10 @@
 // Cloudflare Pages Function: Realtime Event Stream via Server-Sent Events (SSE) & Event Polling
 // SECURITY: requires token (Bearer header or ?token= for EventSource)
 
-import { CORS_HEADERS, verifyAuthToken, getBearerToken } from '../_auth.js'
+import { corsHeaders, verifyAuthToken, getBearerToken } from '../_auth.js'
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 export async function onRequestGet(context) {
@@ -15,7 +15,7 @@ export async function onRequestGet(context) {
   if (!db) {
     return new Response(JSON.stringify({ error: 'DB binding not configured' }), {
       status: 500,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }
     })
   }
 
@@ -23,7 +23,7 @@ export async function onRequestGet(context) {
   if (!auth) {
     return new Response(JSON.stringify({ error: 'Unauthorized: missing or invalid token' }), {
       status: 401,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }
     })
   }
 
@@ -138,7 +138,7 @@ export async function onRequestGet(context) {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         'Connection': 'keep-alive',
-        ...CORS_HEADERS
+        ...corsHeaders(request)
       }
     })
   }
@@ -157,7 +157,7 @@ export async function onRequestGet(context) {
       const maxRow = await db.prepare(maxSql).bind(...maxParams).first()
       const currentMaxId = maxRow?.max_id || 0
       return new Response(JSON.stringify({ events: [], last_id: currentMaxId }), {
-        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }
+        headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }
       })
     }
 
@@ -185,12 +185,12 @@ export async function onRequestGet(context) {
     })
 
     return new Response(JSON.stringify({ events: rows, last_id: rows.length > 0 ? rows[rows.length - 1].id : lastEventId }), {
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }
     })
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), {
       status: 500,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }
     })
   }
 }

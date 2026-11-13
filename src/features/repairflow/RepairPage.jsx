@@ -27,6 +27,11 @@ import { QUICK_INTERRUPTION_PRESETS } from '../../pages/WorkOrders'
 import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateRepairRequestPdfProps } from '../../utils/pdfDocGenerators'
 import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/problemCause'
+import { buildTechnicianAvailabilityMap, parseTechNames } from '../workorders/workOrderTechAvailability.js'
+import { getJobInterruptions } from '../workorders/workOrderInterruptions.js'
+import { deductTechnicians } from '../workorders/workOrderInterruptionHandlers.js'
+import { parseJobTechnicians } from '../workorders/workOrderPendingMachines.js'
+import { notifyLineInterruptionAssigned } from '../../utils/line.js'
 import { isItemInText, toggleItemInText } from '../../utils/textToggle'
 import {
   ActionChoiceModal,
@@ -67,6 +72,7 @@ import {
 } from 'lucide-react'
 import gemmaLogo from '../../assets/logo-gemma.png'
 import { COMMON_ISSUES, COMMON_SOLUTIONS, Btn, PriorityBadge, FieldRow, StepHeader, StepReport, StepComplete } from './repairSteps.jsx'
+import { getRepairViewKey, REPAIR_STEP_ANIM_CSS } from './repairStepTransition.js'
 
 const STATUS_LABEL = {
   PENDING:    { label: 'รอการอนุมัติ',  color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.3)', dot: '#f59e0b' },
@@ -104,37 +110,143 @@ function Card({ children, style, className = '' }) {
 
 
 /* ── Step 2: Approve & Assign (อนุมัติและมอบหมายช่าง) ─────────────────────── */
-function StepApprove({ request, onUpdated }) {
+export function StepApprove({ request, cylinder, machine, onUpdated }) {
+  const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
+  const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
+  const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
+  const fallbackStandard = request.cylinder_standard || cylinder?.Standard || null
   const [techList, setTechList] = useState([])
+  const [allJobsList, setAllJobsList] = useState([])
   const [tech, setTech] = useState(request.technician_name || '')
   const [notes, setNotes] = useState(request.approval_notes || '')
   const [saving, setSaving] = useState('')
   const [error, setError] = useState('')
+  const [isCustomMode, setIsCustomMode] = useState(false)
+
+  const isEasy =
+    request.repair_type === 'EASY' ||
+    (!request.repair_type &&
+      (request.approved_by?.includes('งานง่าย') ||
+        (request.status === 'APPROVED' && request.technician_name)))
+  const freeTechList = techList.filter((t) => !t.isBusy)
+  const busyTechList = techList.filter((t) => Boolean(t.isBusy))
+  const isAllBusy = techList.length > 0 && freeTechList.length === 0
+  const selectedTechInfo = techList.find((t) => t.name === tech)
+  const isSelectedBusy = Boolean(selectedTechInfo?.isBusy)
 
   useEffect(() => {
-    Promise.allSettled([loadTelegramSettingsDB(), TechnicianAPI.list()]).then(([tgRes, techRes]) => {
+    Promise.allSettled([
+      loadTelegramSettingsDB(),
+      TechnicianAPI.list(),
+      WorkOrderAPI.list(),
+      RepairRequestAPI.list(),
+    ]).then(([tgRes, techRes, woRes, rrRes]) => {
       const tgTechs = tgRes.status === 'fulfilled' ? tgRes.value?.technicians || [] : []
       const regTechs =
         techRes.status === 'fulfilled' && Array.isArray(techRes.value)
           ? techRes.value.map((t) => ({ name: t.Name || t.name, chat_id: '' }))
           : []
+      const allJobs = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : []
+      const allRepairs = rrRes.status === 'fulfilled' && Array.isArray(rrRes.value) ? rrRes.value : []
+
+      setAllJobsList(allJobs)
+
+      const availMap = buildTechnicianAvailabilityMap({
+        technicians: [...tgTechs, ...regTechs],
+        allJobs,
+        repairRequests: allRepairs,
+        currentRepairId: request.id || request.request_no,
+      })
+
       const names = new Set()
       const merged = []
+
+      // 1. Registered and Telegram technicians
       for (const t of [...tgTechs, ...regTechs]) {
         if (t.name && !names.has(t.name)) {
           names.add(t.name)
-          merged.push(t)
+          const info = availMap[t.name]
+          merged.push({
+            ...t,
+            isBusy: Boolean(info?.isBusy),
+            machineMc: info?.machineMc || null,
+            jobId: info?.jobId || null,
+            refId: info?.refId || null,
+            source: info?.source || null,
+          })
         }
       }
+
+      // 2. Discover busy technicians from active availability map
+      for (const [name, info] of Object.entries(availMap)) {
+        if (name && !names.has(name)) {
+          names.add(name)
+          merged.push({
+            name,
+            chat_id: '',
+            isBusy: Boolean(info?.isBusy),
+            machineMc: info?.machineMc || null,
+            jobId: info?.jobId || null,
+            refId: info?.refId || null,
+            source: info?.source || null,
+          })
+        }
+      }
+
+      // 3. Discover any technicians assigned on work orders
+      for (const j of allJobs) {
+        const parsed = parseTechNames(j.Technicians || j.Technician || j.AssignedTech || j.Tech || j.technicians)
+        for (const tName of parsed) {
+          if (tName && !names.has(tName)) {
+            names.add(tName)
+            const info = availMap[tName]
+            merged.push({
+              name: tName,
+              chat_id: '',
+              isBusy: Boolean(info?.isBusy),
+              machineMc: info?.machineMc || null,
+              jobId: info?.jobId || null,
+              refId: info?.refId || null,
+              source: info?.source || null,
+            })
+          }
+        }
+      }
+
+      // 4. Discover any technicians on recent repair requests
+      for (const r of allRepairs) {
+        const tName = r.technician_name || r.technician
+        if (tName && !names.has(tName)) {
+          names.add(tName)
+          const info = availMap[tName]
+          merged.push({
+            name: tName,
+            chat_id: '',
+            isBusy: Boolean(info?.isBusy),
+            machineMc: info?.machineMc || null,
+            jobId: info?.jobId || null,
+            refId: info?.refId || null,
+            source: info?.source || null,
+          })
+        }
+      }
+
+      // Sort: Busy technicians at the top so supervisor can pull them easily
+      merged.sort((a, b) => {
+        if (a.isBusy && !b.isBusy) return -1
+        if (!a.isBusy && b.isBusy) return 1
+        return a.name.localeCompare(b.name, 'th')
+      })
+
       setTechList(merged)
     })
-  }, [])
+  }, [request.id, request.request_no])
 
   if (request.status === 'REJECTED') {
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <XCircle size={52} style={{ color: '#ef4444', margin: '0 auto 12px' }} />
-        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่อนุมัติ — งานถูกปฏิเสธแล้ว</div>
+        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่อนุมัติ - งานถูกปฏิเสธแล้ว</div>
         <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
           หากต้องการแจ้งซ่อมใหม่ กรุณาสแกน QR Code อีกครั้ง
         </div>
@@ -174,15 +286,125 @@ function StepApprove({ request, onUpdated }) {
     setSaving(action)
     setError('')
     try {
-      const status = action === 'approve' ? 'APPROVED' : 'REJECTED'
-      const { data } = await approveRepairRequest(request.id, {
-        status,
-        technician_name: tech.trim(),
-        approval_notes: notes.trim(),
-        approved_at: new Date().toISOString(),
-        approved_by: tech.trim() || 'Supervisor',
-      })
-      onUpdated(data)
+      if (action === 'reject') {
+        const { data } = await approveRepairRequest(request.id, {
+          status: 'REJECTED',
+          technician_name: tech.trim(),
+          approval_notes: notes.trim(),
+          approved_at: new Date().toISOString(),
+          approved_by: 'Supervisor',
+        })
+        onUpdated(data)
+        setSaving('')
+        return
+      }
+
+      // One-Stop Interruption Flow when selecting a busy technician
+      if (isSelectedBusy) {
+        const busyJob = allJobsList.find((j) => {
+          if (
+            selectedTechInfo?.jobId &&
+            (String(j.id) === String(selectedTechInfo.jobId) ||
+              String(j.Job_ID) === String(selectedTechInfo.jobId) ||
+              String(j.WO_ID) === String(selectedTechInfo.jobId) ||
+              String(j.wo_id) === String(selectedTechInfo.jobId))
+          ) {
+            return true
+          }
+          const techs = parseJobTechnicians(j)
+          return techs.includes(tech.trim())
+        })
+
+        let autoNotes = notes.trim()
+        const oldMc = busyJob?.MC || busyJob?.mc || selectedTechInfo?.machineMc || '-'
+        const tag = `[งานแทรก] ดึงช่าง ${tech.trim()} จากเครื่อง ${oldMc}`
+        autoNotes = autoNotes ? `${autoNotes} (${tag})` : tag
+
+        if (busyJob) {
+          const currentLogs = getJobInterruptions(busyJob)
+          const originalTechs = parseJobTechnicians(busyJob)
+          const pulledTechList = [tech.trim()]
+          const remainingTechs = deductTechnicians(originalTechs, pulledTechList)
+          const effectiveNoTech = remainingTechs.length === 0
+
+          const cleanDesc = (request.problem_description || '')
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .trim()
+          const taskTitle = `[งานแทรก] ${fallbackMc ? `${fallbackMc}: ` : ''}แจ้งซ่อม ${request.request_no || request.id || ''}${cleanDesc ? ` (${cleanDesc.slice(0, 30)})` : ''}`
+
+          const newEntry = {
+            id: `INT-${Date.now()}`,
+            task_name: taskTitle,
+            technicians: pulledTechList,
+            pulled_techs: pulledTechList,
+            original_technicians: originalTechs,
+            remaining_technicians: remainingTechs,
+            no_tech_remaining: effectiveNoTech,
+            start_time: new Date().toISOString(),
+            end_time: null,
+            is_active: true,
+            status: 'PENDING_ACCEPT',
+            accepted_at: null,
+            accepted_by: null,
+            accepted_techs: [],
+            created_by: 'หัวหน้างาน (งานแทรก)',
+            target_req_id: request.id || request.request_no || null,
+            target_serial: fallbackSerial || null,
+            target_mc: fallbackMc || null,
+          }
+
+          const updatedBusyJob = {
+            ...busyJob,
+            Technicians: remainingTechs.join(', '),
+            ...(busyJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
+            Interruption_Logs: [...currentLogs, newEntry],
+          }
+
+          try {
+            await WorkOrderAPI.save(updatedBusyJob)
+          } catch (saveErr) {
+            console.warn('[StepApprove] Failed to save interrupted job:', saveErr)
+          }
+
+          try {
+            await notifyLineInterruptionAssigned({
+              job: busyJob,
+              logEntry: newEntry,
+              pulledTechs: pulledTechList,
+              extra: { technicians: techList },
+            })
+          } catch (lineErr) {
+            console.warn('[StepApprove] notifyLineInterruptionAssigned error:', lineErr)
+          }
+        }
+
+        const { data } = await approveRepairRequest(
+          request.id,
+          {
+            status: 'APPROVED',
+            technician_name: tech.trim(),
+            approval_notes: autoNotes,
+            approved_at: new Date().toISOString(),
+            approved_by: 'หัวหน้างาน (งานแทรก)',
+          },
+          { skipNotification: Boolean(busyJob) }
+        )
+        onUpdated(data)
+      } else {
+        // Standard Flow for Free Technician
+        const { data } = await approveRepairRequest(
+          request.id,
+          {
+            status: 'APPROVED',
+            technician_name: tech.trim(),
+            approval_notes: notes.trim(),
+            approved_at: new Date().toISOString(),
+            approved_by: tech.trim() || 'Supervisor',
+          },
+          { skipNotification: false }
+        )
+        onUpdated(data)
+      }
     } catch (e) {
       setError(e.message)
     }
@@ -232,23 +454,23 @@ function StepApprove({ request, onUpdated }) {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
                   <Cpu size={16} style={{ color: '#60a5fa' }} />
-                  <span>M/C: <span style={{ color: '#93c5fd' }}>{request.machine_mc || '—'}</span></span>
+                  <span>M/C: <span style={{ color: '#93c5fd' }}>{fallbackMc || '-'}</span></span>
                 </div>
                 <span style={{ color: '#475569' }}>|</span>
                 <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
-                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{request.cylinder_serial || '—'}</span>
+                  ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{fallbackSerial || '-'}</span>
                 </div>
-                {request.cylinder_location && (
+                {(request.cylinder_location || fallbackLocation) && (
                   <>
                     <span style={{ color: '#475569' }}>|</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
-                      <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location}
+                      <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location || fallbackLocation}
                     </div>
                   </>
                 )}
-                {request.cylinder_standard && (
+                {(request.cylinder_standard || fallbackStandard) && (
                   <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#e2e8f0', fontWeight: 700 }}>
-                    {request.cylinder_standard}
+                    {request.cylinder_standard || fallbackStandard}
                   </span>
                 )}
               </div>
@@ -270,44 +492,232 @@ function StepApprove({ request, onUpdated }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>🎨 Design</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '-'}</span>
                 </div>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>🧾 KI</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI !== undefined && request.KI !== null && request.KI !== '' ? request.KI : '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI !== undefined && request.KI !== null && request.KI !== '' ? request.KI : '-'}</span>
                 </div>
                 <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 12, border: '1px solid #dbeafe' }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 2 }}>📦 เลขม้วน</span>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || request.roll_number || '—'}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || request.roll_number || '-'}</span>
                 </div>
               </div>
             </div>
 
             {/* 👨‍💼 มอบหมายช่าง */}
             <div>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 800, color: '#1e293b', marginBottom: 6 }}>
-                👨‍🔧 มอบหมายช่างผู้รับผิดชอบ *
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 800, color: '#1e293b' }}>
+                  👨‍🔧 มอบหมายช่างว่าง (เฉพาะช่างว่าง) *
+                </label>
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 800,
+                    padding: '2px 8px',
+                    borderRadius: 20,
+                    background: freeTechList.length > 0 ? '#dcfce7' : '#fee2e2',
+                    color: freeTechList.length > 0 ? '#15803d' : '#991b1b',
+                  }}
+                >
+                  {freeTechList.length > 0 ? `ช่างว่าง ${freeTechList.length} ท่าน` : 'ไม่มีช่างว่าง'}
+                </span>
+              </div>
+
+              {isAllBusy && (
+                <div
+                  style={{
+                    background: '#fef2f2',
+                    border: '1.5px solid #fecaca',
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    color: '#991b1b',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    marginBottom: 8,
+                  }}
+                >
+                  ⚠️ ขณะนี้ไม่มีช่างว่างในระบบ (ช่างทุกคนกำลังปฏิบัติงานอยู่) กรุณาเลือกช่างที่ต้องการจากการ์ด <strong>"ดึงช่างติดงานเพื่อแทรกงาน"</strong> ด้านล่าง ระบบจะหยุดเวลาเครื่องเดิมให้อัตโนมัติ
+                </div>
+              )}
+
               <select
-                value={techList.some((t) => t.name === tech) ? tech : tech ? '__custom__' : ''}
-                onChange={(e) => setTech(e.target.value === '__custom__' ? '' : e.target.value)}
+                value={freeTechList.some((t) => t.name === tech) ? tech : isCustomMode ? '__custom__' : ''}
+                onChange={(e) => {
+                  const val = e.target.value
+                  if (val === '__custom__') {
+                    setIsCustomMode(true)
+                    setTech('')
+                  } else {
+                    setIsCustomMode(false)
+                    setTech(val)
+                  }
+                }}
                 style={inputStyle}
               >
-                <option value="">— กรุณาเลือกช่าง —</option>
-                {techList.map((t, i) => (
+                <option value="">
+                  {freeTechList.length > 0 ? '- กรุณาเลือกช่างว่าง -' : '- ขณะนี้ไม่มีช่างว่างในระบบ -'}
+                </option>
+                {freeTechList.map((t, i) => (
                   <option key={i} value={t.name}>
-                    {t.name}
+                    👨‍🔧 {t.name} (ว่าง)
                   </option>
                 ))}
                 <option value="__custom__">➕ พิมพ์ระบุชื่อเอง</option>
               </select>
-              {!techList.some((t) => t.name === tech) && (
+
+              {isCustomMode && (
                 <input
                   value={tech}
                   onChange={(e) => setTech(e.target.value)}
                   placeholder="พิมพ์ชื่อช่างผู้รับผิดชอบ..."
                   style={{ ...inputStyle, marginTop: 8 }}
                 />
+              )}
+
+              {/* ⚡ หรือเลือกดึงช่างติดงานเพื่อแทรกงาน (Interruption Cards) */}
+              {busyTechList.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <label style={{ fontSize: 13, fontWeight: 800, color: '#c2410c', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Zap size={16} />
+                      <span>⚡ หรือเลือกดึงช่างติดงานเพื่อแทรกงาน (Interruption)</span>
+                    </label>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#9a3412', background: '#ffedd5', padding: '2px 8px', borderRadius: 12 }}>
+                      กำลังติดงาน {busyTechList.length} ท่าน
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {busyTechList.map((t) => {
+                      const isSelected = tech === t.name
+                      return (
+                        <div
+                          key={t.name}
+                          onClick={() => {
+                            setIsCustomMode(false)
+                            if (isSelected) {
+                              setTech('')
+                            } else {
+                              setTech(t.name)
+                            }
+                          }}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: 14,
+                            border: isSelected ? '2px solid #ea580c' : '1.5px solid #fed7aa',
+                            background: isSelected ? '#fff7ed' : '#ffffff',
+                            boxShadow: isSelected ? '0 4px 12px rgba(234,88,12,0.18)' : '0 1px 4px rgba(0,0,0,0.04)',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                          }}
+                        >
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                              <span style={{ fontSize: 14, fontWeight: 900, color: isSelected ? '#c2410c' : '#1e293b' }}>
+                                👨‍🔧 {t.name}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  padding: '2px 6px',
+                                  borderRadius: 6,
+                                  background: '#fee2e2',
+                                  color: '#991b1b',
+                                }}
+                              >
+                                กำลังติดงาน
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <span>⚙️ กำลังปฏิบัติงานที่เครื่อง:</span>
+                              <strong style={{ color: '#0369a1', fontFamily: 'monospace', fontSize: 13 }}>
+                                {t.machineMc || 'เครื่องอื่น'}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setIsCustomMode(false)
+                                if (isSelected) {
+                                  setTech('')
+                                } else {
+                                  setTech(t.name)
+                                }
+                              }}
+                              style={{
+                                padding: '8px 14px',
+                                borderRadius: 10,
+                                fontSize: 12,
+                                fontWeight: 800,
+                                border: 'none',
+                                cursor: 'pointer',
+                                background: isSelected ? '#ea580c' : '#ffedd5',
+                                color: isSelected ? '#ffffff' : '#c2410c',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                boxShadow: isSelected ? '0 2px 6px rgba(234,88,12,0.3)' : 'none',
+                              }}
+                            >
+                              {isSelected ? (
+                                <>
+                                  <CheckCircle2 size={14} />
+                                  <span>เลือกดึงคนนี้</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Zap size={14} />
+                                  <span>เลือกแทรกงาน</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Orange Banner for One-Stop Interruption */}
+              {isSelectedBusy && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    background: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
+                    border: '1.5px solid #f97316',
+                    borderRadius: 14,
+                    padding: '12px 14px',
+                    color: '#9a3412',
+                    boxShadow: '0 2px 8px rgba(249,115,22,0.12)',
+                  }}
+                >
+                  <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, color: '#c2410c' }}>
+                    <Zap size={16} />
+                    <span>ดึงตัวแทรกงานด่วน (One-Stop Interruption)</span>
+                  </div>
+                  <div style={{ fontSize: 12, lineHeight: 1.5, color: '#9a3412' }}>
+                    ช่าง <strong>{tech}</strong> กำลังติดงานอยู่ที่เครื่อง <strong>{selectedTechInfo?.machineMc || 'อื่น'}</strong>
+                    <br />
+                    เมื่อกดปุ่ม <strong>"⚡ อนุมัติและแทรกงานทันที"</strong> ด้านล่าง ระบบจะ:
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                      <li>สั่งหยุดเวลางานเดิม (Pause Timer) อัตโนมัติหลังบ้าน</li>
+                      <li>อนุมัติใบแจ้งซ่อมนี้ให้ช่าง {tech} ทันที</li>
+                      <li>ส่งการ์ดแจ้งเตือน LINE สีส้มให้ช่างแตะรับงานแล้วเปิดฟอร์มปิดงานได้ทันที</li>
+                    </ul>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -388,9 +798,34 @@ function StepApprove({ request, onUpdated }) {
         )}
 
         <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-          <Btn onClick={() => handle('approve')} loading={saving === 'approve'} variant="success" style={{ flex: 2, padding: '14px 20px', fontSize: 16 }}>
-            <CheckCircle size={18} /> ยืนยันอนุมัติและมอบหมาย
-          </Btn>
+          {isSelectedBusy ? (
+            <Btn
+              onClick={() => handle('approve')}
+              loading={saving === 'approve'}
+              variant="warning"
+              style={{
+                flex: 2,
+                padding: '14px 20px',
+                fontSize: 15,
+                fontWeight: 900,
+                background: 'linear-gradient(135deg, #ea580c 0%, #f97316 100%)',
+                color: '#ffffff',
+                border: 'none',
+                boxShadow: '0 4px 14px rgba(234,88,12,0.3)',
+              }}
+            >
+              <Zap size={18} /> ⚡ อนุมัติและแทรกงานทันที (หยุดเวลาเครื่องเดิม)
+            </Btn>
+          ) : (
+            <Btn
+              onClick={() => handle('approve')}
+              loading={saving === 'approve'}
+              variant="success"
+              style={{ flex: 2, padding: '14px 20px', fontSize: 16 }}
+            >
+              <CheckCircle size={18} /> ยืนยันอนุมัติและมอบหมาย
+            </Btn>
+          )}
           <Btn onClick={() => handle('reject')} loading={saving === 'reject'} variant="danger" style={{ flex: 1, padding: '14px 16px', fontSize: 16 }}>
             ไม่อนุมัติ
           </Btn>
@@ -402,10 +837,14 @@ function StepApprove({ request, onUpdated }) {
 
 
 /* ── Status & Digital Work Order View (ใบสรุปประวัติงาน) ─────────────────── */
-function StatusView({ request, onOpenPdf }) {
+function StatusView({ request, cylinder, machine, onOpenPdf }) {
   const navigate = useNavigate()
   const [copied, setCopied] = useState(false)
   const s = STATUS_LABEL[request.status] || STATUS_LABEL.PENDING
+  const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
+  const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
+  const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
+  const fallbackStandard = request.cylinder_standard || cylinder?.Standard || null
 
   const copyUrl = async () => {
     try {
@@ -427,7 +866,7 @@ function StatusView({ request, onOpenPdf }) {
   }
 
   const shareLine = () => {
-    const text = `📋 ใบแจ้งซ่อมเลขที่: ${request.request_no || request.id}\nเครื่องจักร: ${request.machine_mc || '—'}\nซีเรียล: ${request.cylinder_serial || '—'}\nDesign: ${request.Design || '—'}\nสถานะ: ${s.label}\nลิงก์: ${window.location.href}`
+    const text = `📋 ใบแจ้งซ่อมเลขที่: ${request.request_no || request.id}\nเครื่องจักร: ${fallbackMc || '-'}\nซีเรียล: ${fallbackSerial || '-'}\nDesign: ${request.Design || '-'}\nสถานะ: ${s.label}\nลิงก์: ${window.location.href}`
     window.open(`https://line.me/R/msg/text/?${encodeURIComponent(text)}`, '_blank')
   }
 
@@ -459,53 +898,6 @@ function StatusView({ request, onOpenPdf }) {
         </span>
       </div>
 
-      {/* Prominent Action Button for Next Step */}
-      {request.status === 'APPROVED' && (
-        <Btn
-          onClick={() => {
-            const serialParam = encodeURIComponent(request.cylinder_serial || '')
-            navigate(`/repair/${serialParam}?req=${request.id}&step=complete`)
-          }}
-          variant="primary"
-          style={{
-            padding: '14px 20px',
-            fontSize: 16,
-            fontWeight: 800,
-            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-            boxShadow: '0 4px 14px rgba(16,185,129,0.3)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
-        >
-          <Wrench size={18} /> 🛠️ ช่างเริ่มงาน / บันทึกผลการซ่อม (Step 3)
-        </Btn>
-      )}
-
-      {request.status === 'PENDING' && (
-        <Btn
-          onClick={() => {
-            const serialParam = encodeURIComponent(request.cylinder_serial || '')
-            navigate(`/repair/${serialParam}?req=${request.id}&step=approve`)
-          }}
-          variant="primary"
-          style={{
-            padding: '14px 20px',
-            fontSize: 15,
-            fontWeight: 800,
-            background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-            boxShadow: '0 4px 14px rgba(37,99,235,0.3)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
-        >
-          <UserCheck size={18} /> 👨‍💼 สำหรับหัวหน้าช่าง: อนุมัติและมอบหมายงาน (Step 2)
-        </Btn>
-      )}
-
       {/* 🏭 ส่วนที่ 1: ข้อมูลเครื่องจักรและกระบอกสูบเป้าหมาย 🏭 */}
       <div
         style={{
@@ -522,23 +914,23 @@ function StatusView({ request, onOpenPdf }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
             <Cpu size={16} style={{ color: '#60a5fa' }} />
-            <span>M/C: <span style={{ color: '#93c5fd' }}>{request.machine_mc || '—'}</span></span>
+            <span>M/C: <span style={{ color: '#93c5fd' }}>{fallbackMc || '-'}</span></span>
           </div>
           <span style={{ color: '#475569' }}>|</span>
           <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
-            ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{request.cylinder_serial || '—'}</span>
+            ซีเรียล: <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{fallbackSerial || '-'}</span>
           </div>
-          {request.cylinder_location && (
+          {(request.cylinder_location || fallbackLocation) && (
             <>
               <span style={{ color: '#475569' }}>|</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
-                <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location}
+                <MapPin size={13} style={{ color: '#f87171' }} /> {request.cylinder_location || fallbackLocation}
               </div>
             </>
           )}
-          {request.cylinder_standard && (
+          {(request.cylinder_standard || fallbackStandard) && (
             <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.12)', color: '#e2e8f0', fontWeight: 700 }}>
-              {request.cylinder_standard}
+              {request.cylinder_standard || fallbackStandard}
             </span>
           )}
         </div>
@@ -559,15 +951,15 @@ function StatusView({ request, onOpenPdf }) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: 10, border: '1px solid #dbeafe' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', display: 'block' }}>🎨 Design</span>
-            <span style={{ fontSize: 13, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '—'}</span>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{request.Design || '-'}</span>
           </div>
           <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: 10, border: '1px solid #dbeafe' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', display: 'block' }}>🧾 KI</span>
-            <span style={{ fontSize: 13, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI ?? '—'}</span>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI ?? '-'}</span>
           </div>
           <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: 10, border: '1px solid #dbeafe' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', display: 'block' }}>📦 เลขม้วน</span>
-            <span style={{ fontSize: 13, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || '—'}</span>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>{request.roll_no || request.RollNo || '-'}</span>
           </div>
         </div>
       </div>
@@ -609,6 +1001,18 @@ function StatusView({ request, onOpenPdf }) {
         <FieldRow label="รายละเอียดการซ่อม" value={request.repair_details} full />
         <FieldRow label="อะไหล่ที่ใช้" value={request.parts_used} />
         <FieldRow label="เสร็จสิ้นเมื่อ" value={request.completed_at ? new Date(request.completed_at).toLocaleString('th-TH') : null} />
+        <FieldRow
+          label="ระยะเวลาทำงาน"
+          value={(() => {
+            const start = request.approved_at || request.created_at
+            if (!start) return '-'
+            const end = request.completed_at || (request.status === 'COMPLETED' ? (request.updated_at || new Date().toISOString()) : new Date().toISOString())
+            const diffMs = Math.max(0, new Date(end) - new Date(start))
+            const days = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)))
+            return `${days} วัน`
+          })()}
+          highlight
+        />
       </div>
 
       {/* Action Toolbar */}
@@ -656,7 +1060,7 @@ function SessionRequiredScreen({ navigate }) {
       <div style={{ fontSize: 44, marginBottom: 10 }}>🔐</div>
       <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ต้องเข้าสู่ระบบก่อน</div>
       <div style={{ fontSize: 13, color: '#64748b', marginTop: 6, fontWeight: 600 }}>
-        ลิงก์นี้ยังใช้งานได้ — กรุณาเข้าสู่ระบบด้วยบัญชีของคุณ
+        ลิงก์นี้ยังใช้งานได้ - กรุณาเข้าสู่ระบบด้วยบัญชีของคุณ
         <br />ระบบจะพากลับมาที่หน้านี้อัตโนมัติ
       </div>
       <div style={{ marginTop: 16 }}>
@@ -678,6 +1082,7 @@ export default function RepairPage() {
   const needleReqId = searchParams.get('needle_req')
 
   const [cylinder, setCylinder] = useState(null)
+  const [machine, setMachine] = useState(null)
   const [request, setRequest] = useState(null)
   const [needleRequest, setNeedleRequest] = useState(null)
   const [needleDone, setNeedleDone] = useState(false)
@@ -696,10 +1101,13 @@ export default function RepairPage() {
       } catch {}
 
       let cyl = null
+      let mch = null
       let authFailed = false
       const noteError = (error) => {
         if (error && /unauthor|401/i.test(String(error.message || ''))) authFailed = true
       }
+      const normSerial = (v) => String(v || '').trim()
+      const stripSuffix = (v) => normSerial(v).replace(/\s*\(.*\)\s*$/, '')
       if (decodedSerial) {
         const { data: foundNow, error: errNow } = await db
           .from('cylinders')
@@ -717,17 +1125,117 @@ export default function RepairPage() {
           noteError(errOld)
           cyl = foundOld
         }
+        // ── Machine fallback: QR อาจเป็นซีเรียลเครื่องจักร หรือกระบอกที่ NewMC ว่าง ──
+        // 1) ถ้าเจอกระบอกแต่ NewMC ว่าง → หาเครื่องจาก Serial_NEW/Serial_OLD
+        // 2) ถ้าไม่เจอกระบอกเลย → หาเครื่องโดยตรง (รองรับ suffix เช่น "AT23052601(DBW)")
+        try {
+          const needMachine = !cyl || !normSerial(cyl.NewMC)
+          if (needMachine) {
+            const tryMachineEq = async (col, val) => {
+              if (!val) return null
+              const { data, error } = await db.from('machines').select('*').eq(col, val).maybeSingle()
+              noteError(error)
+              return data || null
+            }
+            mch =
+              (await tryMachineEq('Serial_NEW', decodedSerial)) ||
+              (await tryMachineEq('Serial_OLD', decodedSerial)) ||
+              null
+            // รองรับ Serial_NEW ที่มี suffix วงเล็บ เช่น "AT23052601(DBW)"
+            if (!mch) {
+              const { data: likeNew } = await db.from('machines').select('*').like('Serial_NEW', `%${decodedSerial}%`)
+              noteError(null)
+              if (Array.isArray(likeNew)) {
+                mch =
+                  likeNew.find((m) => stripSuffix(m.Serial_NEW) === decodedSerial || normSerial(m.Serial_NEW) === decodedSerial) ||
+                  likeNew.find((m) => normSerial(m.Serial_NEW).includes(decodedSerial) || normSerial(m.Serial_OLD) === decodedSerial) ||
+                  null
+              } else if (likeNew && typeof likeNew === 'object') {
+                const m = likeNew
+                if (stripSuffix(m.Serial_NEW) === decodedSerial) mch = m
+              }
+            }
+            // ถ้าเจอกระบอกแล้ว ให้ลองผูกเครื่องผ่าน Mc = NewMC ด้วย (เผื่อ NewMC มีแต่ข้อมูลเครื่องเพิ่มเติม)
+            if (!mch && cyl && normSerial(cyl.NewMC)) {
+              mch = (await tryMachineEq('Mc', normSerial(cyl.NewMC))) || null
+            }
+          } else if (cyl && normSerial(cyl.NewMC)) {
+            // กระบอกมี NewMC แล้ว - ดึงเครื่องมาเสริม Location/อื่นๆ (best-effort, ไม่บล็อก)
+            try {
+              const { data } = await db.from('machines').select('*').eq('Mc', normSerial(cyl.NewMC)).maybeSingle()
+              if (data) mch = data
+            } catch {}
+          }
+        } catch (e) {
+          console.warn('Machine fallback lookup warning:', e)
+        }
       }
-      setCylinder(cyl)
+      setCylinder((prev) => {
+        if (!prev && !cyl) return prev
+        if (prev && cyl && prev.id === cyl.id && prev.Serial_NOW === cyl.Serial_NOW && prev.NewMC === cyl.NewMC && prev.Location === cyl.Location) {
+          return prev
+        }
+        return cyl
+      })
+      setMachine((prev) => {
+        if (!prev && !mch) return prev
+        if (prev && mch && prev.id === mch.id && prev.Mc === mch.Mc && prev.Location === mch.Location) {
+          return prev
+        }
+        return mch
+      })
 
       if (reqId) {
-        const { data: req, error: reqErr } = await db
+        let req = null
+        const { data: byId, error: reqErr } = await db
           .from('repair_requests')
           .select('*')
           .eq('id', reqId)
           .maybeSingle()
+        req = byId
+        if (!req) {
+          const { data: byNo } = await db
+            .from('repair_requests')
+            .select('*')
+            .eq('request_no', reqId)
+            .maybeSingle()
+          req = byNo
+        }
+        if (!req && (mch?.Mc || cyl?.cylinder_serial)) {
+          try {
+            let fallbackQuery = db
+              .from('repair_requests')
+              .select('*')
+              .neq('status', 'COMPLETED')
+              .order('created_at', { ascending: false })
+              .limit(1)
+            if (mch?.Mc) {
+              fallbackQuery = fallbackQuery.eq('machine_mc', mch.Mc)
+            } else if (cyl?.cylinder_serial) {
+              fallbackQuery = fallbackQuery.eq('cylinder_serial', cyl.cylinder_serial)
+            }
+            const { data: fallbackReq } = await fallbackQuery.maybeSingle()
+            if (fallbackReq) {
+              req = fallbackReq
+            }
+          } catch {}
+        }
         noteError(reqErr)
-        setRequest(req ? normalizeRepairRecord(req) : null)
+        const normalized = req ? normalizeRepairRecord(req) : null
+        setRequest((prev) => {
+          if (!prev && !normalized) return prev
+          if (
+            prev &&
+            normalized &&
+            prev.id === normalized.id &&
+            prev.status === normalized.status &&
+            prev.technician_name === normalized.technician_name &&
+            prev.problem_description === normalized.problem_description
+          ) {
+            return prev
+          }
+          return normalized
+        })
       }
 
       if (needleReqId) {
@@ -746,7 +1254,7 @@ export default function RepairPage() {
     }
   }, [serial, reqId, needleReqId])
 
-  useRealtimeTables(['cylinders', 'repair_requests', 'spare_needle_requests'], () => {
+  useRealtimeTables(['cylinders', 'machines', 'repair_requests', 'spare_needle_requests'], () => {
     load({ silent: true })
   })
 
@@ -776,6 +1284,7 @@ export default function RepairPage() {
           <StepPrepareSpareNeedle
             snr={needleRequest}
             cylinder={cylinder}
+            machine={machine}
             onPrepared={(updated) => {
               setNeedleRequest(updated)
               setNeedleDone(true)
@@ -785,7 +1294,7 @@ export default function RepairPage() {
         )
       }
       if (needleRequest.status !== 'PREPARED' && needleRequest.status !== 'COMPLETED') {
-        // Not prepared by the stock keeper yet — the technician can only close.
+        // Not prepared by the stock keeper yet - the technician can only close.
         return (
           <div style={{ padding: '40px 20px', textAlign: 'center' }}>
             <div style={{ fontSize: 44, marginBottom: 10 }}>⏳</div>
@@ -793,7 +1302,7 @@ export default function RepairPage() {
               รอสโตร์เข็มจัดเตรียม
             </div>
             <div style={{ fontSize: 13, color: '#64748b', marginTop: 6, fontWeight: 600 }}>
-              ใบเบิก {needleRequest.request_no} (เครื่อง {needleRequest.machine_mc}) —
+              ใบเบิก {needleRequest.request_no} (เครื่อง {needleRequest.machine_mc}) -
               ระบบจะแจ้งเตือนเมื่อจัดเตรียมเรียบร้อยแล้ว
             </div>
             <div style={{ marginTop: 16 }}>
@@ -808,6 +1317,7 @@ export default function RepairPage() {
         <StepAcknowledgeSpareNeedle
           snr={needleRequest}
           cylinder={cylinder}
+          machine={machine}
           onAcknowledged={(updated) => {
             setNeedleRequest(updated)
             setNeedleDone(true)
@@ -853,6 +1363,7 @@ export default function RepairPage() {
               <StepAcknowledgeSpareNeedle
                 snr={needleRequest}
                 cylinder={cylinder}
+                machine={machine}
                 onAcknowledged={(updated) => setNeedleRequest(updated)}
                 onHome={() => navigate('/')}
               />
@@ -865,7 +1376,7 @@ export default function RepairPage() {
           ) : (
             <div style={{ marginTop: 8 }}>
               <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
-                ⏳ รอสโตร์เข็มจัดเตรียม — ระบบจะแจ้งเตือนอีกครั้งเมื่อพร้อมรับ
+                ⏳ รอสโตร์เข็มจัดเตรียม - ระบบจะแจ้งเตือนอีกครั้งเมื่อพร้อมรับ
               </div>
               <Btn
                 onClick={() => navigate('/')}
@@ -895,7 +1406,7 @@ export default function RepairPage() {
           <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
             แจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว
           </div>
-          <StatusView request={request} onOpenPdf={() => setPdfItem(request)} />
+          <StatusView request={request} cylinder={cylinder} machine={machine} onOpenPdf={() => setPdfItem(request)} />
           <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
             <Btn onClick={() => navigate('/repair-requests')} variant="primary">
               📋 ดูรายการแจ้งซ่อมทั้งหมด
@@ -908,9 +1419,19 @@ export default function RepairPage() {
       )
     }
 
-    if (step === 'approve' && request) return <StepApprove request={request} onUpdated={handleDone} />
-    if (step === 'complete' && request) return <StepComplete request={request} onUpdated={handleDone} />
-    if ((step === 'view' || reqId) && request) return <StatusView request={request} onOpenPdf={() => setPdfItem(request)} />
+    if (step === 'approve' && request) return <StepApprove request={request} cylinder={cylinder} machine={machine} onUpdated={handleDone} />
+    if ((step === 'complete' || step === 'repair') && request) {
+      return (
+        <StepComplete
+          request={request}
+          cylinder={cylinder}
+          machine={machine}
+          onUpdated={handleDone}
+          onRequestChange={(upd) => setRequest(upd ? normalizeRepairRecord(upd) : null)}
+        />
+      )
+    }
+    if ((step === 'view' || reqId) && request) return <StatusView request={request} cylinder={cylinder} machine={machine} onOpenPdf={() => setPdfItem(request)} />
 
     {/* M6 Fix: If reqId was given but request is null, show error instead of blank form */}
     if (reqId && !request && !loading) {
@@ -934,6 +1455,7 @@ export default function RepairPage() {
       return (
         <ActionChoiceModal
           cylinder={cylinder}
+          machine={machine}
           serial={serial}
           onSelectAction={(act) => setActiveAction(act)}
           onCancel={() => navigate('/')}
@@ -945,6 +1467,7 @@ export default function RepairPage() {
       return (
         <StepSpareNeedleRequest
           cylinder={cylinder}
+          machine={machine}
           serial={serial}
           onSubmitted={(newSnr) => {
             setNeedleRequest(newSnr)
@@ -959,6 +1482,7 @@ export default function RepairPage() {
       <StepReport
         serial={serial}
         cylinder={cylinder}
+        machine={machine}
         onSubmitted={handleDone}
         onBack={() => setActiveAction(null)}
       />
@@ -982,6 +1506,7 @@ export default function RepairPage() {
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         input, select, textarea { font-family: inherit; }
         input:focus, select:focus, textarea:focus { border-color: #2563eb !important; box-shadow: 0 0 0 3px rgba(37,99,235,0.2) !important; }
+        ${REPAIR_STEP_ANIM_CSS}
       `}</style>
 
       {/* Top Mobile App Bar */}
@@ -1026,7 +1551,20 @@ export default function RepairPage() {
       </div>
 
       {/* Card Container */}
-      <Card style={{ maxWidth: 860, width: '100%' }}>{renderContent()}</Card>
+      <Card style={{ maxWidth: 860, width: '100%' }}>
+        <div
+          key={getRepairViewKey({
+            needleReqId,
+            step,
+            reqId,
+            activeAction,
+            done,
+          })}
+          className="repair-step-enter"
+        >
+          {renderContent()}
+        </div>
+      </Card>
 
       {/* Footer info */}
       <div style={{ marginTop: 24, fontSize: 11, color: '#64748b', textAlign: 'center', fontWeight: 600 }}>

@@ -8,12 +8,17 @@ export function resolveSlaStart(job) {
 export function buildDirectHoursSla(job, targetDays, targetHours, directHours) {
   const isOnTime = directHours <= targetHours
   const isCompleted = job.Status === 'COMPLETED' || job.Status === 'เสร็จสิ้น'
+  const daysCount = Math.max(0, Math.floor(directHours / 24))
+  const daysText = `${daysCount} วัน`
   return {
     targetDays,
     targetHours,
     hoursDecimal: directHours,
     netHoursDecimal: directHours,
     grossHoursDecimal: directHours,
+    daysCount,
+    daysText,
+    durationText: daysText,
     lostHoursDecimal: 0,
     sundayHoursDecimal: 0,
     sundayMinutes: 0,
@@ -39,6 +44,9 @@ export function buildEmptySla(targetDays, targetHours) {
     hoursDecimal: 0,
     netHoursDecimal: 0,
     grossHoursDecimal: 0,
+    daysCount: 0,
+    daysText: '0 วัน',
+    durationText: '0 วัน',
     lostHoursDecimal: 0,
     sundayHoursDecimal: 0,
     sundayMinutes: 0,

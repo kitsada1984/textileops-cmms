@@ -30,7 +30,7 @@ describe('WorkOrdersCompleteModal characterization', () => {
     expect(h.handleCompleteJob).toHaveBeenCalled()
   })
 
-  it('locks the end date for non-admin and frees it for admin', () => {
+  it('locks the end date and hides end time for non-admin and frees both for admin', () => {
     const { rerender } = render(
       <WorkOrdersCompleteModal
         completeModalOpen compJob={compJob} compCalcDuration="8 ชม."
@@ -40,6 +40,7 @@ describe('WorkOrdersCompleteModal characterization', () => {
       />
     )
     expect(screen.getByDisplayValue('2026-11-01')).toBeDisabled()
+    expect(screen.queryByDisplayValue('16:00')).toBeNull()
 
     rerender(
       <WorkOrdersCompleteModal
@@ -50,6 +51,7 @@ describe('WorkOrdersCompleteModal characterization', () => {
       />
     )
     expect(screen.getByDisplayValue('2026-11-01')).not.toBeDisabled()
+    expect(screen.getByDisplayValue('16:00')).toBeInTheDocument()
   })
 
   it('routes the interruption shortcut with the job', () => {

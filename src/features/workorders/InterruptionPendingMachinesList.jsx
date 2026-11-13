@@ -148,7 +148,7 @@ export function InterruptionPendingMachinesList({
                 <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
                   <button
                     type="button"
-                    onClick={() => onSelectPendingTask(taskTitle)}
+                    onClick={() => onSelectPendingTask(taskTitle, item)}
                     className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
                     title="เลือกข้อความนี้ลงในช่องชื่องานแทรก"
                   >

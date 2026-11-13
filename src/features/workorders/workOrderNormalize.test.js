@@ -61,4 +61,52 @@ describe('normalizeWorkOrderRow', () => {
     expect(out.StartDate).toBe('2026-10-21')
     expect(out.StartTime).toBe('09:00:00')
   })
+
+  it('converts UTC ISO timestamps with Z to local Bangkok time without 7h shift', () => {
+    // 03:00 UTC = 10:00 Bangkok (UTC+7)
+    const out = normalizeWorkOrderRow({
+      id: 'x3',
+      StartTimestamp: '2026-11-10T03:00:00.000Z',
+      EndTimestamp: '2026-11-10T10:00:00.000Z',
+    })
+
+    expect(out.StartDate).toBe('2026-11-10')
+    expect(out.StartTime).toBe('10:00:00')
+    expect(out.EndDate).toBe('2026-11-10')
+    expect(out.EndTime).toBe('17:00:00')
+  })
+
+  it('correctly preserves date boundary across midnight UTC', () => {
+    // 19:00 UTC Nov 09 = 02:00 AM Nov 10 Bangkok (UTC+7)
+    const out = normalizeWorkOrderRow({
+      id: 'x4',
+      StartTimestamp: '2026-11-09T19:00:00.000Z',
+    })
+
+    expect(out.StartDate).toBe('2026-11-10')
+    expect(out.StartTime).toBe('02:00:00')
+  })
+
+  it('coerces numeric Duration and numeric WorkingDurationText safely into strings', () => {
+    const fromDuration = normalizeWorkOrderRow({
+      id: 'x5',
+      Status: 'COMPLETED',
+      Duration: 2.5,
+    })
+    expect(typeof fromDuration.WorkingDurationText).toBe('string')
+    expect(fromDuration.WorkingDurationText).toBe('2.5 ชม.')
+
+    const fromNumericText = normalizeWorkOrderRow({
+      id: 'x6',
+      WorkingDurationText: 12,
+    })
+    expect(typeof fromNumericText.WorkingDurationText).toBe('string')
+    expect(fromNumericText.WorkingDurationText).toBe('12')
+
+    const fromZero = normalizeWorkOrderRow({
+      id: 'x7',
+      Duration: 0,
+    })
+    expect(fromZero.WorkingDurationText).toBe('')
+  })
 })

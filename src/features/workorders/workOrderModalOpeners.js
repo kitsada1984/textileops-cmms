@@ -49,9 +49,11 @@ export function buildCompleteModalState(job) {
 export function buildEditModalState(job) {
   const detailsVal = getWorkOrderDetails(job)
   const statusCode = getWorkOrderStatusMeta(job.Status).value
+  const fallbackStart = job.StartDate || job.StartTimestamp || ''
   return {
     editJob: {
       ...job,
+      ...(!job.DateStart && fallbackStart ? { DateStart: fallbackStart } : {}),
       Comment: detailsVal === '—' ? (job.Comment || '') : detailsVal,
       Details: detailsVal === '—' ? (job.Details || '') : detailsVal,
       ProblemCause: job.ProblemCause || job.problem_cause || '',

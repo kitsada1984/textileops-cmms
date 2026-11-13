@@ -2,7 +2,7 @@ import { Pencil, Trash2, UserCheck, UserPlus } from 'lucide-react'
 import { TechSkillBar } from './WorkOrderTechSkillBar.jsx'
 
 // Technicians tab content moved verbatim from WorkOrders (props only).
-export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canAdd, canEdit, canDelete, openAddTech, openEditTech, handleDeleteTech }) {
+export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canAdd, canEdit, canDelete, openAddTech, openEditTech, handleDeleteTech, techAvailabilityMap = {}, onSelectJob = null }) {
   return (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
@@ -125,14 +125,37 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                             {tech.Name}
                           </h3>
                           <div className="text-xs font-mono text-slate-500 mt-0.5">
-                            {tech.Phone || '—'}
+                            {tech.Phone || '-'}
                           </div>
                         </div>
                       </div>
 
-                      <span className={`badge ${isActive ? 'badge-green' : 'badge-gray'}`}>
-                        {isActive ? 'พร้อมทำงาน' : 'ปิดใช้งาน'}
-                      </span>
+                      {(() => {
+                        if (!isActive) {
+                          return <span className="badge badge-gray">ปิดใช้งาน</span>
+                        }
+                        const info = techAvailabilityMap?.[tech.Name]
+                        if (info?.isBusy) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onSelectJob && onSelectJob(info.jobRecord, info.source)}
+                              className="badge badge-amber flex items-center gap-1 font-bold cursor-pointer hover:opacity-85 transition-opacity"
+                              title="คลิกเพื่อดูรายละเอียดงานที่กำลังเข้าเครื่อง"
+                            >
+                              <span>🟡 เข้าเครื่อง {info.machineMc}</span>
+                              {info.refId && (
+                                <span className="opacity-75 font-mono text-[10px]">({info.refId})</span>
+                              )}
+                            </button>
+                          )
+                        }
+                        return (
+                          <span className="badge badge-green flex items-center gap-1 font-bold">
+                            <span>🟢 ว่าง (พร้อมรับงาน)</span>
+                          </span>
+                        )
+                      })()}
                     </div>
 
                     {/* Visual Skill Level Bar */}

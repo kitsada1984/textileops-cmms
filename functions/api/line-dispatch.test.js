@@ -1,0 +1,385 @@
+// functions/api/line-dispatch.test.js
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  isValidLineTargetId,
+  namesMatch,
+  extractRepairMetadata,
+  buildPWALineUrl,
+  buildServerRepairFlexMessage,
+  buildServerTechnicianAssignedFlexMessage,
+  resolveSupervisorLineIdsServer,
+  resolveTechnicianLineIdServer,
+  dispatchServerRepairNotification,
+  buildServerPMFlexMessage,
+  dispatchServerPMNotification,
+} from './line-dispatch.js'
+
+describe('LINE Dispatcher Helpers', () => {
+  it('validates LINE target IDs correctly', () => {
+    expect(isValidLineTargetId('U66f2b207af94e739c10a3cf937af2965')).toBe(true)
+    expect(isValidLineTargetId('C66f2b207af94e739c10a3cf937af2965')).toBe(true)
+    expect(isValidLineTargetId('R66f2b207af94e739c10a3cf937af2965')).toBe(true)
+    expect(isValidLineTargetId('invalid-uuid-4f291071')).toBe(false)
+    expect(isValidLineTargetId('')).toBe(false)
+    expect(isValidLineTargetId(null)).toBe(false)
+  })
+
+  it('matches Thai and English technician names flexibly', () => {
+    expect(namesMatch('ช่างหนึ่ง', 'หนึ่ง')).toBe(true)
+    expect(namesMatch('ช.ต๋อง', 'ต๋อง')).toBe(true)
+    expect(namesMatch('ช.ต๋อง', 'ช่างต๋อง')).toBe(true)
+    expect(namesMatch('Mr. Prapat', 'Prapat')).toBe(true)
+    expect(namesMatch('Kitsada (กริช)', 'กริช')).toBe(true)
+    expect(namesMatch('🍓ศ.สพ.คนเพชรบูรณ์🍓', 'ศ.สพ.คนเพชรบูรณ์')).toBe(true)
+    expect(namesMatch('ช่างสมชาย', 'สมคิด')).toBe(false)
+    expect(namesMatch('Kitsada (หนึ่ง)', 'kitsada(ช่าง)')).toBe(false)
+    expect(namesMatch('kitsada(ช่าง)', 'kitsada (ช่าง)')).toBe(true)
+  })
+
+  it('extracts metadata embedded in problem description', () => {
+    const raw = '<!--PROD:{"Design":"D-99","KI":"54321","roll_no":"4","priority":"ด่วนที่สุด","repair_type":"EASY"}-->\nเข็มหักร่องที่ 5'
+    const meta = extractRepairMetadata(raw)
+    expect(meta.design).toBe('D-99')
+    expect(meta.ki).toBe('54321')
+    expect(meta.rollNo).toBe('4')
+    expect(meta.priority).toBe('ด่วนที่สุด')
+    expect(meta.repairType).toBe('EASY')
+    expect(meta.cleanProblem).toBe('เข็มหักร่องที่ 5')
+  })
+
+  it('builds deep link with openExternalBrowser=1', () => {
+    const url = buildPWALineUrl('https://ps-cmms.pages.dev', '/repair/SA-26PF', { req: 'REQ123', step: 'view' })
+    expect(url).toContain('https://ps-cmms.pages.dev/repair/SA-26PF')
+    expect(url).toContain('openExternalBrowser=1')
+    expect(url).toContain('req=REQ123')
+    expect(url).toContain('step=view')
+  })
+})
+
+describe('LINE Server Flex Message Builder', () => {
+  it('builds supervisor flex message for EASY repair with direct tech assignment', () => {
+    const req = {
+      id: 'req-easy-1',
+      request_no: 'RR202611-0001',
+      cylinder_serial: 'CYL-101',
+      machine_mc: 'MC-301M',
+      cylinder_location: 'โรงทอ 1',
+      problem_description: '<!--PROD:{"Design":"D1","KI":"123","roll_no":"2","priority":"ด่วน"}-->\nเข็มหัก',
+      reported_by: 'โอเปอเรเตอร์ A',
+      technician_name: 'ช่างหนึ่ง',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+    }
+    const flex = buildServerRepairFlexMessage(req, null, 'https://ps-cmms.pages.dev', true)
+    expect(flex.type).toBe('flex')
+    expect(flex.altText).toContain('เลือกช่างตรง')
+    expect(flex.contents.header.contents[0].contents[1].text).toContain('งานง่าย')
+    const viewButton = flex.contents.footer.contents[0]
+    expect(viewButton.action.uri).toContain('step=view')
+    expect(viewButton.action.uri).toContain('openExternalBrowser=1')
+  })
+
+  it('builds supervisor flex message for COMPLEX repair awaiting approval', () => {
+    const req = {
+      id: 'req-cpx-1',
+      request_no: 'RR202611-0002',
+      cylinder_serial: 'CYL-202',
+      machine_mc: 'MC-302',
+      problem_description: 'ลูกปืนแตก กระบอกติด',
+      reported_by: 'โอเปอเรเตอร์ B',
+      repair_type: 'COMPLEX',
+      status: 'PENDING',
+    }
+    const flex = buildServerRepairFlexMessage(req, null, 'https://ps-cmms.pages.dev', false)
+    expect(flex.altText).toContain('แจ้งซ่อมใหม่')
+    expect(flex.contents.header.contents[0].contents[1].text).toContain('รอรับงานซ่อม')
+    const approveButton = flex.contents.footer.contents[0]
+    expect(approveButton.action.uri).toContain('step=approve')
+  })
+
+  it('builds technician assigned flex message for designated technician', () => {
+    const req = {
+      id: 'req-assign-1',
+      request_no: 'RR202611-0003',
+      cylinder_serial: 'CYL-303',
+      machine_mc: 'MC-303',
+      problem_description: 'เข็มงอ 2 เล่ม',
+      technician_name: 'ช.ต๋อง',
+      approval_notes: 'ดำเนินการให้เสร็จก่อน 12:00',
+    }
+    const flex = buildServerTechnicianAssignedFlexMessage(req, 'https://ps-cmms.pages.dev')
+    expect(flex.type).toBe('flex')
+    expect(flex.altText).toContain('มอบหมายงานซ่อม')
+    expect(flex.altText).toContain('ช.ต๋อง')
+    const repairButton = flex.contents.footer.contents[0]
+    expect(repairButton.action.uri).toContain('step=repair')
+  })
+})
+
+describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
+  let mockFetch
+  beforeEach(() => {
+    mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ message: 'ok' }),
+    })
+    globalThis.fetch = mockFetch
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('resolves supervisor IDs from group and individual supervisors', () => {
+    const cfg = {
+      target_group_id: 'C11111111111111111111111111111111',
+      supervisors: [
+        { name: 'หัวหน้าA', user_id: 'U22222222222222222222222222222222' },
+        { name: 'หัวหน้าB', user_id: 'invalid-id' },
+      ],
+    }
+    const ids = resolveSupervisorLineIdsServer(cfg)
+    expect(ids).toContain('C11111111111111111111111111111111')
+    expect(ids).toContain('U22222222222222222222222222222222')
+    expect(ids).not.toContain('invalid-id')
+  })
+
+  it('resolves technician Line ID from appconfigs or users table', async () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        first: async () => {
+          if (sql.includes('technicians')) {
+            return {
+              value: JSON.stringify([
+                { Name: 'ช.ต๋อง', Line_ID: 'U33333333333333333333333333333333' },
+              ]),
+            }
+          }
+          return null
+        },
+        all: async () => {
+          if (sql.includes('FROM users')) {
+            return {
+              results: [
+                { full_name: 'ช่างหนึ่ง', username: 'tech1', line_user_id: 'U44444444444444444444444444444444' },
+              ],
+            }
+          }
+          return { results: [] }
+        },
+      }),
+    }
+
+    const tech1Id = await resolveTechnicianLineIdServer(mockDb, {}, 'ช่างหนึ่ง')
+    expect(tech1Id).toBe('U44444444444444444444444444444444')
+
+    const techTongId = await resolveTechnicianLineIdServer(mockDb, {}, 'ต๋อง')
+    expect(techTongId).toBe('U33333333333333333333333333333333')
+
+    // Verify disambiguation between Kitsada (หนึ่ง) vs kitsada(ช่าง)
+    const mockCfgBoth = {
+      technicians: [
+        { name: 'Kitsada (หนึ่ง)', user_id: 'U66f2b207af94e739c10a3cf937af2965' },
+        { name: 'kitsada(ช่าง)', user_id: 'Uc25ed474096368484a90164c4403c98d' },
+      ],
+    }
+    const resolvedTech = await resolveTechnicianLineIdServer(mockDb, mockCfgBoth, 'kitsada(ช่าง)')
+    expect(resolvedTech).toBe('Uc25ed474096368484a90164c4403c98d')
+
+    const resolvedSup = await resolveTechnicianLineIdServer(mockDb, mockCfgBoth, 'Kitsada (หนึ่ง)')
+    expect(resolvedSup).toBe('U66f2b207af94e739c10a3cf937af2965')
+  })
+
+  it('dispatches new EASY repair directly to designated technician only (1 target)', async () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        first: async () => {
+          if (sql.includes('line_settings')) {
+            return {
+              value: JSON.stringify({
+                is_enabled: true,
+                notify_on_new_request: true,
+                channel_access_token: 'valid-test-token-123',
+                target_group_id: 'C99999999999999999999999999999999',
+                supervisors: [
+                  { name: 'หัวหน้างาน', user_id: 'U88888888888888888888888888888888' },
+                ],
+                technicians: [
+                  { name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' },
+                ],
+              }),
+            }
+          }
+          return null
+        },
+        all: async () => ({ results: [] }),
+      }),
+    }
+
+    const repairRecord = {
+      id: 'rep-001',
+      request_no: 'RR202611-0010',
+      cylinder_serial: 'CYL-55',
+      machine_mc: 'MC-10',
+      problem_description: 'เข็มหัก',
+      reported_by: 'ผู้แจ้งซ่อม',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'new_repair', repairRecord)
+    expect(result.ok).toBe(true)
+    expect(result.sent.supervisors).toBe(0)
+    expect(result.sent.technician).toBe(1)
+
+    // Verify fetch calls: only 1 push to designated technician
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const callBody = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(callBody.to).toBe('U11111111111111111111111111111111')
+    expect(callBody.messages[0].altText).toContain('⚡ แจ้งซ่อมทั่วไป (เลือกช่างตรง)')
+    const footerButtons = callBody.messages[0].contents.footer.contents
+    expect(footerButtons[0].action.label).toContain('⚙️ แตะเพื่อบันทึกผลการซ่อม (PWA)')
+    expect(footerButtons[0].action.uri).toContain('step=repair')
+    expect(footerButtons[1].action.label).toContain('👀 เปิดดูสถานะงานซ่อม PWA')
+    expect(footerButtons[1].action.uri).toContain('step=view')
+  })
+
+  it('dispatches COMPLEX repair to supervisor personal LINE only (1 target, 0 to tech)', async () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        first: async () => {
+          if (sql.includes('line_settings')) {
+            return {
+              value: JSON.stringify({
+                is_enabled: true,
+                notify_on_new_request: true,
+                channel_access_token: 'valid-test-token-123',
+                target_group_id: 'C99999999999999999999999999999999',
+                supervisors: [{ name: 'กฤษดา', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+              }),
+            }
+          }
+          return null
+        },
+        all: async () => ({ results: [] }),
+      }),
+    }
+
+    const repairRecord = {
+      id: 'rep-cpx',
+      request_no: 'RR202611-0011',
+      cylinder_serial: 'CYL-66',
+      machine_mc: 'MC-20',
+      problem_description: 'มอเตอร์ไหม้',
+      reported_by: 'หัวหน้ากะ',
+      repair_type: 'COMPLEX',
+      status: 'PENDING',
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'new_repair', repairRecord)
+    expect(result.ok).toBe(true)
+    expect(result.sent.supervisors).toBe(1)
+    expect(result.sent.technician).toBe(0)
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const callBody = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(callBody.to).toBe('U66f2b207af94e739c10a3cf937af2965')
+    expect(callBody.messages[0].altText).toContain('🚨 แจ้งซ่อมใหม่')
+    const footerButtons = callBody.messages[0].contents.footer.contents
+    expect(footerButtons[0].action.label).toContain('✍️ แตะเพื่ออนุมัติ & มอบหมายงาน')
+    expect(footerButtons[0].action.uri).toContain('step=approve')
+  })
+
+  it('dispatches approval event to designated technician', async () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        first: async () => {
+          if (sql.includes('line_settings')) {
+            return {
+              value: JSON.stringify({
+                is_enabled: true,
+                notify_on_approve: true,
+                channel_access_token: 'valid-test-token-123',
+                technicians: [{ name: 'ช่างต๋อง', user_id: 'U55555555555555555555555555555555' }],
+              }),
+            }
+          }
+          return null
+        },
+        all: async () => ({ results: [] }),
+      }),
+    }
+
+    const approvedRecord = {
+      id: 'rep-cpx',
+      request_no: 'RR202611-0011',
+      cylinder_serial: 'CYL-66',
+      machine_mc: 'MC-20',
+      technician_name: 'ช่างต๋อง',
+      status: 'APPROVED',
+      approval_notes: 'จัดซื้อเตรียมอะไหล่ให้แล้ว',
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'approve', approvedRecord)
+    expect(result.ok).toBe(true)
+    expect(result.sent.technician).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const callBody = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(callBody.to).toBe('U55555555555555555555555555555555')
+  })
+
+  it('gracefully skips when LINE notifications are disabled', async () => {
+    const mockDb = {
+      prepare: () => ({
+        first: async () => ({
+          value: JSON.stringify({ is_enabled: false }),
+        }),
+      }),
+    }
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'new_repair', { id: 'r1' })
+    expect(result.skipped).toBe(true)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('builds server PM flex message and dispatches to supervisor personal LINE ID', async () => {
+    const pmRecord = {
+      doc_no: 'CS-S-20260518-001',
+      mc: 'SA-26PF',
+      serial: 'A1930033',
+      mechanic: 'ช.หนึ่ง',
+      status: 'ผ่าน',
+      needle_cond: 'สึกหรอปานกลาง',
+      doc_date: '18/09/2026',
+    }
+
+    const flex = buildServerPMFlexMessage(pmRecord, 'https://cmms.factory.com')
+    expect(Array.isArray(flex)).toBe(true)
+    expect(flex[0].type).toBe('flex')
+    expect(flex[0].altText).toContain('ผลตรวจเช็คศูนย์เข็ม: SA-26PF')
+    expect(flex[0].contents.footer.contents[0].action.uri).toContain('tab=center_check')
+
+    const mockDb = {
+      prepare: () => ({
+        first: async () => ({
+          value: JSON.stringify({
+            channel_access_token: 'valid-line-token',
+            supervisors: [{ name: 'หัวหน้างาน', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+          }),
+        }),
+      }),
+    }
+
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => '{}',
+    })
+
+    const res = await dispatchServerPMNotification(mockDb, {}, pmRecord)
+    expect(res.ok).toBe(true)
+    expect(res.sent_to).toBe('U66f2b207af94e739c10a3cf937af2965')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})

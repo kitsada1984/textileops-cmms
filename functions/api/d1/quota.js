@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: Cloudflare Quota & Resource Usage Monitor API
 // Returns 24h usage metrics, limits, percentages, and alert levels for D1 and Pages Functions.
 
-import { CORS_HEADERS, jsonResponse } from '../_auth.js'
+import { corsHeaders, jsonResponse } from '../_auth.js'
 
 // Cloudflare account/database IDs must come from env; no real IDs in source.
 export const DEFAULT_ACCOUNT_ID = ''
@@ -37,13 +37,14 @@ export function computeQuotaItem(current, limit, unit = 'รายการ') {
   }
 }
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 // GET /api/d1/quota - Fetch Cloudflare Quotas and Usage
 export async function onRequestGet(context) {
-  const { env } = context
+  const { request, env } = context
+  const jr = (d, s) => jsonResponse(d, s, request)
   const db = env?.DB || env?.textileops_db
 
   const accountId = env?.CLOUDFLARE_ACCOUNT_ID || DEFAULT_ACCOUNT_ID || 'not-configured'
@@ -169,7 +170,7 @@ export async function onRequestGet(context) {
           (q) => q.level === 'warning' || q.level === 'critical'
         )
 
-        return jsonResponse({
+        return jr({
           ok: true,
           source: 'cloudflare_api',
           plan: 'Cloudflare Free Plan',
@@ -241,7 +242,7 @@ export async function onRequestGet(context) {
   const quotaStorage = computeQuotaItem(2351104, QUOTA_LIMITS.storage_bytes, 'ไบต์')
   const quotaFunctions = computeQuotaItem(500, QUOTA_LIMITS.functions_requests_daily, 'ครั้ง/วัน')
 
-  return jsonResponse({
+  return jr({
     ok: true,
     source: 'd1_direct',
     needs_token: !apiToken,
@@ -295,10 +296,11 @@ export async function onRequestGet(context) {
 // POST /api/d1/quota - Save Cloudflare API Token to appconfigs for live telemetry
 export async function onRequestPost(context) {
   const { request, env } = context
+  const jr = (d, s) => jsonResponse(d, s, request)
   const db = env?.DB || env?.textileops_db
 
   if (!db) {
-    return jsonResponse({ error: 'Database binding DB not available' }, 500)
+    return jr({ error: 'Database binding DB not available' }, 500)
   }
 
   try {
@@ -306,15 +308,15 @@ export async function onRequestPost(context) {
     const token = String(body?.api_token || '').trim()
 
     if (!token) {
-      return jsonResponse({ error: 'กรุณาระบุ Cloudflare API Token' }, 400)
+      return jr({ error: 'กรุณาระบุ Cloudflare API Token' }, 400)
     }
 
     await db.prepare(
       "INSERT INTO appconfigs (id, key, value, updated_at) VALUES ('cfg_cloudflare_api_token', 'cfg_cloudflare_api_token', ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
     ).bind(token).run()
 
-    return jsonResponse({ ok: true, message: 'บันทึก Cloudflare API Token เรียบร้อยแล้ว' })
+    return jr({ ok: true, message: 'บันทึก Cloudflare API Token เรียบร้อยแล้ว' })
   } catch (err) {
-    return jsonResponse({ error: err.message }, 500)
+    return jr({ error: err.message }, 500)
   }
 }

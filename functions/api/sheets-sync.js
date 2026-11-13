@@ -1,14 +1,10 @@
 // functions/api/sheets-sync.js
 // Cloudflare Pages Function: Google Sheets Webhook Proxy
 
+import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken } from './_auth.js'
+
 const DEFAULT_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
-
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-}
 
 function normalizeSheetName(name = '') {
   return (
@@ -52,8 +48,8 @@ function normalizePayload(body = {}) {
   return { sheetName, values, rowCount: rows.length, columnCount: normalizedColumns.length }
 }
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 export async function onRequestGet({ env }) {
@@ -71,7 +67,15 @@ export async function onRequestGet({ env }) {
 }
 
 export async function onRequestPost({ request, env }) {
-  const jsonHeaders = { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+  const jsonHeaders = { ...corsHeaders(request), 'Content-Type': 'application/json' }
+  // Sync burns Apps Script quota and writes to a shared Sheet — require login like /api/d1/*.
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) {
+    return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+      status: 401,
+      headers: jsonHeaders,
+    })
+  }
   const webhook = (env?.GOOGLE_SHEETS_SYNC_WEBHOOK || env?.VITE_SHEETS_SYNC_WEBHOOK || DEFAULT_WEBHOOK_URL).trim()
 
   try {

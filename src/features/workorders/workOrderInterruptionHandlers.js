@@ -1,5 +1,7 @@
 import { getJobInterruptions } from './workOrderInterruptions.js'
-import { parseJobTechnicians } from './workOrderPendingMachines.js'
+import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
+import { notifyLineInterruptionAssigned } from '../../utils/line.js'
+import { approveRepairRequest } from '../../modules/repair/repairLifecycle.js'
 
 // Stateful interruption handlers moved verbatim out of the WorkOrders
 // component to meet the complexity gate. Every free variable of the
@@ -26,11 +28,14 @@ export async function startInterruption({
   selectedTechs = [],
   noTechRemaining = false,
   targetJob = null,
+  targetInfo = null,
   saveJob,
   setInterruptionJob,
   setInterruptionTaskName,
   toast,
   user,
+  technicians = [],
+  systemUsers = [],
 }) {
   if (!interruptionJob) return
   const name = (taskName || interruptionTaskName || '').trim()
@@ -54,7 +59,23 @@ export async function startInterruption({
     start_time: new Date().toISOString(),
     end_time: null,
     is_active: true,
+    status: techList.length > 0 ? 'PENDING_ACCEPT' : 'ACCEPTED',
+    accepted_at: techList.length > 0 ? null : new Date().toISOString(),
+    accepted_by: techList.length > 0 ? null : (user?.full_name || user?.username || 'ช่างประจำกะ'),
+    accepted_techs: [],
     created_by: user?.full_name || user?.username || 'ช่างประจำกะ',
+    target_req_id:
+      targetInfo?.reqId ||
+      (targetJob?.source === 'REPAIR_REQUEST' ? targetJob?.reqId || targetJob?.id : null) ||
+      parseInterruptionTargetFromTitle(name).reqNo ||
+      null,
+    target_serial: targetInfo?.serial || targetJob?.cylinder_serial || null,
+    target_mc:
+      targetInfo?.mc ||
+      targetJob?.mc ||
+      targetJob?.MC ||
+      parseInterruptionTargetFromTitle(name).mc ||
+      null,
   }
 
   const updatedLogs = [...currentLogs, newEntry]
@@ -80,6 +101,37 @@ export async function startInterruption({
         ...(targetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
       }
       await saveJob(updatedTargetJob)
+    }
+
+    // Auto-approve the target repair request if this interruption is for a repair request
+    const targetReqId = newEntry.target_req_id
+    if (targetReqId) {
+      const assignedTech = techList[0] || (user?.full_name || 'ช่างประจำกะ')
+      approveRepairRequest(
+        targetReqId,
+        {
+          status: 'APPROVED',
+          technician_name: assignedTech,
+          approval_notes: `[งานแทรก] ดึงช่าง ${techList.join(', ')} จากเครื่อง ${interruptionJob.MC || '-'}`,
+          approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
+          approved_at: new Date().toISOString(),
+        },
+        { skipNotification: true }
+      ).catch((err) => {
+        console.warn('[startInterruption] Auto-approve repair request warning:', err)
+      })
+    }
+
+    // Push LINE notification directly to pulled technicians (Non-blocking)
+    if (techList.length > 0) {
+      notifyLineInterruptionAssigned({
+        job: interruptionJob,
+        logEntry: newEntry,
+        pulledTechs: techList,
+        extra: { technicians, systemUsers },
+      }).catch((err) => {
+        console.warn('[startInterruption] LINE dispatch error:', err)
+      })
     }
 
     const techNotice = techList.length > 0 ? ` [ย้ายช่าง: ${techList.join(', ')}]` : ''

@@ -1,0 +1,189 @@
+import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { WorkOrdersMonthlyScheduleView } from './WorkOrdersMonthlyScheduleView'
+
+const mockTasks = [
+  {
+    key: 'WO:1',
+    id: 1,
+    code: 'WO-202611-001',
+    mc: 'SC-368M',
+    design: 'SINGLE JERSEY',
+    ki: '10459',
+    jobType: 'REPAIR',
+    status: 'COMPLETED',
+    statusMeta: { label: 'เสร็จสิ้น', badgeClass: 'badge-green' },
+    isCompleted: true,
+    isCancelled: false,
+    startDate: '2026-11-05',
+    endDate: '2026-11-12',
+    workingHours: 4,
+    technicians: 'ช่างเอ',
+    details: 'เปลี่ยนกระบอกเข็ม',
+    sla: { isOverdue: false },
+  },
+  {
+    key: 'WO:2',
+    id: 2,
+    code: 'WO-202611-002',
+    mc: 'LA341M',
+    design: 'RIB 1x1',
+    ki: '10512',
+    jobType: 'DESIGN',
+    status: 'IN_PROGRESS',
+    statusMeta: { label: 'กำลังทำ', badgeClass: 'badge-yellow' },
+    isCompleted: false,
+    isCancelled: false,
+    startDate: '2026-11-15',
+    endDate: '',
+    workingHours: 2,
+    technicians: 'ช่างบี',
+    details: 'ตั้งลูกเบี้ยวลายใหม่',
+    sla: { isOverdue: true },
+  },
+]
+
+describe('WorkOrdersMonthlyScheduleView', () => {
+  it('renders monthly header, 6 KPI cards, and Gantt timeline with 30 days for November', () => {
+    const onBackToOverview = vi.fn()
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={onBackToOverview}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Header title & month
+    expect(screen.getByText(/ความคืบหน้ารายเดือน: พฤศจิกายน 2569/)).toBeInTheDocument()
+
+    // 6 KPI cards
+    expect(screen.getByText('งานทั้งหมดในเดือน')).toBeInTheDocument()
+    expect(screen.getByText('เสร็จสมบูรณ์')).toBeInTheDocument()
+    expect(screen.getByText('กำลังปฏิบัติงาน')).toBeInTheDocument()
+    expect(screen.getByText('เกินกำหนด SLA')).toBeInTheDocument()
+    expect(screen.getByText('อัตราความสำเร็จ')).toBeInTheDocument()
+    expect(screen.getByText('ตรงเวลา (On-Time)')).toBeInTheDocument()
+
+    // November has 30 days
+    expect(screen.getByText('30')).toBeInTheDocument()
+
+    // Rows and Bars for both machines & designs
+    const row1 = screen.getByTestId('gantt-row-WO-202611-001')
+    expect(row1).toBeInTheDocument()
+    expect(within(row1).getByText('SC-368M')).toBeInTheDocument()
+    expect(within(row1).getAllByText(/SINGLE JERSEY/).length).toBeGreaterThan(0)
+    expect(within(row1).getByText('KI-10459')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-bar-WO-202611-001')).toBeInTheDocument()
+
+    const row2 = screen.getByTestId('gantt-row-WO-202611-002')
+    expect(row2).toBeInTheDocument()
+    expect(within(row2).getByText('LA341M')).toBeInTheDocument()
+    expect(within(row2).getAllByText(/RIB 1x1/).length).toBeGreaterThan(0)
+    expect(within(row2).getByText('KI-10512')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-bar-WO-202611-002')).toBeInTheDocument()
+
+    // Back button
+    fireEvent.click(screen.getByRole('button', { name: /กลับภาพรวมทั้งปี/ }))
+    expect(onBackToOverview).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches between Gantt Timeline and Table view modes', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Switch to Table view
+    fireEvent.click(screen.getByRole('button', { name: /ตารางรายการ/ }))
+    expect(screen.getByText('เลขที่งาน')).toBeInTheDocument()
+    expect(screen.getByText('ลายผ้า (Design)')).toBeInTheDocument()
+    expect(screen.getByText('วันที่เริ่ม → จบงาน')).toBeInTheDocument()
+
+    // Switch back to Timeline
+    fireEvent.click(screen.getByRole('button', { name: /ไทม์ไลน์ปฏิทิน/ }))
+    expect(screen.getByText('สัญลักษณ์แถบสี:')).toBeInTheDocument()
+  })
+
+  it('filters tasks by search query (e.g. searching design name)', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    const searchInput = screen.getByPlaceholderText(/ค้นหา M\/C, Design, KI/)
+    fireEvent.change(searchInput, { target: { value: 'RIB' } })
+
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+    expect(screen.queryByTestId('gantt-row-WO-202611-001')).not.toBeInTheDocument()
+  })
+
+  it('navigates months with Chevron buttons and month selector', () => {
+    const onSelectMonth = vi.fn()
+    const onSelectYear = vi.fn()
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={onSelectYear}
+        onSelectMonth={onSelectMonth}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Next month: 11 -> 12
+    fireEvent.click(screen.getByTitle('เดือนถัดไป'))
+    expect(onSelectMonth).toHaveBeenCalledWith(12)
+
+    // Prev month: 11 -> 10
+    fireEvent.click(screen.getByTitle('เดือนก่อนหน้า'))
+    expect(onSelectMonth).toHaveBeenCalledWith(10)
+  })
+
+  it('shows inspected task detail panel when clicking a Gantt bar and navigates to work order', () => {
+    const onNavigateToTask = vi.fn()
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={onNavigateToTask}
+      />
+    )
+
+    fireEvent.click(screen.getByTestId('gantt-bar-WO-202611-001'))
+    const detailPanel = screen.getByTestId('inspected-task-panel')
+    expect(detailPanel).toBeInTheDocument()
+    expect(detailPanel).toHaveTextContent('WO-202611-001')
+    expect(detailPanel).toHaveTextContent('SC-368M')
+    expect(detailPanel).toHaveTextContent('SINGLE JERSEY')
+
+    fireEvent.click(within(detailPanel).getByRole('button', { name: /ไปที่ใบสั่งงาน/ }))
+    expect(onNavigateToTask).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'WO-202611-001' })
+    )
+  })
+})

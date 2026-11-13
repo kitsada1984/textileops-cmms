@@ -73,7 +73,7 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     const h = renderModal()
 
     // Switch to create_new tab
-    const createTabBtn = screen.getByRole('button', { name: /เปิดใบสั่งงานใหม่/i })
+    const createTabBtn = screen.getByRole('button', { name: /งานใหม่/i })
     fireEvent.click(createTabBtn)
 
     expect(screen.getByText('เปิดใบสั่งงานใหม่สำหรับงานแทรกนี้')).toBeInTheDocument()
@@ -109,7 +109,7 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     const h = renderModal()
 
     // Switch to create_new tab
-    fireEvent.click(screen.getByRole('button', { name: /เปิดใบสั่งงานใหม่/i }))
+    fireEvent.click(screen.getByRole('button', { name: /งานใหม่/i }))
 
     const openOnlyBtn = screen.getByRole('button', { name: /เปิดฟอร์มสร้างใบงานโดยไม่จับเวลา/i })
     fireEvent.click(openOnlyBtn)
@@ -122,6 +122,35 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
         selectedTechs: ['ช่างสมชาย', 'ช่างวิชัย'],
       })
     )
+  })
+
+  it('renders mode tabs "งานค้าง", "งานใหม่", and "งานด่วน" with equal height (40px) and 3-column equal grid', () => {
+    renderModal()
+
+    const pendingBtn = screen.getByRole('button', { name: 'งานค้าง' })
+    const createNewBtn = screen.getByRole('button', { name: 'งานใหม่' })
+    const presetsBtn = screen.getByRole('button', { name: 'งานด่วน' })
+
+    expect(pendingBtn).toBeInTheDocument()
+    expect(createNewBtn).toBeInTheDocument()
+    expect(presetsBtn).toBeInTheDocument()
+
+    // Equal height contract: 40px
+    expect(pendingBtn.style.height).toBe('40px')
+    expect(createNewBtn.style.height).toBe('40px')
+    expect(presetsBtn.style.height).toBe('40px')
+
+    // Equal width contract: 3-column grid container
+    const container = pendingBtn.parentElement
+    expect(container.className).toContain('grid-cols-3')
+
+    // Equal font size and single-row nowrap contract
+    expect(pendingBtn.className).toContain('text-[11px]')
+    expect(createNewBtn.className).toContain('text-[11px]')
+    expect(presetsBtn.className).toContain('text-[11px]')
+    expect(pendingBtn.className).toContain('whitespace-nowrap')
+    expect(createNewBtn.className).toContain('whitespace-nowrap')
+    expect(presetsBtn.className).toContain('whitespace-nowrap')
   })
 
   it('displays pending machine tasks from other jobs and allows one-click immediate timer start', () => {
@@ -174,7 +203,7 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     expect(screen.getByText(/สถานะ: ช่างยังไม่กลับมา/i)).toBeInTheDocument()
 
     // Resume button (return to job)
-    const returnToJobBtn = screen.getByRole('button', { name: /ช่างกลับมาทำงานเดิม/i })
+    const returnToJobBtn = screen.getByRole('button', { name: /(คืนช่างเข้างานเดิม|ช่างกลับมาทำงานเดิม)/i })
     fireEvent.click(returnToJobBtn)
     expect(h.handleStopInterruption).toHaveBeenCalledWith('INT-ACTIVE-1', { returnTechsToJob: true })
 

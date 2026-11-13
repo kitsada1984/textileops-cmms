@@ -98,10 +98,10 @@ function Btn({ type = 'button', onClick, disabled, loading, children, variant = 
 }
 
 /* ── 1. Action Choice Modal (แจ้งซ่อม vs เบิกเข็ม Spare) ───────────────────── */
-export function ActionChoiceModal({ cylinder, serial, onSelectAction, onCancel }) {
-  const mc = cylinder?.Machine || cylinder?.NewMC || '—'
-  const gauge = cylinder?.Gauge || '—'
-  const serialNo = serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '—'
+export function ActionChoiceModal({ cylinder, machine, serial, onSelectAction, onCancel }) {
+  const mc = cylinder?.NewMC || machine?.Mc || cylinder?.Machine || '—'
+  const gauge = cylinder?.Gauge || machine?.Gauge || '—'
+  const serialNo = serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || machine?.Serial_NEW || machine?.Serial_OLD || '—'
 
   return (
     <div style={{ padding: '24px 20px' }}>
@@ -478,10 +478,10 @@ function TrackCounterItem({ label, checked, quantity, onToggle, onChangeQty }) {
 }
 
 /* ── 3. StepSpareNeedleRequest (ช่างขอเบิกเข็ม Spare) ───────────────────────── */
-export function StepSpareNeedleRequest({ cylinder, serial, onSubmitted, onBack }) {
-  const mc = cylinder?.Machine || cylinder?.NewMC || '—'
-  const gauge = cylinder?.Gauge || '—'
-  const serialNo = serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '—'
+export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted, onBack }) {
+  const mc = cylinder?.NewMC || machine?.Mc || cylinder?.Machine || '—'
+  const gauge = cylinder?.Gauge || machine?.Gauge || '—'
+  const serialNo = serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || machine?.Serial_NEW || machine?.Serial_OLD || '—'
 
   const [techList, setTechList] = useState([])
   const [technician, setTechnician] = useState('')

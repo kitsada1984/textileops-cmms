@@ -130,7 +130,7 @@ describe('NeedleCondition characterization', () => {
     render(<NeedleCondition />)
     await screen.findAllByText('SN-001')
 
-    fireEvent.click(screen.getByAltText('สภาพเข็ม SN-001'))
+    fireEvent.click(await screen.findByAltText('สภาพเข็ม SN-001'))
 
     expect(await screen.findAllByText(/สภาพเข็ม: SN-001 \(Counter:/)).not.toHaveLength(0)
   })

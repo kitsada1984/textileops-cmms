@@ -24,6 +24,10 @@ import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatMcType, getMachineImageUrl } from './useMachinesLogic'
 
+// Shared fixed dimensions so PDF, Edit, and Delete buttons match in height and width
+const CARD_ACTION_BTN_CLASS =
+  'w-16 h-9 rounded-xl border active:scale-95 transition-all flex items-center justify-center gap-1 text-[11px] font-bold shadow-2xs shrink-0'
+
 export default function MachinesMobileView({ logic }) {
   const [parentList] = useAutoAnimate()
   const {
@@ -303,19 +307,19 @@ export default function MachinesMobileView({ logic }) {
 
                 {/* Bottom Section: Serial & Action Buttons */}
                 <div
-                  className="px-3.5 py-2 bg-slate-50/60 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between"
+                  className="px-3.5 py-2 bg-slate-50/60 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <span className="text-[11px] font-mono text-slate-400 truncate max-w-[140px]">
+                  <span className="text-[11px] font-mono text-slate-400 truncate min-w-0 flex-1">
                     {m.Serial_NEW ? `SN: ${m.Serial_NEW}` : m.Serial_OLD ? `SN: ${m.Serial_OLD}` : '—'}
                   </span>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {/* Print PDF Button */}
                     <button
                       type="button"
                       onClick={() => setPdfItem(m)}
-                      className="px-2.5 py-1.5 rounded-xl text-rose-600 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 border border-rose-200/50 dark:border-rose-900/40 active:scale-95 transition-all flex items-center gap-1 text-[11px] font-bold shadow-2xs"
+                      className={`${CARD_ACTION_BTN_CLASS} text-rose-600 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 border-rose-200/50 dark:border-rose-900/40`}
                       title="พิมพ์ PDF"
                     >
                       <FileText size={14} />
@@ -327,7 +331,7 @@ export default function MachinesMobileView({ logic }) {
                       <button
                         type="button"
                         onClick={() => openEdit(m)}
-                        className="px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700/60 active:scale-95 transition-all flex items-center gap-1 text-[11px] font-bold shadow-2xs"
+                        className={`${CARD_ACTION_BTN_CLASS} text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 border-slate-200/60 dark:border-slate-700/60`}
                         title="แก้ไข"
                       >
                         <Pencil size={14} />
@@ -340,10 +344,11 @@ export default function MachinesMobileView({ logic }) {
                       <button
                         type="button"
                         onClick={() => del(m._id || m.id)}
-                        className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-slate-200/60 dark:border-slate-700/60 active:scale-95 transition-all min-w-[44px] min-h-[44px] flex items-center justify-center shadow-2xs"
+                        className={`${CARD_ACTION_BTN_CLASS} text-slate-500 dark:text-slate-300 hover:text-rose-600 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-slate-200/60 dark:border-slate-700/60`}
                         title="ลบ"
                       >
                         <Trash2 size={14} />
+                        <span>ลบ</span>
                       </button>
                     )}
                   </div>

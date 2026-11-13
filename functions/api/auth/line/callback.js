@@ -19,7 +19,7 @@ async function getConfigValue(db, key) {
   }
 }
 
-const VIEWER_DEFAULT_PERMISSIONS = {
+export const VIEWER_DEFAULT_PERMISSIONS = {
   dashboard: ['view'],
   machines: ['view'],
   cylinders: ['view'],
@@ -238,9 +238,13 @@ export async function onRequestGet(context) {
       let baseUsername = `line_${lineProfile.userId.slice(-6).toLowerCase()}`
 
       // Ensure unique username
-      const dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
+      let dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
       if (dup) {
         baseUsername = `line_${lineProfile.userId.slice(-10).toLowerCase()}`
+        dup = await db.prepare('SELECT id FROM users WHERE username = ?').bind(baseUsername).first()
+        if (dup) {
+          baseUsername = `line_${lineProfile.userId.slice(-6).toLowerCase()}_${Math.floor(1000 + Math.random() * 9000)}`
+        }
       }
 
       await db
@@ -273,6 +277,32 @@ export async function onRequestGet(context) {
         line_user_id: lineProfile.userId,
         line_display_name: lineProfile.displayName || null,
         line_picture_url: lineProfile.pictureUrl || null,
+      }
+
+      // Realtime SSE broadcast so active clients (Users Management page) update immediately
+      try {
+        await db
+          .prepare(
+            "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES ('users', 'INSERT', ?, ?, datetime('now'))"
+          )
+          .bind(newId, JSON.stringify(appUser))
+          .run()
+      } catch (changeErr) {
+        console.warn('Realtime change log insert failed:', changeErr?.message)
+      }
+
+      // Audit log entry for user creation
+      try {
+        const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
+        await db
+          .prepare(`
+            INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
+            VALUES (?, 'USER', 'CREATE', ?, NULL, NULL, ?, ?, 'ลงทะเบียนผู้ใช้ใหม่ผ่าน LINE OAuth อัตโนมัติ', datetime('now'))
+          `)
+          .bind(auditId, newId, JSON.stringify(appUser), lineProfile.displayName || baseUsername)
+          .run()
+      } catch (auditErr) {
+        console.warn('User creation audit log failed:', auditErr?.message)
       }
     }
   } catch (err) {

@@ -109,8 +109,8 @@ describe('webhook signature gate', () => {
     expect(res.status).toBe(403)
   })
 
-  it('warns and continues when no secret is configured anywhere', async () => {
-    const { db } = makeDb()
+  it('fails closed with 403 when no secret is configured anywhere', async () => {
+    const { db, calls } = makeDb()
     stubFetch()
     const raw = JSON.stringify({ events: [qrEvent()] })
     const res = await onRequestPost({
@@ -118,8 +118,8 @@ describe('webhook signature gate', () => {
       env: { DB: db, AUTH_SECRET: 'test' },
     })
 
-    expect(res.status).toBe(200)
-    expect(db.prepare).toHaveBeenCalled()
+    expect(res.status).toBe(403)
+    expect(calls.saves).toHaveLength(0)
   })
 })
 
@@ -140,6 +140,24 @@ describe('webhook QR session flow', () => {
     expect(sessionSave).toBeTruthy()
     expect(JSON.parse(sessionSave[2]).status).toBe('authenticated')
     expect(fetchCalls.some((c) => String(c.url).includes('/message/reply'))).toBe(true)
+
+    // Verify Realtime SSE log and user creation audit log were emitted
+    expect(calls.runs.some((sql) => sql.includes('_d1_change_log'))).toBe(true)
+    expect(calls.runs.some((sql) => sql.includes('auditlogs'))).toBe(true)
+  })
+
+  it('accepts signature using login_channel_secret when channel_secret is empty', async () => {
+    const { db } = makeDb({
+      settings: { value: JSON.stringify({ channel_access_token: 'tok', channel_secret: '', login_channel_secret: SECRET }) },
+    })
+    stubFetch()
+    const raw = JSON.stringify({ events: [qrEvent()] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test' },
+    })
+
+    expect(res.status).toBe(200)
   })
 
   it('replies with a clear error when account linking fails', async () => {

@@ -37,8 +37,10 @@ export function StepCompleteDuration({ durationRes, showIntSection, setShowIntSe
               <div style={{ fontSize: 13, fontWeight: 800, color: '#b45309', fontFamily: 'monospace' }}>- {durationRes.lostDurationText}</div>
             </div>
             <div style={{ background: '#ecfdf5', padding: '8px 10px', borderRadius: 10, border: '1.5px solid #a7f3d0', textAlign: 'center' }}>
-              <div style={{ fontSize: 10, color: '#059669', fontWeight: 800 }}>👉 เวลาทำงานจริง</div>
-              <div style={{ fontSize: 14, fontWeight: 900, color: '#047857', fontFamily: 'monospace' }}>{durationRes.netDurationText}</div>
+              <div style={{ fontSize: 10, color: '#059669', fontWeight: 800 }}>👉 ระยะเวลาทำงาน</div>
+              <div style={{ fontSize: 14, fontWeight: 900, color: '#047857', fontFamily: 'monospace' }}>
+                {durationRes.daysText || (typeof durationRes.daysCount === 'number' ? `${durationRes.daysCount} วัน` : durationRes.netDurationText)}
+              </div>
             </div>
           </div>
 
