@@ -18,6 +18,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() }),
+  canAccess: () => true,
 }))
 
 vi.mock('../../contexts/LanguageContext', () => ({

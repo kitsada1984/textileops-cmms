@@ -26,9 +26,7 @@ const NAV_SECTIONS = [
   {
     labelKey: 'nav_sec_inventory',
     items: [
-      { to: '/spareparts', icon: Package,         key: 'nav_spareparts', permKey: 'spareparts' },
-      { to: '/purchasing', icon: ShoppingCart,    key: 'nav_purchasing', permKey: 'purchasing' },
-      { to: '/stock',      icon: ArrowLeftRight,  key: 'nav_stock',      permKey: 'stock' },
+      { to: '/spareparts', icon: Package, key: 'nav_spareparts', permKey: ['spareparts', 'purchasing', 'stock'] },
     ]
   },
   {

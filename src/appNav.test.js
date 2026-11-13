@@ -16,4 +16,13 @@ describe('appNav configuration', () => {
     const d1Item = systemSection.items.find((item) => item.to === '/d1-test')
     expect(d1Item).toBeDefined()
   })
+
+  it('consolidates inventory into unified /spareparts item with compound permissions', () => {
+    const invSection = NAV_SECTIONS.find((sec) => sec.labelKey === 'nav_sec_inventory')
+    expect(invSection).toBeDefined()
+    expect(invSection.items).toHaveLength(1)
+    expect(invSection.items[0].to).toBe('/spareparts')
+    expect(invSection.items[0].key).toBe('nav_spareparts')
+    expect(invSection.items[0].permKey).toEqual(['spareparts', 'purchasing', 'stock'])
+  })
 })

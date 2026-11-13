@@ -31,6 +31,9 @@ export function normalizeUser(u) {
 export function canAccess(user, menuKey) {
   if (!user) return false
   if (user.role === 'admin') return true
+  if (Array.isArray(menuKey)) {
+    return menuKey.some((k) => canAccess(user, k))
+  }
   const perms = parsePermissions(user.permissions)?.[menuKey]
   return Array.isArray(perms) && perms.length > 0
 }
@@ -38,6 +41,9 @@ export function canAccess(user, menuKey) {
 export function hasPerm(user, menuKey, action = 'view') {
   if (!user) return false
   if (user.role === 'admin') return true
+  if (Array.isArray(menuKey)) {
+    return menuKey.some((k) => hasPerm(user, k, action))
+  }
   const perms = parsePermissions(user.permissions)?.[menuKey]
   return Array.isArray(perms) && perms.includes(action)
 }

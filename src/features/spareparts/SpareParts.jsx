@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import useEntity from '../../hooks/useEntity'
 import { SparePartAPI, PART_STATUS, StockTxnAPI } from '../../api/entities'
-import { useAuth } from '../../contexts/AuthContext'
+import { useAuth, canAccess } from '../../contexts/AuthContext'
 import useWebBuilderMenu, { useFieldOptions } from '../../hooks/useWebBuilderMenu'
 import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
@@ -65,6 +65,9 @@ import { SparePartsTable } from './sparePartsTable.jsx'
 import { resolveSpareCellValue, renderSpareCodeCell, renderSpareLocationCell, renderSpareImageUrlCell, renderSpareImagePreviewCell, renderSpareStatusCell } from './spareCellRender.jsx'
 import { SpareDetailDrawer } from './spareDetailDrawer.jsx'
 import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
+import { SparePartsTabNav } from './SparePartsTabNav'
+import Purchasing from '../purchasing/Purchasing'
+import StockMovement from '../stock/StockMovement'
 import {
   SPARE_PART_IMAGE_FOLDER,
   WAREHOUSE_OPTIONS,
@@ -81,12 +84,40 @@ import {
   getMissingSparePartColumn,
 } from './sparePartHelpers.jsx'
 
-export default function SpareParts() {
+export default function SpareParts({ defaultTab = 'parts' }) {
   const { t } = useT()
   const navigate = useNavigate()
   const { canAdd, canEdit, canDelete } = usePagePerms('spareparts')
   const { user } = useAuth()
   const toast = useToast()
+
+  const resolveValidTab = (targetTab) => {
+    const hasPerm = (p) => (typeof canAccess === 'function' ? canAccess(user, p) : true)
+    const canParts = hasPerm('spareparts')
+    const canPO = hasPerm('purchasing')
+    const canStock = hasPerm('stock')
+
+    if (targetTab === 'parts' && canParts) return 'parts'
+    if (targetTab === 'purchasing' && canPO) return 'purchasing'
+    if (targetTab === 'stock' && canStock) return 'stock'
+
+    if (canParts) return 'parts'
+    if (canPO) return 'purchasing'
+    if (canStock) return 'stock'
+    return 'parts'
+  }
+
+  const [activeTab, setActiveTab] = useState(() => resolveValidTab(defaultTab))
+  const [purchasingState, setPurchasingState] = useState(null)
+
+  const prevDefaultTabRef = useRef(defaultTab)
+  useEffect(() => {
+    if (defaultTab !== prevDefaultTabRef.current) {
+      prevDefaultTabRef.current = defaultTab
+      setActiveTab(resolveValidTab(defaultTab))
+    }
+  }, [defaultTab])
+
   const { data, loading, load, save, remove } = useEntity(SparePartAPI)
 
   const {
@@ -283,17 +314,17 @@ export default function SpareParts() {
     const currentStock = Number(part.Stock_Qty || 0)
     const minStock = Number(part.Min_Qty || 0)
     const deficit = Math.max(1, (minStock * 2) - currentStock)
-    navigate('/purchasing', {
-      state: {
-        autoOpen: true,
-        partCode: part.Part_Code || '',
-        partName: getSparePartName(part),
-        qty: deficit,
-        price: Number(part.Unit_Price || 0),
-        supplier: part.Supplier || '',
-        category: part.Category || 'อะไหล่',
-      },
-    })
+    const prState = {
+      autoOpen: true,
+      partCode: part.Part_Code || '',
+      partName: getSparePartName(part),
+      qty: deficit,
+      price: Number(part.Unit_Price || 0),
+      supplier: part.Supplier || '',
+      category: part.Category || 'อะไหล่',
+    }
+    setPurchasingState(prState)
+    setActiveTab('purchasing')
   }
 
   // Summary statistics
@@ -671,9 +702,27 @@ export default function SpareParts() {
   }
 
   return (
-    <div className="space-y-5">
-      {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
-      <SparePartsStats stats={stats} />
+    <div className="space-y-4">
+      {/* ── UNIFIED INVENTORY TAB STRIP ─────────────────────── */}
+      <SparePartsTabNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        partsCount={data?.length}
+        user={user}
+      />
+
+      {activeTab === 'purchasing' && (
+        <Purchasing initialLocationState={purchasingState} />
+      )}
+
+      {activeTab === 'stock' && (
+        <StockMovement />
+      )}
+
+      {activeTab === 'parts' && (
+        <div className="space-y-5">
+          {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
+          <SparePartsStats stats={stats} />
 
 
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
@@ -850,6 +899,8 @@ export default function SpareParts() {
         >
           <Plus size={26} strokeWidth={2.5} />
         </button>
+      )}
+        </div>
       )}
     </div>
   )

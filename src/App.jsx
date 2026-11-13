@@ -98,9 +98,9 @@ function PageRoutes() {
           <Route path="/needle-condition" element={<ProtectedRoute permKey="pm"><PMPlan defaultTab="needle" /></ProtectedRoute>} />
           <Route path="/design-bom"   element={<ProtectedRoute permKey="designbom"><DesignBom /></ProtectedRoute>} />
           <Route path="/needle-stock" element={<ProtectedRoute permKey="needlestock"><NeedleStock /></ProtectedRoute>} />
-          <Route path="/spareparts" element={<ProtectedRoute permKey="spareparts"><SpareParts /></ProtectedRoute>} />
-          <Route path="/purchasing" element={<ProtectedRoute permKey="purchasing"><Purchasing /></ProtectedRoute>} />
-          <Route path="/stock"      element={<ProtectedRoute permKey="stock"><StockMovement /></ProtectedRoute>} />
+          <Route path="/spareparts" element={<ProtectedRoute permKey={['spareparts', 'purchasing', 'stock']}><SpareParts defaultTab="parts" /></ProtectedRoute>} />
+          <Route path="/purchasing" element={<ProtectedRoute permKey="purchasing"><SpareParts defaultTab="purchasing" /></ProtectedRoute>} />
+          <Route path="/stock"      element={<ProtectedRoute permKey="stock"><SpareParts defaultTab="stock" /></ProtectedRoute>} />
           <Route path="/reports"    element={<ProtectedRoute permKey="reports"><Reports /></ProtectedRoute>} />
           <Route path="/logs"       element={<ProtectedRoute permKey="logs"><Logs /></ProtectedRoute>} />
           <Route path="/users"      element={<ProtectedRoute permKey="users"><UsersPage /></ProtectedRoute>} />

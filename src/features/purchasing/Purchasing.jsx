@@ -88,7 +88,7 @@ import {
 } from './purchaseOrderUtils.jsx'
 
 
-export default function Purchasing() {
+export default function Purchasing({ initialLocationState } = {}) {
   const { t } = useT()
   const { canAdd, canEdit, canDelete } = usePagePerms('purchasing')
   const toast = useToast()
@@ -220,13 +220,14 @@ export default function Purchasing() {
 
   // 1-Click Purchase Request from SpareParts
   useEffect(() => {
-    const autoOpen = searchParams.get('autoOpen') === 'true' || location.state?.autoOpen
-    const partCode = searchParams.get('partCode') || location.state?.partCode
-    const partName = searchParams.get('partName') || location.state?.partName
-    const qty = searchParams.get('qty') || location.state?.qty
-    const price = searchParams.get('price') || location.state?.price
-    const supplier = searchParams.get('supplier') || location.state?.supplier
-    const category = searchParams.get('category') || location.state?.category
+    const stateSource = initialLocationState || location?.state
+    const autoOpen = searchParams.get('autoOpen') === 'true' || stateSource?.autoOpen
+    const partCode = searchParams.get('partCode') || stateSource?.partCode
+    const partName = searchParams.get('partName') || stateSource?.partName
+    const qty = searchParams.get('qty') || stateSource?.qty
+    const price = searchParams.get('price') || stateSource?.price
+    const supplier = searchParams.get('supplier') || stateSource?.supplier
+    const category = searchParams.get('category') || stateSource?.category
 
     if (autoOpen && (partCode || partName)) {
       const qtyNum = parseFloat(qty) || 1
