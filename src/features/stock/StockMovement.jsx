@@ -75,6 +75,8 @@ import {
 } from './stockMovementHelpers.jsx'
 import { findExistingSparePart, buildSparePartPayloadFromMovement } from './stockMovementPayload.js'
 import { resolveStockCellValue, renderStockMCButton, renderStockTxnTypeCell, renderStockQtyChangeCell, renderStockImageUrlCell, renderStockImagePreviewCell } from './stockCellRender.jsx'
+import { StockInventoryTable } from './StockInventoryTable.jsx'
+import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
 
 
 export default function StockMovement() {
@@ -91,6 +93,8 @@ export default function StockMovement() {
     ...INIT_FS,
     sort: { key: 'created_date', dir: 'desc' },
   }))
+  const [activeTab, setActiveTab] = useState('transactions')
+  const [quickIssuePart, setQuickIssuePart] = useState(null)
   const [detailRec, setDetailRec] = useState(null)
   const [previewImageModal, setPreviewImageModal] = useState(null)
   const [selectedMachineForHistory, setSelectedMachineForHistory] = useState(null)
@@ -465,11 +469,52 @@ export default function StockMovement() {
     return <span className="text-slate-700 dark:text-slate-300 text-xs">{String(val)}</span>
   }
 
+  const handleRefresh = async () => {
+    await Promise.all([load(), loadParts()])
+  }
+
   return (
     <div className="space-y-5">
       {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
       <StockMovementStats stats={stats} />
 
+      {/* ── VIEW SWITCH (Ledger vs Stock Inventory) ─────────── */}
+      <div className="flex items-center gap-2 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit border border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setActiveTab('transactions')}
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            activeTab === 'transactions'
+              ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <ArrowLeftRight size={14} />
+          <span>ประวัติเคลื่อนไหว (Ledger)</span>
+          <span className="px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-slate-700 text-[10px] font-mono">
+            {data.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('inventory')
+            loadParts()
+          }}
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            activeTab === 'inventory'
+              ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Package size={14} />
+          <span>สต๊อกพร้อมเบิก (Stock Inventory)</span>
+          <span className="px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 text-[10px] font-mono font-bold">
+            {parts.length}
+          </span>
+        </button>
+      </div>
 
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
       <div className="space-y-2">
@@ -479,7 +524,11 @@ export default function StockMovement() {
             <SearchInput
               value={search}
               onChange={setSearch}
-              placeholder="ค้นหา เลขรายการ / รหัสอะไหล่ / ชื่ออะไหล่ / M/C / ผู้ดำเนินการ..."
+              placeholder={
+                activeTab === 'transactions'
+                  ? 'ค้นหา เลขรายการ / รหัสอะไหล่ / ชื่ออะไหล่ / M/C / ผู้ดำเนินการ...'
+                  : 'ค้นหา อะไหล่ในคลัง / รหัส / ชื่อ / คลัง / เครื่องที่ใช้ได้...'
+              }
               className="w-full"
             />
           </div>
@@ -487,7 +536,7 @@ export default function StockMovement() {
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
-              onClick={load}
+              onClick={handleRefresh}
               className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
               title={t('refresh')}
             >
@@ -508,99 +557,111 @@ export default function StockMovement() {
           </div>
         </div>
 
-        {/* Tier 2: Horizontal Utility Scroll Strip */}
-        <div className="toolbar-scroll-strip text-xs">
-          <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-          <GoogleSheetSyncButton
-            sheetName="เคลื่อนไหวสต๊อก"
-            columns={cols}
-            rows={displayRows}
-            totalCount={data.length}
-            valueGetters={{
-              created_date: (row) => formatStockTxnDate(getStockTxnDate(row)),
-              Category: getStockCategory,
-              MC: getMovementMC,
-              ImageUrl: getStockPartImageUrl,
-              ImagePreview: getStockPartImageUrl,
-              Note: (row) => stripImageUrlFromNote(row.Note),
-            }}
-          />
-        </div>
+        {/* Tier 2: Horizontal Utility Scroll Strip (Only for transactions view) */}
+        {activeTab === 'transactions' && (
+          <div className="toolbar-scroll-strip text-xs">
+            <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+            <GoogleSheetSyncButton
+              sheetName="เคลื่อนไหวสต๊อก"
+              columns={cols}
+              rows={displayRows}
+              totalCount={data.length}
+              valueGetters={{
+                created_date: (row) => formatStockTxnDate(getStockTxnDate(row)),
+                Category: getStockCategory,
+                MC: getMovementMC,
+                ImageUrl: getStockPartImageUrl,
+                ImagePreview: getStockPartImageUrl,
+                Note: (row) => stripImageUrlFromNote(row.Note),
+              }}
+            />
+          </div>
+        )}
       </div>
 
-      {/* ── DATA TABLE ────────────────────────────────────────── */}
-      <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="table w-full text-xs">
-            <thead>
-              <tr className="bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
-                {cols.map((c) => (
-                  <th key={c.field} style={getColumnWidthStyle(c)} className="py-3 px-3 text-left whitespace-nowrap">
-                    {c.label}
-                  </th>
-                ))}
-                <th className="py-3 px-3 text-center w-24">จัดการ</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-              {loading && (
-                <tr>
-                  <td colSpan={cols.length + 1} className="text-center py-12 text-slate-400">
-                    <RefreshCw size={24} className="animate-spin mx-auto mb-2 opacity-50" />
-                    <span>{t('loading')}</span>
-                  </td>
-                </tr>
-              )}
-              {!loading && displayRows.map((tx, i) => (
-                <tr
-                  key={tx._id || tx.id || i}
-                  onClick={() => setDetailRec(tx)}
-                  className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
-                >
+      {/* ── MAIN CONTENT (CONDITIONAL VIEW) ────────────────────── */}
+      {activeTab === 'inventory' ? (
+        <StockInventoryTable
+          parts={parts}
+          search={search}
+          loading={loading}
+          onQuickIssue={setQuickIssuePart}
+          t={t}
+        />
+      ) : (
+        <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="table w-full text-xs">
+              <thead>
+                <tr className="bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
                   {cols.map((c) => (
-                    <td key={c.field} style={getColumnWidthStyle(c)} className="py-2.5 px-3 whitespace-nowrap">
-                      {renderCellContent(tx, c)}
-                    </td>
+                    <th key={c.field} style={getColumnWidthStyle(c)} className="py-3 px-3 text-left whitespace-nowrap">
+                      {c.label}
+                    </th>
                   ))}
-                  <td onClick={(e) => e.stopPropagation()} className="py-2.5 px-3 text-center whitespace-nowrap">
-                    <div className="flex items-center justify-center gap-1">
-                      {canEdit && (
-                        <button
-                          type="button"
-                          onClick={() => openEdit(tx)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
-                          title="แก้ไขรายการเคลื่อนไหว"
-                        >
-                          <Pencil size={13} />
-                        </button>
-                      )}
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => del(tx._id || tx.id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
-                          title="ลบรายการ"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                  <th className="py-3 px-3 text-center w-24">จัดการ</th>
                 </tr>
-              ))}
-              {!loading && !displayRows.length && (
-                <tr>
-                  <td colSpan={cols.length + 1} className="text-center py-12 text-slate-400">
-                    <ArrowLeftRight size={32} className="mx-auto mb-2 opacity-40 text-slate-400" />
-                    <p className="font-semibold text-slate-600 dark:text-slate-400">{t('no_data')}</p>
-                    <p className="text-[11px] mt-0.5 text-slate-400">กดปุ่ม "+ บันทึกเคลื่อนไหว" เพื่อเริ่มต้นทำรายการ</p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                {loading && (
+                  <tr>
+                    <td colSpan={cols.length + 1} className="text-center py-12 text-slate-400">
+                      <RefreshCw size={24} className="animate-spin mx-auto mb-2 opacity-50" />
+                      <span>{t('loading')}</span>
+                    </td>
+                  </tr>
+                )}
+                {!loading && displayRows.map((tx, i) => (
+                  <tr
+                    key={tx._id || tx.id || i}
+                    onClick={() => setDetailRec(tx)}
+                    className="hover:bg-blue-50/40 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                  >
+                    {cols.map((c) => (
+                      <td key={c.field} style={getColumnWidthStyle(c)} className="py-2.5 px-3 whitespace-nowrap">
+                        {renderCellContent(tx, c)}
+                      </td>
+                    ))}
+                    <td onClick={(e) => e.stopPropagation()} className="py-2.5 px-3 text-center whitespace-nowrap">
+                      <div className="flex items-center justify-center gap-1">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(tx)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                            title="แก้ไขรายการเคลื่อนไหว"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => del(tx._id || tx.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                            title="ลบรายการ"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {!loading && !displayRows.length && (
+                  <tr>
+                    <td colSpan={cols.length + 1} className="text-center py-12 text-slate-400">
+                      <ArrowLeftRight size={32} className="mx-auto mb-2 opacity-40 text-slate-400" />
+                      <p className="font-semibold text-slate-600 dark:text-slate-400">{t('no_data')}</p>
+                      <p className="text-[11px] mt-0.5 text-slate-400">กดปุ่ม "+ บันทึกเคลื่อนไหว" เพื่อเริ่มต้นทำรายการ</p>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ── DETAIL DRAWER ─────────────────────────────────────── */}
       <DetailDrawer
@@ -689,6 +750,15 @@ export default function StockMovement() {
           setSelectedMachineForHistory(null)
           setDetailRec(tx)
         }}
+      />
+
+      {/* ── QUICK ISSUE MODAL ─────────────────────────────────── */}
+      <QuickSparePartIssueModal
+        open={!!quickIssuePart}
+        onClose={() => setQuickIssuePart(null)}
+        part={quickIssuePart}
+        machineList={machineList}
+        onSuccess={handleRefresh}
       />
 
       {/* Mobile Floating Action Button (FAB) for Stock Movement */}

@@ -2,11 +2,11 @@ import DetailDrawer from '../../components/ui/DetailDrawer'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { format } from 'date-fns'
-import { Package, ShoppingCart } from 'lucide-react'
+import { Package, PackageMinus, ShoppingCart } from 'lucide-react'
 import { getTotalStockAcrossWarehouses } from '../../utils/inventory'
 import { stripSparePartImageMeta } from '../../utils/sparePartImage'
 
-export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete, openEdit, del, setPdfItem, getSparePartImageUrl, setPreviewImageModal, getSparePartName, getSparePartStatus, handle1ClickPR, data, t }) {
+export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete, openEdit, del, setPdfItem, getSparePartImageUrl, setPreviewImageModal, getSparePartName, getSparePartStatus, handle1ClickPR, onQuickIssue, data, t }) {
   return (
       <DetailDrawer
         open={!!detailRec}
@@ -26,30 +26,59 @@ export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete,
         }}
         extraActions={
           detailRec ? (
-            <button
-              type="button"
-              onClick={() => {
-                const rec = detailRec
-                setDetailRec(null)
-                handle1ClickPR(rec)
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '9px 14px',
-                borderRadius: 11,
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                color: '#ffffff',
-                border: 'none',
-                boxShadow: '0 2px 8px rgba(37,99,235,0.25)',
-              }}
-            >
-              <ShoppingCart size={14} /> 🛒 เปิดใบขอซื้อ (1-Click PR)
-            </button>
+            <div className="flex items-center gap-2">
+              {Number(detailRec.Stock_Qty) > 0 && onQuickIssue && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = detailRec
+                    setDetailRec(null)
+                    onQuickIssue(rec)
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '9px 14px',
+                    borderRadius: 11,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                    color: '#ffffff',
+                    border: 'none',
+                    boxShadow: '0 2px 8px rgba(2,132,199,0.25)',
+                  }}
+                  title="เบิกอะไหล่นี้ทันที"
+                >
+                  <PackageMinus size={14} /> ⚡ เบิกอะไหล่
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = detailRec
+                  setDetailRec(null)
+                  handle1ClickPR(rec)
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '9px 14px',
+                  borderRadius: 11,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                  color: '#ffffff',
+                  border: 'none',
+                  boxShadow: '0 2px 8px rgba(37,99,235,0.25)',
+                }}
+              >
+                <ShoppingCart size={14} /> 🛒 เปิดใบขอซื้อ (1-Click PR)
+              </button>
+            </div>
           ) : null
         }
         groups={detailRec ? [

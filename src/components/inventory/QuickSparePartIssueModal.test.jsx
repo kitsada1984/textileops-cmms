@@ -1,0 +1,117 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import QuickSparePartIssueModal from './QuickSparePartIssueModal'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+
+vi.mock('../../api/entities', () => ({
+  MachineAPI: {
+    list: vi.fn().mockResolvedValue([{ MC: 'DA-301M' }, { MC: 'DB-345M' }]),
+  },
+  SparePartAPI: {
+    update: vi.fn().mockResolvedValue({ id: 'sp-1', Stock_Qty: 0 }),
+  },
+  StockTxnAPI: {
+    create: vi.fn().mockResolvedValue({ id: 'txn-1', TXN_Type: 'ISSUE' }),
+  },
+}))
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { name: 'ช่างหนึ่ง' } }),
+}))
+
+vi.mock('../../components/ui/Toast', () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  }),
+}))
+
+describe('QuickSparePartIssueModal', () => {
+  const mockPart = {
+    id: 'sp-1',
+    Part_Code: 'SP-076',
+    Part_Name_EN: 'มู่เล่(mayerแท้)',
+    Location_Store: 'GMK3',
+    Stock_Qty: 1,
+    Unit: 'Pcs',
+    Unit_Price: 500,
+    Category: 'อะไหล่',
+    Compatible_Machines: ['DA-301M'],
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders part details and pre-fills machine and default qty', () => {
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={mockPart}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('SP-076')).toBeInTheDocument()
+    expect(screen.getByText('มู่เล่(mayerแท้)')).toBeInTheDocument()
+    expect(screen.getByText(/คลัง: GMK3/)).toBeInTheDocument()
+    expect(screen.getByDisplayValue('1')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('DA-301M')).toBeInTheDocument()
+  })
+
+  it('submits issue transaction and updates spare part stock', async () => {
+    const handleSuccess = vi.fn()
+    const handleClose = vi.fn()
+
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={handleClose}
+        part={mockPart}
+        onSuccess={handleSuccess}
+      />
+    )
+
+    const submitBtn = screen.getByText('ยืนยันการเบิกอะไหล่')
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({
+          Stock_Qty: 0,
+        })
+      )
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ISSUE',
+          Part_Code: 'SP-076',
+          Qty_Change: 1,
+          Qty_After: 0,
+        })
+      )
+      expect(handleSuccess).toHaveBeenCalled()
+      expect(handleClose).toHaveBeenCalled()
+    })
+  })
+
+  it('prevents issuing more than available stock', () => {
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={mockPart}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    const qtyInput = screen.getByPlaceholderText('ระบุจำนวน')
+    fireEvent.change(qtyInput, { target: { value: '5' } })
+
+    expect(screen.getByText(/ระบุเกินจำนวนคงเหลือ/)).toBeInTheDocument()
+    const submitBtn = screen.getByRole('button', { name: /ยืนยันการเบิกอะไหล่/ })
+    expect(submitBtn).toBeDisabled()
+  })
+})

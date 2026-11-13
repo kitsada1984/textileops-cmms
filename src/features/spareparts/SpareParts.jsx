@@ -13,7 +13,7 @@ import {
   Camera,
 } from 'lucide-react'
 import useEntity from '../../hooks/useEntity'
-import { SparePartAPI, PART_STATUS } from '../../api/entities'
+import { SparePartAPI, PART_STATUS, StockTxnAPI } from '../../api/entities'
 import { useAuth } from '../../contexts/AuthContext'
 import useWebBuilderMenu, { useFieldOptions } from '../../hooks/useWebBuilderMenu'
 import Modal from '../../components/ui/Modal'
@@ -27,11 +27,13 @@ import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import {
   generatePartCode,
+  generateStockTxnId,
   getPartStockStatus,
   findDuplicatePartInWarehouse,
   getOtherWarehousesForPart,
   findBasePartInfo,
   getTotalStockAcrossWarehouses,
+  toNumber,
 } from '../../utils/inventory'
 import { uploadMedia } from '../../modules/media'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
@@ -62,6 +64,7 @@ import { SpareCategoryModal } from './spareCategoryModal.jsx'
 import { SparePartsTable } from './sparePartsTable.jsx'
 import { resolveSpareCellValue, renderSpareCodeCell, renderSpareLocationCell, renderSpareImageUrlCell, renderSpareImagePreviewCell, renderSpareStatusCell } from './spareCellRender.jsx'
 import { SpareDetailDrawer } from './spareDetailDrawer.jsx'
+import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
 import {
   SPARE_PART_IMAGE_FOLDER,
   WAREHOUSE_OPTIONS,
@@ -120,6 +123,7 @@ export default function SpareParts() {
   const [uploadingImage, setUploadingImage] = useState(false)
   const [filterSort, setFilterSort] = useState(SP_INIT_FS)
   const [detailRec, setDetailRec] = useState(null)
+  const [issueModalPart, setIssueModalPart] = useState(null)
   const [pdfItem, setPdfItem] = useState(null)
   const [visualSearchOpen, setVisualSearchOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
@@ -520,6 +524,34 @@ export default function SpareParts() {
     try {
       const removedColumns = await saveWithColumnFallback(payload)
 
+      // Auto-create initial stock transaction if adding a new part with initial stock
+      if (!isEdit && toNumber(payload.Stock_Qty) > 0) {
+        try {
+          const dateObj = new Date()
+          await StockTxnAPI.create({
+            TXN_ID: generateStockTxnId(dateObj),
+            TXN_Type: 'RECEIVE',
+            Part_Code: payload.Part_Code,
+            Part_Name_EN: payload.Part_Name_EN || '',
+            Qty_Before: 0,
+            Qty_Change: toNumber(payload.Stock_Qty),
+            Qty_After: toNumber(payload.Stock_Qty),
+            Unit: payload.Unit || '',
+            Unit_Price: toNumber(payload.Unit_Price),
+            Location_Store: payload.Location_Store || '',
+            Reference: 'ยอดสต็อกเริ่มต้น',
+            Reference_Type: 'MANUAL',
+            Performed_By: user?.name || user?.username || 'ผู้ดูแลระบบ',
+            Category: payload.Category || '',
+            Note: 'บันทึกรับเข้าสต็อกเริ่มต้นจากการเพิ่มอะไหล่ใหม่',
+            ImageUrl: payload.ImageUrl || getSparePartImageUrl(form) || '',
+            created_at: dateObj.toISOString(),
+          })
+        } catch (txnErr) {
+          console.warn('Auto initial stock transaction creation notice:', txnErr)
+        }
+      }
+
       // Ensure local vector cache is updated for this spare part
       const finalVector = parseEmbedding(payload.ImageEmbedding || form.ImageEmbedding)
       if (Array.isArray(finalVector) && finalVector.length === 128 && form.Part_Code) {
@@ -736,10 +768,18 @@ export default function SpareParts() {
       </div>
 
       {/* ── DATA TABLE ────────────────────────────────────────── */}
-      <SparePartsTable displayRows={displayRows} cols={cols} loading={loading} canEdit={canEdit} canDelete={canDelete} setDetailRec={setDetailRec} handle1ClickPR={handle1ClickPR} setPdfItem={setPdfItem} openEdit={openEdit} del={del} renderCellContent={renderCellContent} t={t} />
+      <SparePartsTable displayRows={displayRows} cols={cols} loading={loading} canEdit={canEdit} canDelete={canDelete} setDetailRec={setDetailRec} handle1ClickPR={handle1ClickPR} onQuickIssue={setIssueModalPart} setPdfItem={setPdfItem} openEdit={openEdit} del={del} renderCellContent={renderCellContent} t={t} />
 
       {/* ── DETAIL DRAWER ─────────────────────────────────────── */}
-      <SpareDetailDrawer detailRec={detailRec} setDetailRec={setDetailRec} canEdit={canEdit} canDelete={canDelete} openEdit={openEdit} del={del} setPdfItem={setPdfItem} getSparePartImageUrl={getSparePartImageUrl} setPreviewImageModal={setPreviewImageModal} getSparePartName={getSparePartName} getSparePartStatus={getSparePartStatus} handle1ClickPR={handle1ClickPR} data={data} t={t} />
+      <SpareDetailDrawer detailRec={detailRec} setDetailRec={setDetailRec} canEdit={canEdit} canDelete={canDelete} openEdit={openEdit} del={del} setPdfItem={setPdfItem} getSparePartImageUrl={getSparePartImageUrl} setPreviewImageModal={setPreviewImageModal} getSparePartName={getSparePartName} getSparePartStatus={getSparePartStatus} handle1ClickPR={handle1ClickPR} onQuickIssue={setIssueModalPart} data={data} t={t} />
+
+      {/* ── QUICK ISSUE MODAL ─────────────────────────────────── */}
+      <QuickSparePartIssueModal
+        open={!!issueModalPart}
+        onClose={() => setIssueModalPart(null)}
+        part={issueModalPart}
+        onSuccess={() => load({ silent: true })}
+      />
 
 
       {/* ── ADD / EDIT MODAL ──────────────────────────────────── */}

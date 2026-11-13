@@ -1,7 +1,7 @@
-import { FileText, Package, Pencil, RefreshCw, ShoppingCart, Trash2 } from 'lucide-react'
+import { FileText, Package, PackageMinus, Pencil, RefreshCw, ShoppingCart, Trash2 } from 'lucide-react'
 import { getSparePartStatus, getColumnWidthStyle } from './sparePartHelpers.jsx'
 
-export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete, setDetailRec, handle1ClickPR, setPdfItem, openEdit, del, renderCellContent, t }) {
+export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete, setDetailRec, handle1ClickPR, onQuickIssue, setPdfItem, openEdit, del, renderCellContent, t }) {
   return (
       <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
         <div className="overflow-x-auto">
@@ -38,6 +38,22 @@ export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete
                   ))}
                   <td onClick={(e) => e.stopPropagation()} className="py-2.5 px-3 text-center whitespace-nowrap">
                     <div className="flex items-center justify-center gap-1">
+                      {onQuickIssue && (
+                        <button
+                          type="button"
+                          onClick={() => onQuickIssue(p)}
+                          disabled={Number(p.Stock_Qty) <= 0}
+                          className={`p-1.5 rounded-lg transition-all border ${
+                            Number(p.Stock_Qty) > 0
+                              ? 'text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-400 border-blue-200 dark:border-blue-800/60 font-bold'
+                              : 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
+                          }`}
+                          title={Number(p.Stock_Qty) > 0 ? '⚡ เบิกอะไหล่นี้ (Quick Issue)' : 'ไม่มีสต็อกคงเหลือสำหรับเบิก'}
+                          aria-label="เบิกอะไหล่นี้ (Quick Issue)"
+                        >
+                          <PackageMinus size={13} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handle1ClickPR(p)}
