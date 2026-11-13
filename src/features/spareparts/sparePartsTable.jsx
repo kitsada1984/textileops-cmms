@@ -1,7 +1,23 @@
-import { FileText, Package, PackageMinus, Pencil, RefreshCw, ShoppingCart, Trash2 } from 'lucide-react'
+import { FileText, Package, PackageMinus, Pencil, RefreshCw, ShoppingCart, Trash2, RotateCcw, Boxes } from 'lucide-react'
 import { getSparePartStatus, getColumnWidthStyle } from './sparePartHelpers.jsx'
 
-export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete, setDetailRec, handle1ClickPR, onQuickIssue, setPdfItem, openEdit, del, renderCellContent, t }) {
+export function SparePartsTable({
+  displayRows,
+  cols,
+  loading,
+  canEdit,
+  canDelete,
+  setDetailRec,
+  handle1ClickPR,
+  onQuickIssue,
+  onQuickReturn,
+  onQuickStockCheck,
+  setPdfItem,
+  openEdit,
+  del,
+  renderCellContent,
+  t,
+}) {
   return (
       <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
         <div className="overflow-x-auto">
@@ -45,7 +61,7 @@ export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete
                           disabled={Number(p.Stock_Qty) <= 0}
                           className={`p-1.5 rounded-lg transition-all border ${
                             Number(p.Stock_Qty) > 0
-                              ? 'text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-400 border-blue-200 dark:border-blue-800/60 font-bold'
+                              ? 'text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-400 border-blue-200 dark:border-blue-800/60 font-bold cursor-pointer'
                               : 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
                           }`}
                           title={Number(p.Stock_Qty) > 0 ? '⚡ เบิกอะไหล่นี้ (Quick Issue)' : 'ไม่มีสต็อกคงเหลือสำหรับเบิก'}
@@ -54,10 +70,32 @@ export function SparePartsTable({ displayRows, cols, loading, canEdit, canDelete
                           <PackageMinus size={13} />
                         </button>
                       )}
+                      {onQuickReturn && (
+                        <button
+                          type="button"
+                          onClick={() => onQuickReturn(p)}
+                          className="p-1.5 rounded-lg transition-all border text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/60 font-bold cursor-pointer"
+                          title="↩️ คืนอะไหล่เข้าสต็อก (Quick Return)"
+                          aria-label="คืนอะไหล่เข้าสต็อก (Quick Return)"
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                      {onQuickStockCheck && (
+                        <button
+                          type="button"
+                          onClick={() => onQuickStockCheck(p)}
+                          className="p-1.5 rounded-lg transition-all border text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800/60 font-bold cursor-pointer"
+                          title="📦 เช็คสต็อกทุกคลัง (Stock Check)"
+                          aria-label="เช็คสต็อกทุกคลัง (Stock Check)"
+                        >
+                          <Boxes size={13} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handle1ClickPR(p)}
-                        className={`p-1.5 rounded-lg transition-all border ${
+                        className={`p-1.5 rounded-lg transition-all border cursor-pointer ${
                           getSparePartStatus(p) !== 'IN_STOCK'
                             ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border-amber-300 dark:border-amber-700 font-bold'
                             : 'text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-slate-200 dark:border-slate-700'

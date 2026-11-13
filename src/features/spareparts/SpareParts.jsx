@@ -65,6 +65,8 @@ import { SparePartsTable } from './sparePartsTable.jsx'
 import { resolveSpareCellValue, renderSpareCodeCell, renderSpareLocationCell, renderSpareImageUrlCell, renderSpareImagePreviewCell, renderSpareStatusCell } from './spareCellRender.jsx'
 import { SpareDetailDrawer } from './spareDetailDrawer.jsx'
 import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
+import QuickSparePartReturnModal from '../../components/inventory/QuickSparePartReturnModal'
+import QuickSparePartStockModal from '../../components/inventory/QuickSparePartStockModal'
 import { SparePartsTabNav } from './SparePartsTabNav'
 import Purchasing from '../purchasing/Purchasing'
 import StockMovement from '../stock/StockMovement'
@@ -155,6 +157,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [filterSort, setFilterSort] = useState(SP_INIT_FS)
   const [detailRec, setDetailRec] = useState(null)
   const [issueModalPart, setIssueModalPart] = useState(null)
+  const [returnModalPart, setReturnModalPart] = useState(null)
+  const [stockCheckPart, setStockCheckPart] = useState(null)
   const [pdfItem, setPdfItem] = useState(null)
   const [visualSearchOpen, setVisualSearchOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
@@ -817,10 +821,44 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       </div>
 
       {/* ── DATA TABLE ────────────────────────────────────────── */}
-      <SparePartsTable displayRows={displayRows} cols={cols} loading={loading} canEdit={canEdit} canDelete={canDelete} setDetailRec={setDetailRec} handle1ClickPR={handle1ClickPR} onQuickIssue={setIssueModalPart} setPdfItem={setPdfItem} openEdit={openEdit} del={del} renderCellContent={renderCellContent} t={t} />
+      <SparePartsTable
+        displayRows={displayRows}
+        cols={cols}
+        loading={loading}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        setDetailRec={setDetailRec}
+        handle1ClickPR={handle1ClickPR}
+        onQuickIssue={setIssueModalPart}
+        onQuickReturn={setReturnModalPart}
+        onQuickStockCheck={setStockCheckPart}
+        setPdfItem={setPdfItem}
+        openEdit={openEdit}
+        del={del}
+        renderCellContent={renderCellContent}
+        t={t}
+      />
 
       {/* ── DETAIL DRAWER ─────────────────────────────────────── */}
-      <SpareDetailDrawer detailRec={detailRec} setDetailRec={setDetailRec} canEdit={canEdit} canDelete={canDelete} openEdit={openEdit} del={del} setPdfItem={setPdfItem} getSparePartImageUrl={getSparePartImageUrl} setPreviewImageModal={setPreviewImageModal} getSparePartName={getSparePartName} getSparePartStatus={getSparePartStatus} handle1ClickPR={handle1ClickPR} onQuickIssue={setIssueModalPart} data={data} t={t} />
+      <SpareDetailDrawer
+        detailRec={detailRec}
+        setDetailRec={setDetailRec}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        openEdit={openEdit}
+        del={del}
+        setPdfItem={setPdfItem}
+        getSparePartImageUrl={getSparePartImageUrl}
+        setPreviewImageModal={setPreviewImageModal}
+        getSparePartName={getSparePartName}
+        getSparePartStatus={getSparePartStatus}
+        handle1ClickPR={handle1ClickPR}
+        onQuickIssue={setIssueModalPart}
+        onQuickReturn={setReturnModalPart}
+        onQuickStockCheck={setStockCheckPart}
+        data={data}
+        t={t}
+      />
 
       {/* ── QUICK ISSUE MODAL ─────────────────────────────────── */}
       <QuickSparePartIssueModal
@@ -828,6 +866,25 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         onClose={() => setIssueModalPart(null)}
         part={issueModalPart}
         onSuccess={() => load({ silent: true })}
+      />
+
+      {/* ── QUICK RETURN MODAL ────────────────────────────────── */}
+      <QuickSparePartReturnModal
+        open={!!returnModalPart}
+        onClose={() => setReturnModalPart(null)}
+        part={returnModalPart}
+        onSuccess={() => load({ silent: true })}
+      />
+
+      {/* ── QUICK STOCK CHECK MODAL ───────────────────────────── */}
+      <QuickSparePartStockModal
+        open={!!stockCheckPart}
+        onClose={() => setStockCheckPart(null)}
+        part={stockCheckPart}
+        allPartsData={data}
+        onNavigateIssue={(p) => setIssueModalPart(p)}
+        onNavigateReturn={(p) => setReturnModalPart(p)}
+        onNavigateReorder={(p) => handle1ClickPR(p)}
       />
 
 

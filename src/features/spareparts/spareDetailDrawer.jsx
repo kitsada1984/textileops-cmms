@@ -2,11 +2,29 @@ import DetailDrawer from '../../components/ui/DetailDrawer'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { format } from 'date-fns'
-import { Package, PackageMinus, ShoppingCart } from 'lucide-react'
+import { Package, PackageMinus, ShoppingCart, RotateCcw, Boxes } from 'lucide-react'
 import { getTotalStockAcrossWarehouses } from '../../utils/inventory'
 import { stripSparePartImageMeta } from '../../utils/sparePartImage'
 
-export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete, openEdit, del, setPdfItem, getSparePartImageUrl, setPreviewImageModal, getSparePartName, getSparePartStatus, handle1ClickPR, onQuickIssue, data, t }) {
+export function SpareDetailDrawer({
+  detailRec,
+  setDetailRec,
+  canEdit,
+  canDelete,
+  openEdit,
+  del,
+  setPdfItem,
+  getSparePartImageUrl,
+  setPreviewImageModal,
+  getSparePartName,
+  getSparePartStatus,
+  handle1ClickPR,
+  onQuickIssue,
+  onQuickReturn,
+  onQuickStockCheck,
+  data,
+  t,
+}) {
   return (
       <DetailDrawer
         open={!!detailRec}
@@ -26,8 +44,8 @@ export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete,
         }}
         extraActions={
           detailRec ? (
-            <div className="flex items-center gap-2">
-              {Number(detailRec.Stock_Qty) > 0 && onQuickIssue && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {onQuickIssue && (
                 <button
                   type="button"
                   onClick={() => {
@@ -35,49 +53,62 @@ export function SpareDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete,
                     setDetailRec(null)
                     onQuickIssue(rec)
                   }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '9px 14px',
-                    borderRadius: 11,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                    color: '#ffffff',
-                    border: 'none',
-                    boxShadow: '0 2px 8px rgba(2,132,199,0.25)',
-                  }}
-                  title="เบิกอะไหล่นี้ทันที"
+                  disabled={Number(detailRec.Stock_Qty) <= 0}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm ${
+                    Number(detailRec.Stock_Qty) > 0
+                      ? 'bg-gradient-to-r from-blue-600 to-sky-600 text-white hover:from-blue-700 hover:to-sky-700 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed opacity-50'
+                  }`}
+                  title={Number(detailRec.Stock_Qty) > 0 ? 'เบิกอะไหล่นี้ทันที' : 'ไม่มีสต็อกคงเหลือสำหรับเบิก'}
                 >
-                  <PackageMinus size={14} /> ⚡ เบิกอะไหล่
+                  <PackageMinus size={13} /> ⚡ เบิก
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  const rec = detailRec
-                  setDetailRec(null)
-                  handle1ClickPR(rec)
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '9px 14px',
-                  borderRadius: 11,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                  color: '#ffffff',
-                  border: 'none',
-                  boxShadow: '0 2px 8px rgba(37,99,235,0.25)',
-                }}
-              >
-                <ShoppingCart size={14} /> 🛒 เปิดใบขอซื้อ (1-Click PR)
-              </button>
+
+              {onQuickReturn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = detailRec
+                    setDetailRec(null)
+                    onQuickReturn(rec)
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 transition-all shadow-sm cursor-pointer"
+                  title="คืนอะไหล่เข้าสต็อก"
+                >
+                  <RotateCcw size={13} /> ↩️ คืน
+                </button>
+              )}
+
+              {onQuickStockCheck && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = detailRec
+                    setDetailRec(null)
+                    onQuickStockCheck(rec)
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-indigo-600 to-violet-600 text-white hover:from-indigo-700 hover:to-violet-700 transition-all shadow-sm cursor-pointer"
+                  title="เช็คสต็อกทุกคลังและชั้นวาง"
+                >
+                  <Boxes size={13} /> 📦 สต็อก
+                </button>
+              )}
+
+              {handle1ClickPR && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = detailRec
+                    setDetailRec(null)
+                    handle1ClickPR(rec)
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-600 to-orange-600 text-white hover:from-amber-700 hover:to-orange-700 transition-all shadow-sm cursor-pointer"
+                  title="เปิดใบขอซื้อ (1-Click PR)"
+                >
+                  <ShoppingCart size={13} /> 🛒 สั่งซื้อ
+                </button>
+              )}
             </div>
           ) : null
         }
