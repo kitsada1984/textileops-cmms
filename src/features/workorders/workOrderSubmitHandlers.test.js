@@ -12,13 +12,14 @@ function startDeps(over = {}) {
     setSubmittingStart: vi.fn(), setMc: vi.fn(), setKi: vi.fn(), setDesign: vi.fn(),
     setRollNo: vi.fn(), setJobType: vi.fn(), setProblemCause: vi.fn(), setSelectedTechs: vi.fn(),
     setComment: vi.fn(), setStatus: vi.fn(), setCreateModalOpen: vi.fn(),
+    setIsWaitingTech: vi.fn(),
   }
   return {
     e: { preventDefault: vi.fn() }, submittingStart: false,
     mc: 'GK1-01', ki: 'KI-1', selectedTechs: ['ช่างA'], status: 'IN_PROGRESS',
     comment: '', design: '', rollNo: '', jobType: 'REPAIR', problemCause: '',
     allJobs: [], user: { username: 'admin' }, saveJob: vi.fn().mockResolvedValue({}),
-    technicians: [], systemUsers: [], cylinders: [], toast: toast(), ...setters, ...over,
+    technicians: [], systemUsers: [], cylinders: [], toast: toast(), isWaitingTech: false, ...setters, ...over,
   }
 }
 
@@ -33,6 +34,28 @@ describe('workOrderSubmitHandlers behavior', () => {
     const busy = startDeps({ submittingStart: true })
     await startJob(busy)
     expect(busy.saveJob).not.toHaveBeenCalled()
+
+    const noTechs = startDeps({ selectedTechs: [], isWaitingTech: false, status: 'IN_PROGRESS' })
+    await startJob(noTechs)
+    expect(noTechs.toast.error).toHaveBeenCalledWith('กรุณาเลือกช่างผู้ปฏิบัติงานอย่างน้อย 1 คน หรือติ๊ก "รอช่าง"')
+    expect(noTechs.saveJob).not.toHaveBeenCalled()
+  })
+
+  it('start: allows saving with 0 techs when isWaitingTech is true', async () => {
+    const d = startDeps({
+      selectedTechs: [],
+      isWaitingTech: true,
+      status: 'WAITING_TECH',
+    })
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalled()
+    const payload = d.saveJob.mock.calls[0][0]
+    expect(payload.MC).toBe('GK1-01')
+    expect(payload.Technicians).toBe('')
+    expect(payload.Status).toBe('WAITING_TECH')
+    expect(d.setIsWaitingTech).toHaveBeenCalledWith(false)
+    expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
   })
 
   it('start: saves the payload and resets the form', async () => {

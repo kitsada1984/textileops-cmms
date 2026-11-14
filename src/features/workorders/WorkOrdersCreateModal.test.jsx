@@ -12,7 +12,8 @@ function renderModal(over = {}) {
     jobType: 'REPAIR', setJobType: vi.fn(), status: 'IN_PROGRESS', setStatus: vi.fn(),
     problemCause: '', setProblemCause: vi.fn(), rollNo: '', setRollNo: vi.fn(),
     comment: '', setComment: vi.fn(), selectedTechs: [], toggleTechSelection: vi.fn(),
-    technicians: [], inUseMachines: [], matchedActiveMachine: null, user: { username: 'admin' }, ...over,
+    technicians: [], inUseMachines: [], matchedActiveMachine: null, user: { username: 'admin' },
+    isWaitingTech: false, setIsWaitingTech: vi.fn(), setSelectedTechs: vi.fn(), ...over,
   }
   render(<WorkOrdersCreateModal {...handlers} />)
   return handlers
@@ -220,5 +221,35 @@ describe('WorkOrdersCreateModal characterization', () => {
 
     fireEvent.submit(submitBtn.closest('form'))
     expect(handleStartJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('toggles waiting tech checkbox, clears techs, and updates status to WAITING_TECH', () => {
+    const h = renderModal({
+      selectedTechs: ['ช่างหนึ่ง'],
+    })
+
+    const checkbox = screen.getByRole('checkbox', { name: /รอช่าง/ })
+    expect(checkbox).not.toBeChecked()
+
+    fireEvent.click(checkbox)
+    expect(h.setIsWaitingTech).toHaveBeenCalledWith(true)
+    expect(h.setSelectedTechs).toHaveBeenCalledWith([])
+    expect(h.setStatus).toHaveBeenCalledWith('WAITING_TECH')
+  })
+
+  it('unchecks waiting tech and switches status to IN_PROGRESS when picking a tech while waiting', () => {
+    const techs = [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }]
+    const h = renderModal({
+      isWaitingTech: true,
+      status: 'WAITING_TECH',
+      technicians: techs,
+    })
+
+    const techBtn = screen.getByText('ช่างหนึ่ง').closest('button')
+    fireEvent.click(techBtn)
+
+    expect(h.setIsWaitingTech).toHaveBeenCalledWith(false)
+    expect(h.setStatus).toHaveBeenCalledWith('IN_PROGRESS')
+    expect(h.toggleTechSelection).toHaveBeenCalledWith('ช่างหนึ่ง')
   })
 })

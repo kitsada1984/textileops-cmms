@@ -8,9 +8,70 @@ import { evaluateKiIntegrity, resolveKiAutofillUpdate } from './kiHistoryLookup.
 import { KiIntegrityAlert, KiSubmitConfirmBox, KiSuggestionDatalist } from './KiIntegrityAlert.jsx'
 
 // Create-work-order modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, handleStartJob, submittingStart, mc, setMc, ki, setKi, design, setDesign, jobType, setJobType, status, setStatus, problemCause, setProblemCause, rollNo, setRollNo, comment, setComment, selectedTechs, toggleTechSelection, technicians, inUseMachines, matchedActiveMachine, user, techAvailabilityMap = {}, kiHistoryIndex = null }) {
+export function WorkOrdersCreateModal({
+  createModalOpen,
+  setCreateModalOpen,
+  handleStartJob,
+  submittingStart,
+  mc,
+  setMc,
+  ki,
+  setKi,
+  design,
+  setDesign,
+  jobType,
+  setJobType,
+  status,
+  setStatus,
+  problemCause,
+  setProblemCause,
+  rollNo,
+  setRollNo,
+  comment,
+  setComment,
+  selectedTechs = [],
+  toggleTechSelection,
+  technicians = [],
+  inUseMachines = [],
+  matchedActiveMachine = null,
+  user,
+  techAvailabilityMap = {},
+  kiHistoryIndex = null,
+  isWaitingTech = false,
+  setIsWaitingTech = () => {},
+  setSelectedTechs = null,
+}) {
   const lastAutoRef = useRef({ mc: '', design: '' })
   const [pendingSubmitConfirm, setPendingSubmitConfirm] = useState(false)
+
+  const handleToggleWaitingTech = (checked) => {
+    setIsWaitingTech(checked)
+    if (checked) {
+      if (setSelectedTechs) setSelectedTechs([])
+      setStatus('WAITING_TECH')
+    } else if (status === 'WAITING_TECH') {
+      setStatus('IN_PROGRESS')
+    }
+  }
+
+  const handleSelectTech = (techName) => {
+    if (isWaitingTech) {
+      setIsWaitingTech(false)
+      if (status === 'WAITING_TECH') {
+        setStatus('IN_PROGRESS')
+      }
+    }
+    toggleTechSelection(techName)
+  }
+
+  const handleStatusChange = (newStatus) => {
+    setStatus(newStatus)
+    if (newStatus === 'WAITING_TECH') {
+      setIsWaitingTech(true)
+    } else if (isWaitingTech && selectedTechs.length === 0) {
+      setIsWaitingTech(false)
+    }
+  }
 
   useEffect(() => {
     if (!createModalOpen) {
@@ -225,7 +286,7 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                     <label className="label">สถานะ (STATUS)</label>
                     <select
                       value={status}
-                      onChange={(e) => setStatus(e.target.value)}
+                      onChange={(e) => handleStatusChange(e.target.value)}
                       className="select font-semibold"
                     >
                       {WORK_ORDER_STATUS_OPTIONS.map((opt) => (
@@ -239,17 +300,44 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
 
                 {/* Technicians Multi-Select Checklist */}
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between">
-                    <label className="label flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="label flex items-center gap-1.5 mb-0">
                       <Wrench size={13} className="text-blue-500" />
-                      <span>ช่างปรับผู้ปฏิบัติงาน (เลือกได้มากกว่า 1 คน) *</span>
+                      <span>ช่างปรับผู้ปฏิบัติงาน (เลือกได้มากกว่า 1 คน){isWaitingTech ? '' : ' *'}</span>
                     </label>
-                    <span className="badge badge-blue text-[11px] font-bold">
-                      เลือกแล้ว: {selectedTechs.length} คน
-                    </span>
+
+                    <div className="flex items-center gap-2">
+                      {/* Checkbox "รอช่าง" */}
+                      <label
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border cursor-pointer select-none transition-all ${
+                          isWaitingTech
+                            ? 'bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-300 ring-2 ring-amber-500/20 shadow-xs'
+                            : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-amber-400'
+                        }`}
+                        title="ติ๊กเพื่อเปิดใบสั่งงานโดยยังไม่ระบุช่าง (สถานะจะปรับเป็น 'รอช่าง' อัตโนมัติ)"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isWaitingTech}
+                          onChange={(e) => handleToggleWaitingTech(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded-sm accent-amber-500 cursor-pointer"
+                        />
+                        <span>🟠 รอช่าง</span>
+                      </label>
+
+                      <span className={`badge text-[11px] font-bold ${isWaitingTech ? 'badge-amber' : 'badge-blue'}`}>
+                        {isWaitingTech ? 'รอจัดช่าง' : `เลือกแล้ว: ${selectedTechs.length} คน`}
+                      </span>
+                    </div>
                   </div>
 
-                  {getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
+                  {isWaitingTech && (
+                    <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-1.5 font-medium">
+                      <span>💡 กำลังเลือกสถานะ <b>"รอช่าง"</b> (สามารถคลิกเลือกช่างด้านล่างได้หากต้องการมอบหมายทันที)</span>
+                    </div>
+                  )}
+
+                  {!isWaitingTech && getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200 font-semibold">
                       <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
                       <span>ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้{isAdminUser(user) ? ' (Admin สามารถมอบหมายซ้อนได้)' : ''}</span>
@@ -272,7 +360,7 @@ export function WorkOrdersCreateModal({ createModalOpen, setCreateModalOpen, han
                           type="button"
                           disabled={disabled}
                           onClick={() => {
-                            if (!disabled) toggleTechSelection(tech.Name)
+                            if (!disabled) handleSelectTech(tech.Name)
                           }}
                           className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
                             disabled

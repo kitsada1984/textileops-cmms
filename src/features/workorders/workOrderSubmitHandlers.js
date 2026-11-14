@@ -14,12 +14,18 @@ export async function startJob({
   allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders,
   setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs,
   setComment, setStatus, setCreateModalOpen, toast,
+  isWaitingTech = false, setIsWaitingTech = null,
 }) {
   e?.preventDefault()
   if (submittingStart) return
   if (!mc.trim()) { toast.error('กรุณาระบุรหัสเครื่อง (M/C)'); return }
   if (!ki.trim()) { toast.error('กรุณาระบุรหัสงาน (KI)'); return }
-  if (selectedTechs.length === 0) { toast.error('กรุณาเลือกช่างผู้ปฏิบัติงานอย่างน้อย 1 คน'); return }
+
+  const waitingTech = Boolean(isWaitingTech || status === 'WAITING_TECH')
+  if (selectedTechs.length === 0 && !waitingTech) {
+    toast.error('กรุณาเลือกช่างผู้ปฏิบัติงานอย่างน้อย 1 คน หรือติ๊ก "รอช่าง"')
+    return
+  }
 
   setSubmittingStart(true)
   try {
@@ -113,6 +119,7 @@ export async function startJob({
     setJobType('REPAIR')
     setProblemCause('')
     setSelectedTechs([])
+    setIsWaitingTech?.(false)
     setComment('')
     setStatus('IN_PROGRESS')
     setCreateModalOpen(false)

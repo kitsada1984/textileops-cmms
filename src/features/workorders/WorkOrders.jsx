@@ -488,6 +488,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [jobType, setJobType] = useState('REPAIR')
   const [problemCause, setProblemCause] = useState('')
   const [selectedTechs, setSelectedTechs] = useState([])
+  const [isWaitingTech, setIsWaitingTech] = useState(false)
   const [comment, setComment] = useState('')
   const [status, setStatus] = useState('IN_PROGRESS')
   const [submittingStart, setSubmittingStart] = useState(false)
@@ -963,7 +964,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Start New Job
   const handleStartJob = async (e) => {
-    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast })
+    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech })
   }
 
   // Open Complete Modal
@@ -1285,6 +1286,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           user={user}
           techAvailabilityMap={techAvailabilityMap}
           kiHistoryIndex={kiHistoryIndex}
+          isWaitingTech={isWaitingTech}
+          setIsWaitingTech={setIsWaitingTech}
+          setSelectedTechs={setSelectedTechs}
         />
 
       {/* Shared In-use Machines Datalist for Autocomplete in Create/Edit Work Order */}
