@@ -93,6 +93,56 @@ function matchesStatus(task, statusFilter) {
   return task.status === statusFilter
 }
 
+function matchesJobType(task, jobType) {
+  if (!jobType) return true
+  if (Array.isArray(jobType)) {
+    if (jobType.length === 0 || jobType.includes('ALL')) return true
+    return jobType.includes(task.jobType)
+  }
+  if (jobType === 'ALL') return true
+  return task.jobType === jobType
+}
+
+function matchesStatusFilter(task, statusFilter) {
+  if (!statusFilter) return true
+  if (Array.isArray(statusFilter)) {
+    if (statusFilter.length === 0 || statusFilter.includes('ALL')) return true
+    return statusFilter.some((sf) => matchesStatus(task, sf))
+  }
+  return matchesStatus(task, statusFilter)
+}
+
+/**
+ * Toggles a multi-select filter item in a list of keys.
+ * Handles 'ALL' reset, addition, removal, and automatic fallback.
+ */
+export function toggleMultiFilter(currentList = ['ALL'], clickedKey, allAvailableKeys = []) {
+  if (!clickedKey || clickedKey === 'ALL') {
+    return ['ALL']
+  }
+
+  const isAllSelected = !Array.isArray(currentList) || currentList.length === 0 || currentList.includes('ALL')
+  let nextList
+
+  if (isAllSelected) {
+    nextList = [clickedKey]
+  } else if (currentList.includes(clickedKey)) {
+    nextList = currentList.filter((k) => k !== clickedKey)
+  } else {
+    nextList = [...currentList, clickedKey]
+  }
+
+  if (nextList.length === 0) {
+    return ['ALL']
+  }
+
+  if (allAvailableKeys.length > 0 && allAvailableKeys.every((k) => nextList.includes(k))) {
+    return ['ALL']
+  }
+
+  return nextList
+}
+
 function matchesSearch(task, query) {
   if (!query) return true
   const q = query.toLowerCase()
@@ -121,8 +171,8 @@ export function filterMonthlyScheduleTasks(tasks = [], {
   return tasks.filter((t) => {
     const range = getTaskDayRange(t, year, month, daysInMonth)
     if (!range) return false
-    if (jobType && jobType !== 'ALL' && t.jobType !== jobType) return false
-    if (!matchesStatus(t, statusFilter)) return false
+    if (!matchesJobType(t, jobType)) return false
+    if (!matchesStatusFilter(t, statusFilter)) return false
     if (!matchesSearch(t, searchQuery)) return false
     return true
   })

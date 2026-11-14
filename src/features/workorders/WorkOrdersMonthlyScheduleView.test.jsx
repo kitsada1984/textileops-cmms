@@ -193,4 +193,67 @@ describe('WorkOrdersMonthlyScheduleView', () => {
       expect.objectContaining({ code: 'WO-202611-001' })
     )
   })
+
+  it('supports multi-selecting job types and resetting with ทุกประเภท', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Select "แก้ไข" only
+    fireEvent.click(screen.getByRole('button', { name: /แก้ไข/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.queryByTestId('gantt-row-WO-202611-002')).not.toBeInTheDocument()
+
+    // Multi-select "ปรับแบบ" in addition
+    fireEvent.click(screen.getByRole('button', { name: /ปรับแบบ/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+
+    // Reset with "ทุกประเภท"
+    fireEvent.click(screen.getByRole('button', { name: /ทุกประเภท/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+  })
+
+  it('supports multi-selecting statuses and toggling individual status chips', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Select "เสร็จสิ้น" only
+    fireEvent.click(screen.getByRole('button', { name: /เสร็จสิ้น/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.queryByTestId('gantt-row-WO-202611-002')).not.toBeInTheDocument()
+
+    // Multi-select "กำลังทำ" in addition
+    fireEvent.click(screen.getByRole('button', { name: /กำลังทำ/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+
+    // Uncheck "เสร็จสิ้น"
+    fireEvent.click(screen.getByRole('button', { name: /เสร็จสิ้น/ }))
+    expect(screen.queryByTestId('gantt-row-WO-202611-001')).not.toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+
+    // Reset with "ทั้งหมด"
+    fireEvent.click(screen.getByRole('button', { name: /ทั้งหมด/ }))
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+  })
 })

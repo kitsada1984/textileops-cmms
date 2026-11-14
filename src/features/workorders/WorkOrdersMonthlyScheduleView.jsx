@@ -21,11 +21,13 @@ import {
   getTaskDayRange,
   filterMonthlyScheduleTasks,
   computeMonthlyKpiStats,
+  toggleMultiFilter,
 } from './workOrdersMonthlyTimeline.js'
 import { MonthlyTimelineMachineCell } from './MonthlyTimelineMachineCell.jsx'
 import { MonthlyTaskDetailModal } from './MonthlyTaskDetailModal.jsx'
 
 const TYPE_META_BY_KEY = Object.fromEntries(JOB_TYPE_META.map((t) => [t.key, t]))
+const ALL_JOB_TYPE_KEYS = JOB_TYPE_META.map((t) => t.key)
 
 const STATUS_FILTER_OPTIONS = [
   { key: 'ALL', label: 'ทั้งหมด' },
@@ -34,6 +36,7 @@ const STATUS_FILTER_OPTIONS = [
   { key: 'OVERDUE', label: 'เกิน SLA', dot: 'bg-rose-500' },
   { key: 'CANCELLED', label: 'ยกเลิก', dot: 'bg-slate-400' },
 ]
+const ALL_STATUS_KEYS = STATUS_FILTER_OPTIONS.filter((o) => o.key !== 'ALL').map((o) => o.key)
 
 function getBarGradient(task) {
   if (task.isCancelled) {
@@ -67,9 +70,17 @@ export function WorkOrdersMonthlyScheduleView({
 }) {
   const [scheduleDisplayMode, setScheduleDisplayMode] = useState('timeline') // 'timeline' | 'table'
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedJobType, setSelectedJobType] = useState('ALL')
-  const [selectedStatusFilter, setSelectedStatusFilter] = useState('ALL')
+  const [selectedJobTypes, setSelectedJobTypes] = useState(['ALL'])
+  const [selectedStatusFilters, setSelectedStatusFilters] = useState(['ALL'])
   const [selectedTaskKey, setSelectedTaskKey] = useState(null)
+
+  const handleToggleJobType = (key) => {
+    setSelectedJobTypes((prev) => toggleMultiFilter(prev, key, ALL_JOB_TYPE_KEYS))
+  }
+
+  const handleToggleStatusFilter = (key) => {
+    setSelectedStatusFilters((prev) => toggleMultiFilter(prev, key, ALL_STATUS_KEYS))
+  }
 
   const daysInMonth = useMemo(
     () => new Date(selectedYear, selectedMonth, 0).getDate(),
@@ -106,10 +117,10 @@ export function WorkOrdersMonthlyScheduleView({
         year: selectedYear,
         month: selectedMonth,
         searchQuery,
-        jobType: selectedJobType,
-        statusFilter: selectedStatusFilter,
+        jobType: selectedJobTypes,
+        statusFilter: selectedStatusFilters,
       }),
-    [tasks, selectedYear, selectedMonth, searchQuery, selectedJobType, selectedStatusFilter],
+    [tasks, selectedYear, selectedMonth, searchQuery, selectedJobTypes, selectedStatusFilters],
   )
 
   const inspectedTask = useMemo(() => {
@@ -353,52 +364,76 @@ export function WorkOrdersMonthlyScheduleView({
 
           {/* Job Type Filter Chips */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500 mr-1">ประเภท:</span>
+            <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
+              <span>ประเภท:</span>
+              {!selectedJobTypes.includes('ALL') && selectedJobTypes.length > 0 && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-bold">
+                  {selectedJobTypes.length}
+                </span>
+              )}
+            </span>
             <button
               type="button"
-              onClick={() => setSelectedJobType('ALL')}
+              onClick={() => handleToggleJobType('ALL')}
               className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                selectedJobType === 'ALL'
-                  ? 'bg-blue-600 text-white border-blue-600'
+                selectedJobTypes.includes('ALL')
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
               }`}
             >
               ทุกประเภท
             </button>
-            {JOB_TYPE_META.map((meta) => (
-              <button
-                key={meta.key}
-                type="button"
-                onClick={() => setSelectedJobType(selectedJobType === meta.key ? 'ALL' : meta.key)}
-                className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                  selectedJobType === meta.key
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-                }`}
-              >
-                {meta.icon} {meta.shortLabel}
-              </button>
-            ))}
+            {JOB_TYPE_META.map((meta) => {
+              const isSelected = !selectedJobTypes.includes('ALL') && selectedJobTypes.includes(meta.key)
+              return (
+                <button
+                  key={meta.key}
+                  type="button"
+                  onClick={() => handleToggleJobType(meta.key)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                    isSelected
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-1 ring-blue-400/40'
+                      : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
+                  }`}
+                >
+                  <span>{meta.icon}</span>
+                  <span>{meta.shortLabel}</span>
+                </button>
+              )
+            })}
           </div>
 
           {/* Status Filter Chips */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500 mr-1">สถานะ:</span>
-            {STATUS_FILTER_OPTIONS.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setSelectedStatusFilter(opt.key)}
-                className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedStatusFilter === opt.key
-                    ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
-                }`}
-              >
-                {opt.dot && <span className={`w-2 h-2 rounded-full ${opt.dot}`} />}
-                <span>{opt.label}</span>
-              </button>
-            ))}
+            <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
+              <span>สถานะ:</span>
+              {!selectedStatusFilters.includes('ALL') && selectedStatusFilters.length > 0 && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-bold">
+                  {selectedStatusFilters.length}
+                </span>
+              )}
+            </span>
+            {STATUS_FILTER_OPTIONS.map((opt) => {
+              const isAll = opt.key === 'ALL'
+              const isSelected = isAll
+                ? selectedStatusFilters.includes('ALL')
+                : !selectedStatusFilters.includes('ALL') && selectedStatusFilters.includes(opt.key)
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => handleToggleStatusFilter(opt.key)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs ring-1 ring-indigo-400/40'
+                      : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
+                  }`}
+                >
+                  {opt.dot && <span className={`w-2 h-2 rounded-full ${opt.dot}`} />}
+                  <span>{opt.label}</span>
+                </button>
+              )
+            })}
           </div>
         </div>
 

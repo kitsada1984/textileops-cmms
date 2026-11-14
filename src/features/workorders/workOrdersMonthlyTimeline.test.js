@@ -3,6 +3,7 @@ import {
   getTaskDayRange,
   filterMonthlyScheduleTasks,
   computeMonthlyKpiStats,
+  toggleMultiFilter,
 } from './workOrdersMonthlyTimeline.js'
 
 describe('workOrdersMonthlyTimeline helpers', () => {
@@ -166,6 +167,67 @@ describe('workOrdersMonthlyTimeline helpers', () => {
         statusFilter: 'OVERDUE',
       })
       expect(overdue.map((t) => t.code)).toEqual(['WO-002'])
+    })
+
+    it('supports multi-select job types (array)', () => {
+      const multiTypes = filterMonthlyScheduleTasks(sampleTasks, {
+        year: 2026,
+        month: 11,
+        jobType: ['REPAIR', 'DESIGN'],
+      })
+      expect(multiTypes.map((t) => t.code)).toEqual(['WO-001', 'WO-002'])
+
+      const allTypes = filterMonthlyScheduleTasks(sampleTasks, {
+        year: 2026,
+        month: 11,
+        jobType: ['ALL'],
+      })
+      expect(allTypes.map((t) => t.code)).toEqual(['WO-001', 'WO-002'])
+    })
+
+    it('supports multi-select status filters (array)', () => {
+      const multiStatuses = filterMonthlyScheduleTasks(sampleTasks, {
+        year: 2026,
+        month: 11,
+        statusFilter: ['COMPLETED', 'OVERDUE'],
+      })
+      expect(multiStatuses.map((t) => t.code)).toEqual(['WO-001', 'WO-002'])
+
+      const singleStatusInArray = filterMonthlyScheduleTasks(sampleTasks, {
+        year: 2026,
+        month: 11,
+        statusFilter: ['COMPLETED'],
+      })
+      expect(singleStatusInArray.map((t) => t.code)).toEqual(['WO-001'])
+    })
+  })
+
+  describe('toggleMultiFilter', () => {
+    const allKeys = ['REPAIR', 'DESIGN', 'PM', 'SETUP']
+
+    it('returns [key] when toggling from ALL', () => {
+      expect(toggleMultiFilter(['ALL'], 'REPAIR', allKeys)).toEqual(['REPAIR'])
+      expect(toggleMultiFilter([], 'REPAIR', allKeys)).toEqual(['REPAIR'])
+    })
+
+    it('adds key when not in current list', () => {
+      expect(toggleMultiFilter(['REPAIR'], 'DESIGN', allKeys)).toEqual(['REPAIR', 'DESIGN'])
+    })
+
+    it('removes key when already in current list', () => {
+      expect(toggleMultiFilter(['REPAIR', 'DESIGN'], 'REPAIR', allKeys)).toEqual(['DESIGN'])
+    })
+
+    it('falls back to ALL when removing the last key', () => {
+      expect(toggleMultiFilter(['REPAIR'], 'REPAIR', allKeys)).toEqual(['ALL'])
+    })
+
+    it('resets to ALL when clicking ALL', () => {
+      expect(toggleMultiFilter(['REPAIR', 'DESIGN'], 'ALL', allKeys)).toEqual(['ALL'])
+    })
+
+    it('normalizes to ALL when all available keys are selected', () => {
+      expect(toggleMultiFilter(['REPAIR', 'DESIGN', 'PM'], 'SETUP', allKeys)).toEqual(['ALL'])
     })
   })
 
