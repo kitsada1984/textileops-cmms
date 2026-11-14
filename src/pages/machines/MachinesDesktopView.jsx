@@ -5,7 +5,8 @@
 import React from 'react'
 import {
   Pencil, Trash2, Cpu, Layers, MapPin,
-  CheckCircle2, AlertTriangle, ChevronDown, ChevronUp, FileText, Printer
+  CheckCircle2, AlertTriangle, ChevronDown, ChevronUp, FileText, Printer,
+  RefreshCw,
 } from 'lucide-react'
 import MachinesFilterBar from './MachinesFilterBar'
 import { formatMcType } from './useMachinesLogic'

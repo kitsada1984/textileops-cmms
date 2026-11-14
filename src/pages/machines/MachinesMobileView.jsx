@@ -2,7 +2,7 @@
 // Modern Industrial Mobile View for Machines (< 640px)
 // Follows ADR-0002 & TextileOps Mobile Ergonomics Standards
 
-import React, { useState } from 'react'
+import React from 'react'
 import {
   Plus,
   Pencil,
@@ -12,10 +12,8 @@ import {
   MapPin,
   FileText,
   ChevronRight,
-  Sparkles,
-  Search,
+  Layers,
   X,
-  SlidersHorizontal,
 } from 'lucide-react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
 import SearchInput from '../../components/ui/SearchInput'

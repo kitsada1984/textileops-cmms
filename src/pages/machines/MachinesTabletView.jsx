@@ -5,7 +5,8 @@
 import React from 'react'
 import {
   Pencil, Trash2, Cpu, Layers, MapPin,
-  CheckCircle2, AlertTriangle, FileText, Image as ImageIcon
+  CheckCircle2, AlertTriangle, FileText, Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
 import MachinesFilterBar from './MachinesFilterBar'
