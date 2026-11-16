@@ -18,7 +18,7 @@ export function WorkOrderCard({
   onDelete,
   onDailyLog,
 }) {
-  const statusMeta = getWorkOrderStatusMeta(job.Status)
+  const statusMeta = getWorkOrderStatusMeta(job.Status, job)
   const isCompleted = statusMeta.isCompleted
   const sla = calculateSlaPerformance(job, kpiTargets)
   const jobIdDisplay = job.Job_ID || job['Job ID'] || `JOB-${job.id?.slice(0, 8)}`

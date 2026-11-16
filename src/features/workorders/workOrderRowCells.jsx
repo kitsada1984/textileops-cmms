@@ -121,6 +121,9 @@ function hoursToThaiDays(hours) {
 }
 
 export function formatWorkOrderDurationDays(job, sla, isCompleted) {
+  if (sla?.isWaitingTech || sla?.isPaused) {
+    return sla.daysText || '0 วัน'
+  }
   if (job?.WorkingDurationText) {
     const durText = String(job.WorkingDurationText)
     if (durText.includes('วัน')) return durText
@@ -144,6 +147,11 @@ export function WorkOrderDurationCell({ job, sla, isCompleted }) {
       <div className="font-bold text-xs">
         {formatWorkOrderDurationDays(job, sla, isCompleted)}
       </div>
+      {sla?.isWaitingTech && (
+        <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-0.5 mt-0.5 font-semibold">
+          <span>⏸️ หยุดเวลา (รอช่าง)</span>
+        </div>
+      )}
                           {sla.offShiftHoursDecimal > 0 && (
                             <div className="text-[10px] text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5 mt-0.5 font-semibold">
                               <span>🌙 หักนอกกะ {sla.offShiftDurationText}</span>

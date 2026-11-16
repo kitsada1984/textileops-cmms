@@ -4,7 +4,7 @@ import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
 import { resolveNeedleImageSource, resolveNeedleSetMachine, resolveNeedleSetGrade, resolveNeedleSetDates, resolveNeedleSetPlace, resolveNeedleLogHead, resolveNeedleLogMeta, resolveNeedleLogStock } from './needleNormalize'
-import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla } from './slaPerformance'
+import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, hasAssignedTechnicians, isJobWaitingTech } from './slaPerformance'
 
 export const DEFAULT_TECHS = []
 
@@ -982,20 +982,31 @@ export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESI
   const targetDays = targetDaysMap[type] || 1.0
   const targetHours = targetDays * hoursPerDay
 
+  const isCompleted = job.Status === 'COMPLETED' || job.Status === 'เสร็จสิ้น'
+  const isCancelled = job.Status === 'CANCELLED' || job.Status === 'ยกเลิก'
+  const isWaitingTech = isJobWaitingTech(job)
+
   const startTimestamp = resolveSlaStart(job)
   if (!startTimestamp) {
     const directHours = parseFloat(job.WorkingHoursDecimal || job['Working Hours'] || job.Duration) || 0
     if (directHours > 0) {
+      if (isWaitingTech) {
+        return buildWaitingTechSla(targetDays, targetHours, directHours)
+      }
       return buildDirectHoursSla(job, targetDays, targetHours, directHours)
     }
     return buildEmptySla(targetDays, targetHours)
   }
 
-  const endTimestamp = job.EndTimestamp || job['End Timestamp'] || (job.EndDate && job.EndTime ? `${job.EndDate}T${job.EndTime}` : null) || (job.Status === 'COMPLETED' ? (job.completed_at || job.updated_at) : new Date().toISOString())
+  if (isWaitingTech) {
+    const directHours = parseFloat(job.WorkingHoursDecimal || job['Working Hours'] || job.Duration) || 0
+    return buildWaitingTechSla(targetDays, targetHours, directHours)
+  }
+
+  const endTimestamp = job.EndTimestamp || job['End Timestamp'] || (job.EndDate && job.EndTime ? `${job.EndDate}T${job.EndTime}` : null) || (isCompleted ? (job.completed_at || job.updated_at) : new Date().toISOString())
   const interruptions = job.Interruption_Logs || job.interruption_logs || job.Lost_Time_Logs || []
   const durationResult = calculateDuration(startTimestamp, endTimestamp, interruptions, excludeSunday)
 
-  const isCompleted = job.Status === 'COMPLETED' || job.Status === 'เสร็จสิ้น'
   const netHours = resolveSlaNetHours(job, isCompleted, durationResult)
 
   const isOnTime = netHours <= targetHours

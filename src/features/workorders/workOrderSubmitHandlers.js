@@ -1,5 +1,5 @@
 import { format } from 'date-fns'
-import { getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { getWorkOrderStatusMeta, hasAssignedTechnicians } from './workOrderNormalize.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
@@ -194,6 +194,11 @@ export async function quickStatusChange({
 
   if (nextMeta.isCompleted && !currentMeta.isCompleted) {
     openCompleteModal(job)
+    return
+  }
+
+  if (nextMeta.value === 'IN_PROGRESS' && !hasAssignedTechnicians(job)) {
+    toast?.warning?.('กรุณามอบหมายช่างก่อนเปลี่ยนเป็นสถานะกำลังทำ (หรือแก้ไขใบสั่งงานเพื่อเลือกช่าง)')
     return
   }
 

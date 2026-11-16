@@ -246,5 +246,30 @@ describe('workOrderRowCells characterization', () => {
     expect(formatWorkOrderDurationDays({ WorkingDurationText: 2.5, Duration: 2.5 }, {}, true)).toBe('0 วัน')
     expect(formatWorkOrderDurationDays({ WorkingDurationText: 28 }, {}, true)).toBe('1 วัน')
     expect(formatWorkOrderDurationDays({}, { durationText: 14 }, false)).toBe('0 วัน')
+
+    // 6. Waiting tech or paused SLA returns daysText or 0 วัน
+    expect(formatWorkOrderDurationDays({ WorkingDurationText: '14 วัน' }, { isWaitingTech: true, daysText: '0 วัน' }, false)).toBe('0 วัน')
+    expect(formatWorkOrderDurationDays({}, { isPaused: true }, false)).toBe('0 วัน')
+  })
+
+  it('renders paused indicator for waiting tech in WorkOrderDurationCell', () => {
+    const waitingSla = {
+      isWaitingTech: true,
+      isPaused: true,
+      daysText: '0 วัน',
+      offShiftHoursDecimal: 0,
+      lostHoursDecimal: 0,
+    }
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <WorkOrderDurationCell job={job} sla={waitingSla} isCompleted={false} />
+          </tr>
+        </tbody>
+      </table>
+    )
+    expect(screen.getByText('0 วัน')).toBeInTheDocument()
+    expect(screen.getByText(/⏸️ หยุดเวลา \(รอช่าง\)/)).toBeInTheDocument()
   })
 })

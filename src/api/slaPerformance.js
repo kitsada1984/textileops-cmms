@@ -1,6 +1,31 @@
 // SLA shaping helpers moved verbatim from calculateSlaPerformance
 // (pure branching only — duration math stays in the caller).
 
+export function hasAssignedTechnicians(job = {}) {
+  if (!job) return false
+  const raw = String(job.Technicians || job.Tech || job.technicians || job.Technician || job.AssignedTech || '').trim()
+  if (!raw || raw === '-' || raw === '—' || raw === '[]' || raw === 'ยังไม่มอบหมาย') {
+    return false
+  }
+  return true
+}
+
+export function isJobWaitingTech(job = {}) {
+  if (!job) return false
+  const status = String(job.Status || job.status || '').trim().toUpperCase()
+  if (status === 'COMPLETED' || status === 'เสร็จสิ้น' || status === 'CANCELLED' || status === 'ยกเลิก') {
+    return false
+  }
+  if (status === 'WAITING_TECH' || status === 'รอช่าง') {
+    return true
+  }
+  const hasTechField = 'Technicians' in job || 'Tech' in job || 'technicians' in job || 'Technician' in job || 'AssignedTech' in job
+  if (hasTechField && !hasAssignedTechnicians(job)) {
+    return true
+  }
+  return false
+}
+
 export function resolveSlaStart(job) {
   return job.StartTimestamp || job['Start Timestamp'] || job.created_at || (job.StartDate && (job.StartTime ? `${job.StartDate}T${job.StartTime}` : `${job.StartDate}T08:00:00Z`))
 }
@@ -52,6 +77,33 @@ export function buildEmptySla(targetDays, targetHours) {
     sundayMinutes: 0,
     offShiftMinutes: 0,
     offShiftHoursDecimal: 0,
+  }
+}
+
+export function buildWaitingTechSla(targetDays, targetHours, directHours = 0) {
+  const hours = typeof directHours === 'number' ? directHours : parseFloat(directHours) || 0
+  const daysCount = Math.max(0, Math.floor(hours / 24))
+  const daysText = `${daysCount} วัน`
+  return {
+    targetDays,
+    targetHours,
+    hoursDecimal: hours,
+    netHoursDecimal: hours,
+    grossHoursDecimal: hours,
+    daysCount,
+    daysText,
+    durationText: daysText,
+    lostHoursDecimal: 0,
+    sundayHoursDecimal: 0,
+    sundayMinutes: 0,
+    offShiftMinutes: 0,
+    offShiftHoursDecimal: 0,
+    isOnTime: true,
+    isWaitingTech: true,
+    isPaused: true,
+    label: 'รอช่าง (หยุดเวลา)',
+    badgeClass: 'badge-yellow',
+    activeInterruption: null,
   }
 }
 

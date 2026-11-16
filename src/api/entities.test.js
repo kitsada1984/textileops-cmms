@@ -194,6 +194,53 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla.label).toBe('—')
     expect(sla.badgeClass).toBe('badge-gray')
   })
+
+  it('calculateSlaPerformance pauses duration and sets waiting tech badge when job has no assigned technicians', () => {
+    // Ongoing job with Status = WAITING_TECH
+    const waitingJob = {
+      Job_ID: 'JOB-WAITING-01',
+      JobType: 'PM',
+      Status: 'WAITING_TECH',
+      Technicians: '-',
+      StartTimestamp: new Date(2026, 10, 2, 8, 0, 0).toISOString(),
+    }
+    const sla1 = calculateSlaPerformance(waitingJob, { PM: 2.0 }, 12)
+    expect(sla1.isWaitingTech).toBe(true)
+    expect(sla1.isPaused).toBe(true)
+    expect(sla1.isOnTime).toBe(true)
+    expect(sla1.label).toBe('รอช่าง (หยุดเวลา)')
+    expect(sla1.badgeClass).toBe('badge-yellow')
+    expect(sla1.daysText).toBe('0 วัน')
+
+    // Ongoing job with Status = IN_PROGRESS but Technicians = '-'
+    const noTechInProgressJob = {
+      Job_ID: 'JOB-WAITING-02',
+      JobType: 'SETUP',
+      Status: 'IN_PROGRESS',
+      Technicians: '-',
+      StartTimestamp: new Date(2026, 10, 10, 16, 59, 15).toISOString(),
+    }
+    const sla2 = calculateSlaPerformance(noTechInProgressJob, { SETUP: 1.0 }, 12)
+    expect(sla2.isWaitingTech).toBe(true)
+    expect(sla2.isPaused).toBe(true)
+    expect(sla2.isOnTime).toBe(true)
+    expect(sla2.label).toBe('รอช่าง (หยุดเวลา)')
+    expect(sla2.badgeClass).toBe('badge-yellow')
+
+    // Completed job with no technicians should NOT be treated as waiting tech
+    const completedJob = {
+      Job_ID: 'JOB-COMP-01',
+      JobType: 'REPAIR',
+      Status: 'COMPLETED',
+      Technicians: '-',
+      StartTimestamp: new Date(2026, 10, 10, 8, 0, 0).toISOString(),
+      EndTimestamp: new Date(2026, 10, 10, 12, 0, 0).toISOString(),
+    }
+    const sla3 = calculateSlaPerformance(completedJob, { REPAIR: 1.0 }, 12)
+    expect(sla3.isWaitingTech).toBeUndefined()
+    expect(sla3.isOnTime).toBe(true)
+    expect(sla3.label).toBe('ทันเป้าหมาย (On-Time)')
+  })
 })
 
 describe('CenterCheckStandardsAPI', () => {

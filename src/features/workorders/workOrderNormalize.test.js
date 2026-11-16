@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeWorkOrderRow } from './workOrderNormalize'
+import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta } from './workOrderNormalize'
 
 // Characterization tests: lock the legacy-alias normalization exactly as
 // the in-component version behaved (moved verbatim, params only).
@@ -108,5 +108,56 @@ describe('normalizeWorkOrderRow', () => {
       Duration: 0,
     })
     expect(fromZero.WorkingDurationText).toBe('')
+  })
+
+  it('normalizes ongoing work orders without technicians to WAITING_TECH status', () => {
+    const noTechJob = normalizeWorkOrderRow({
+      id: 'no-tech-1',
+      Status: 'IN_PROGRESS',
+      Technicians: '-',
+    })
+    expect(noTechJob.Status).toBe('WAITING_TECH')
+
+    const emptyTechJob = normalizeWorkOrderRow({
+      id: 'no-tech-2',
+      Status: 'OPEN',
+      Technicians: '',
+    })
+    expect(emptyTechJob.Status).toBe('WAITING_TECH')
+
+    const withTechJob = normalizeWorkOrderRow({
+      id: 'with-tech-1',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ต.ตั้ม.คนเพชรบูรณ์',
+    })
+    expect(withTechJob.Status).toBe('IN_PROGRESS')
+
+    const completedNoTechJob = normalizeWorkOrderRow({
+      id: 'comp-1',
+      Status: 'COMPLETED',
+      Technicians: '-',
+    })
+    expect(completedNoTechJob.Status).toBe('COMPLETED')
+
+    const cancelledNoTechJob = normalizeWorkOrderRow({
+      id: 'canc-1',
+      Status: 'CANCELLED',
+      Technicians: '',
+    })
+    expect(cancelledNoTechJob.Status).toBe('CANCELLED')
+  })
+})
+
+describe('hasAssignedTechnicians', () => {
+  it('accurately identifies whether work orders have assigned technicians', () => {
+    expect(hasAssignedTechnicians({ Technicians: 'ต.ตั้ม' })).toBe(true)
+    expect(hasAssignedTechnicians({ Tech: 'ช่างหนึ่ง' })).toBe(true)
+    expect(hasAssignedTechnicians({ Technicians: '' })).toBe(false)
+    expect(hasAssignedTechnicians({ Technicians: '-' })).toBe(false)
+    expect(hasAssignedTechnicians({ Technicians: '—' })).toBe(false)
+    expect(hasAssignedTechnicians({ Technicians: '[]' })).toBe(false)
+    expect(hasAssignedTechnicians({ Technicians: 'ยังไม่มอบหมาย' })).toBe(false)
+    expect(hasAssignedTechnicians({})).toBe(false)
+    expect(hasAssignedTechnicians(null)).toBe(false)
   })
 })

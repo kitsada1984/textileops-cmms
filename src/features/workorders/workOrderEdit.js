@@ -87,7 +87,11 @@ function syncEditedDateFields(editJob) {
 
 export function buildEditJobPayload(editJob, editTechs, user) {
   const isComp = editJob.Status === 'COMPLETED' || editJob.Status === 'เสร็จสิ้น'
+  const isCancelled = editJob.Status === 'CANCELLED' || editJob.Status === 'ยกเลิก'
+  const isFinished = isComp || isCancelled
   const detailVal = editJob.Comment || editJob.Details || ''
+  const hasTech = Array.isArray(editTechs) && editTechs.length > 0
+  const nextStatus = (!isFinished && !hasTech) ? 'WAITING_TECH' : (editJob.Status || 'IN_PROGRESS')
   return {
     ...editJob,
     ...syncEditedDateFields(editJob),
@@ -96,7 +100,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     details: detailVal,
     Problem: detailVal,
     Detail: detailVal,
-    Status: editJob.Status || 'IN_PROGRESS',
+    Status: nextStatus,
     Technicians: editTechs.join(', '),
     Tech: editTechs.join(', '),
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',

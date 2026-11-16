@@ -80,7 +80,16 @@ export function isDefaultStatusSelection(statusFilters) {
   return DEFAULT_ACTIVE_STATUS_FILTERS.every((v) => statusFilters.includes(v))
 }
 
-export function getWorkOrderStatusMeta(status) {
+export function hasAssignedTechnicians(job = {}) {
+  if (!job) return false
+  const raw = String(job.Technicians || job.Tech || '').trim()
+  if (!raw || raw === '-' || raw === '—' || raw === '[]' || raw === 'ยังไม่มอบหมาย') {
+    return false
+  }
+  return true
+}
+
+export function getWorkOrderStatusMeta(status, job = null) {
   const raw = String(status || '').trim()
   const upper = raw.toUpperCase()
 
@@ -89,6 +98,9 @@ export function getWorkOrderStatusMeta(status) {
   }
   if (upper === 'COMPLETED' || raw === 'เสร็จสิ้น') {
     return { ...WORK_ORDER_STATUS_OPTIONS[5], isCompleted: true, isCancelled: false }
+  }
+  if (job && !hasAssignedTechnicians(job)) {
+    return { ...WORK_ORDER_STATUS_OPTIONS[1], isCompleted: false, isCancelled: false }
   }
   if (upper === 'WAITING_TECH' || raw === 'รอช่าง') {
     return { ...WORK_ORDER_STATUS_OPTIONS[1], isCompleted: false, isCancelled: false }
@@ -224,8 +236,15 @@ export function normalizeWorkOrderRow(r) {
     workingDurationText = String(r.Duration)
   }
 
+  const rawStatus = String(r.Status || r.status || '').trim()
+  const rawUpper = rawStatus.toUpperCase()
+  const isFinished = rawUpper === 'COMPLETED' || rawStatus === 'เสร็จสิ้น' || rawUpper === 'CANCELLED' || rawStatus === 'ยกเลิก'
+  const hasTech = hasAssignedTechnicians(r)
+  const normalizedStatus = (!isFinished && !hasTech) ? 'WAITING_TECH' : (r.Status || 'IN_PROGRESS')
+
   return {
     ...r,
+    Status: normalizedStatus,
     Job_ID: jobId,
     Technicians: technicians,
     Comment: comment,
