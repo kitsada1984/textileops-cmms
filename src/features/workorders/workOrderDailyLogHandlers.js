@@ -1,5 +1,5 @@
 import { format } from 'date-fns'
-import { getJobDailyLogs, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { getJobDailyLogs, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
@@ -24,8 +24,9 @@ export function resolveDailyLogJob(allJobs, dailyLogJob) {
 export async function saveDailyLog({
   dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
   allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
-  toast, user, cylinders,
+  toast, user, cylinders, dailyLogSubmitting,
 }) {
+  if (dailyLogSubmitting) return
   if (!dailyLogJob) return
   const details = dailyLogDetails.trim()
   if (!details) {
@@ -37,6 +38,7 @@ export async function saveDailyLog({
     const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
 
     const existingLogs = getJobDailyLogs(currentJob)
+    const validSelectedTechs = parseAssignedTechList(dailyLogTechs)
     const newEntry = {
       id: `DLOG-${Date.now()}`,
       date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
@@ -44,13 +46,27 @@ export async function saveDailyLog({
       status: dailyLogStatus,
       details,
       hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
-      techs: dailyLogTechs,
+      techs: validSelectedTechs,
       recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
     }
     const updatedLogs = [...existingLogs, newEntry]
-    const nextMeta = getWorkOrderStatusMeta(dailyLogStatus)
+
+    const fallbackTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+    const effectiveTechs = (Array.isArray(dailyLogTechs) && dailyLogTechs.length > 0)
+      ? validSelectedTechs
+      : fallbackTechs
+    const hasTech = effectiveTechs.length > 0
+
+    let nextStatus = dailyLogStatus
+    if (hasTech && (dailyLogStatus === 'WAITING_TECH' || dailyLogStatus === 'รอช่าง')) {
+      nextStatus = 'IN_PROGRESS'
+    } else if (!hasTech && dailyLogStatus !== 'COMPLETED' && dailyLogStatus !== 'CANCELLED') {
+      nextStatus = 'WAITING_TECH'
+    }
+
+    const nextMeta = getWorkOrderStatusMeta(nextStatus)
     const logsJson = JSON.stringify(updatedLogs)
-    const techStr = Array.isArray(dailyLogTechs) && dailyLogTechs.length > 0 ? dailyLogTechs.join(', ') : (currentJob.Technicians || currentJob.Tech || '')
+    const techStr = effectiveTechs.join(', ')
 
     const payload = {
       ...currentJob,

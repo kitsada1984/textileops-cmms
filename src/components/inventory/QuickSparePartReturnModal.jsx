@@ -88,6 +88,7 @@ export default function QuickSparePartReturnModal({
 
   const handleReturnSubmit = async (e) => {
     e?.preventDefault?.()
+    if (submitting) return
     if (!part) return
     if (isInvalidQty) {
       toast.warning('จำนวนคืนไม่ถูกต้อง', 'กรุณาระบุจำนวนคืนที่มากกว่า 0')

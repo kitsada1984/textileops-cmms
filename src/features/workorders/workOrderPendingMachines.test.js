@@ -98,6 +98,11 @@ describe('workOrderPendingMachines', () => {
     expect(parseJobTechnicians(null)).toEqual([])
     expect(parseJobTechnicians({ Technicians: 'ช่างสมชาย, ช่างวิชัย' })).toEqual(['ช่างสมชาย', 'ช่างวิชัย'])
     expect(parseJobTechnicians({ Technicians: ['ช่างเอก', 'ช่างโท'] })).toEqual(['ช่างเอก', 'ช่างโท'])
+    expect(parseJobTechnicians({ Technicians: '-' })).toEqual([])
+    expect(parseJobTechnicians({ Technicians: '—' })).toEqual([])
+    expect(parseJobTechnicians({ Technicians: 'ยังไม่มอบหมาย' })).toEqual([])
+    expect(parseJobTechnicians({ Tech: '-' })).toEqual([])
+    expect(parseJobTechnicians({ Technicians: '-, ช่างเอก' })).toEqual(['ช่างเอก'])
   })
 
   it('evaluates whether no technicians remain when pulled', () => {

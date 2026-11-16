@@ -1,6 +1,7 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
+import { parseAssignedTechList } from './workOrderNormalize.js'
 import { computeCompleteDuration } from './workOrderInterruptions.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
@@ -65,7 +66,8 @@ function syncEditedDateFields(editJob) {
   if (startDateVal) {
     patch.StartDate = startDateVal
     const prevStartVal = toDateInputValue(editJob.StartTimestamp || editJob.StartDate)
-    if (editJob.StartTimestamp || (prevStartVal && prevStartVal !== startDateVal)) {
+    const hasIsoStartTime = typeof editJob.StartTime === 'string' && editJob.StartTime.includes('T')
+    if (editJob.StartTimestamp || hasIsoStartTime || (prevStartVal && prevStartVal !== startDateVal)) {
       const startIso = combineDateTimeInput(startDateVal, toTimeInputValue(editJob.StartTime) || '08:00')
       if (startIso) patch.StartTimestamp = startIso
     }
@@ -74,7 +76,8 @@ function syncEditedDateFields(editJob) {
   if (endDateVal) {
     patch.EndDate = endDateVal
     const prevEndVal = toDateInputValue(editJob.EndTimestamp || editJob.DateEnd)
-    if (editJob.EndTimestamp || (editJob.DateEnd && prevEndVal !== endDateVal)) {
+    const hasIsoEndTime = typeof editJob.EndTime === 'string' && editJob.EndTime.includes('T')
+    if (editJob.EndTimestamp || hasIsoEndTime || (editJob.DateEnd && prevEndVal !== endDateVal)) {
       const endIso = combineDateTimeInput(endDateVal, toTimeInputValue(editJob.EndTime) || '17:00')
       if (endIso) {
         patch.EndTimestamp = endIso
@@ -90,8 +93,17 @@ export function buildEditJobPayload(editJob, editTechs, user) {
   const isCancelled = editJob.Status === 'CANCELLED' || editJob.Status === 'ยกเลิก'
   const isFinished = isComp || isCancelled
   const detailVal = editJob.Comment || editJob.Details || ''
-  const hasTech = Array.isArray(editTechs) && editTechs.length > 0
-  const nextStatus = (!isFinished && !hasTech) ? 'WAITING_TECH' : (editJob.Status || 'IN_PROGRESS')
+  const validTechs = parseAssignedTechList(editTechs)
+  const hasTech = validTechs.length > 0
+  let nextStatus = editJob.Status || 'IN_PROGRESS'
+  if (!isFinished) {
+    if (!hasTech) {
+      nextStatus = 'WAITING_TECH'
+    } else if (editJob.Status === 'WAITING_TECH' || editJob.Status === 'รอช่าง') {
+      nextStatus = 'IN_PROGRESS'
+    }
+  }
+  const techStr = validTechs.join(', ')
   return {
     ...editJob,
     ...syncEditedDateFields(editJob),
@@ -101,8 +113,8 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     Problem: detailVal,
     Detail: detailVal,
     Status: nextStatus,
-    Technicians: editTechs.join(', '),
-    Tech: editTechs.join(', '),
+    Technicians: techStr,
+    Tech: techStr,
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     ...(isComp && !editJob.EndDate ? {
       EndDate: format(new Date(), 'yyyy-MM-dd'),
@@ -115,11 +127,9 @@ export function buildEditJobPayload(editJob, editTechs, user) {
 }
 
 export function resolveNewlyAddedTechs(editJob, editTechs) {
-  const prevTechs = (editJob.Technicians || editJob.Tech || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  return editTechs.filter((t) => !prevTechs.includes(t))
+  const prevTechs = parseAssignedTechList(editJob.Technicians || editJob.Tech || '')
+  const validNewTechs = parseAssignedTechList(editTechs)
+  return validNewTechs.filter((t) => !prevTechs.includes(t))
 }
 
 export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, systemUsers, notifyFn, toast }) {  // Notify newly assigned technicians via LINE (Non-blocking async background)
@@ -174,8 +184,9 @@ export async function confirmAndRemoveJob({ job, confirmFn, removeJob, syncRemov
 // Stateful submit moved verbatim; every closure variable is a deps field.
 export async function saveEditJob({
   editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
-  technicians, systemUsers, notifyFn, cylinders, toast,
+  technicians, systemUsers, notifyFn, cylinders, toast, editSubmitting,
 }) {
+  if (editSubmitting) return
   if (!editJob) return
   setEditSubmitting(true)
   try {

@@ -27,7 +27,20 @@ export function isJobWaitingTech(job = {}) {
 }
 
 export function resolveSlaStart(job) {
-  return job.StartTimestamp || job['Start Timestamp'] || job.created_at || (job.StartDate && (job.StartTime ? `${job.StartDate}T${job.StartTime}` : `${job.StartDate}T08:00:00Z`))
+  if (!job) return ''
+  if (job.StartTimestamp || job['Start Timestamp']) {
+    return job.StartTimestamp || job['Start Timestamp']
+  }
+  if (typeof job.StartTime === 'string' && job.StartTime.includes('T')) {
+    return job.StartTime
+  }
+  if (job.StartDate) {
+    if (job.StartTime) {
+      return `${job.StartDate}T${job.StartTime}`
+    }
+    return `${job.StartDate}T08:00:00Z`
+  }
+  return job.created_at || ''
 }
 
 export function buildDirectHoursSla(job, targetDays, targetHours, directHours) {

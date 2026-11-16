@@ -960,6 +960,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc})`)
     }
     setEditTechs((prev) => toggleMultiFilterValue(prev, techName))
+    if (isAdding && (editJob?.Status === 'WAITING_TECH' || editJob?.Status === 'รอช่าง')) {
+      setEditJob((prev) => (prev ? { ...prev, Status: 'IN_PROGRESS' } : prev))
+    } else if (!isAdding && editTechs.length === 1 && editJob?.Status === 'IN_PROGRESS') {
+      setEditJob((prev) => (prev ? { ...prev, Status: 'WAITING_TECH' } : prev))
+    }
   }
 
   // Submit Start New Job
@@ -1011,7 +1016,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Daily Work Progress Update (Saves in existing record, 100% backward compatible)
   const handleSaveDailyLog = async () => {
-    await saveDailyLog({ dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob, toast, user, cylinders })
+    await saveDailyLog({ dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob, toast, user, cylinders, dailyLogSubmitting })
   }
 
   // Open 2-Step Confirmation Modal to Cancel Job from Daily Log
@@ -1032,7 +1037,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Edit Job
   const handleEditJob = async () => {
-    await saveEditJob({ editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob, technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast })
+    await saveEditJob({ editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob, technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting })
   }
 
   // Delete Job

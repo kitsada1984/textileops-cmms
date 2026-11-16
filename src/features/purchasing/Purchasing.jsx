@@ -69,6 +69,7 @@ import {
   buildPurchasePayload,
   buildQuickReceivePayload,
   buildCancelPOPayload,
+  computeReceiveDelta,
   PURCHASE_IMAGE_FOLDER,
   EMPTY,
   StatusPill,
@@ -592,7 +593,7 @@ export default function Purchasing({ initialLocationState } = {}) {
 
         const targetQty = toNumber(item.Qty)
         const prevQty = toNumber(previousAppliedItems[code])
-        const delta = targetQty - prevQty
+        const delta = computeReceiveDelta(targetQty, prevQty)
 
         if (delta !== 0) {
           await updateSparePartStock(code, delta, nextForm, item)
@@ -607,13 +608,7 @@ export default function Purchasing({ initialLocationState } = {}) {
 
         const targetQty = toNumber(item.Qty)
         const prevQty = toNumber(previousAppliedItems[code])
-        let delta = 0
-
-        if (previousStatus === 'RECEIVED') {
-          delta = targetQty - prevQty
-        } else {
-          delta = targetQty
-        }
+        const delta = computeReceiveDelta(targetQty, prevQty)
 
         if (delta !== 0) {
           await updateSparePartStock(code, delta, nextForm, item)
@@ -661,6 +656,7 @@ export default function Purchasing({ initialLocationState } = {}) {
   }
 
   const submit = async () => {
+    if (saving) return
     if (!form.PO_Number) {
       toast.warning('กรุณากรอกข้อมูล', 'เลข PO จำเป็นต้องกรอก')
       return

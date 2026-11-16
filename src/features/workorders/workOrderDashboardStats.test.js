@@ -201,4 +201,15 @@ describe('buildDashboardTasks deduplication & completeness', () => {
     expect(filterTrackingRows(tasks, { selectedMonth: 3, displayYear: 2026, statusFilter: 'PENDING' })).toHaveLength(1)
     expect(filterTrackingRows(tasks, { selectedMonth: 4, displayYear: 2026, quickChip: 'ALL' })).toHaveLength(0)
   })
+
+  it('maps unassigned work orders (Technicians: "-") to WAITING_TECH status', () => {
+    const tasks = buildDashboardTasks({
+      allJobs: [
+        makeJob({ id: 10, Job_ID: 'WO-NO-TECH', WO_ID: 'WO-NO-TECH', Status: 'IN_PROGRESS', Technicians: '-', StartDate: '2026-03-01' }),
+      ],
+      repairRequests: [],
+    })
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0].status).toBe('WAITING_TECH')
+  })
 })

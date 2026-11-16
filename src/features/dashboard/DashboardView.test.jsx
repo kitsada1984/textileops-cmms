@@ -28,7 +28,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
       { id: 'm2', Status: 'RUNNING' },
     ]],
     ['WorkOrderAPI', [
-      { id: 'w1', Status: 'OPEN', Job_ID: 'JOB-TEST-1', MC: 'MC-01', JobType: 'PM' },
+      { id: 'w1', Status: 'OPEN', Job_ID: 'JOB-TEST-1', MC: 'MC-01', JobType: 'PM', Technicians: 'ช่างสมชาย' },
       { id: 'w2', Status: 'WAITING_TECH', Job_ID: 'JOB-TEST-2', MC: 'MC-02', JobType: 'SETUP', Problem: 'รอช่างเซ็ตอัพ' },
     ]],
     ['RepairRequestAPI', [

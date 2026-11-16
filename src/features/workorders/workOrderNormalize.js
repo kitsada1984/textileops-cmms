@@ -80,13 +80,31 @@ export function isDefaultStatusSelection(statusFilters) {
   return DEFAULT_ACTIVE_STATUS_FILTERS.every((v) => statusFilters.includes(v))
 }
 
+export const UNASSIGNED_TECH_SENTINELS = new Set([
+  '',
+  '-',
+  '—',
+  '--',
+  '[]',
+  'ยังไม่มอบหมาย',
+  'null',
+  'undefined',
+])
+
+export function parseAssignedTechList(raw) {
+  if (!raw) return []
+  const list = Array.isArray(raw)
+    ? raw.map((t) => (typeof t === 'string' ? t : t?.Name || t?.name || ''))
+    : String(raw).split(',')
+  return list
+    .map((s) => (typeof s === 'string' ? s.trim() : String(s || '').trim()))
+    .filter((s) => s && !UNASSIGNED_TECH_SENTINELS.has(s))
+}
+
 export function hasAssignedTechnicians(job = {}) {
   if (!job) return false
-  const raw = String(job.Technicians || job.Tech || '').trim()
-  if (!raw || raw === '-' || raw === '—' || raw === '[]' || raw === 'ยังไม่มอบหมาย') {
-    return false
-  }
-  return true
+  const raw = job.Technicians !== undefined ? job.Technicians : job.Tech
+  return parseAssignedTechList(raw).length > 0
 }
 
 export function getWorkOrderStatusMeta(status, job = null) {

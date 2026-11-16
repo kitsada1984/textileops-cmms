@@ -350,6 +350,7 @@ export default function StockMovement() {
   }
 
   const submit = async () => {
+    if (saving) return
     if (!form.Part_Code) {
       toast.warning('กรุณากรอกข้อมูล', 'รหัสอะไหล่จำเป็นต้องกรอก')
       return

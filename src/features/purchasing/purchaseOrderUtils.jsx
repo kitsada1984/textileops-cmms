@@ -431,6 +431,12 @@ export function buildQuickReceivePayload({ po, receivedDate, note = '', selected
   }
 }
 
+export function computeReceiveDelta(targetQty, prevQty) {
+  const t = typeof targetQty === 'number' ? targetQty : (parseFloat(targetQty) || 0)
+  const p = typeof prevQty === 'number' ? prevQty : (parseFloat(prevQty) || 0)
+  return t - p
+}
+
 export function buildCancelPOPayload({ po, cancelDate, reason = '' } = {}) {
   if (!po) return null
   const cleanNote = stripHiddenNoteMeta(po.Note || '')

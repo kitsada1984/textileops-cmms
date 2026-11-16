@@ -241,6 +241,20 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla3.isOnTime).toBe(true)
     expect(sla3.label).toBe('ทันเป้าหมาย (On-Time)')
   })
+
+  it('calculateSlaPerformance handles ISO StartTime safely without producing Invalid Date', () => {
+    const jobWithIsoStartTime = {
+      Job_ID: 'JOB-ISO-START',
+      JobType: 'REPAIR',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างสมชาย',
+      StartDate: '2026-11-10',
+      StartTime: '2026-11-10T03:30:00.000Z',
+    }
+    const sla = calculateSlaPerformance(jobWithIsoStartTime, { REPAIR: 1.0 }, 12)
+    expect(sla.label).toBeDefined()
+    expect(sla.hoursDecimal).toBeGreaterThanOrEqual(0)
+  })
 })
 
 describe('CenterCheckStandardsAPI', () => {

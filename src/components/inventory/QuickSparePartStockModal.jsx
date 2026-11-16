@@ -117,6 +117,7 @@ export default function QuickSparePartStockModal({
 
   const handleAdjustSubmit = async (e) => {
     e?.preventDefault?.()
+    if (submitting) return
     if (!part) return
 
     if (countedStock < 0) {

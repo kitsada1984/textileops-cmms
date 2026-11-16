@@ -1,5 +1,5 @@
 import { format } from 'date-fns'
-import { getWorkOrderDetails, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
 import { resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
 
 // Modal-opener state builders moved verbatim out of the WorkOrders
@@ -47,8 +47,9 @@ export function buildCompleteModalState(job) {
 
 // Was the transformation part of `const openEditModal = (job) => {...}`.
 export function buildEditModalState(job) {
+  if (!job) return { editJob: null, editTechs: [] }
   const detailsVal = getWorkOrderDetails(job)
-  const statusCode = getWorkOrderStatusMeta(job.Status).value
+  const statusCode = getWorkOrderStatusMeta(job.Status, job).value
   const fallbackStart = job.StartDate || job.StartTimestamp || ''
   return {
     editJob: {
@@ -59,10 +60,7 @@ export function buildEditModalState(job) {
       ProblemCause: job.ProblemCause || job.problem_cause || '',
       Status: statusCode,
     },
-    editTechs: (job.Technicians || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    editTechs: parseAssignedTechList(job.Technicians || job.Tech || ''),
   }
 }
 
@@ -72,14 +70,11 @@ export function buildEditModalState(job) {
 export function buildDailyLogModalState(allJobs, job) {
   const freshJob = resolveDailyLogJob(allJobs, job)
   const now = new Date()
-  const currentMeta = getWorkOrderStatusMeta(freshJob.Status)
+  const currentMeta = getWorkOrderStatusMeta(freshJob.Status, freshJob)
   return {
     freshJob,
     date: format(now, 'yyyy-MM-dd'),
     status: currentMeta.value,
-    techs: (freshJob.Technicians || freshJob.Tech || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    techs: parseAssignedTechList(freshJob.Technicians || freshJob.Tech || ''),
   }
 }

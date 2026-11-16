@@ -83,6 +83,7 @@ export default function QuickSparePartIssueModal({
 
   const handleIssueSubmit = async (e) => {
     e?.preventDefault?.()
+    if (submitting) return
     if (!part) return
     if (isInvalidQty) {
       toast.warning('จำนวนเบิกไม่ถูกต้อง', isOverWithdraw ? `เบิกได้สูงสุด ${currentStock} ${part.Unit || ''}` : 'กรุณาระบุจำนวนเบิกที่มากกว่า 0')

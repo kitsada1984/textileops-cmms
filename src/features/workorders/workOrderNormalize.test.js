@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta } from './workOrderNormalize'
+import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize'
 
 // Characterization tests: lock the legacy-alias normalization exactly as
 // the in-component version behaved (moved verbatim, params only).
@@ -159,5 +159,19 @@ describe('hasAssignedTechnicians', () => {
     expect(hasAssignedTechnicians({ Technicians: 'ยังไม่มอบหมาย' })).toBe(false)
     expect(hasAssignedTechnicians({})).toBe(false)
     expect(hasAssignedTechnicians(null)).toBe(false)
+  })
+})
+
+describe('parseAssignedTechList', () => {
+  it('filters out placeholders like -, —, [], ยังไม่มอบหมาย, null, empty strings', () => {
+    expect(parseAssignedTechList('-')).toEqual([])
+    expect(parseAssignedTechList('—')).toEqual([])
+    expect(parseAssignedTechList('[]')).toEqual([])
+    expect(parseAssignedTechList('ยังไม่มอบหมาย')).toEqual([])
+    expect(parseAssignedTechList('')).toEqual([])
+    expect(parseAssignedTechList(null)).toEqual([])
+    expect(parseAssignedTechList('-, ช่างสมชาย')).toEqual(['ช่างสมชาย'])
+    expect(parseAssignedTechList('ช่างเอก, , ช่างโท')).toEqual(['ช่างเอก', 'ช่างโท'])
+    expect(parseAssignedTechList(['-', 'ช่างเอก'])).toEqual(['ช่างเอก'])
   })
 })

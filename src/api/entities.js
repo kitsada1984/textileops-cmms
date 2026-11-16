@@ -4,7 +4,7 @@ import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
 import { resolveNeedleImageSource, resolveNeedleSetMachine, resolveNeedleSetGrade, resolveNeedleSetDates, resolveNeedleSetPlace, resolveNeedleLogHead, resolveNeedleLogMeta, resolveNeedleLogStock } from './needleNormalize'
-import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, hasAssignedTechnicians, isJobWaitingTech } from './slaPerformance'
+import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, isJobWaitingTech } from './slaPerformance'
 
 export const DEFAULT_TECHS = []
 
@@ -983,7 +983,6 @@ export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESI
   const targetHours = targetDays * hoursPerDay
 
   const isCompleted = job.Status === 'COMPLETED' || job.Status === 'เสร็จสิ้น'
-  const isCancelled = job.Status === 'CANCELLED' || job.Status === 'ยกเลิก'
   const isWaitingTech = isJobWaitingTech(job)
 
   const startTimestamp = resolveSlaStart(job)

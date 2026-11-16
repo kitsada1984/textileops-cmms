@@ -152,4 +152,61 @@ describe('workOrderEdit characterization', () => {
     expect(base.setEditSubmitting).toHaveBeenLastCalledWith(false)
     expect(toast.success).toHaveBeenCalled()
   })
+
+  it('buildEditJobPayload: auto-transitions WAITING_TECH to IN_PROGRESS when technicians are assigned', () => {
+    const editJob = {
+      Job_ID: 'JOB-WAIT-1',
+      Status: 'WAITING_TECH',
+      Comment: 'ซ่อมด่วน',
+      Technicians: '-',
+    }
+    const p = buildEditJobPayload(editJob, ['ช่างหนึ่ง'], user)
+    expect(p.Status).toBe('IN_PROGRESS')
+    expect(p.Technicians).toBe('ช่างหนึ่ง')
+  })
+
+  it('buildEditJobPayload: transitions to WAITING_TECH when all technicians are removed', () => {
+    const editJob = {
+      Job_ID: 'JOB-INP-1',
+      Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์',
+      Technicians: 'ช่างหนึ่ง',
+    }
+    const p = buildEditJobPayload(editJob, [], user)
+    expect(p.Status).toBe('WAITING_TECH')
+    expect(p.Technicians).toBe('')
+  })
+
+  it('syncEditedDateFields syncs StartTimestamp when StartTime is an ISO string', () => {
+    const editJob = {
+      Job_ID: 'JOB-DATE-1',
+      Status: 'IN_PROGRESS',
+      DateStart: '2026-11-15',
+      StartTime: '2026-11-15T09:30:00.000Z',
+    }
+    const p = buildEditJobPayload(editJob, ['ช่างเอก'], user)
+    expect(p.StartTimestamp).toBeDefined()
+    expect(p.StartTimestamp).toContain('2026-11-15')
+  })
+
+  it('saveEditJob: early returns when editSubmitting is true (double-submit prevention)', async () => {
+    const saveJob = vi.fn().mockResolvedValue({})
+    const base = {
+      editJob: { Job_ID: 'JOB-001' },
+      editTechs: ['ช่างA'],
+      user,
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn(),
+      cylinders: [],
+      toast: { success: vi.fn(), error: vi.fn() },
+      editSubmitting: true,
+    }
+    await saveEditJob(base)
+    expect(saveJob).not.toHaveBeenCalled()
+  })
 })

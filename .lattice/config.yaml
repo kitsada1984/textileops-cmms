@@ -1,0 +1,7 @@
+version: 1
+language: javascript
+framework: react
+paths:
+  src: src/
+  tests: src/
+  functions: functions/

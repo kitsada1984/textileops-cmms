@@ -52,18 +52,41 @@ export async function onRequestGet(context) {
       } catch {}
     }
 
+    // Stream loop using adaptive backoff (2000ms active, 4000ms moderate idle, 7000ms prolonged idle)
+    let idleCycles = 0
+    let timer = null
+    let isAborted = false
+
+    const abortStream = () => {
+      if (isAborted) return
+      isAborted = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      try {
+        writer.close()
+      } catch {}
+    }
+
+    const safeWrite = async (chunk) => {
+      if (isAborted) return false
+      try {
+        await writer.write(chunk)
+        return true
+      } catch {
+        abortStream()
+        return false
+      }
+    }
+
     // Write initial connected event with current max_id
-    writer.write(encoder.encode(`event: connected\ndata: ${JSON.stringify({ status: 'connected', max_id: currentSinceId, time: new Date().toISOString() })}\n\n`))
+    safeWrite(encoder.encode(`event: connected\ndata: ${JSON.stringify({ status: 'connected', max_id: currentSinceId, time: new Date().toISOString() })}\n\n`))
 
     // Ensure index on _d1_change_log(id) exists to protect against table scans and quota drain
     try {
       await db.prepare('CREATE INDEX IF NOT EXISTS idx_d1_change_log_id ON _d1_change_log (id)').run()
     } catch {}
-
-    // Stream loop using adaptive backoff (2000ms active, 4000ms moderate idle, 7000ms prolonged idle)
-    let idleCycles = 0
-    let timer = null
-    let isAborted = false
 
     const pollNext = async () => {
       if (isAborted) return
@@ -83,6 +106,7 @@ export async function onRequestGet(context) {
         if (rows.length > 0) {
           idleCycles = 0
           for (const row of rows) {
+            if (isAborted) return
             currentSinceId = Math.max(currentSinceId, row.id)
             let parsedData = null
             try {
@@ -100,15 +124,19 @@ export async function onRequestGet(context) {
               created_at: row.created_at
             }
 
-            writer.write(encoder.encode(`id: ${row.id}\nevent: change\ndata: ${JSON.stringify(payload)}\n\n`))
+            const ok = await safeWrite(encoder.encode(`id: ${row.id}\nevent: change\ndata: ${JSON.stringify(payload)}\n\n`))
+            if (!ok) return
           }
         } else {
           idleCycles++
           // Heartbeat ping
-          writer.write(encoder.encode(': heartbeat\n\n'))
+          const ok = await safeWrite(encoder.encode(': heartbeat\n\n'))
+          if (!ok) return
         }
       } catch (err) {
         console.error('SSE Stream Loop Error:', err.message)
+        abortStream()
+        return
       }
 
       if (isAborted) return
@@ -127,11 +155,7 @@ export async function onRequestGet(context) {
     timer = setTimeout(pollNext, 1000)
 
     // Handle client disconnect
-    request.signal.addEventListener('abort', () => {
-      isAborted = true
-      if (timer) clearTimeout(timer)
-      try { writer.close() } catch {}
-    })
+    request.signal.addEventListener('abort', abortStream)
 
     return new Response(readable, {
       headers: {

@@ -159,22 +159,15 @@ export function parseInterruptionTargetFromTitle(taskName = '') {
   }
 }
 
+import { parseAssignedTechList } from './workOrderNormalize'
+
 /**
  * Parses assigned technicians from a work order record into an array of names.
  */
 export function parseJobTechnicians(job) {
   if (!job) return []
-  const raw = job.Technicians || job.Technician || job.AssignedTech || job.technicians || ''
-  if (Array.isArray(raw)) {
-    return raw.map((t) => (typeof t === 'string' ? t : t?.Name || t?.name || '')).filter(Boolean)
-  }
-  if (typeof raw === 'string') {
-    return raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  }
-  return []
+  const raw = job.Technicians || job.Technician || job.AssignedTech || job.technicians || job.Tech || ''
+  return parseAssignedTechList(raw)
 }
 
 /**

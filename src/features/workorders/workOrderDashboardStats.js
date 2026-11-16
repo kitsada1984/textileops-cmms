@@ -1,6 +1,7 @@
 import { isSystemWorkOrder, calculateSlaPerformance } from '../../api/entities'
 import {
   normalizeWorkOrderRow,
+  hasAssignedTechnicians,
   extractLocalDate,
   getWorkOrderDetails,
   getLatestDailyLog,
@@ -275,9 +276,9 @@ function resolveDateMeta(startRaw, endRaw, createdRaw) {
 }
 
 function buildWorkOrderTask(rawJob, kpiTargets) {
-  const job = rawJob.Job_ID ? rawJob : normalizeWorkOrderRow(rawJob)
+  const job = normalizeWorkOrderRow(rawJob)
   const techText = pickStr(job.Technicians, job.Tech)
-  const hasTech = Boolean(techText)
+  const hasTech = hasAssignedTechnicians(job)
   const statusMeta = normalizeDashboardStatus(job.Status, { hasTech })
   const woIdRaw = pickStr(job.WO_ID, job.Job_ID, job['Job ID'])
   const { linkedReqNo, linkedReqId, isFromRepair } = extractWorkOrderRepairMeta(rawJob, job, woIdRaw.toUpperCase())

@@ -15,6 +15,7 @@ import {
   getPOAppliedItems,
   matchesPOStatusFilter,
   PURCHASING_STATUS_OPTIONS,
+  computeReceiveDelta,
 } from './Purchasing'
 
 describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
@@ -417,6 +418,30 @@ describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
       const cancelOnly = ['CANCELLED']
       expect(matchesPOStatusFilter('CANCELLED', cancelOnly)).toBe(true)
       expect(matchesPOStatusFilter('ORDERED', cancelOnly)).toBe(false)
+    })
+  })
+
+  describe('computeReceiveDelta (Stock double-count prevention)', () => {
+    it('returns targetQty when previous applied quantity is 0 (first receive)', () => {
+      expect(computeReceiveDelta(10, 0)).toBe(10)
+      expect(computeReceiveDelta('5', undefined)).toBe(5)
+      expect(computeReceiveDelta(7, null)).toBe(7)
+    })
+
+    it('returns 0 when targetQty equals already applied quantity (prevent double count on edit to RECEIVED)', () => {
+      // Scenario: PART-A (Qty: 5) already received via Quick Receive (prevQty = 5).
+      // Editing PO and setting status to RECEIVED: delta must be 0!
+      expect(computeReceiveDelta(5, 5)).toBe(0)
+    })
+
+    it('returns positive remaining delta when partially received previously', () => {
+      // Scenario: PART-B (Qty: 10) was received 3 items previously.
+      // Editing PO and setting status to RECEIVED: delta must be 10 - 3 = 7.
+      expect(computeReceiveDelta(10, 3)).toBe(7)
+    })
+
+    it('returns negative delta if targetQty is reduced in edit mode', () => {
+      expect(computeReceiveDelta(4, 6)).toBe(-2)
     })
   })
 })

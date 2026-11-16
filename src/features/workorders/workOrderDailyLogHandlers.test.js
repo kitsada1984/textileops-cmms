@@ -97,4 +97,33 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(JSON.parse(ok.saveJob.mock.calls[0][0].DailyLogs)).toEqual([])
     expect(ok.setDailyLogJob).toHaveBeenCalled()
   })
+
+  it('save: transitions WAITING_TECH to IN_PROGRESS when technicians are chosen', async () => {
+    const waitingJob = { id: 'job-w', Job_ID: 'JOB-W', Status: 'WAITING_TECH', Technicians: '-' }
+    const ok = deps({
+      dailyLogJob: waitingJob,
+      allJobs: [waitingJob],
+      dailyLogDetails: 'ตรวจเช็คแล้ว เริ่มเข้าทำ',
+      dailyLogStatus: 'WAITING_TECH',
+      dailyLogTechs: ['ช่างเอก'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await saveDailyLog(ok)
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('IN_PROGRESS')
+    expect(payload.Technicians).toBe('ช่างเอก')
+  })
+
+  it('save: early returns when dailyLogSubmitting is true', async () => {
+    const d = deps({
+      dailyLogDetails: 'ตรวจเครื่อง',
+      dailyLogSubmitting: true,
+      setDailyLogSubmitting: vi.fn(),
+    })
+    await saveDailyLog(d)
+    expect(d.saveJob).not.toHaveBeenCalled()
+  })
 })
