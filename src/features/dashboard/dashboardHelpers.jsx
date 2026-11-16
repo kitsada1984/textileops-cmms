@@ -55,11 +55,41 @@ const STATUS_LABELS = {
   MEDIUM: 'กลาง',
   LOW: 'ต่ำ',
   OPEN: 'เปิด',
-  IN_PROGRESS: 'กำลังดำเนินการ',
-  COMPLETED: 'เสร็จแล้ว',
+  IN_PROGRESS: 'กำลังทำ',
+  WAITING_TECH: 'รอช่าง',
+  WAITING_PARTS: 'รออะไหล่',
+  WAITING_SUMMARY: 'รอสรุป',
+  WAITING_DYE_TEST: 'รอเทส-ย้อม',
+  COMPLETED: 'เสร็จสิ้น',
+  CANCELLED: 'ยกเลิก',
 }
 
 export const statusLabel = (value) => STATUS_LABELS[value] || value
+
+export function getWorkOrderBadgeClass(status) {
+  const s = String(status || '').trim().toUpperCase()
+  if (s === 'COMPLETED' || s === 'เสร็จสิ้น') return 'badge-green'
+  if (s === 'IN_PROGRESS' || s === 'กำลังทำ' || s === 'กำลังดำเนินการ') return 'badge-orange'
+  if (s === 'WAITING_TECH' || s === 'รอช่าง') return 'badge-yellow'
+  if (s === 'WAITING_PARTS' || s === 'รออะไหล่') return 'badge-purple'
+  if (s === 'WAITING_SUMMARY' || s === 'รอสรุป') return 'badge-blue'
+  if (s === 'WAITING_DYE_TEST' || s === 'รอเทส-ย้อม' || s === 'รอเทสย้อม') return 'badge-teal'
+  if (s === 'OPEN' || s === 'เปิด') return 'badge-blue'
+  return 'badge-gray'
+}
+
+export function getWorkOrderBadgeLabel(status) {
+  const s = String(status || '').trim().toUpperCase()
+  if (s === 'COMPLETED' || s === 'เสร็จสิ้น') return 'เสร็จสิ้น'
+  if (s === 'IN_PROGRESS' || s === 'กำลังทำ' || s === 'กำลังดำเนินการ') return 'กำลังทำ'
+  if (s === 'WAITING_TECH' || s === 'รอช่าง') return 'รอช่าง'
+  if (s === 'WAITING_PARTS' || s === 'รออะไหล่') return 'รออะไหล่'
+  if (s === 'WAITING_SUMMARY' || s === 'รอสรุป') return 'รอสรุป'
+  if (s === 'WAITING_DYE_TEST' || s === 'รอเทส-ย้อม' || s === 'รอเทสย้อม') return 'รอเทส-ย้อม'
+  if (s === 'OPEN' || s === 'เปิด') return 'เปิด'
+  if (s === 'CANCELLED' || s === 'ยกเลิก') return 'ยกเลิก'
+  return statusLabel(status) || status
+}
 
 export const SHEET_APIS = {
   machines: MachineAPI,

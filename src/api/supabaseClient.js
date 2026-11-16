@@ -1,5 +1,6 @@
 import { supabase } from '../supabase'
 import { db } from './dbClient'
+import { triggerLocalTableChange } from './realtimeSync'
 
 const TEMPORAL_FIELD_RE = /(date|time|updated|created|completed|approved)/i
 const MISSING_SCHEMA_COLUMN_RE = /Could not find the '([^']+)' column/i
@@ -187,6 +188,14 @@ function matchLocalRecord(r, targetId) {
   )
 }
 
+function notifyTableMutation(tableName, eventType, payload) {
+  try {
+    triggerLocalTableChange(tableName, { eventType, ...payload })
+  } catch (err) {
+    console.warn(`[realtimeSync] Failed to notify mutation on "${tableName}":`, err)
+  }
+}
+
 export function createEntityClient(tableName) {
   return {
     tableName,
@@ -252,10 +261,12 @@ export function createEntityClient(tableName) {
             }
             const list = getLocalTable(tableName)
             setLocalTable(tableName, [newItem, ...list])
+            notifyTableMutation(tableName, 'INSERT', { new: newItem })
             return newItem
           }
           throw new Error(error.message)
         }
+        notifyTableMutation(tableName, 'INSERT', { new: data })
         return data
       } catch (err) {
         if (isMissingTableError(err)) {
@@ -268,6 +279,7 @@ export function createEntityClient(tableName) {
           }
           const list = getLocalTable(tableName)
           setLocalTable(tableName, [newItem, ...list])
+          notifyTableMutation(tableName, 'INSERT', { new: newItem })
           return newItem
         }
         throw err
@@ -293,10 +305,13 @@ export function createEntityClient(tableName) {
               ? list.map((r) => (matchLocalRecord(r, id) ? { ...r, ...payload, id } : r))
               : [{ ...payload, id }, ...list]
             setLocalTable(tableName, updatedList)
-            return { ...payload, id }
+            const itemResult = { ...payload, id }
+            notifyTableMutation(tableName, 'UPDATE', { new: itemResult })
+            return itemResult
           }
           throw new Error(error.message)
         }
+        notifyTableMutation(tableName, 'UPDATE', { new: data })
         return data
       } catch (err) {
         if (isMissingTableError(err)) {
@@ -306,7 +321,9 @@ export function createEntityClient(tableName) {
             ? list.map((r) => (matchLocalRecord(r, id) ? { ...r, ...payload, id } : r))
             : [{ ...payload, id }, ...list]
           setLocalTable(tableName, updatedList)
-          return { ...payload, id }
+          const itemResult = { ...payload, id }
+          notifyTableMutation(tableName, 'UPDATE', { new: itemResult })
+          return itemResult
         }
         throw err
       }
@@ -319,16 +336,19 @@ export function createEntityClient(tableName) {
           if (isMissingTableError(error)) {
             const list = getLocalTable(tableName)
             setLocalTable(tableName, list.filter((r) => !matchLocalRecord(r, id)))
+            notifyTableMutation(tableName, 'DELETE', { old: { id } })
             return
           }
           throw new Error(error.message)
         }
         const list = getLocalTable(tableName)
         setLocalTable(tableName, list.filter((r) => !matchLocalRecord(r, id)))
+        notifyTableMutation(tableName, 'DELETE', { old: { id } })
       } catch (err) {
         if (isMissingTableError(err)) {
           const list = getLocalTable(tableName)
           setLocalTable(tableName, list.filter((r) => !matchLocalRecord(r, id)))
+          notifyTableMutation(tableName, 'DELETE', { old: { id } })
           return
         }
         throw err
@@ -355,10 +375,12 @@ export function createEntityClient(tableName) {
               list.unshift({ ...payload, id: id || `local_${Date.now()}` })
             }
             setLocalTable(tableName, list)
+            notifyTableMutation(tableName, 'UPDATE', { new: payload })
             return payload
           }
           throw new Error(error.message)
         }
+        notifyTableMutation(tableName, 'UPDATE', { new: data })
         return data
       } catch (err) {
         if (isMissingTableError(err)) {
@@ -370,6 +392,7 @@ export function createEntityClient(tableName) {
             list.unshift({ ...payload, id: id || `local_${Date.now()}` })
           }
           setLocalTable(tableName, list)
+          notifyTableMutation(tableName, 'UPDATE', { new: payload })
           return payload
         }
         throw err

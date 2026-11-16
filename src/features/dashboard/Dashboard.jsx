@@ -51,6 +51,8 @@ import {
   isRepairSyncedWorkOrder,
   isPendingWorkOrder,
   isPendingRepairRequest,
+  getWorkOrderBadgeClass,
+  getWorkOrderBadgeLabel,
 } from './dashboardHelpers.jsx'
 import { buildRepairDrawerGroups, buildWoDrawerGroups } from './dashboardDrawers.jsx'
 
@@ -110,7 +112,7 @@ export default function Dashboard() {
         totalMachines: machines.length,
         breakdown: machines.filter((x) => x.Status === 'BREAKDOWN').length,
         running: machines.filter((x) => x.Status === 'RUNNING').length,
-        openWO: dashboardWorkorders.filter((x) => ['OPEN', 'IN_PROGRESS'].includes(x.Status)).length,
+        openWO: dashboardWorkorders.filter(isPendingWorkOrder).length,
         overdueWO: dashboardWorkorders.filter((x) => x.Status === 'OVERDUE').length,
         pmScheduled: pm.filter((x) => x.Status === 'SCHEDULED').length,
         pmOverdue: pm.filter((x) => x.Status === 'OVERDUE').length,
@@ -320,8 +322,8 @@ export default function Dashboard() {
           iconColor="#3b82f6"
           accentColor="#3b82f6"
           badge={
-            <span className={`badge ${selectedWO.Status==='COMPLETED'?'badge-green':selectedWO.Status==='IN_PROGRESS'?'badge-orange':selectedWO.Status==='OPEN'?'badge-blue':selectedWO.Status==='WAITING_DYE_TEST'?'badge-teal':'badge-gray'}`}>
-              {selectedWO.Status==='COMPLETED'?'เสร็จสิ้น':selectedWO.Status==='IN_PROGRESS'?'กำลังทำ':(statusLabel(selectedWO.Status) || selectedWO.Status)}
+            <span className={`badge ${getWorkOrderBadgeClass(selectedWO.Status)}`}>
+              {getWorkOrderBadgeLabel(selectedWO.Status)}
             </span>
           }
           groups={woDrawerGroups}

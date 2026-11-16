@@ -28,7 +28,8 @@ vi.mock('../../api/entities', async (importOriginal) => {
       { id: 'm2', Status: 'RUNNING' },
     ]],
     ['WorkOrderAPI', [
-      { id: 'w1', Status: 'OPEN', Job_ID: 'JOB-TEST-1', MC: 'MC-01' },
+      { id: 'w1', Status: 'OPEN', Job_ID: 'JOB-TEST-1', MC: 'MC-01', JobType: 'PM' },
+      { id: 'w2', Status: 'WAITING_TECH', Job_ID: 'JOB-TEST-2', MC: 'MC-02', JobType: 'SETUP', Problem: 'รอช่างเซ็ตอัพ' },
     ]],
     ['RepairRequestAPI', [
       {
@@ -90,5 +91,47 @@ describe('Dashboard characterization', () => {
     renderDashboard()
 
     expect(await screen.findAllByText('JOB-TEST-1')).not.toHaveLength(0)
+  })
+
+  it('displays WAITING_TECH work order with รอช่าง badge-yellow and opens drawer', async () => {
+    renderDashboard()
+
+    expect(await screen.findAllByText('JOB-TEST-2')).not.toHaveLength(0)
+    const waitingBadges = await screen.findAllByText('รอช่าง')
+    expect(waitingBadges.length).toBeGreaterThan(0)
+    expect(waitingBadges[0].className).toContain('badge-yellow')
+
+    fireEvent.click(waitingBadges[0])
+    expect(await screen.findAllByText(/ใบสั่งงาน: JOB-TEST-2/)).not.toHaveLength(0)
+  })
+})
+
+describe('Dashboard workorder badge helpers', () => {
+  it('maps all workorder statuses to correct badge classes and localized labels', async () => {
+    const { getWorkOrderBadgeClass, getWorkOrderBadgeLabel } = await import('./dashboardHelpers.jsx')
+
+    expect(getWorkOrderBadgeClass('WAITING_TECH')).toBe('badge-yellow')
+    expect(getWorkOrderBadgeLabel('WAITING_TECH')).toBe('รอช่าง')
+
+    expect(getWorkOrderBadgeClass('WAITING_PARTS')).toBe('badge-purple')
+    expect(getWorkOrderBadgeLabel('WAITING_PARTS')).toBe('รออะไหล่')
+
+    expect(getWorkOrderBadgeClass('WAITING_SUMMARY')).toBe('badge-blue')
+    expect(getWorkOrderBadgeLabel('WAITING_SUMMARY')).toBe('รอสรุป')
+
+    expect(getWorkOrderBadgeClass('WAITING_DYE_TEST')).toBe('badge-teal')
+    expect(getWorkOrderBadgeLabel('WAITING_DYE_TEST')).toBe('รอเทส-ย้อม')
+
+    expect(getWorkOrderBadgeClass('IN_PROGRESS')).toBe('badge-orange')
+    expect(getWorkOrderBadgeLabel('IN_PROGRESS')).toBe('กำลังทำ')
+
+    expect(getWorkOrderBadgeClass('COMPLETED')).toBe('badge-green')
+    expect(getWorkOrderBadgeLabel('COMPLETED')).toBe('เสร็จสิ้น')
+
+    expect(getWorkOrderBadgeClass('OPEN')).toBe('badge-blue')
+    expect(getWorkOrderBadgeLabel('OPEN')).toBe('เปิด')
+
+    expect(getWorkOrderBadgeClass('CANCELLED')).toBe('badge-gray')
+    expect(getWorkOrderBadgeLabel('CANCELLED')).toBe('ยกเลิก')
   })
 })

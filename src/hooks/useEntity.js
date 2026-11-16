@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useRealtimeTables } from '../api/realtimeSync'
+import { useRealtimeTables, triggerLocalTableChange } from '../api/realtimeSync'
 
 export default function useEntity(api) {
   const [data,    setData]    = useState([])
@@ -73,12 +73,24 @@ export default function useEntity(api) {
       ? await api.update(targetId, item)
       : await api.create(item)
     await load({ silent: true })
+    const targetTable = api?.tableName || (Array.isArray(realtimeTables) ? realtimeTables[0] : null)
+    if (targetTable) {
+      try {
+        triggerLocalTableChange(targetTable, { eventType: isUpdate ? 'UPDATE' : 'INSERT', new: res || item })
+      } catch {}
+    }
     return res
   }
 
   const remove = async (id) => {
     await api.delete(id)
     await load({ silent: true })
+    const targetTable = api?.tableName || (Array.isArray(realtimeTables) ? realtimeTables[0] : null)
+    if (targetTable) {
+      try {
+        triggerLocalTableChange(targetTable, { eventType: 'DELETE', old: { id } })
+      } catch {}
+    }
   }
 
   return { data, loading, error, load, save, remove }

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, ClipboardList } from 'lucide-react'
+import { getWorkOrderBadgeClass, getWorkOrderBadgeLabel } from './dashboardHelpers.jsx'
 
 export function DashboardWorkOrders({ stats, t, setSelectedWO, getWorkOrderDetails, statusLabel }) {
   return (
@@ -54,8 +55,8 @@ export function DashboardWorkOrders({ stats, t, setSelectedWO, getWorkOrderDetai
                     </span>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
-                    <span className={`badge ${wo.Status==='COMPLETED'?'badge-green':wo.Status==='IN_PROGRESS'?'badge-orange':wo.Status==='OPEN'?'badge-blue':wo.Status==='WAITING_DYE_TEST'?'badge-teal':'badge-gray'}`}>
-                      {wo.Status==='COMPLETED'?'เสร็จสิ้น':wo.Status==='IN_PROGRESS'?'กำลังทำ':(statusLabel(wo.Status) || wo.Status)}
+                    <span className={`badge ${getWorkOrderBadgeClass(wo.Status)}`}>
+                      {getWorkOrderBadgeLabel(wo.Status)}
                     </span>
                   </td>
                 </tr>
