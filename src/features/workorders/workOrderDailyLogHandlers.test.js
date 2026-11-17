@@ -98,13 +98,13 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(ok.setDailyLogJob).toHaveBeenCalled()
   })
 
-  it('save: transitions WAITING_TECH to IN_PROGRESS when technicians are chosen', async () => {
+  it('save: saves user-selected status and assigned technicians cleanly', async () => {
     const waitingJob = { id: 'job-w', Job_ID: 'JOB-W', Status: 'WAITING_TECH', Technicians: '-' }
     const ok = deps({
       dailyLogJob: waitingJob,
       allJobs: [waitingJob],
       dailyLogDetails: 'ตรวจเช็คแล้ว เริ่มเข้าทำ',
-      dailyLogStatus: 'WAITING_TECH',
+      dailyLogStatus: 'IN_PROGRESS',
       dailyLogTechs: ['ช่างเอก'],
       setDailyLogSubmitting: vi.fn(),
       setDailyLogModalOpen: vi.fn(),

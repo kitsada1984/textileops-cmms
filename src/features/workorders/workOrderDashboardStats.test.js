@@ -202,7 +202,7 @@ describe('buildDashboardTasks deduplication & completeness', () => {
     expect(filterTrackingRows(tasks, { selectedMonth: 4, displayYear: 2026, quickChip: 'ALL' })).toHaveLength(0)
   })
 
-  it('maps unassigned work orders (Technicians: "-") to WAITING_TECH status', () => {
+  it('preserves user-assigned status for unassigned work orders while SLA indicates waiting tech', () => {
     const tasks = buildDashboardTasks({
       allJobs: [
         makeJob({ id: 10, Job_ID: 'WO-NO-TECH', WO_ID: 'WO-NO-TECH', Status: 'IN_PROGRESS', Technicians: '-', StartDate: '2026-03-01' }),
@@ -210,6 +210,8 @@ describe('buildDashboardTasks deduplication & completeness', () => {
       repairRequests: [],
     })
     expect(tasks).toHaveLength(1)
-    expect(tasks[0].status).toBe('WAITING_TECH')
+    expect(tasks[0].status).toBe('IN_PROGRESS')
+    expect(tasks[0].sla.isWaitingTech).toBe(true)
+    expect(tasks[0].sla.label).toBe('รอช่าง')
   })
 })

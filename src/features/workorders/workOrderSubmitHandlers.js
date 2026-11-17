@@ -197,11 +197,6 @@ export async function quickStatusChange({
     return
   }
 
-  if (nextMeta.value === 'IN_PROGRESS' && !hasAssignedTechnicians(job)) {
-    toast?.warning?.('กรุณามอบหมายช่างก่อนเปลี่ยนเป็นสถานะกำลังทำ (หรือแก้ไขใบสั่งงานเพื่อเลือกช่าง)')
-    return
-  }
-
   try {
     const payload = {
       ...job,

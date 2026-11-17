@@ -960,11 +960,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc})`)
     }
     setEditTechs((prev) => toggleMultiFilterValue(prev, techName))
-    if (isAdding && (editJob?.Status === 'WAITING_TECH' || editJob?.Status === 'รอช่าง')) {
-      setEditJob((prev) => (prev ? { ...prev, Status: 'IN_PROGRESS' } : prev))
-    } else if (!isAdding && editTechs.length === 1 && editJob?.Status === 'IN_PROGRESS') {
-      setEditJob((prev) => (prev ? { ...prev, Status: 'WAITING_TECH' } : prev))
-    }
   }
 
   // Submit Start New Job

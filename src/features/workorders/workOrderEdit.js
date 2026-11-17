@@ -95,14 +95,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
   const detailVal = editJob.Comment || editJob.Details || ''
   const validTechs = parseAssignedTechList(editTechs)
   const hasTech = validTechs.length > 0
-  let nextStatus = editJob.Status || 'IN_PROGRESS'
-  if (!isFinished) {
-    if (!hasTech) {
-      nextStatus = 'WAITING_TECH'
-    } else if (editJob.Status === 'WAITING_TECH' || editJob.Status === 'รอช่าง') {
-      nextStatus = 'IN_PROGRESS'
-    }
-  }
+  const nextStatus = editJob.Status || 'IN_PROGRESS'
   const techStr = validTechs.join(', ')
   return {
     ...editJob,

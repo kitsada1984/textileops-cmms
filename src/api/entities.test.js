@@ -128,6 +128,7 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
       Job_ID: 'JOB-20261029-0001',
       JobType: 'PM',
       Status: 'IN_PROGRESS',
+      Technicians: 'ช่างหนึ่ง',
       StartTimestamp: new Date(2026, 9, 29, 8, 0, 0).toISOString(),
     }
     const fixedNow = new Date(2026, 9, 30, 11, 6, 0)
@@ -147,6 +148,7 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
       Job_ID: 'JOB-20261029-0002',
       JobType: 'REPAIR',
       Status: 'IN_PROGRESS',
+      Technicians: 'ช่างตั้ม',
       StartTimestamp: new Date(2026, 9, 29, 8, 0, 0).toISOString(),
       EndTimestamp: new Date(2026, 9, 30, 11, 6, 0).toISOString(),
     }
@@ -208,7 +210,7 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla1.isWaitingTech).toBe(true)
     expect(sla1.isPaused).toBe(true)
     expect(sla1.isOnTime).toBe(true)
-    expect(sla1.label).toBe('รอช่าง (หยุดเวลา)')
+    expect(sla1.label).toBe('รอช่าง')
     expect(sla1.badgeClass).toBe('badge-yellow')
     expect(sla1.daysText).toBe('0 วัน')
 
@@ -224,7 +226,7 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla2.isWaitingTech).toBe(true)
     expect(sla2.isPaused).toBe(true)
     expect(sla2.isOnTime).toBe(true)
-    expect(sla2.label).toBe('รอช่าง (หยุดเวลา)')
+    expect(sla2.label).toBe('รอช่าง')
     expect(sla2.badgeClass).toBe('badge-yellow')
 
     // Completed job with no technicians should NOT be treated as waiting tech

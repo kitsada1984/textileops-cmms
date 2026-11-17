@@ -3,11 +3,19 @@
 
 export function hasAssignedTechnicians(job = {}) {
   if (!job) return false
-  const raw = String(job.Technicians || job.Tech || job.technicians || job.Technician || job.AssignedTech || '').trim()
-  if (!raw || raw === '-' || raw === '—' || raw === '[]' || raw === 'ยังไม่มอบหมาย') {
+  const raw = job.Technicians !== undefined ? job.Technicians : (job.Tech || job.technicians || job.Technician || job.AssignedTech || '')
+  if (Array.isArray(raw)) {
+    const list = raw
+      .map((t) => (typeof t === 'string' ? t.trim() : String(t?.Name || t?.name || '').trim()))
+      .filter((s) => s && !['', '-', '—', '--', '[]', 'ยังไม่มอบหมาย', 'null', 'undefined'].includes(s))
+    return list.length > 0
+  }
+  const str = String(raw).trim()
+  if (!str || str === '-' || str === '—' || str === '--' || str === '[]' || str === 'ยังไม่มอบหมาย' || str === 'null' || str === 'undefined') {
     return false
   }
-  return true
+  const parts = str.split(',').map((s) => s.trim()).filter((s) => s && !['', '-', '—', '--', '[]', 'ยังไม่มอบหมาย', 'null', 'undefined'].includes(s))
+  return parts.length > 0
 }
 
 export function isJobWaitingTech(job = {}) {
@@ -19,11 +27,7 @@ export function isJobWaitingTech(job = {}) {
   if (status === 'WAITING_TECH' || status === 'รอช่าง') {
     return true
   }
-  const hasTechField = 'Technicians' in job || 'Tech' in job || 'technicians' in job || 'Technician' in job || 'AssignedTech' in job
-  if (hasTechField && !hasAssignedTechnicians(job)) {
-    return true
-  }
-  return false
+  return !hasAssignedTechnicians(job)
 }
 
 export function resolveSlaStart(job) {
@@ -114,7 +118,7 @@ export function buildWaitingTechSla(targetDays, targetHours, directHours = 0) {
     isOnTime: true,
     isWaitingTech: true,
     isPaused: true,
-    label: 'รอช่าง (หยุดเวลา)',
+    label: 'รอช่าง',
     badgeClass: 'badge-yellow',
     activeInterruption: null,
   }

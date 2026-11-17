@@ -69,18 +69,18 @@ describe('workOrderModalOpeners characterization', () => {
     })
   })
 
-  it('buildEditModalState: filters out sentinel placeholder "-" from editTechs and assigns WAITING_TECH status', () => {
+  it('buildEditModalState: filters out sentinel placeholder "-" from editTechs and preserves user status', () => {
     const s = buildEditModalState({
       Job_ID: 'JOB-999', Status: 'IN_PROGRESS', Comment: '', Technicians: '-',
     })
     expect(s.editTechs).toEqual([])
-    expect(s.editJob.Status).toBe('WAITING_TECH')
+    expect(s.editJob.Status).toBe('IN_PROGRESS')
   })
 
-  it('buildDailyLogModalState: filters out sentinel placeholder "-" from techs and assigns WAITING_TECH status', () => {
+  it('buildDailyLogModalState: filters out sentinel placeholder "-" from techs and preserves user status', () => {
     const fresh = { id: '1', Job_ID: 'JOB-999', Status: 'IN_PROGRESS', Technicians: '-' }
     const s = buildDailyLogModalState([fresh], fresh)
     expect(s.techs).toEqual([])
-    expect(s.status).toBe('WAITING_TECH')
+    expect(s.status).toBe('IN_PROGRESS')
   })
 })

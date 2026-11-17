@@ -110,20 +110,20 @@ describe('normalizeWorkOrderRow', () => {
     expect(fromZero.WorkingDurationText).toBe('')
   })
 
-  it('normalizes ongoing work orders without technicians to WAITING_TECH status', () => {
+  it('preserves user-selected status regardless of technician assignment', () => {
     const noTechJob = normalizeWorkOrderRow({
       id: 'no-tech-1',
       Status: 'IN_PROGRESS',
       Technicians: '-',
     })
-    expect(noTechJob.Status).toBe('WAITING_TECH')
+    expect(noTechJob.Status).toBe('IN_PROGRESS')
 
     const emptyTechJob = normalizeWorkOrderRow({
       id: 'no-tech-2',
-      Status: 'OPEN',
+      Status: 'WAITING_PARTS',
       Technicians: '',
     })
-    expect(emptyTechJob.Status).toBe('WAITING_TECH')
+    expect(emptyTechJob.Status).toBe('WAITING_PARTS')
 
     const withTechJob = normalizeWorkOrderRow({
       id: 'with-tech-1',

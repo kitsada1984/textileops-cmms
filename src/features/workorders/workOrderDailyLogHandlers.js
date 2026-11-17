@@ -57,12 +57,7 @@ export async function saveDailyLog({
       : fallbackTechs
     const hasTech = effectiveTechs.length > 0
 
-    let nextStatus = dailyLogStatus
-    if (hasTech && (dailyLogStatus === 'WAITING_TECH' || dailyLogStatus === 'รอช่าง')) {
-      nextStatus = 'IN_PROGRESS'
-    } else if (!hasTech && dailyLogStatus !== 'COMPLETED' && dailyLogStatus !== 'CANCELLED') {
-      nextStatus = 'WAITING_TECH'
-    }
+    const nextStatus = dailyLogStatus || currentJob.Status || 'IN_PROGRESS'
 
     const nextMeta = getWorkOrderStatusMeta(nextStatus)
     const logsJson = JSON.stringify(updatedLogs)

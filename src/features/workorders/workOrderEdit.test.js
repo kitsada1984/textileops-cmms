@@ -153,28 +153,26 @@ describe('workOrderEdit characterization', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
-  it('buildEditJobPayload: auto-transitions WAITING_TECH to IN_PROGRESS when technicians are assigned', () => {
-    const editJob = {
+  it('buildEditJobPayload: preserves user-selected status when technicians are assigned or removed', () => {
+    const waitingJob = {
       Job_ID: 'JOB-WAIT-1',
       Status: 'WAITING_TECH',
       Comment: 'ซ่อมด่วน',
       Technicians: '-',
     }
-    const p = buildEditJobPayload(editJob, ['ช่างหนึ่ง'], user)
-    expect(p.Status).toBe('IN_PROGRESS')
-    expect(p.Technicians).toBe('ช่างหนึ่ง')
-  })
+    const p1 = buildEditJobPayload(waitingJob, ['ช่างหนึ่ง'], user)
+    expect(p1.Status).toBe('WAITING_TECH')
+    expect(p1.Technicians).toBe('ช่างหนึ่ง')
 
-  it('buildEditJobPayload: transitions to WAITING_TECH when all technicians are removed', () => {
-    const editJob = {
+    const inProgressJob = {
       Job_ID: 'JOB-INP-1',
       Status: 'IN_PROGRESS',
       Comment: 'ซ่อมมอเตอร์',
       Technicians: 'ช่างหนึ่ง',
     }
-    const p = buildEditJobPayload(editJob, [], user)
-    expect(p.Status).toBe('WAITING_TECH')
-    expect(p.Technicians).toBe('')
+    const p2 = buildEditJobPayload(inProgressJob, [], user)
+    expect(p2.Status).toBe('IN_PROGRESS')
+    expect(p2.Technicians).toBe('')
   })
 
   it('syncEditedDateFields syncs StartTimestamp when StartTime is an ISO string', () => {
