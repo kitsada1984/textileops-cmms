@@ -198,13 +198,14 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
   })
 
   it('calculateSlaPerformance pauses duration and sets waiting tech badge when job has no assigned technicians', () => {
-    // Ongoing job with Status = WAITING_TECH
+    // Option 2 (แบบที่ 2): Shows actual calendar elapsed duration (e.g. 5 วัน) with yellow "รอช่าง" badge and isOnTime: true
     const waitingJob = {
       Job_ID: 'JOB-WAITING-01',
       JobType: 'PM',
       Status: 'WAITING_TECH',
       Technicians: '-',
-      StartTimestamp: new Date(2026, 10, 2, 8, 0, 0).toISOString(),
+      StartTimestamp: '2026-11-10T08:00:00.000Z',
+      EndTimestamp: '2026-11-15T08:00:00.000Z',
     }
     const sla1 = calculateSlaPerformance(waitingJob, { PM: 2.0 }, 12)
     expect(sla1.isWaitingTech).toBe(true)
@@ -212,15 +213,17 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla1.isOnTime).toBe(true)
     expect(sla1.label).toBe('รอช่าง')
     expect(sla1.badgeClass).toBe('badge-yellow')
-    expect(sla1.daysText).toBe('0 วัน')
+    expect(sla1.daysCount).toBe(5)
+    expect(sla1.daysText).toBe('5 วัน')
 
-    // Ongoing job with Status = IN_PROGRESS but Technicians = '-'
+    // Ongoing job with Status = IN_PROGRESS but Technicians = '-' (e.g. JOB-20261110-0002 DA-301M)
     const noTechInProgressJob = {
       Job_ID: 'JOB-WAITING-02',
       JobType: 'SETUP',
       Status: 'IN_PROGRESS',
       Technicians: '-',
-      StartTimestamp: new Date(2026, 10, 10, 16, 59, 15).toISOString(),
+      StartTimestamp: '2026-11-10T16:59:15.000Z',
+      EndTimestamp: '2026-11-16T09:30:00.000Z',
     }
     const sla2 = calculateSlaPerformance(noTechInProgressJob, { SETUP: 1.0 }, 12)
     expect(sla2.isWaitingTech).toBe(true)
@@ -228,6 +231,24 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla2.isOnTime).toBe(true)
     expect(sla2.label).toBe('รอช่าง')
     expect(sla2.badgeClass).toBe('badge-yellow')
+    expect(sla2.daysCount).toBe(5)
+    expect(sla2.daysText).toBe('5 วัน')
+
+    // Waiting job with direct WorkingHoursDecimal fallback when start timestamp is absent
+    const noStartWaitingJob = {
+      Job_ID: 'JOB-WAITING-03',
+      JobType: 'PM',
+      Status: 'WAITING_TECH',
+      WorkingHoursDecimal: 72,
+    }
+    const slaFallback = calculateSlaPerformance(noStartWaitingJob, { PM: 2.0 }, 12)
+    expect(slaFallback.isWaitingTech).toBe(true)
+    expect(slaFallback.isPaused).toBe(true)
+    expect(slaFallback.isOnTime).toBe(true)
+    expect(slaFallback.label).toBe('รอช่าง')
+    expect(slaFallback.badgeClass).toBe('badge-yellow')
+    expect(slaFallback.daysCount).toBe(3)
+    expect(slaFallback.daysText).toBe('3 วัน')
 
     // Completed job with no technicians should NOT be treated as waiting tech
     const completedJob = {

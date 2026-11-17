@@ -97,7 +97,21 @@ export function buildEmptySla(targetDays, targetHours) {
   }
 }
 
-export function buildWaitingTechSla(targetDays, targetHours, directHours = 0) {
+export function buildWaitingTechSla(targetDays, targetHours, directHours = 0, durationResult = null) {
+  if (durationResult) {
+    return {
+      targetDays,
+      targetHours,
+      ...durationResult,
+      isOnTime: true,
+      isWaitingTech: true,
+      isPaused: true,
+      label: 'รอช่าง',
+      badgeClass: 'badge-yellow',
+      activeInterruption: durationResult.activeInterruption || null,
+    }
+  }
+
   const hours = typeof directHours === 'number' ? directHours : parseFloat(directHours) || 0
   const daysCount = Math.max(0, Math.floor(hours / 24))
   const daysText = `${daysCount} วัน`

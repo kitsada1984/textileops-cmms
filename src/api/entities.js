@@ -997,14 +997,14 @@ export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESI
     return buildEmptySla(targetDays, targetHours)
   }
 
-  if (isWaitingTech) {
-    const directHours = parseFloat(job.WorkingHoursDecimal || job['Working Hours'] || job.Duration) || 0
-    return buildWaitingTechSla(targetDays, targetHours, directHours)
-  }
-
   const endTimestamp = job.EndTimestamp || job['End Timestamp'] || (job.EndDate && job.EndTime ? `${job.EndDate}T${job.EndTime}` : null) || (isCompleted ? (job.completed_at || job.updated_at) : new Date().toISOString())
   const interruptions = job.Interruption_Logs || job.interruption_logs || job.Lost_Time_Logs || []
   const durationResult = calculateDuration(startTimestamp, endTimestamp, interruptions, excludeSunday)
+
+  if (isWaitingTech) {
+    const directHours = parseFloat(job.WorkingHoursDecimal || job['Working Hours'] || job.Duration) || 0
+    return buildWaitingTechSla(targetDays, targetHours, directHours, durationResult)
+  }
 
   const netHours = resolveSlaNetHours(job, isCompleted, durationResult)
 
