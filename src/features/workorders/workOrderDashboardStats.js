@@ -329,23 +329,25 @@ function buildRepairRequestTask(rawReq, kpiTargets) {
   const techText = pickStr(req.technician_name, req.completed_by)
   const hasTech = Boolean(techText)
   const statusMeta = normalizeDashboardStatus(req.status, { hasTech })
+  const isClosed = statusMeta.isCompleted || statusMeta.isCancelled
   const startIso = pickStr(req.approved_at, req.created_at, req.updated_at)
-  const endIso = pickStr(req.completed_at)
-  const dates = resolveDateMeta(startIso, endIso, '')
+  const endIso = isClosed ? pickStr(req.completed_at) : ''
+  const dates = resolveDateMeta(startIso, endIso, pickStr(req.created_at))
 
   const sla = resolveTaskSla(
     {
       JobType: 'REPAIR',
       Status: statusMeta.value,
+      Technicians: techText,
       StartTimestamp: startIso,
       EndTimestamp: endIso,
-      WorkingHoursDecimal: req.net_working_hours,
+      WorkingHoursDecimal: statusMeta.isCompleted ? req.net_working_hours : undefined,
       Interruption_Logs: req.interruption_logs || [],
     },
     statusMeta,
     kpiTargets,
   )
-  const hours = parseFloat(req.net_working_hours || sla.netHoursDecimal) || 0
+  const hours = parseFloat((statusMeta.isCompleted ? req.net_working_hours : 0) || sla.netHoursDecimal) || 0
   const fallbackLogText = pickStr(req.repair_details, req.approval_notes)
   const reqIdStr = pickStr(req.id, req._id, req.request_no)
 

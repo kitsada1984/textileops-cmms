@@ -43,6 +43,7 @@ describe('Public export stability', () => {
     expectFunctions(repair, [
       'createRepairRequest', 'approveRepairRequest', 'completeRepairRequest', 'updateRepairRequest',
       'deleteRepairRequestCascade', 'isWorkOrderLinkedToRepair',
+      'mapRepairStatusToWorkOrderStatus', 'syncRepairWorkOrderRecord',
       'sanitizeRepairRequestPayload', 'normalizeRepairRecord', 'encodeRepairProblemDescription',
       'buildMonthlyRequestNo', 'buildRepairWorkOrderPayload', 'durationHoursBetween',
       'dispatchNewRepairNotification', 'dispatchTechnicianAssignedNotification',

@@ -84,6 +84,11 @@ function syncEditedDateFields(editJob) {
         if (editJob.DateEnd) patch.DateEnd = endIso
       }
     }
+  } else if (editJob.EndDate === '') {
+    patch.EndDate = ''
+    patch.EndTime = ''
+    patch.EndTimestamp = ''
+    patch.DateEnd = ''
   }
   return patch
 }

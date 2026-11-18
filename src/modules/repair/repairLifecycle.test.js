@@ -10,12 +10,15 @@ import {
   updateRepairRequest,
   deleteRepairRequestCascade,
   isWorkOrderLinkedToRepair,
+  mapRepairStatusToWorkOrderStatus,
+  syncRepairWorkOrderRecord,
   sanitizeRepairRequestPayload,
   REPAIR_REQUEST_COLUMNS,
 } from './repairLifecycle'
 import { supabase } from '../../supabase'
 import * as telegramUtils from '../../utils/telegram'
 import * as lineUtils from '../../utils/line'
+import * as realtimeSync from '../../api/realtimeSync'
 
 vi.mock('../../supabase', () => ({
   supabase: {
@@ -411,6 +414,114 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(res.deletedWorkOrderIds).toEqual([])
       expect(deletedRepairId).toBe(101)
       expect(mockWorkOrderApi.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('syncRepairWorkOrderRecord & local realtime triggers', () => {
+    it('mapRepairStatusToWorkOrderStatus converts repair statuses cleanly', () => {
+      expect(mapRepairStatusToWorkOrderStatus('COMPLETED')).toBe('COMPLETED')
+      expect(mapRepairStatusToWorkOrderStatus('WAIT_PARTS')).toBe('WAITING_PARTS')
+      expect(mapRepairStatusToWorkOrderStatus('REJECTED')).toBe('CANCELLED')
+      expect(mapRepairStatusToWorkOrderStatus('APPROVED', 'ช่างเอ')).toBe('IN_PROGRESS')
+      expect(mapRepairStatusToWorkOrderStatus('PENDING', '')).toBe('WAITING_TECH')
+    })
+
+    it('creates synced work order on first completion and updates existing synced work order when edited or reopened', async () => {
+      const createdPayloads = []
+      const updatedCalls = []
+      const baseRecord = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        KI: '261382',
+        Design: 'RAY-051',
+        problem_description: 'เข็มหัก',
+        problem_cause: 'เครื่องจักร',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      // 1. Not yet synced -> creates
+      const woApiNew = {
+        list: vi.fn().mockResolvedValue([]),
+        create: vi.fn().mockImplementation((p) => {
+          createdPayloads.push(p)
+          return Promise.resolve({ id: 'wo-new', ...p })
+        }),
+        update: vi.fn(),
+      }
+      const resCreate = await syncRepairWorkOrderRecord(baseRecord, { workOrderApi: woApiNew })
+      expect(resCreate.action).toBe('created')
+      expect(createdPayloads).toHaveLength(1)
+      expect(createdPayloads[0].WO_ID).toBe('WO-RR202611-0009')
+      expect(createdPayloads[0].Tech).toBe('ช่างสมชาย')
+      expect(createdPayloads[0].Status).toBe('COMPLETED')
+
+      // 2. Non-completed repair with no synced WO does not spam workorders table
+      const resSkip = await syncRepairWorkOrderRecord(
+        { ...baseRecord, status: 'IN_PROGRESS' },
+        { workOrderApi: woApiNew }
+      )
+      expect(resSkip.action).toBe('none')
+
+      // 3. Already synced -> editing fields updates existing WO instead of ignoring
+      const existingWo = {
+        id: 'wo-501',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'COMPLETED',
+        Tech: 'ช่างเก่า',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202611-0009', req_id: 501 }),
+      }
+      const woApiExisting = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        create: vi.fn(),
+        update: vi.fn().mockImplementation((id, patch) => {
+          updatedCalls.push({ id, patch })
+          return Promise.resolve({ id, ...patch })
+        }),
+      }
+      const resUpdate = await syncRepairWorkOrderRecord(
+        { ...baseRecord, technician_name: 'ช่างใหม่', problem_cause: 'คน' },
+        { workOrderApi: woApiExisting }
+      )
+      expect(resUpdate.action).toBe('updated')
+      expect(updatedCalls[0].id).toBe('wo-501')
+      expect(updatedCalls[0].patch.Tech).toBe('ช่างใหม่')
+      expect(updatedCalls[0].patch.ProblemCause).toBe('คน')
+      expect(woApiExisting.create).not.toHaveBeenCalled()
+
+      // 4. Reopening completed repair away from COMPLETED updates synced WO to active and clears end timestamps
+      const resReopen = await syncRepairWorkOrderRecord(
+        { ...baseRecord, status: 'WAIT_PARTS', technician_name: 'ช่างใหม่' },
+        { workOrderApi: woApiExisting }
+      )
+      expect(resReopen.action).toBe('updated')
+      expect(updatedCalls[1].patch.Status).toBe('WAITING_PARTS')
+      expect(updatedCalls[1].patch.EndTime).toBe('')
+      expect(updatedCalls[1].patch.DateEnd).toBe('')
+    })
+
+    it('emits triggerLocalTableChange on updateRepairRequest and deleteRepairRequestCascade', async () => {
+      const spy = vi.spyOn(realtimeSync, 'triggerLocalTableChange')
+      const mockSingle = vi.fn().mockResolvedValue({ data: { id: 'RR-EMIT', status: 'IN_PROGRESS' }, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+      await updateRepairRequest('RR-EMIT', { status: 'IN_PROGRESS' })
+      expect(spy).toHaveBeenCalledWith('repair_requests', expect.objectContaining({ eventType: 'UPDATE' }))
+
+      await deleteRepairRequestCascade('RR-EMIT', {
+        targetRecord: { id: 'RR-EMIT', request_no: 'RR-E' },
+        workOrderApi: { list: vi.fn().mockResolvedValue([]) },
+        repairRequestApi: { delete: vi.fn().mockResolvedValue() },
+      })
+      expect(spy).toHaveBeenCalledWith('repair_requests', expect.objectContaining({ eventType: 'DELETE' }))
+      spy.mockRestore()
     })
   })
 });

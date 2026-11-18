@@ -198,8 +198,10 @@ export async function quickStatusChange({
   }
 
   try {
+    const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
     const payload = {
       ...job,
+      ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
       Status: nextMeta.value,
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     }

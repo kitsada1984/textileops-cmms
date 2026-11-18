@@ -207,4 +207,24 @@ describe('workOrderEdit characterization', () => {
     await saveEditJob(base)
     expect(saveJob).not.toHaveBeenCalled()
   })
+
+  it('clears EndTimestamp and DateEnd when admin clears EndDate in edit form', () => {
+    const p = buildEditJobPayload(
+      {
+        Job_ID: 'JOB-CLEAR-END',
+        Status: 'IN_PROGRESS',
+        EndDate: '',
+        EndTime: '17:00:00',
+        EndTimestamp: '2026-11-10T10:00:00.000Z',
+        DateEnd: '2026-11-10T10:00:00.000Z',
+      },
+      ['ช่างA'],
+      user
+    )
+
+    expect(p.EndDate).toBe('')
+    expect(p.EndTime).toBe('')
+    expect(p.EndTimestamp).toBe('')
+    expect(p.DateEnd).toBe('')
+  })
 })

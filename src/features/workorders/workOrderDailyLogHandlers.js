@@ -59,12 +59,15 @@ export async function saveDailyLog({
 
     const nextStatus = dailyLogStatus || currentJob.Status || 'IN_PROGRESS'
 
+    const currentMeta = getWorkOrderStatusMeta(currentJob.Status)
     const nextMeta = getWorkOrderStatusMeta(nextStatus)
+    const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
     const logsJson = JSON.stringify(updatedLogs)
     const techStr = effectiveTechs.join(', ')
 
     const payload = {
       ...currentJob,
+      ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
       DailyLogs: logsJson,
       daily_logs: logsJson,
       Status: nextMeta.value,
@@ -99,7 +102,7 @@ export async function saveDailyLog({
 export async function confirmCancelJob({
   dailyLogJob, cancelJobReason, allJobs, user,
   saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
-  toast,
+  toast, cylinders = [],
 }) {
   if (!dailyLogJob) return
   const reason = cancelJobReason.trim()
@@ -126,6 +129,12 @@ export async function confirmCancelJob({
       'ยกเลิกใบสั่งงานสำเร็จ',
       `${currentJob.Job_ID || currentJob['Job ID'] || currentJob.WO_ID} • สถานะ: ยกเลิก`
     )
+
+    if (String(payload?.JobType || currentJob?.JobType || '').toUpperCase() === 'PM') {
+      syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
+        console.warn('[WorkOrders] Failed to sync cancelled PM work order to monthly schedule:', e)
+      })
+    }
 
     setCancelJobModalOpen(false)
     setDailyLogModalOpen(false)

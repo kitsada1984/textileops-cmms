@@ -25,10 +25,10 @@ import {
   createRepairRequest,
   updateRepairRequest,
   deleteRepairRequestCascade,
+  syncRepairWorkOrderRecord,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
-  buildRepairWorkOrderPayload,
   dispatchRepairCompletedNotification,
   REPAIR_PRIORITY_OPTIONS,
   REPAIR_TYPE_OPTIONS,
@@ -86,7 +86,7 @@ export function calculateRepairDaysDuration(row) {
   return `${days} วัน`
 }
 
-export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null, onRepairDeleted = null } = {}) {
+export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null, onRepairDeleted = null, onRepairChanged = null } = {}) {
   const { t } = useT()
   const { user } = useAuth()
   const { canAdd, canEdit, canDelete } = usePagePerms('workorders')
@@ -321,49 +321,24 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
     setDetailRec(null)
   }
 
-  // Shared COMPLETED side effects (LINE notify + WO/KPI sync), used by
-  // both the full edit form and the drawer's quick status dropdown so a
-  // status change to COMPLETED behaves identically from either path.
+  // Shared side effects (LINE notify + WO/KPI/Dashboard sync), used by both
+  // the full edit form and the drawer's quick status dropdown so status edits
+  // and synced work orders stay consistent across dashboard & monthly plans.
   const syncCompletedRepair = async (savedRecord, wasCompleted, fallback = {}) => {
-    // Notify LINE/Telegram when a request is closed from this form
-    // (the QR flow already notifies on completion - keep both in sync).
     if (savedRecord && savedRecord.status === 'COMPLETED' && !wasCompleted) {
       dispatchRepairCompletedNotification(savedRecord).catch((err) => {
         console.warn('[RepairRequests] Completion notify warning:', err)
       })
     }
 
-    // Auto-Sync Q1: If status is COMPLETED, sync to Work Orders & Tech KPI
-    if (savedRecord && savedRecord.status === 'COMPLETED') {
-      try {
-        const reqNo = savedRecord.request_no || fallback.request_no || `REQ-${String(savedRecord.id || Date.now()).slice(0, 6)}`
-        const techName = savedRecord.technician_name || savedRecord.completed_by || fallback.technician_name || fallback.completed_by || 'ช่างซ่อมบำรุง'
-        const startTimeStr = savedRecord.approved_at || savedRecord.created_at || new Date().toISOString()
-        const endTimeStr = savedRecord.completed_at || new Date().toISOString()
-        const diffMs = Math.max(0, new Date(endTimeStr) - new Date(startTimeStr))
-        const durationHours = Math.max(0.25, Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100)
-
-        // Only real DB columns + duplicate guard (saving a completed record
-        // twice must not create a second work order).
-        const woId = `WO-${reqNo}`
-        const existingWOs = await WorkOrderAPI.list().catch(() => [])
-        const alreadySynced = (Array.isArray(existingWOs) ? existingWOs : []).some(
-          (w) => String(w.WO_ID || '') === woId
-        )
-        if (!alreadySynced) {
-          await WorkOrderAPI.create(buildRepairWorkOrderPayload({
-            woId,
-            record: { ...savedRecord, repair_details: savedRecord.repair_details || fallback.repair_details },
-            techName,
-            startIso: startTimeStr,
-            endIso: endTimeStr,
-            durationHours,
-            detail: savedRecord.repair_details || fallback.repair_details || '',
-          }))
-        }
-      } catch (woSyncErr) {
-        console.warn('Work order auto-sync from RepairRequests warning:', woSyncErr)
-      }
+    try {
+      return await syncRepairWorkOrderRecord(savedRecord, {
+        fallback,
+        workOrderApi: WorkOrderAPI,
+      })
+    } catch (woSyncErr) {
+      console.warn('Work order auto-sync from RepairRequests warning:', woSyncErr)
+      return { action: 'none', workOrder: null }
     }
   }
 
@@ -394,9 +369,12 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
         }
       }
 
+      const wasCompleted = existing?.status === 'COMPLETED'
       let completedAt = form.completed_at
       if (form.status === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
+      } else if (isEdit && wasCompleted && form.status !== 'COMPLETED' && form.status !== 'CANCELLED') {
+        completedAt = null
       }
       let completedBy = form.completed_by
       if (form.status === 'COMPLETED' && !completedBy) {
@@ -407,7 +385,7 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
         ...form,
         ...(requestNo ? { request_no: requestNo } : {}),
         cylinder_serial: serialForSave,
-        ...(completedAt ? { completed_at: completedAt } : {}),
+        ...(completedAt !== undefined ? { completed_at: completedAt } : {}),
         ...(completedBy ? { completed_by: completedBy } : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           Design: form.Design,
@@ -430,8 +408,8 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
         await load()
       }
 
-      const wasCompleted = existing?.status === 'COMPLETED'
-      await syncCompletedRepair(savedRecord, wasCompleted, form)
+      const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, form)
+      onRepairChanged?.({ type: isEdit ? 'update' : 'create', record: savedRecord, woSyncAction: woSyncRes?.action })
 
       toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `${form.request_no || serialForSave}`)
       setModal(false)
@@ -450,6 +428,7 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
       })
       await remove(id)
       onRepairDeleted?.(result)
+      onRepairChanged?.({ type: 'delete', ...result })
       toast.success('ลบข้อมูลสำเร็จ')
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
   }
@@ -474,12 +453,15 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
         if (!rec.completed_by) {
           updateData.completed_by = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
         }
+      } else if (wasCompleted && nextStatus !== 'COMPLETED' && nextStatus !== 'CANCELLED') {
+        updateData.completed_at = null
       }
       const { data: saved } = await updateRepairRequest(id, updateData)
       const savedRecord = { ...rec, ...(saved || {}), ...updateData }
-      await syncCompletedRepair(savedRecord, wasCompleted, rec)
+      const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, rec)
       setDetailRec(savedRecord)
       await load()
+      onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
       toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[nextStatus] || nextStatus)
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
     finally { setStatusSaving(false) }

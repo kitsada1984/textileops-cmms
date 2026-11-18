@@ -111,4 +111,38 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(openCompleteModal).toHaveBeenCalledWith(job)
     expect(saveJob).not.toHaveBeenCalled()
   })
+
+  it('quickStatusChange: clears end timestamps when reopening a COMPLETED job back to active', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const completedJob = {
+      id: '2',
+      Job_ID: 'JOB-002',
+      Status: 'COMPLETED',
+      JobType: 'REPAIR',
+      EndDate: '2026-11-10',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-11-10T10:00:00.000Z',
+      DateEnd: '2026-11-10T10:00:00.000Z',
+    }
+
+    await quickStatusChange({
+      job: completedJob,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('IN_PROGRESS')
+    expect(saved.EndDate).toBe('')
+    expect(saved.EndTime).toBe('')
+    expect(saved.EndTimestamp).toBe('')
+    expect(saved.DateEnd).toBe('')
+  })
 })

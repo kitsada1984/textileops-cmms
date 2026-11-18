@@ -744,10 +744,15 @@ export function WorkOrdersDashboard({
     ? `${THAI_MONTHS_SHORT[selectedMonth - 1]} ${dateFilter.displayYear + 543}`
     : ''
 
+  const monthlyScheduleTasks = useMemo(
+    () => filterDashboardTasks(allTasks.length > 0 ? allTasks : filteredTasks, { source: selectedSource }),
+    [allTasks, filteredTasks, selectedSource],
+  )
+
   if (viewMode === 'monthly') {
     return (
       <WorkOrdersMonthlyScheduleView
-        tasks={allTasks.length > 0 ? allTasks : filteredTasks}
+        tasks={monthlyScheduleTasks}
         selectedYear={dateFilter.displayYear}
         selectedMonth={selectedMonth || (new Date().getMonth() + 1)}
         availableYears={availableYears}

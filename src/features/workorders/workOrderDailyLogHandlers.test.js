@@ -126,4 +126,35 @@ describe('workOrderDailyLogHandlers behavior', () => {
     await saveDailyLog(d)
     expect(d.saveJob).not.toHaveBeenCalled()
   })
+
+  it('save: clears EndDate and EndTimestamp when reopening a COMPLETED job back to active', async () => {
+    const compJob = {
+      id: 'job-c',
+      Job_ID: 'JOB-C',
+      Status: 'COMPLETED',
+      EndDate: '2026-11-10',
+      EndTimestamp: '2026-11-10T10:00:00.000Z',
+      DateEnd: '2026-11-10T10:00:00.000Z',
+      EndTime: '17:00:00',
+    }
+    const ok = deps({
+      dailyLogJob: compJob,
+      allJobs: [compJob],
+      dailyLogDetails: 'เปิดงานแก้ไขเพิ่มเติม',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างเอก'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(ok)
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('IN_PROGRESS')
+    expect(payload.EndDate).toBe('')
+    expect(payload.EndTimestamp).toBe('')
+    expect(payload.DateEnd).toBe('')
+    expect(payload.EndTime).toBe('')
+  })
 })

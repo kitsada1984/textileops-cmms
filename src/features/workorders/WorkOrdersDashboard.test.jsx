@@ -238,4 +238,88 @@ describe('WorkOrdersDashboard live 2-source & interactive controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /กลับภาพรวมทั้งปี/ }))
     expect(screen.getByText('จุดคอขวดรายสถานะ (รวมรออนุมัติ เสร็จสิ้น และยกเลิก)')).toBeInTheDocument()
   })
+
+  it('keeps Top KPIs, 12-month progress bars, and Monthly Schedule View synchronized when jobs/repairs update', () => {
+    const initialJobs = [
+      {
+        id: 1,
+        Job_ID: 'WO-001',
+        WO_ID: 'WO-001',
+        MC: 'DA-101M',
+        JobType: 'REPAIR',
+        Status: 'IN_PROGRESS',
+        StartDate: '2026-03-05',
+        StartTimestamp: '2026-03-05T08:00:00',
+        Technicians: 'ช่างเอ',
+      },
+    ]
+    const initialRepairs = [
+      {
+        id: 702,
+        request_no: 'RR-202603-002',
+        machine_mc: 'DD-205',
+        status: 'PENDING',
+        problem_description: 'น้ำมันรั่วซึม',
+        created_at: '2026-03-10T09:30:00',
+      },
+    ]
+
+    const { rerender } = render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={initialJobs}
+        repairRequests={initialRepairs}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    // Before update: 0/2 completed in March (0%)
+    const marBarBefore = screen.getByTestId('month-bar-3')
+    expect(within(marBarBefore).getByText('0/2')).toBeInTheDocument()
+    expect(within(marBarBefore).getByText('0%')).toBeInTheDocument()
+
+    // Simulate update: WO-001 completed & RR-202603-002 completed + technician updated
+    const updatedJobs = [
+      {
+        ...initialJobs[0],
+        Status: 'COMPLETED',
+        EndDate: '2026-03-05',
+        EndTimestamp: '2026-03-05T12:00:00',
+        WorkingHoursDecimal: 4,
+      },
+    ]
+    const updatedRepairs = [
+      {
+        ...initialRepairs[0],
+        status: 'COMPLETED',
+        technician_name: 'ช่างบี',
+        completed_at: '2026-03-10T11:30:00',
+        net_working_hours: 2,
+      },
+    ]
+
+    rerender(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={updatedJobs}
+        repairRequests={updatedRepairs}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    // Top KPI & 12-month bar reflect 2/2 completed (100%) immediately
+    const marBarAfter = screen.getByTestId('month-bar-3')
+    expect(within(marBarAfter).getByText('2/2')).toBeInTheDocument()
+    expect(within(marBarAfter).getByText('100%')).toBeInTheDocument()
+
+    // Open Monthly Schedule View & verify live updates also reflect in timeline, monthly KPIs, and table
+    fireEvent.click(marBarAfter)
+    fireEvent.click(screen.getByRole('button', { name: /เปิดดูแผนความคืบหน้าเครื่อง & Design/ }))
+    expect(screen.getByText(/ความคืบหน้ารายเดือน: มีนาคม 2569/)).toBeInTheDocument()
+    expect(screen.getByText(/ความสำเร็จ 100%/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /ตารางรายการ/ }))
+    expect(screen.getByText('ช่างบี')).toBeInTheDocument()
+  })
 })

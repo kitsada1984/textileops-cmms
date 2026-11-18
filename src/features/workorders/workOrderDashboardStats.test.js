@@ -258,4 +258,41 @@ describe('buildDashboardTasks deduplication & completeness', () => {
     // 4. Soft-deleted repair request RR-777 is EXCLUDED from dashboard
     expect(tasks.some((t) => t.code === 'RR-777')).toBe(false)
   })
+
+  it('evaluates active assigned repair requests against SLA targets rather than locking them as waiting-tech', () => {
+    const tasks = buildDashboardTasks({
+      allJobs: [],
+      repairRequests: [
+        // Assigned tech & open for many days -> must evaluate real SLA (overdue), not 'รอช่าง'
+        makeRepair({
+          id: 901,
+          request_no: 'RR-ASSIGNED',
+          status: 'APPROVED',
+          technician_name: 'ช่างสมชาย',
+          approved_at: '2026-01-01T08:00:00.000Z',
+          completed_at: '2026-01-01T10:00:00.000Z', // stale timestamp from earlier edit
+        }),
+        // Unassigned -> still 'รอช่าง' (onTime: true)
+        makeRepair({
+          id: 902,
+          request_no: 'RR-UNASSIGNED',
+          status: 'PENDING',
+          technician_name: '',
+          created_at: '2026-01-01T08:00:00.000Z',
+        }),
+      ],
+      kpiTargets: { REPAIR: 1.0, DESIGN: 3.0, PM: 2.0, SETUP: 1.0 },
+    })
+
+    const assigned = tasks.find((t) => t.code === 'RR-ASSIGNED')
+    expect(assigned.status).toBe('IN_PROGRESS')
+    expect(assigned.sla.isWaitingTech).toBeUndefined()
+    expect(assigned.sla.isOverdue).toBe(true)
+    expect(assigned.endDate).toBe('')
+
+    const unassigned = tasks.find((t) => t.code === 'RR-UNASSIGNED')
+    expect(unassigned.sla.isWaitingTech).toBe(true)
+    expect(unassigned.sla.isOverdue).toBe(false)
+    expect(unassigned.sla.label).toBe('รอช่าง')
+  })
 })

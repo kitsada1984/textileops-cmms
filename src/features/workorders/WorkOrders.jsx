@@ -918,6 +918,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     loadRepairRequests()
   }, [rawJobs, currentTab])
 
+  useEffect(() => {
+    if (['dashboard', 'records', 'repair_requests'].includes(currentTab) && typeof loadJobs === 'function') {
+      loadJobs({ silent: true })
+    }
+  }, [currentTab, loadJobs])
+
   useRealtimeTables(['repair_requests'], loadRepairRequests, {
     debounceMs: 250,
     syncOnFocus: true,
@@ -939,12 +945,46 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
     if (deletedWorkOrderIds.length > 0 || deletedRequestNo) {
       if (typeof loadJobs === 'function') {
-        loadJobs()
+        loadJobs({ silent: true })
       }
     }
 
     loadRepairRequests()
   }, [loadJobs])
+
+  // Keeps WorkOrders, Dashboard, KPIs, and Monthly Progress synced on any repair create/edit/status/delete
+  const handleRepairChanged = useCallback((event) => {
+    if (!event) return
+    if (event.type === 'delete') {
+      handleRepairDeleted(event)
+      return
+    }
+    const rec = event.record
+    if (rec) {
+      const recId = String(rec.id ?? rec._id ?? '').trim()
+      const recNo = String(rec.request_no || '').trim().toUpperCase()
+      setRepairRequests((prev) => {
+        const list = Array.isArray(prev) ? prev : []
+        const exists = list.some((r) => {
+          const rId = String(r?.id ?? r?._id ?? '').trim()
+          const rNo = String(r?.request_no || '').trim().toUpperCase()
+          return (recId && rId === recId) || (recNo && rNo === recNo)
+        })
+        if (exists) {
+          return list.map((r) => {
+            const rId = String(r?.id ?? r?._id ?? '').trim()
+            const rNo = String(r?.request_no || '').trim().toUpperCase()
+            return (recId && rId === recId) || (recNo && rNo === recNo) ? { ...r, ...rec } : r
+          })
+        }
+        return [rec, ...list]
+      })
+    }
+    if (event.woSyncAction && event.woSyncAction !== 'none' && typeof loadJobs === 'function') {
+      loadJobs({ silent: true })
+    }
+    loadRepairRequests()
+  }, [handleRepairDeleted, loadJobs])
 
   // Real-time Availability Maps
   const techAvailabilityMap = useMemo(() => {
@@ -1045,7 +1085,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Confirm Cancellation of Job
   const handleConfirmCancelJob = async () => {
-    await confirmCancelJob({ dailyLogJob, cancelJobReason, allJobs, user, saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob, toast })
+    await confirmCancelJob({ dailyLogJob, cancelJobReason, allJobs, user, saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob, toast, cylinders })
   }
 
   // Delete a Daily Log Entry (admin / correction)
@@ -1132,6 +1172,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           passedAvailabilityMap={techAvailabilityMap}
           onOpenInterruptionModal={openInterruptionModal}
           onRepairDeleted={handleRepairDeleted}
+          onRepairChanged={handleRepairChanged}
         />
       )}
 
