@@ -32,6 +32,8 @@ export {
   approveRepairRequest,
   completeRepairRequest,
   updateRepairRequest,
+  deleteRepairRequestCascade,
+  isWorkOrderLinkedToRepair,
   REPAIR_REQUEST_COLUMNS,
   sanitizeRepairRequestPayload,
 } from './repairLifecycle'

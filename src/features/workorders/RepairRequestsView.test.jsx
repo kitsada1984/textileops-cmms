@@ -181,4 +181,18 @@ describe('RepairRequests characterization', () => {
     expect(screen.getByLabelText('เครื่องปัจจุบัน')).toHaveValue('DA-308M')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('prompts confirmation and triggers deletion when user clicks delete button', async () => {
+    const handleRepairDeleted = vi.fn()
+    window.confirm = vi.fn(() => true)
+
+    render(<RepairRequests onRepairDeleted={handleRepairDeleted} />)
+    await screen.findAllByText('รอแก้ไข')
+
+    const deleteButtons = screen.getAllByTitle('ลบ')
+    expect(deleteButtons.length).toBeGreaterThan(0)
+    fireEvent.click(deleteButtons[0])
+
+    expect(window.confirm).toHaveBeenCalledWith('ยืนยันการลบรายการนี้?')
+  })
 })

@@ -214,4 +214,48 @@ describe('buildDashboardTasks deduplication & completeness', () => {
     expect(tasks[0].sla.isWaitingTech).toBe(true)
     expect(tasks[0].sla.label).toBe('รอช่าง')
   })
+
+  it('drops deleted repair requests and excludes orphaned repair-synced work orders from dashboard tasks', () => {
+    const allJobs = [
+      makeJob({ id: 1, Job_ID: 'WO-MANUAL', WO_ID: 'WO-MANUAL', Status: 'IN_PROGRESS' }),
+      // Synced from repair RR-999 which was later deleted from repair_requests
+      makeJob({
+        id: 2,
+        Job_ID: 'WO-RR-999',
+        WO_ID: 'WO-RR-999',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-999', req_id: 999 }),
+      }),
+      // Synced from active repair RR-888 which still exists
+      makeJob({
+        id: 3,
+        Job_ID: 'WO-RR-888',
+        WO_ID: 'WO-RR-888',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-888', req_id: 888 }),
+      }),
+    ]
+
+    const repairRequests = [
+      makeRepair({ id: 888, request_no: 'RR-888', status: 'COMPLETED' }),
+      // Soft-deleted repair request
+      makeRepair({ id: 777, request_no: 'RR-777', status: 'PENDING', is_deleted: true }),
+    ]
+
+    const tasks = buildDashboardTasks({ allJobs, repairRequests })
+
+    // 1. Regular manual work order is kept
+    expect(tasks.some((t) => t.code === 'WO-MANUAL')).toBe(true)
+
+    // 2. Synced work order for active repair RR-888 is kept
+    expect(tasks.some((t) => t.code === 'WO-RR-888')).toBe(true)
+
+    // 3. Synced work order for deleted repair RR-999 is EXCLUDED from dashboard
+    expect(tasks.some((t) => t.code === 'WO-RR-999')).toBe(false)
+
+    // 4. Soft-deleted repair request RR-777 is EXCLUDED from dashboard
+    expect(tasks.some((t) => t.code === 'RR-777')).toBe(false)
+  })
 })

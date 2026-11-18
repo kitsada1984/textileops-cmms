@@ -42,6 +42,7 @@ describe('Public export stability', () => {
   it('repair module keeps its lifecycle and helper interface', () => {
     expectFunctions(repair, [
       'createRepairRequest', 'approveRepairRequest', 'completeRepairRequest', 'updateRepairRequest',
+      'deleteRepairRequestCascade', 'isWorkOrderLinkedToRepair',
       'sanitizeRepairRequestPayload', 'normalizeRepairRecord', 'encodeRepairProblemDescription',
       'buildMonthlyRequestNo', 'buildRepairWorkOrderPayload', 'durationHoursBetween',
       'dispatchNewRepairNotification', 'dispatchTechnicianAssignedNotification',

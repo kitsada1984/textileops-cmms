@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
   WORK_ORDER_STATUS_OPTIONS,
   DEFAULT_ACTIVE_STATUS_FILTERS,
@@ -923,6 +923,29 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     syncOnFocus: true,
   })
 
+  // Cascades repair request deletion to dashboard and unified jobs cache immediately
+  const handleRepairDeleted = useCallback((result) => {
+    const { deletedRepairId, deletedRequestNo, deletedWorkOrderIds = [] } = result || {}
+
+    setRepairRequests((prev) =>
+      (Array.isArray(prev) ? prev : []).filter((r) => {
+        const rId = String(r?.id ?? r?._id ?? '').trim()
+        const rNo = String(r?.request_no || '').trim().toUpperCase()
+        if (deletedRepairId && rId === String(deletedRepairId).trim()) return false
+        if (deletedRequestNo && rNo === String(deletedRequestNo).trim().toUpperCase()) return false
+        return true
+      })
+    )
+
+    if (deletedWorkOrderIds.length > 0 || deletedRequestNo) {
+      if (typeof loadJobs === 'function') {
+        loadJobs()
+      }
+    }
+
+    loadRepairRequests()
+  }, [loadJobs])
+
   // Real-time Availability Maps
   const techAvailabilityMap = useMemo(() => {
     return buildTechnicianAvailabilityMap({
@@ -1108,6 +1131,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           passedJobs={allJobs}
           passedAvailabilityMap={techAvailabilityMap}
           onOpenInterruptionModal={openInterruptionModal}
+          onRepairDeleted={handleRepairDeleted}
         />
       )}
 

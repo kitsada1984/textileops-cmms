@@ -24,6 +24,7 @@ import { getAppBaseUrl } from '../../utils/telegram'
 import {
   createRepairRequest,
   updateRepairRequest,
+  deleteRepairRequestCascade,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
@@ -85,7 +86,7 @@ export function calculateRepairDaysDuration(row) {
   return `${days} วัน`
 }
 
-export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null } = {}) {
+export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null, onRepairDeleted = null } = {}) {
   const { t } = useT()
   const { user } = useAuth()
   const { canAdd, canEdit, canDelete } = usePagePerms('workorders')
@@ -441,7 +442,14 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
   const del = async (id) => {
     if (!confirm('ยืนยันการลบรายการนี้?')) return
     try {
+      const target = (Array.isArray(data) ? data : []).find((r) => (r._id || r.id) === id) || null
+      const result = await deleteRepairRequestCascade(id, {
+        targetRecord: target,
+        workOrderApi: WorkOrderAPI,
+        repairRequestApi: RepairRequestAPI,
+      })
       await remove(id)
+      onRepairDeleted?.(result)
       toast.success('ลบข้อมูลสำเร็จ')
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
   }

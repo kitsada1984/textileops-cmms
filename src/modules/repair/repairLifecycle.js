@@ -8,6 +8,7 @@
  */
 
 import { db } from '../../api/dbClient'
+import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { normalizeRepairRecord } from './repairNormalizer'
 import {
   dispatchNewRepairNotification,
@@ -263,4 +264,109 @@ export async function updateRepairRequest(id, updatePayload) {
   })
 
   return { ok: true, data: normalized }
+}
+
+function parseCommentJson(raw) {
+  if (!raw || typeof raw !== 'string') return null
+  const s = raw.trim()
+  if (!s.startsWith('{') || !s.endsWith('}')) return null
+  try {
+    return JSON.parse(s)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Checks if a work order is linked to a given repair request (by request_no or req_id).
+ * Matches against WO_ID, Job_ID, and Comment/Problem metadata.
+ */
+export function isWorkOrderLinkedToRepair(wo, { reqNo = '', reqId = '' } = {}) {
+  if (!wo) return false
+  const reqNoUpper = String(reqNo || '').trim().toUpperCase()
+  const reqIdStr = String(reqId || '').trim()
+  if (!reqNoUpper && !reqIdStr) return false
+
+  const woId = String(wo.WO_ID || wo.Job_ID || wo.wo_id || wo.id || '').trim().toUpperCase()
+  if (reqNoUpper && (woId === `WO-${reqNoUpper}` || woId === reqNoUpper)) return true
+  if (reqIdStr && (woId === `WO-${reqIdStr}` || woId === reqIdStr)) return true
+
+  const commentMeta = parseCommentJson(wo.Comment) || parseCommentJson(wo.Problem)
+  if (commentMeta) {
+    const metaReqNo = String(commentMeta.request_no || '').trim().toUpperCase()
+    const metaReqId = commentMeta.req_id !== undefined && commentMeta.req_id !== null ? String(commentMeta.req_id).trim() : ''
+    if (reqNoUpper && metaReqNo === reqNoUpper) return true
+    if (reqIdStr && metaReqId === reqIdStr) return true
+  }
+
+  const rawComment = String(wo.Comment || '')
+  if (rawComment.includes('synced_from_repair')) {
+    if (reqNoUpper && rawComment.toUpperCase().includes(reqNoUpper)) return true
+    if (reqIdStr && rawComment.includes(`"req_id":${reqIdStr}`)) return true
+  }
+
+  return false
+}
+
+/**
+ * Deletes a repair request and cascades deletion to any corresponding
+ * work orders that were auto-created/synced in the workorders table.
+ *
+ * @param {string|number} id Repair request ID
+ * @param {object} options
+ * @param {object} [options.targetRecord] Pre-fetched repair record (optional)
+ * @param {object} [options.workOrderApi] WorkOrderAPI client (injected or default)
+ * @param {object} [options.repairRequestApi] RepairRequestAPI client (injected or default)
+ * @returns {Promise<{ ok: boolean, deletedRepairId: string|number, deletedRequestNo: string, deletedWorkOrderIds: Array<string|number> }>}
+ */
+export async function deleteRepairRequestCascade(id, {
+  targetRecord = null,
+  workOrderApi = WorkOrderAPI,
+  repairRequestApi = RepairRequestAPI,
+} = {}) {
+  // 1. Resolve repair record details to discover request_no and numeric id
+  let record = targetRecord
+  if (!record && repairRequestApi && typeof repairRequestApi.getById === 'function') {
+    record = await repairRequestApi.getById(id).catch(() => null)
+  }
+  if (!record && repairRequestApi && typeof repairRequestApi.list === 'function') {
+    const all = await repairRequestApi.list().catch(() => [])
+    record = (Array.isArray(all) ? all : []).find((r) => r && (r.id === id || r._id === id))
+  }
+
+  const reqNo = record?.request_no || ''
+  const reqId = record?.id ?? id ?? ''
+
+  // 2. Search and cascade delete any synced work orders in workorders table
+  const deletedWorkOrderIds = []
+  if (workOrderApi && typeof workOrderApi.list === 'function') {
+    const allWOs = await workOrderApi.list().catch(() => [])
+    const matchingWOs = (Array.isArray(allWOs) ? allWOs : []).filter((wo) =>
+      isWorkOrderLinkedToRepair(wo, { reqNo, reqId })
+    )
+
+    for (const wo of matchingWOs) {
+      const woTargetId = wo.id || wo._id || wo.WO_ID
+      if (woTargetId && typeof workOrderApi.delete === 'function') {
+        try {
+          await workOrderApi.delete(woTargetId)
+          deletedWorkOrderIds.push(woTargetId)
+        } catch (woDelErr) {
+          console.warn('[deleteRepairRequestCascade] Work order deletion warning:', woDelErr)
+        }
+      }
+    }
+  }
+
+  // 3. Delete the repair request record itself
+  if (repairRequestApi && typeof repairRequestApi.delete === 'function') {
+    await repairRequestApi.delete(id)
+  }
+
+  return {
+    ok: true,
+    deletedRepairId: id,
+    deletedRequestNo: reqNo,
+    deletedWorkOrderIds,
+  }
 }

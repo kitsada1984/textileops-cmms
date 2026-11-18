@@ -387,7 +387,48 @@ function buildRepairRequestTask(rawReq, kpiTargets) {
  * deduplicated list across ALL statuses (including COMPLETED, CANCELLED, REJECTED).
  */
 export function buildDashboardTasks({ allJobs = [], repairRequests = [], kpiTargets = DEFAULT_KPI_TARGETS } = {}) {
-  const validJobs = (Array.isArray(allJobs) ? allJobs : []).filter((j) => j && !j.IsDeleted && !isSystemWorkOrder(j))
+  const activeRepairSet = new Set()
+  const activeRepairNoSet = new Set()
+  const cleanRepairRequests = (Array.isArray(repairRequests) ? repairRequests : []).filter((req) => {
+    if (!req) return false
+    if (req.is_deleted || req.IsDeleted || req.deleted_at) return false
+    return true
+  })
+
+  cleanRepairRequests.forEach((req) => {
+    const reqNo = String(req.request_no || '').trim().toUpperCase()
+    const reqId = req.id !== undefined && req.id !== null ? String(req.id).trim() : ''
+    if (reqNo) activeRepairNoSet.add(reqNo)
+    if (reqId) activeRepairSet.add(reqId)
+  })
+
+  const hasLoadedRepairs = cleanRepairRequests.length > 0
+
+  const validJobs = (Array.isArray(allJobs) ? allJobs : []).filter((j) => {
+    if (!j || j.IsDeleted || isSystemWorkOrder(j)) return false
+
+    // Defensive dashboard filter: if work order was synced from a repair request,
+    // but repairRequests has loaded and no matching active repair request exists,
+    // it was deleted in the repair menu -> exclude from dashboard tasks
+    if (hasLoadedRepairs) {
+      const woIdRaw = String(j.WO_ID || j.Job_ID || j['Job ID'] || '').toUpperCase()
+      const commentMeta = parseJsonCommentMeta(j.Comment)
+      const linkedReqNo = (commentMeta?.request_no || (woIdRaw.startsWith('WO-RR') ? woIdRaw.slice(3) : '')).trim().toUpperCase()
+      const linkedReqId = commentMeta?.req_id !== undefined && commentMeta?.req_id !== null ? String(commentMeta.req_id).trim() : ''
+      const isFromRepair = Boolean(woIdRaw.startsWith('WO-RR') || commentMeta?.synced_from_repair || linkedReqNo)
+
+      if (isFromRepair) {
+        const matchesNo = linkedReqNo && activeRepairNoSet.has(linkedReqNo)
+        const matchesId = linkedReqId && activeRepairSet.has(linkedReqId)
+        if (!matchesNo && !matchesId) {
+          return false
+        }
+      }
+    }
+
+    return true
+  })
+
   const woTasks = validJobs.map((j) => buildWorkOrderTask(j, kpiTargets))
 
   const syncedReqNos = new Set()
@@ -400,8 +441,7 @@ export function buildDashboardTasks({ allJobs = [], repairRequests = [], kpiTarg
   })
 
   const rrTasks = []
-  ;(Array.isArray(repairRequests) ? repairRequests : []).forEach((req) => {
-    if (!req) return
+  cleanRepairRequests.forEach((req) => {
     const reqNo = String(req.request_no || '').trim().toUpperCase()
     const reqId = req.id !== undefined && req.id !== null ? String(req.id).trim() : ''
     if ((reqNo && syncedReqNos.has(reqNo)) || (reqId && syncedReqIds.has(reqId))) {

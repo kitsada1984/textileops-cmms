@@ -8,6 +8,8 @@ import {
   approveRepairRequest,
   completeRepairRequest,
   updateRepairRequest,
+  deleteRepairRequestCascade,
+  isWorkOrderLinkedToRepair,
   sanitizeRepairRequestPayload,
   REPAIR_REQUEST_COLUMNS,
 } from './repairLifecycle'
@@ -312,5 +314,103 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(capturedPayload.id).toBeUndefined() // Primary key removed from update body
     expect(capturedPayload.problem_description).toBe('เข็มหัก')
     expect(capturedPayload.problem_cause).toBe('เครื่องจักร')
+  })
+
+  describe('deleteRepairRequestCascade and isWorkOrderLinkedToRepair', () => {
+    it('isWorkOrderLinkedToRepair correctly matches work orders linked to a repair request', () => {
+      // 1. By WO_ID with WO- prefix
+      expect(isWorkOrderLinkedToRepair({ WO_ID: 'WO-RR202611-0001' }, { reqNo: 'RR202611-0001' })).toBe(true)
+      expect(isWorkOrderLinkedToRepair({ Job_ID: 'WO-701' }, { reqId: '701' })).toBe(true)
+
+      // 2. By Comment metadata JSON
+      const woWithComment = {
+        id: 'WO-1',
+        Job_ID: 'JOB-20261118-0001',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202611-0002', req_id: 802 }),
+      }
+      expect(isWorkOrderLinkedToRepair(woWithComment, { reqNo: 'RR202611-0002' })).toBe(true)
+      expect(isWorkOrderLinkedToRepair(woWithComment, { reqId: 802 })).toBe(true)
+
+      // 3. Unrelated work order
+      const unrelatedWo = {
+        id: 'WO-2',
+        Job_ID: 'JOB-20261118-0002',
+        Comment: 'Regular manual work order',
+      }
+      expect(isWorkOrderLinkedToRepair(unrelatedWo, { reqNo: 'RR202611-0002' })).toBe(false)
+      expect(isWorkOrderLinkedToRepair(unrelatedWo, { reqId: 802 })).toBe(false)
+    })
+
+    it('deleteRepairRequestCascade deletes both synced work orders and repair request record', async () => {
+      const mockWorkOrders = [
+        { id: 'wo-1', WO_ID: 'WO-RR202611-0050', JobType: 'REPAIR' },
+        { id: 'wo-2', WO_ID: 'WO-REGULAR', JobType: 'PM' },
+        { id: 'wo-3', Job_ID: 'WO-999', Comment: JSON.stringify({ synced_from_repair: true, req_id: 999 }) },
+      ]
+
+      const deletedWoIds = []
+      const mockWorkOrderApi = {
+        list: vi.fn().mockResolvedValue(mockWorkOrders),
+        delete: vi.fn().mockImplementation((id) => {
+          deletedWoIds.push(id)
+          return Promise.resolve()
+        }),
+      }
+
+      let deletedRepairId = null
+      const mockRepairRequestApi = {
+        delete: vi.fn().mockImplementation((id) => {
+          deletedRepairId = id
+          return Promise.resolve()
+        }),
+      }
+
+      const targetRecord = {
+        id: 999,
+        request_no: 'RR202611-0050',
+        status: 'COMPLETED',
+      }
+
+      const res = await deleteRepairRequestCascade(999, {
+        targetRecord,
+        workOrderApi: mockWorkOrderApi,
+        repairRequestApi: mockRepairRequestApi,
+      })
+
+      expect(res.ok).toBe(true)
+      expect(res.deletedRepairId).toBe(999)
+      expect(res.deletedRequestNo).toBe('RR202611-0050')
+      // Both wo-1 (matched by WO_ID) and wo-3 (matched by req_id in Comment) are deleted
+      expect(deletedWoIds).toContain('wo-1')
+      expect(deletedWoIds).toContain('wo-3')
+      expect(deletedWoIds).not.toContain('wo-2')
+      expect(deletedRepairId).toBe(999)
+    })
+
+    it('deleteRepairRequestCascade works smoothly when repair request has no synced work orders', async () => {
+      const mockWorkOrderApi = {
+        list: vi.fn().mockResolvedValue([]),
+        delete: vi.fn(),
+      }
+      let deletedRepairId = null
+      const mockRepairRequestApi = {
+        delete: vi.fn().mockImplementation((id) => {
+          deletedRepairId = id
+          return Promise.resolve()
+        }),
+      }
+
+      const res = await deleteRepairRequestCascade(101, {
+        targetRecord: { id: 101, request_no: 'RR-NEW-01', status: 'PENDING' },
+        workOrderApi: mockWorkOrderApi,
+        repairRequestApi: mockRepairRequestApi,
+      })
+
+      expect(res.ok).toBe(true)
+      expect(res.deletedRepairId).toBe(101)
+      expect(res.deletedWorkOrderIds).toEqual([])
+      expect(deletedRepairId).toBe(101)
+      expect(mockWorkOrderApi.delete).not.toHaveBeenCalled()
+    })
   })
 });
