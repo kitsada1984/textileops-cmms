@@ -16,9 +16,9 @@ describe('Release Protocol & Version Synchronization Guard', () => {
   })
 
   it('standard company names are properly defined', () => {
-    expect(COMPANY_NAME_TH).toBe('บริษัท เจมม่า นิตติ้ง จำกัด')
+    expect(COMPANY_NAME_TH).toBe('บริษัท เจมม่านิต จำกัด')
     expect(COMPANY_NAME_EN).toBe('Gemma Knits (Thailand)Co., Ltd.')
-    expect(COMPANY_NAME_FULL).toBe('บริษัท เจมม่า นิตติ้ง จำกัด (Gemma Knits (Thailand)Co., Ltd.)')
+    expect(COMPANY_NAME_FULL).toBe('บริษัท เจมม่านิต จำกัด (Gemma Knits (Thailand)Co., Ltd.)')
   })
 
   it('package.json version matches APP_VERSION (without "v" prefix)', () => {

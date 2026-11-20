@@ -12,7 +12,7 @@ export function PdfDocHeader({ theme, title, docNo, formattedDocDate, status, st
           <img src={gemmaLogo} alt="Gemma Knits Logo" className="w-11 h-11 object-contain shrink-0" />
           <div className="min-w-0">
             <h1 className="text-[13px] font-extrabold tracking-tight leading-tight" style={{ color: REPORT_COLORS.primary }}>
-              บริษัท เจมม่า นิตติ้ง จำกัด
+              บริษัท เจมม่านิต จำกัด
             </h1>
             <p className="text-[10px] font-semibold mt-0.5" style={{ color: REPORT_COLORS.muted }}>
               Gemma Knits (Thailand) Co., Ltd. · TextileOps CMMS

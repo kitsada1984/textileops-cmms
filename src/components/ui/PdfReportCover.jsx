@@ -6,7 +6,7 @@ import { REPORT_COLORS, REPORT_FONTS } from './reportTheme'
 export function PdfReportCover({ cover, currentDateStr }) {
   if (!cover) return null
   const title = cover.title || 'ชื่อรายงาน'
-  const organization = cover.organization || 'บริษัท เจมม่า นิตติ้ง จำกัด (Gemma Knits (Thailand) Co., Ltd.)'
+  const organization = cover.organization || 'บริษัท เจมม่านิต จำกัด (Gemma Knits (Thailand) Co., Ltd.)'
   return (
     <div
       className="relative flex flex-col items-center justify-center text-center"

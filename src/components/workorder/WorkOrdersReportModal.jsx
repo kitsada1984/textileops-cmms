@@ -592,7 +592,7 @@ ${origin}`
               />
               <div>
                 <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-950 uppercase leading-none">
-                  บริษัท เจมม่า นิตติ้ง จำกัด (Gemma Knits (Thailand)Co., Ltd.)
+                  บริษัท เจมม่านิต จำกัด (Gemma Knits (Thailand)Co., Ltd.)
                 </h1>
                 <p className="text-xs text-slate-600 font-semibold mt-1">
                   ระบบบริหารงานซ่อมบำรุงและผลงานช่าง (TextileOps CMMS)

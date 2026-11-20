@@ -54,7 +54,7 @@ export function PdfSignatures({ signatories, isExcluded, qrValue, docNo, current
           </div>
         </div>
         <div className="sm:text-right">
-          <div className="font-semibold">เอกสารควบคุมภายใน · บริษัท เจมม่า นิตติ้ง จำกัด</div>
+          <div className="font-semibold">เอกสารควบคุมภายใน · บริษัท เจมม่านิต จำกัด</div>
           <div className="font-mono" style={{ fontSize: 10 }}>
             DOC-REF: {docNo || 'N/A'} · GEN: {currentDateStr}
           </div>
