@@ -1,4 +1,4 @@
-import { normalizeWorkOrderRow, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { normalizeWorkOrderRow, getWorkOrderStatusMeta, isDeletedRecord } from './workOrderNormalize.js'
 import { isSystemWorkOrder, calculateSlaPerformance, KpiSettingsAPI } from '../../api/entities'
 import { calculateProblemCauseStats } from './WorkOrders.jsx'
 
@@ -14,10 +14,14 @@ export function normalizeAllJobs(rawJobs) {
     .map(normalizeWorkOrderRow)
 }
 
+function selectByDeleteVisibility(allJobs, showDeleted) {
+  return allJobs.filter((j) => (showDeleted ? isDeletedRecord(j) : !isDeletedRecord(j)))
+}
+
 // Body of the `typeCounts` memo.
 export function computeTypeCounts(allJobs, showDeleted) {
   const counts = { ALL: 0, REPAIR: 0, DESIGN: 0, PM: 0, SETUP: 0 }
-  const relevant = allJobs.filter((j) => (showDeleted ? Boolean(j.IsDeleted) : !j.IsDeleted))
+  const relevant = selectByDeleteVisibility(allJobs, showDeleted)
   counts.ALL = relevant.length
   relevant.forEach((j) => {
     const t = (j.JobType || 'REPAIR').toUpperCase()
@@ -30,7 +34,7 @@ export function computeTypeCounts(allJobs, showDeleted) {
 // Body of the `statusCounts` memo.
 export function computeStatusCounts(allJobs, showDeleted) {
   const counts = { ALL: 0, IN_PROGRESS: 0, WAITING_TECH: 0, WAITING_PARTS: 0, WAITING_SUMMARY: 0, WAITING_DYE_TEST: 0, COMPLETED: 0, CANCELLED: 0 }
-  const relevant = allJobs.filter((j) => (showDeleted ? Boolean(j.IsDeleted) : !j.IsDeleted))
+  const relevant = selectByDeleteVisibility(allJobs, showDeleted)
   counts.ALL = relevant.length
   relevant.forEach((j) => {
     const meta = getWorkOrderStatusMeta(j.Status)
@@ -42,7 +46,7 @@ export function computeStatusCounts(allJobs, showDeleted) {
 // Body of the `causeCounts` memo.
 export function computeCauseCounts(allJobs, showDeleted) {
   const counts = { ALL: 0, คน: 0, เครื่องจักร: 0, วัตถุดิบ: 0, UNSPECIFIED: 0 }
-  const relevant = allJobs.filter((j) => (showDeleted ? Boolean(j.IsDeleted) : !j.IsDeleted))
+  const relevant = selectByDeleteVisibility(allJobs, showDeleted)
   counts.ALL = relevant.length
   relevant.forEach((j) => {
     const c = String(j?.ProblemCause || j?.problem_cause || '').trim()
@@ -98,7 +102,7 @@ export function calcJobTypeKpi(activeNonDeleted, typeKey, kpiTargets) {
 
 // Body of the `kpiStats` memo.
 export function computeKpiStats(allJobs, kpiTargets) {
-  const activeNonDeleted = allJobs.filter((j) => !j.IsDeleted)
+  const activeNonDeleted = allJobs.filter((j) => !isDeletedRecord(j))
   const total = activeNonDeleted.length
   const completed = activeNonDeleted.filter((j) => getWorkOrderStatusMeta(j.Status).isCompleted).length
   const cancelled = activeNonDeleted.filter((j) => getWorkOrderStatusMeta(j.Status).isCancelled).length

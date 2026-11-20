@@ -1,5 +1,7 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
+import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle'
+import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { parseAssignedTechList } from './workOrderNormalize.js'
 import { computeCompleteDuration } from './workOrderInterruptions.js'
@@ -155,24 +157,101 @@ export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, system
   }
 }
 
-export async function confirmAndRemoveJob({ job, confirmFn, removeJob, syncRemoveFn, cylinders, toast }) {
+function isRepairLinkedWorkOrder(job) {
+  if (!job) return false
+  const woCode = String(job.WO_ID || job.Job_ID || job['Job ID'] || '').trim().toUpperCase()
+  if (woCode.startsWith('WO-RR')) return true
+  const rawComment = String(job.Comment || '')
+  return rawComment.includes('synced_from_repair') || rawComment.includes('"request_no"')
+}
+
+async function resolveLinkedRepairs(job, repairRequests, repairRequestApi) {
+  const localMatches = (Array.isArray(repairRequests) ? repairRequests : []).filter((req) =>
+    req && isWorkOrderLinkedToRepair(job, { reqNo: req.request_no, reqId: req.id ?? req._id })
+  )
+  if (localMatches.length > 0 || !repairRequestApi || typeof repairRequestApi.list !== 'function') {
+    return localMatches
+  }
+  const allRepairs = await repairRequestApi.list().catch(() => [])
+  return (Array.isArray(allRepairs) ? allRepairs : []).filter((req) =>
+    req && isWorkOrderLinkedToRepair(job, { reqNo: req.request_no, reqId: req.id ?? req._id })
+  )
+}
+
+async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved }) {
+  if (!isRepairLinkedWorkOrder(job)) {
+    onJobRemoved?.({ deletedJob: job, deletedRepairIds: [], deletedRequestNos: [] })
+    return
+  }
+
+  const matchedRepairs = await resolveLinkedRepairs(job, repairRequests, repairRequestApi)
+  const deletedRepairIds = []
+  const deletedRequestNos = []
+
+  if (repairRequestApi && typeof repairRequestApi.delete === 'function' && matchedRepairs.length > 0) {
+    const outcomes = await Promise.all(
+      matchedRepairs.map(async (req) => {
+        const targetId = req.id ?? req._id
+        if (!targetId) return null
+        try {
+          await repairRequestApi.delete(targetId)
+          triggerLocalTableChange('repair_requests', { eventType: 'DELETE', old: { id: targetId } })
+          return { id: targetId, requestNo: req.request_no || '' }
+        } catch (err) {
+          console.warn('[handleDeleteJob] Linked repair request cascade delete failed:', err)
+          return null
+        }
+      })
+    )
+    outcomes.filter(Boolean).forEach((res) => {
+      deletedRepairIds.push(res.id)
+      if (res.requestNo) deletedRequestNos.push(res.requestNo)
+    })
+  }
+
+  onJobRemoved?.({ deletedJob: job, deletedRepairIds, deletedRequestNos })
+}
+
+export async function confirmAndRemoveJob({
+  job,
+  confirmFn,
+  removeJob,
+  syncRemoveFn,
+  cylinders,
+  toast,
+  repairRequests = [],
+  repairRequestApi = null,
+  onJobRemoved = null,
+}) {
   const id = job.id || job._id
   if (!id) return toast.error('ลบใบสั่งงานไม่สำเร็จ', 'ไม่พบ ID ของรายการ')
-  if (!confirmFn(`ยืนยันการลบใบสั่งงาน ${job.Job_ID || job['Job ID'] || id} หรือไม่?`)) return
+  const jobLabel = job.Job_ID || job['Job ID'] || id
+  const shouldWarnLinkedRepair = Boolean(repairRequestApi && isRepairLinkedWorkOrder(job))
+  const confirmMessage = shouldWarnLinkedRepair
+    ? `ยืนยันการลบใบสั่งงาน ${jobLabel} หรือไม่?\n(งานนี้เชื่อมจากใบแจ้งซ่อม ระบบจะลบใบแจ้งซ่อมที่เชื่อมกันออกด้วย)`
+    : `ยืนยันการลบใบสั่งงาน ${jobLabel} หรือไม่?`
+  if (!confirmFn(confirmMessage)) return
+
   try {
     await removeJob(id)
 
     // Sync deletion with PM Monthly Schedule if it is a PM work order
     const jobType = String(job.JobType || job.Job_Type || job.job_type || job.jobType || '').toUpperCase()
-    if (jobType === 'PM') {
-      syncRemoveFn(job, cylinders).catch((e) => {
+    if (jobType === 'PM' && typeof syncRemoveFn === 'function') {
+      try {
+        await syncRemoveFn(job, cylinders)
+      } catch (e) {
         console.warn('[handleDeleteJob] PM monthly schedule remove sync failed:', e)
-      })
+      }
+    }
+
+    if (repairRequestApi || onJobRemoved) {
+      await cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved })
     }
 
     const assignedTechs = parseJobTechnicians(job)
     const techNotice = assignedTechs.length > 0 ? ` (คืนช่าง ${assignedTechs.join(', ')} สู่ส่วนกลางเรียบร้อย)` : ''
-    toast.success('ลบใบสั่งงานสำเร็จ', `${job.Job_ID || job['Job ID'] || id}${techNotice}`)
+    toast.success('ลบใบสั่งงานสำเร็จ', `${jobLabel}${techNotice}`)
   } catch (err) {
     toast.error('ลบใบสั่งงานไม่สำเร็จ', err.message)
   }

@@ -192,6 +192,17 @@ export function MonthlyTaskDetailModal({ task, onClose, onNavigateToTask }) {
               </p>
             </div>
           )}
+
+          {/* Latest Daily Progress Log */}
+          {task.latestLog?.details && (
+            <div
+              data-testid="monthly-modal-latest-log"
+              className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200"
+            >
+              <b>📝 อัปเดตความคืบหน้าล่าสุด{task.latestLog.date ? ` (${task.latestLog.date})` : ''}:</b>{' '}
+              {task.latestLog.details}
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}

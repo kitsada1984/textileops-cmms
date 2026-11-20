@@ -4,6 +4,7 @@ import {
   matchesWorkOrderProblemCauseFilter,
   getWorkOrderDetails,
 } from './WorkOrders.jsx'
+import { isDeletedRecord } from './workOrderNormalize.js'
 // Pure job-list filter predicate (moved verbatim out of the WorkOrders
 // component to meet the complexity gate; params only, no component
 // state, no side effects).
@@ -12,7 +13,7 @@ import {
 // selection still means ALL, including finished work.
 export function filterWorkOrderJobs(allJobs, { showDeleted, typeFilters, statusFilters, causeFilter, search }) {
   return allJobs.filter((job) => {
-    const isDel = Boolean(job.IsDeleted)
+    const isDel = isDeletedRecord(job)
     if (!showDeleted && isDel) return false
     if (showDeleted && !isDel) return false
 

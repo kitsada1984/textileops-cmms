@@ -155,7 +155,7 @@ export function applySyncWoToItem(item, woFields) {
     workOrderId: woId || item.workOrderId,
     isOnTime: isOnTime !== undefined ? isOnTime : item.isOnTime,
     progressDate: effectiveProgress,
-    latestDailyLog: formattedLog || item.latestDailyLog || null,
+    latestDailyLog: formattedLog,
     updatedAt: new Date().toISOString(),
   }
 }

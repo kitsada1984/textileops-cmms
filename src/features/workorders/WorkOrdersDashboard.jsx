@@ -625,6 +625,7 @@ export function WorkOrdersDashboard({
   kpiStats,
   allJobs,
   repairRequests = [],
+  repairsLoaded,
   kpiTargets = DEFAULT_KPI_TARGETS,
   setKpiModalOpen,
   handleDrilldownByCause,
@@ -634,8 +635,8 @@ export function WorkOrdersDashboard({
   const hasLiveData = Array.isArray(allJobs)
 
   const allTasks = useMemo(
-    () => (hasLiveData ? buildDashboardTasks({ allJobs, repairRequests, kpiTargets }) : []),
-    [hasLiveData, allJobs, repairRequests, kpiTargets],
+    () => (hasLiveData ? buildDashboardTasks({ allJobs, repairRequests, repairsLoaded, kpiTargets }) : []),
+    [hasLiveData, allJobs, repairRequests, repairsLoaded, kpiTargets],
   )
 
   const availableYears = useMemo(

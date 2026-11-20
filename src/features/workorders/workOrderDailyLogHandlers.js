@@ -1,5 +1,5 @@
 import { format } from 'date-fns'
-import { getJobDailyLogs, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
+import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
@@ -20,54 +20,38 @@ export function resolveDailyLogJob(allJobs, dailyLogJob) {
   )
 }
 
-// Was `const handleSaveDailyLog = async () => {...}`.
-export async function saveDailyLog({
-  dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
-  allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
-  toast, user, cylinders, dailyLogSubmitting,
+function buildDailyLogSavePayload({
+  currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
 }) {
-  if (dailyLogSubmitting) return
-  if (!dailyLogJob) return
-  const details = dailyLogDetails.trim()
-  if (!details) {
-    toast.warning('กรุณาระบุรายละเอียดงานประจำวัน / สิ่งที่ทำได้ในวันนี้')
-    return
+  const existingLogs = getJobDailyLogs(currentJob)
+  const validSelectedTechs = parseAssignedTechList(dailyLogTechs)
+  const currentMeta = getWorkOrderStatusMeta(currentJob.Status)
+  const nextMeta = getWorkOrderStatusMeta(dailyLogStatus || currentJob.Status || 'IN_PROGRESS')
+  const newEntry = {
+    id: `DLOG-${Date.now()}`,
+    date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
+    timestamp: new Date().toISOString(),
+    status: dailyLogStatus,
+    previousStatus: currentMeta.value,
+    details: dailyLogDetails.trim(),
+    hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
+    techs: validSelectedTechs,
+    recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }
-  setDailyLogSubmitting(true)
-  try {
-    const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  const updatedLogs = [...existingLogs, newEntry]
+  const fallbackTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  const effectiveTechs = validSelectedTechs.length > 0 ? validSelectedTechs : fallbackTechs
+  const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+  const logsJson = JSON.stringify(updatedLogs)
+  const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
+  const techStr = effectiveTechs.join(', ')
 
-    const existingLogs = getJobDailyLogs(currentJob)
-    const validSelectedTechs = parseAssignedTechList(dailyLogTechs)
-    const newEntry = {
-      id: `DLOG-${Date.now()}`,
-      date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
-      timestamp: new Date().toISOString(),
-      status: dailyLogStatus,
-      details,
-      hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
-      techs: validSelectedTechs,
-      recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
-    }
-    const updatedLogs = [...existingLogs, newEntry]
-
-    const fallbackTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-    const effectiveTechs = (Array.isArray(dailyLogTechs) && dailyLogTechs.length > 0)
-      ? validSelectedTechs
-      : fallbackTechs
-    const hasTech = effectiveTechs.length > 0
-
-    const nextStatus = dailyLogStatus || currentJob.Status || 'IN_PROGRESS'
-
-    const currentMeta = getWorkOrderStatusMeta(currentJob.Status)
-    const nextMeta = getWorkOrderStatusMeta(nextStatus)
-    const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
-    const logsJson = JSON.stringify(updatedLogs)
-    const techStr = effectiveTechs.join(', ')
-
-    const payload = {
+  return {
+    nextMeta,
+    payload: {
       ...currentJob,
       ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
+      ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
       DailyLogs: logsJson,
       daily_logs: logsJson,
       Status: nextMeta.value,
@@ -75,7 +59,27 @@ export async function saveDailyLog({
       Technicians: techStr,
       UpdatedBy: user?.username || user?.full_name || 'ผู้บันทึกรายวัน',
       updated_at: new Date().toISOString(),
-    }
+    },
+  }
+}
+
+// Was `const handleSaveDailyLog = async () => {...}`.
+export async function saveDailyLog({
+  dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
+  allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
+  toast, user, cylinders, dailyLogSubmitting,
+}) {
+  if (dailyLogSubmitting || !dailyLogJob) return
+  if (!dailyLogDetails.trim()) {
+    toast.warning('กรุณาระบุรายละเอียดงานประจำวัน / สิ่งที่ทำได้ในวันนี้')
+    return
+  }
+  setDailyLogSubmitting(true)
+  try {
+    const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
+    const { payload, nextMeta } = buildDailyLogSavePayload({
+      currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
+    })
 
     await saveJob(payload)
     toast.success(
@@ -146,18 +150,41 @@ export async function confirmCancelJob({
   }
 }
 
+function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry }) {
+  if (!deletedEntry || !deletedEntry.status) return {}
+  const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
+  const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry.id) || latestBefore === deletedEntry
+  if (!isLatestEntry) return {}
+
+  const currentStatusVal = getWorkOrderStatusMeta(currentJob.Status).value
+  const deletedStatusVal = getWorkOrderStatusMeta(deletedEntry.status).value
+  if (currentStatusVal !== deletedStatusVal) return {}
+
+  const remainingLatest = getLatestDailyLog({ DailyLogs: updatedLogs, daily_logs: updatedLogs })
+  const fallbackStatus = remainingLatest?.status || deletedEntry.previousStatus
+  if (!fallbackStatus) return {}
+
+  const revertedMeta = getWorkOrderStatusMeta(fallbackStatus)
+  return revertedMeta.value !== currentStatusVal ? { Status: revertedMeta.value } : {}
+}
+
 // Was `const handleDeleteDailyLog = async (logId) => {...}`.
 export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
-  saveJob, setDailyLogJob, toast, user,
+  saveJob, setDailyLogJob, toast, user, cylinders = [],
 }) {
   if (!dailyLogJob || !canDelete) return
   const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
   const existingLogs = getJobDailyLogs(currentJob)
-  const updatedLogs = existingLogs.filter((l) => l.id !== logId)
+  const deletedEntry = existingLogs.find((l) => l && (l.id === logId || (logId && l.timestamp === logId))) || null
+  const updatedLogs = existingLogs.filter((l) => !(l && (l.id === logId || (logId && l.timestamp === logId))))
   const logsJson = JSON.stringify(updatedLogs)
+  const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
+  const statusPatch = reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry })
   const payload = {
     ...currentJob,
+    ...statusPatch,
+    ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
     DailyLogs: logsJson,
     daily_logs: logsJson,
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
@@ -166,6 +193,11 @@ export async function deleteDailyLog({
   try {
     await saveJob(payload)
     setDailyLogJob(payload)
+    if (String(payload.JobType || currentJob?.JobType || '').toUpperCase() === 'PM') {
+      syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
+        console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
+      })
+    }
     toast.success('ลบรายการบันทึกรายวันเรียบร้อย')
   } catch (err) {
     toast.error('ลบรายการไม่สำเร็จ', err.message)

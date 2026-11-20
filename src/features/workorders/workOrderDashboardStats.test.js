@@ -295,4 +295,25 @@ describe('buildDashboardTasks deduplication & completeness', () => {
     expect(unassigned.sla.isOverdue).toBe(false)
     expect(unassigned.sla.label).toBe('รอช่าง')
   })
+
+  it('excludes orphaned repair-synced work orders even after the last repair request is deleted (repairsLoaded: true, empty [])', () => {
+    const tasks = buildDashboardTasks({
+      allJobs: [
+        makeJob({ id: 1, Job_ID: 'WO-MANUAL', WO_ID: 'WO-MANUAL', Status: 'IN_PROGRESS' }),
+        makeJob({
+          id: 2,
+          Job_ID: 'WO-RR-ONLY',
+          WO_ID: 'WO-RR-ONLY',
+          JobType: 'REPAIR',
+          Status: 'COMPLETED',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-ONLY', req_id: 404 }),
+        }),
+        makeJob({ id: 3, Job_ID: 'WO-SOFT-DEL', WO_ID: 'WO-SOFT-DEL', is_deleted: 1 }),
+      ],
+      repairRequests: [],
+      repairsLoaded: true,
+    })
+
+    expect(tasks.map((t) => t.code)).toEqual(['WO-MANUAL'])
+  })
 })

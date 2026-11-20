@@ -322,4 +322,74 @@ describe('WorkOrdersDashboard live 2-source & interactive controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /ตารางรายการ/ }))
     expect(screen.getByText('ช่างบี')).toBeInTheDocument()
   })
+
+  it('immediately removes deleted progress, work orders, and last deleted repair across Dashboard, 12-month progress bars, and Monthly Schedule', () => {
+    const jobs = [
+      {
+        id: 1,
+        Job_ID: 'WO-KEEP',
+        WO_ID: 'WO-KEEP',
+        MC: 'DA-101M',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        StartDate: '2026-03-05',
+        EndDate: '2026-03-05',
+        WorkingHoursDecimal: 2,
+        DailyLogs: JSON.stringify([{ id: 'L1', date: '2026-03-05', status: 'COMPLETED', details: 'ความคืบหน้าเดิมที่ถูกลบ' }]),
+      },
+      {
+        id: 2,
+        Job_ID: 'WO-RR-DEL',
+        WO_ID: 'WO-RR-DEL',
+        MC: 'DA-202M',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        StartDate: '2026-03-06',
+        EndDate: '2026-03-06',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-DEL', req_id: 801 }),
+      },
+    ]
+    const repairs = [{ id: 801, request_no: 'RR-DEL', machine_mc: 'DA-202M', status: 'COMPLETED', created_at: '2026-03-06T08:00:00' }]
+
+    const { rerender } = render(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={jobs}
+        repairRequests={repairs}
+        repairsLoaded={true}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    expect(within(screen.getByTestId('month-bar-3')).getByText('2/2')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('tracking-row-WO-KEEP'))
+    expect(screen.getByText(/ความคืบหน้าเดิมที่ถูกลบ/)).toBeInTheDocument()
+
+    // Simulate deleting L1 daily log (reconciling WO-KEEP back to IN_PROGRESS) & deleting last repair RR-DEL
+    rerender(
+      <WorkOrdersDashboard
+        kpiStats={kpiStats}
+        allJobs={[{ ...jobs[0], Status: 'IN_PROGRESS', EndDate: '', DailyLogs: '[]', daily_logs: '[]' }, jobs[1]]}
+        repairRequests={[]}
+        repairsLoaded={true}
+        setKpiModalOpen={vi.fn()}
+        handleDrilldownByCause={vi.fn()}
+      />
+    )
+
+    // 1. Deleted daily log text gone from Dashboard & 12-month bar reflects 0/1 (0%)
+    expect(screen.queryByText(/ความคืบหน้าเดิมที่ถูกลบ/)).not.toBeInTheDocument()
+    const marBar = screen.getByTestId('month-bar-3')
+    expect(within(marBar).getByText('0/1')).toBeInTheDocument()
+    expect(within(marBar).getByText('0%')).toBeInTheDocument()
+
+    // 2. Open Monthly Schedule View -> orphaned RR-DEL gone & deleted progress gone
+    fireEvent.click(marBar)
+    fireEvent.click(screen.getByRole('button', { name: /เปิดดูแผนความคืบหน้าเครื่อง & Design/ }))
+    expect(screen.getByText(/ความสำเร็จ 0%/)).toBeInTheDocument()
+    expect(screen.queryByTestId('gantt-row-WO-RR-DEL')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('machine-btn-WO-KEEP'))
+    expect(screen.queryByTestId('monthly-modal-latest-log')).not.toBeInTheDocument()
+  })
 })

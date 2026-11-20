@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize'
+import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList, isDeletedRecord, syncCommentDailyLogs } from './workOrderNormalize'
 
 // Characterization tests: lock the legacy-alias normalization exactly as
 // the in-component version behaved (moved verbatim, params only).
@@ -173,5 +173,37 @@ describe('parseAssignedTechList', () => {
     expect(parseAssignedTechList('-, ช่างสมชาย')).toEqual(['ช่างสมชาย'])
     expect(parseAssignedTechList('ช่างเอก, , ช่างโท')).toEqual(['ช่างเอก', 'ช่างโท'])
     expect(parseAssignedTechList(['-', 'ช่างเอก'])).toEqual(['ช่างเอก'])
+  })
+})
+
+describe('isDeletedRecord & syncCommentDailyLogs', () => {
+  it('detects all soft-delete marker variants across D1 and Supabase', () => {
+    expect(isDeletedRecord({ IsDeleted: true })).toBe(true)
+    expect(isDeletedRecord({ IsDeleted: 1 })).toBe(true)
+    expect(isDeletedRecord({ IsDeleted: 'true' })).toBe(true)
+    expect(isDeletedRecord({ is_deleted: '1' })).toBe(true)
+    expect(isDeletedRecord({ deleted_at: '2026-11-18T10:00:00Z' })).toBe(true)
+    expect(isDeletedRecord({ DeletedAt: '2026-11-18' })).toBe(true)
+
+    expect(isDeletedRecord({ IsDeleted: false, is_deleted: 0 })).toBe(false)
+    expect(isDeletedRecord({})).toBe(false)
+    expect(isDeletedRecord(null)).toBe(false)
+  })
+
+  it('syncs and removes daily_logs inside JSON Comment without harming other metadata or plain text', () => {
+    expect(syncCommentDailyLogs('มอเตอร์เสีย', [])).toBe('มอเตอร์เสีย')
+
+    const withMeta = JSON.stringify({
+      synced_from_repair: true,
+      request_no: 'RR-001',
+      daily_logs: [{ id: 'DLOG-1', details: 'old' }],
+    })
+    const cleared = JSON.parse(syncCommentDailyLogs(withMeta, []))
+    expect(cleared.synced_from_repair).toBe(true)
+    expect(cleared.request_no).toBe('RR-001')
+    expect(cleared.daily_logs).toBeUndefined()
+
+    const updated = JSON.parse(syncCommentDailyLogs(withMeta, [{ id: 'DLOG-2', details: 'new' }]))
+    expect(updated.daily_logs).toEqual([{ id: 'DLOG-2', details: 'new' }])
   })
 })

@@ -144,6 +144,46 @@ export function getWorkOrderDetails(job = {}) {
   return job.Details || job.details || job.Problem || job.problem || job.Detail || job.Description || '—'
 }
 
+function isTruthFlag(val) {
+  if (val === true || val === 1) return true
+  const s = String(val || '').trim().toLowerCase()
+  return s === 'true' || s === '1'
+}
+
+/**
+ * Returns true if a record carries any soft-delete marker across D1/Supabase casing variants.
+ */
+export function isDeletedRecord(record) {
+  if (!record || typeof record !== 'object') return false
+  if (isTruthFlag(record.IsDeleted) || isTruthFlag(record.is_deleted)) return true
+  return Boolean(record.deleted_at || record.DeletedAt)
+}
+
+/**
+ * Keeps legacy `daily_logs` inside a JSON `Comment` synchronized when logs are
+ * added or deleted, while preserving plain-text comments and other JSON keys.
+ */
+export function syncCommentDailyLogs(rawComment, updatedLogs) {
+  if (!rawComment || typeof rawComment !== 'string') return rawComment
+  const trimmed = rawComment.trim()
+  if (!trimmed.startsWith('{') || !trimmed.includes('daily_logs')) return rawComment
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.hasOwn(parsed, 'daily_logs')) {
+      return rawComment
+    }
+    const next = { ...parsed }
+    if (Array.isArray(updatedLogs) && updatedLogs.length > 0) {
+      next.daily_logs = updatedLogs
+    } else {
+      delete next.daily_logs
+    }
+    return JSON.stringify(next)
+  } catch {
+    return rawComment
+  }
+}
+
 export function getJobDailyLogs(job = {}) {
   if (!job) return []
   const raw = job.DailyLogs || job.daily_logs || job.dailyLogs

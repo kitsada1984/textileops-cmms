@@ -227,4 +227,50 @@ describe('workOrderEdit characterization', () => {
     expect(p.EndTimestamp).toBe('')
     expect(p.DateEnd).toBe('')
   })
+
+  it('confirmAndRemoveJob cascades deletion to linked repair request so dashboard never resurrects it', async () => {
+    const confirmFn = vi.fn(() => true)
+    const removeJob = vi.fn().mockResolvedValue({})
+    const repairRequestApi = {
+      list: vi.fn().mockResolvedValue([]),
+      delete: vi.fn().mockResolvedValue({}),
+    }
+    const onJobRemoved = vi.fn()
+    const toast = { success: vi.fn(), error: vi.fn() }
+
+    const job = {
+      id: 'wo-rr-1',
+      Job_ID: 'WO-RR-202611-009',
+      WO_ID: 'WO-RR-202611-009',
+      JobType: 'REPAIR',
+      Comment: JSON.stringify({ synced_from_repair: true, req_id: 909, request_no: 'RR-202611-009' }),
+    }
+    const repairRequests = [
+      { id: 909, request_no: 'RR-202611-009', status: 'COMPLETED' },
+      { id: 910, request_no: 'RR-202611-010', status: 'PENDING' },
+    ]
+
+    await confirmAndRemoveJob({
+      job,
+      confirmFn,
+      removeJob,
+      syncRemoveFn: vi.fn(),
+      cylinders: [],
+      toast,
+      repairRequests,
+      repairRequestApi,
+      onJobRemoved,
+    })
+
+    expect(confirmFn).toHaveBeenCalledWith(expect.stringContaining('ระบบจะลบใบแจ้งซ่อมที่เชื่อมกันออกด้วย'))
+    expect(removeJob).toHaveBeenCalledWith('wo-rr-1')
+    expect(repairRequestApi.delete).toHaveBeenCalledTimes(1)
+    expect(repairRequestApi.delete).toHaveBeenCalledWith(909)
+    expect(onJobRemoved).toHaveBeenCalledWith({
+      deletedJob: job,
+      deletedRepairIds: [909],
+      deletedRequestNos: ['RR-202611-009'],
+    })
+    expect(toast.success).toHaveBeenCalled()
+  })
 })

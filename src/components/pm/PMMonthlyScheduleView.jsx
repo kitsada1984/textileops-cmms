@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { format, parseISO, isAfter, isBefore, startOfDay } from 'date-fns'
 import { AppConfigAPI, WorkOrderAPI, CylinderAPI, PMPlanAPI, countWorkingDaysExcludingSundays, isSystemWorkOrder } from '../../api/entities'
+import { useRealtimeTables } from '../../api/realtimeSync'
 import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../ui/Modal'
@@ -758,10 +759,10 @@ export default function PMMonthlyScheduleView({
       // 2. Background revalidation from AppConfigAPI
       const list = await AppConfigAPI.list().catch(() => [])
       const found = list.find(c => c.key === key)
-      if (found && found.value) {
-        let parsed = []
-        try { parsed = JSON.parse(found.value) } catch { parsed = [] }
-        if (Array.isArray(parsed) && parsed.length > 0) {
+      if (found && found.value !== undefined && found.value !== null) {
+        let parsed = null
+        try { parsed = JSON.parse(found.value) } catch { parsed = null }
+        if (Array.isArray(parsed)) {
           const healed = parsed.map(item => resolveItemMachine(item, effectiveMachinesRef.current))
           setAllSchedules(prev => ({ ...prev, [key]: healed }))
           try {
@@ -883,6 +884,17 @@ export default function PMMonthlyScheduleView({
     })
     return () => { isMounted = false }
   }, [configKey, loadMonthSchedule, syncWithWorkOrders])
+
+  // Realtime sync across tabs/devices for schedule config updates & workorder deletions
+  useRealtimeTables(['appconfigs'], () => {
+    loadMonthSchedule(configKey)
+  }, { debounceMs: 300, syncOnFocus: true })
+
+  useRealtimeTables(['workorders'], () => {
+    loadMonthSchedule(configKey).then(items => {
+      syncWithWorkOrders(items || [], false)
+    })
+  }, { debounceMs: 350, syncOnFocus: false })
 
   // Listen for real-time schedule updates from WorkOrders or other components
   useEffect(() => {
@@ -1190,11 +1202,11 @@ export default function PMMonthlyScheduleView({
     for (let m = 1; m <= 12; m++) {
       const key = `${selectedYear}-${String(m).padStart(2, '0')}`
       const cKey = `pm_monthly_schedule_${key}`
-      const items = allSchedules[cKey] || []
+      const items = allSchedules[cKey]
 
       // If not yet loaded into state, try reading localStorage
-      let effectiveItems = items
-      if (effectiveItems.length === 0) {
+      let effectiveItems = Array.isArray(items) ? items : []
+      if (!Object.hasOwn(allSchedules, cKey)) {
         try {
           const raw = localStorage.getItem(cKey)
           if (raw) effectiveItems = JSON.parse(raw) || []

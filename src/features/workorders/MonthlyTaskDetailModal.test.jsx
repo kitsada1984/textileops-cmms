@@ -64,6 +64,19 @@ describe('MonthlyTaskDetailModal', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  it('shows latestLog only while present and hides it once deleted', () => {
+    const { rerender } = render(
+      <MonthlyTaskDetailModal
+        task={{ ...mockTask, latestLog: { date: '2026-11-10', details: 'เปลี่ยนซีลเรียบร้อย' } }}
+        onClose={vi.fn()}
+      />
+    )
+    expect(screen.getByTestId('monthly-modal-latest-log')).toHaveTextContent('เปลี่ยนซีลเรียบร้อย')
+
+    rerender(<MonthlyTaskDetailModal task={{ ...mockTask, latestLog: null }} onClose={vi.fn()} />)
+    expect(screen.queryByTestId('monthly-modal-latest-log')).not.toBeInTheDocument()
+  })
+
   it('closes on Escape key press or close button click', () => {
     const onClose = vi.fn()
 

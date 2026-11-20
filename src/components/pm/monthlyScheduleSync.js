@@ -1,5 +1,6 @@
 import { format } from 'date-fns'
 import { AppConfigAPI, CylinderAPI, WorkOrderAPI } from '../../api/entities'
+import { isDeletedRecord } from '../../features/workorders/workOrderNormalize.js'
 
 // Sync-pipeline steps moved verbatim from syncPMWorkOrderToMonthlySchedule
 // (same I/O order and fallbacks — orchestration stays in the caller).
@@ -40,9 +41,9 @@ export async function loadScheduleItems(configKey) {
   try {
     const list = await AppConfigAPI.list().catch(() => [])
     const found = list.find(c => c.key === configKey)
-    if (found && found.value) {
+    if (found && found.value !== undefined && found.value !== null) {
       const parsed = JSON.parse(found.value)
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         currentItems = parsed
       }
     }
@@ -136,6 +137,7 @@ export async function loadRemainingWorkOrders(deletedWorkOrder) {
   }
   const delWoId = deletedWorkOrder.Job_ID || deletedWorkOrder.WO_ID || deletedWorkOrder.id
   return allWos.filter(w => {
+    if (!w || isDeletedRecord(w)) return false
     const id = w.Job_ID || w.WO_ID || w.id
     return id && id !== delWoId
   })

@@ -157,4 +157,82 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(payload.DateEnd).toBe('')
     expect(payload.EndTime).toBe('')
   })
+
+  it('delete: cleans legacy Comment.daily_logs fallback and reconciles Status when removing latest log', async () => {
+    const multiLogJob = {
+      id: 'job-multi',
+      Job_ID: 'JOB-MULTI',
+      Status: 'COMPLETED',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR-10',
+        daily_logs: [
+          { id: 'DLOG-1', date: '2026-11-10', status: 'WAITING_PARTS', details: 'รออะไหล่' },
+          { id: 'DLOG-2', date: '2026-11-11', status: 'COMPLETED', details: 'ซ่อมผิด' },
+        ],
+      }),
+      DailyLogs: JSON.stringify([
+        { id: 'DLOG-1', date: '2026-11-10', status: 'WAITING_PARTS', details: 'รออะไหล่' },
+        { id: 'DLOG-2', date: '2026-11-11', status: 'COMPLETED', details: 'ซ่อมผิด' },
+      ]),
+    }
+
+    const ok = deps({
+      canDelete: true,
+      logId: 'DLOG-2',
+      dailyLogJob: multiLogJob,
+      allJobs: [multiLogJob],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await deleteDailyLog(ok)
+
+    const saved = ok.saveJob.mock.calls[0][0]
+    expect(JSON.parse(saved.DailyLogs)).toHaveLength(1)
+    expect(JSON.parse(saved.DailyLogs)[0].id).toBe('DLOG-1')
+    expect(saved.Status).toBe('WAITING_PARTS')
+    expect(JSON.parse(saved.Comment).daily_logs).toHaveLength(1)
+    expect(JSON.parse(saved.Comment).synced_from_repair).toBe(true)
+  })
+
+  it('delete: reverts Status to previousStatus when deleting the sole progress log', async () => {
+    const soleJob = {
+      id: 'job-sole',
+      Job_ID: 'JOB-SOLE',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+    await saveDailyLog(deps({
+      dailyLogJob: soleJob,
+      allJobs: [soleJob],
+      saveJob: saveMock,
+      dailyLogDetails: 'ปิดงานชั่วคราว',
+      dailyLogDate: '2026-11-12',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogTechs: ['ช่างเอ'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+
+    const afterSave = saveMock.mock.calls[0][0]
+    const savedLogId = JSON.parse(afterSave.DailyLogs)[0].id
+
+    const delSaveMock = vi.fn().mockResolvedValue({})
+    await deleteDailyLog(deps({
+      canDelete: true,
+      logId: savedLogId,
+      dailyLogJob: afterSave,
+      allJobs: [afterSave],
+      saveJob: delSaveMock,
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+
+    const afterDelete = delSaveMock.mock.calls[0][0]
+    expect(JSON.parse(afterDelete.DailyLogs)).toEqual([])
+    expect(afterDelete.Status).toBe('IN_PROGRESS')
+  })
 })

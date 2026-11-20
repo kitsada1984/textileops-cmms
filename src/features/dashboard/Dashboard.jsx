@@ -41,7 +41,7 @@ import { getAppBaseUrl, normalizeRepairRecord } from '../../utils/telegram'
 import { fetchLineQuota } from '../../utils/line'
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import { getWorkOrderDetails } from '../../pages/WorkOrders'
-import { normalizeWorkOrderRow } from '../workorders/workOrderNormalize'
+import { isDeletedRecord, normalizeWorkOrderRow } from '../workorders/workOrderNormalize'
 
 export * from './dashboardHelpers.jsx'
 import {
@@ -91,13 +91,15 @@ export default function Dashboard() {
       const machines       = m.status === 'fulfilled' ? (m.value?.data || m.value || []) : []
       const rawWO          = w.status === 'fulfilled' ? (w.value?.data || w.value || []) : []
       const validWorkorders = rawWO
-        .filter((x) => !isSystemWorkOrder(x) && !x.IsDeleted && !x.is_deleted)
+        .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
         .map(normalizeWorkOrderRow)
       const dashboardWorkorders = validWorkorders.filter((x) => !isRepairSyncedWorkOrder(x))
       const pm             = p.status === 'fulfilled' ? (p.value?.data || p.value || []) : []
       const parts          = s.status === 'fulfilled' ? (s.value?.data || s.value || []) : []
       const rawRepairRequests = r.status === 'fulfilled' ? (r.value?.data || r.value || []) : []
-      const repairRequests = rawRepairRequests.map(normalizeRepairRecord)
+      const repairRequests = rawRepairRequests
+        .filter((req) => !isDeletedRecord(req))
+        .map(normalizeRepairRecord)
 
       const pendingRepairs = repairRequests
         .filter(isPendingRepairRequest)

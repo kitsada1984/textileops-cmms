@@ -1,3 +1,5 @@
+import { isDeletedRecord } from '../../features/workorders/workOrderNormalize.js'
+
 // Pure helpers moved verbatim from resolveItemMachine
 // (matching stages and field resolution only — no storage I/O).
 
@@ -89,7 +91,7 @@ export function matchPmPlan(pmPlans, ki, mc) {
 }
 
 export function isMonthlyPmWorkOrder(wo, targetPrefix, isSystemWorkOrder) {
-  if (!wo || (typeof isSystemWorkOrder === 'function' && isSystemWorkOrder(wo))) return false
+  if (!wo || isDeletedRecord(wo) || (typeof isSystemWorkOrder === 'function' && isSystemWorkOrder(wo))) return false
   const type = String(wo.JobType || wo.Job_Type || wo.job_type || wo.jobType || '').toUpperCase()
   if (type !== 'PM') return false
   const sDate = String(wo.StartDate || wo.DateStart || wo.StartTime || wo.StartTimestamp || wo.created_at || '').slice(0, 10)

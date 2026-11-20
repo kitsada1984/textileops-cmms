@@ -8,6 +8,7 @@ import {
   getWorkOrderDetails,
   getJobDailyLogs,
   getLatestDailyLog,
+  isDeletedRecord,
 } from './workOrderNormalize.js'
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
@@ -176,7 +177,7 @@ export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
  * Non-breaking pure calculation helper suitable for dashboard and unit testing.
  */
 export function calculateProblemCauseStats(jobs = [], kpiTargets = DEFAULT_KPI_TARGETS) {
-  const activeJobs = (jobs || []).filter((j) => !j?.IsDeleted)
+  const activeJobs = (jobs || []).filter((j) => !isDeletedRecord(j))
   const total = activeJobs.length
 
   const calcCauseKpi = (causeVal) => {
@@ -902,12 +903,16 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Unified Real-Time Availability Engine across Work Orders and Repair Requests
   const [repairRequests, setRepairRequests] = useState([])
+  const [repairsLoaded, setRepairsLoaded] = useState(false)
 
   const loadRepairRequests = async () => {
     if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
       try {
         const res = await RepairRequestAPI.list()
-        if (Array.isArray(res)) setRepairRequests(res)
+        if (Array.isArray(res)) {
+          setRepairRequests(res)
+          setRepairsLoaded(true)
+        }
       } catch (err) {
         console.warn('Failed to load repair requests for tech availability:', err)
       }
@@ -933,6 +938,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const handleRepairDeleted = useCallback((result) => {
     const { deletedRepairId, deletedRequestNo, deletedWorkOrderIds = [] } = result || {}
 
+    setRepairsLoaded(true)
     setRepairRequests((prev) =>
       (Array.isArray(prev) ? prev : []).filter((r) => {
         const rId = String(r?.id ?? r?._id ?? '').trim()
@@ -1090,12 +1096,29 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Delete a Daily Log Entry (admin / correction)
   const handleDeleteDailyLog = async (logId) => {
-    await deleteDailyLog({ dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, toast, user })
+    await deleteDailyLog({ dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, toast, user, cylinders })
   }
 
   // Submit Edit Job
   const handleEditJob = async () => {
     await saveEditJob({ editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob, technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting })
+  }
+
+  // Cascade cleanup when a repair-linked work order is removed
+  const handleJobRemoved = ({ deletedRepairIds = [], deletedRequestNos = [] } = {}) => {
+    if (deletedRepairIds.length > 0 || deletedRequestNos.length > 0) {
+      const idSet = new Set(deletedRepairIds.map((v) => String(v).trim()))
+      const noSet = new Set(deletedRequestNos.map((v) => String(v).trim().toUpperCase()))
+      setRepairsLoaded(true)
+      setRepairRequests((prev) =>
+        (Array.isArray(prev) ? prev : []).filter((r) => {
+          const rId = String(r?.id ?? r?._id ?? '').trim()
+          const rNo = String(r?.request_no || '').trim().toUpperCase()
+          return !(rId && idSet.has(rId)) && !(rNo && noSet.has(rNo))
+        })
+      )
+      loadRepairRequests()
+    }
   }
 
   // Delete Job
@@ -1107,6 +1130,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       syncRemoveFn: removePMWorkOrderFromMonthlySchedule,
       cylinders,
       toast,
+      repairRequests,
+      repairRequestApi: RepairRequestAPI,
+      onJobRemoved: handleJobRemoved,
     })
   }
 
@@ -1184,6 +1210,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           kpiStats={kpiStats}
           allJobs={allJobs}
           repairRequests={repairRequests}
+          repairsLoaded={repairsLoaded}
           kpiTargets={kpiTargets}
           setKpiModalOpen={setKpiModalOpen}
           handleDrilldownByCause={handleDrilldownByCause}

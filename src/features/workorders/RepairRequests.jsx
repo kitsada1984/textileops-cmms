@@ -424,9 +424,8 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
       const result = await deleteRepairRequestCascade(id, {
         targetRecord: target,
         workOrderApi: WorkOrderAPI,
-        repairRequestApi: RepairRequestAPI,
+        repairRequestApi: { ...RepairRequestAPI, delete: remove },
       })
-      await remove(id)
       onRepairDeleted?.(result)
       onRepairChanged?.({ type: 'delete', ...result })
       toast.success('ลบข้อมูลสำเร็จ')

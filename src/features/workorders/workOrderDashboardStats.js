@@ -5,6 +5,7 @@ import {
   extractLocalDate,
   getWorkOrderDetails,
   getLatestDailyLog,
+  isDeletedRecord,
 } from './workOrderNormalize.js'
 import { normalizeRepairRecord } from '../../modules/repair'
 
@@ -388,12 +389,16 @@ function buildRepairRequestTask(rawReq, kpiTargets) {
  * Unifies Work Orders (`allJobs`) and Repair Requests (`repairRequests`) into one
  * deduplicated list across ALL statuses (including COMPLETED, CANCELLED, REJECTED).
  */
-export function buildDashboardTasks({ allJobs = [], repairRequests = [], kpiTargets = DEFAULT_KPI_TARGETS } = {}) {
+export function buildDashboardTasks({
+  allJobs = [],
+  repairRequests = [],
+  repairsLoaded,
+  kpiTargets = DEFAULT_KPI_TARGETS,
+} = {}) {
   const activeRepairSet = new Set()
   const activeRepairNoSet = new Set()
   const cleanRepairRequests = (Array.isArray(repairRequests) ? repairRequests : []).filter((req) => {
-    if (!req) return false
-    if (req.is_deleted || req.IsDeleted || req.deleted_at) return false
+    if (!req || isDeletedRecord(req)) return false
     return true
   })
 
@@ -404,10 +409,12 @@ export function buildDashboardTasks({ allJobs = [], repairRequests = [], kpiTarg
     if (reqId) activeRepairSet.add(reqId)
   })
 
-  const hasLoadedRepairs = cleanRepairRequests.length > 0
+  const hasLoadedRepairs = repairsLoaded !== undefined
+    ? Boolean(repairsLoaded)
+    : cleanRepairRequests.length > 0
 
   const validJobs = (Array.isArray(allJobs) ? allJobs : []).filter((j) => {
-    if (!j || j.IsDeleted || isSystemWorkOrder(j)) return false
+    if (!j || isDeletedRecord(j) || isSystemWorkOrder(j)) return false
 
     // Defensive dashboard filter: if work order was synced from a repair request,
     // but repairRequests has loaded and no matching active repair request exists,

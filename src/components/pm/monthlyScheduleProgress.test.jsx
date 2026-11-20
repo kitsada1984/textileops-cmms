@@ -10,6 +10,9 @@ import {
 import {
   syncWorkOrdersToMonthlyPlan,
 } from './PMMonthlyScheduleView'
+import { loadScheduleItems } from './monthlyScheduleSync'
+import { isMonthlyPmWorkOrder } from './monthlyMachineResolve'
+import { AppConfigAPI } from '../../api/entities'
 import { TimelineActualBar } from './TimelineActualBar'
 import { MonthlyUpdateModal } from './MonthlyUpdateModal'
 
@@ -162,6 +165,14 @@ describe('Monthly PM Schedule - Ongoing Progress Tracking (ความคืบ
       expect(updated.progressDate).toBe('2026-11-06')
       expect(updated.latestDailyLog).toBeDefined()
       expect(updated.latestDailyLog.details).toBe('ทดสอบการหมุน')
+
+      // When daily logs are deleted later (latestLog: null), stale latestDailyLog must be cleared
+      const cleared = applySyncWoToItem(updated, {
+        ...woFields,
+        mappedStatus: 'IN_PROGRESS',
+        latestLog: null,
+      })
+      expect(cleared.latestDailyLog).toBeNull()
     })
 
     it('builds unplanned sync item with progress tracking metadata', () => {
@@ -432,4 +443,22 @@ describe('Monthly PM Schedule - Ongoing Progress Tracking (ความคืบ
     })
   })
 
+  describe('Deletion sync guards for PM Monthly Schedule', () => {
+    it('loadScheduleItems respects empty [] stored in AppConfigAPI instead of resurrecting stale localStorage items', async () => {
+      const cfgKey = 'pm_monthly_schedule_2026-11'
+      localStorage.setItem(cfgKey, JSON.stringify([{ id: 'STALE-1', mc: 'DA-999M' }]))
+      const listSpy = vi.spyOn(AppConfigAPI, 'list').mockResolvedValueOnce([{ key: cfgKey, value: '[]' }])
+
+      const loaded = await loadScheduleItems(cfgKey)
+      expect(loaded).toEqual([])
+      listSpy.mockRestore()
+      localStorage.removeItem(cfgKey)
+    })
+
+    it('isMonthlyPmWorkOrder excludes soft-deleted PM work orders across casing variants', () => {
+      expect(isMonthlyPmWorkOrder({ JobType: 'PM', StartDate: '2026-11-05', IsDeleted: true }, '2026-11')).toBe(false)
+      expect(isMonthlyPmWorkOrder({ JobType: 'PM', StartDate: '2026-11-05', is_deleted: 1 }, '2026-11')).toBe(false)
+      expect(isMonthlyPmWorkOrder({ JobType: 'PM', StartDate: '2026-11-05' }, '2026-11')).toBe(true)
+    })
+  })
 })
