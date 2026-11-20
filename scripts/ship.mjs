@@ -37,7 +37,11 @@ try {
   }
   try {
     console.log('  🚀 Pushing to GitHub (origin master)...')
-    execSync('git push origin master', { cwd: rootDir, stdio: 'inherit' })
+    execSync('git push origin master', {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    })
     console.log('  ✓ GitHub sync complete\n')
   } catch (gitErr) {
     console.warn('  ⚠️ GitHub push skipped or failed (check credentials):', gitErr.message)
