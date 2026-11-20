@@ -100,14 +100,14 @@ describe('workOrderSubmitHandlers behavior', () => {
     const saveJob = vi.fn().mockResolvedValue({})
     const job = { id: '1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', JobType: 'REPAIR' }
 
-    await quickStatusChange({ job: null, nextStatusCode: 'COMPLETED', canEdit: true, openCompleteModal, saveJob, toast: t, user: {}, cylinders: [] })
+    await quickStatusChange({ job: null, nextStatusCode: 'COMPLETED', canEdit: true, openCompleteModal, saveJob, toast: t, user: { role: 'admin' }, cylinders: [] })
     expect(saveJob).not.toHaveBeenCalled()
 
-    await quickStatusChange({ job, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal, saveJob, toast: t, user: {}, cylinders: [] })
+    await quickStatusChange({ job, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal, saveJob, toast: t, user: { role: 'admin' }, cylinders: [] })
     expect(saveJob).not.toHaveBeenCalled()
     expect(openCompleteModal).not.toHaveBeenCalled()
 
-    await quickStatusChange({ job, nextStatusCode: 'COMPLETED', canEdit: true, openCompleteModal, saveJob, toast: t, user: {}, cylinders: [] })
+    await quickStatusChange({ job, nextStatusCode: 'COMPLETED', canEdit: true, openCompleteModal, saveJob, toast: t, user: { role: 'admin' }, cylinders: [] })
     expect(openCompleteModal).toHaveBeenCalledWith(job)
     expect(saveJob).not.toHaveBeenCalled()
   })
@@ -144,5 +144,50 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(saved.EndTime).toBe('')
     expect(saved.EndTimestamp).toBe('')
     expect(saved.DateEnd).toBe('')
+  })
+
+  it('complete: blocks unauthorized user from completing the job', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const base = {
+      compSubmitting: false,
+      compJob: { Job_ID: 'JOB-001', Technicians: 'ช่างกริช' },
+      compEndDate: '2026-11-20',
+      compEndTime: '17:00',
+      compCalcDuration: { netHoursDecimal: 8, netDurationText: '8 ชม.' },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'technician', full_name: 'ช่างสมชาย' }, // Not assigned
+      cylinders: [],
+    }
+
+    await completeJob(base)
+    expect(t.error).toHaveBeenCalledWith('ไม่มีสิทธิ์กดจบงาน', expect.any(String))
+    expect(saveJob).not.toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: blocks unauthorized user from changing status to COMPLETED', async () => {
+    const t = toast()
+    const openCompleteModal = vi.fn()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = { id: '1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', Technicians: 'ช่างกริช' }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'COMPLETED',
+      canEdit: true,
+      openCompleteModal,
+      saveJob,
+      toast: t,
+      user: { role: 'technician', full_name: 'ช่างสมชาย' }, // Not assigned
+      cylinders: [],
+    })
+
+    expect(t.warning).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+    expect(openCompleteModal).not.toHaveBeenCalled()
+    expect(saveJob).not.toHaveBeenCalled()
   })
 })

@@ -114,4 +114,15 @@ describe('StepComplete characterization', () => {
     expect(SparePartAPI.update).not.toHaveBeenCalled()
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
+
+  it('blocks unauthorized user with lock notice and disables confirmation button', async () => {
+    const unauthTech = { role: 'technician', full_name: 'ช่างวิชัย' }
+    const assignedReq = { ...base, status: 'APPROVED', technician_name: 'ช่างสมชาย' }
+
+    render(<StepComplete request={assignedReq} onUpdated={() => {}} currentUser={unauthTech} />)
+
+    expect(screen.getByText(/เฉพาะช่างที่ได้รับมอบหมาย/)).toBeInTheDocument()
+    const btn = screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ })
+    expect(btn).toBeDisabled()
+  })
 })

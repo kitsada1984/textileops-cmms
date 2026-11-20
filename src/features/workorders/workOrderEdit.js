@@ -5,6 +5,7 @@ import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { parseAssignedTechList } from './workOrderNormalize.js'
 import { computeCompleteDuration } from './workOrderInterruptions.js'
+import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
@@ -268,6 +269,13 @@ export async function saveEditJob({
   setEditSubmitting(true)
   try {
     const payload = buildEditJobPayload(editJob, editTechs, user)
+    const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
+
+    if (isCompleted && !canUserCompleteJob(editJob, user)) {
+      toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(editJob, user))
+      return
+    }
+
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)
 
     await saveJob(payload)

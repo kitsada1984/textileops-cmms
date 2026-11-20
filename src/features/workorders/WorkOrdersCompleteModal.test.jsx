@@ -72,4 +72,18 @@ describe('WorkOrdersCompleteModal characterization', () => {
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setCompleteModalOpen).toHaveBeenCalledWith(false)
   })
+
+  it('disables the confirm button and shows warning notice when canComplete is false', () => {
+    const h = renderModal({
+      canComplete: false,
+      permissionNotice: 'เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้น',
+    })
+
+    const confirmBtn = screen.getByText('ยืนยันจบงาน').closest('button')
+    expect(confirmBtn).toBeDisabled()
+    expect(screen.getByText(/เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้น/)).toBeInTheDocument()
+
+    fireEvent.click(confirmBtn)
+    expect(h.handleCompleteJob).not.toHaveBeenCalled()
+  })
 })

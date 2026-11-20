@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isAdminUser } from './workOrderNormalize.js'
+import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { toDateInputValue, toTimeInputValue, combineDateTimeInput, recomputeDurationForEdit } from './workOrderEdit.js'
 import { getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
@@ -197,11 +198,14 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                   onChange={(e) => setEditJob({ ...editJob, Status: e.target.value })}
                   className="select font-semibold"
                 >
-                  {WORK_ORDER_STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.fullLabel}
-                    </option>
-                  ))}
+                  {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                    const isLocked = opt.value === 'COMPLETED' && user && !canUserCompleteJob(editJob, user)
+                    return (
+                      <option key={opt.value} value={opt.value} disabled={isLocked}>
+                        {opt.fullLabel} {isLocked ? '(🔒 ล็อกสิทธิ์จบงาน)' : ''}
+                      </option>
+                    )
+                  })}
                 </select>
               </div>
             </div>

@@ -3,6 +3,7 @@ import { getWorkOrderStatusMeta, hasAssignedTechnicians } from './workOrderNorma
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
+import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
 // Stateful submit handlers moved verbatim out of the WorkOrders component.
 // Every free variable of the original closure is an explicit deps field;
@@ -137,6 +138,10 @@ export async function completeJob({
 }) {
   if (compSubmitting) return
   if (!compJob || !compEndDate || !compEndTime) return
+  if (!canUserCompleteJob(compJob, user)) {
+    toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(compJob, user))
+    return
+  }
   setCompSubmitting(true)
   try {
     const endTimestamp = new Date(`${compEndDate}T${compEndTime}:00`).toISOString()
@@ -193,6 +198,10 @@ export async function quickStatusChange({
   if (nextMeta.value === currentMeta.value) return
 
   if (nextMeta.isCompleted && !currentMeta.isCompleted) {
+    if (!canUserCompleteJob(job, user)) {
+      toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(job, user))
+      return
+    }
     openCompleteModal(job)
     return
   }

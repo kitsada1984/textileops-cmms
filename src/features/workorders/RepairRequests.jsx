@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { RepairStatusRow, isFinishedRepairStatus } from './repairStatusRow.jsx'
 import { isAdminUser } from './workOrderNormalize.js'
 import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
 import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
 import { Wrench, RefreshCw, ArrowUpRight, Pencil, Trash2, Plus, QrCode, FileText } from 'lucide-react'
@@ -370,6 +371,12 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
       }
 
       const wasCompleted = existing?.status === 'COMPLETED'
+      if (form.status === 'COMPLETED' && !wasCompleted) {
+        if (!canUserCompleteJob(existing || form, user)) {
+          toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(existing || form, user))
+          return
+        }
+      }
       let completedAt = form.completed_at
       if (form.status === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
@@ -446,6 +453,12 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
+      if (nextStatus === 'COMPLETED' && !wasCompleted) {
+        if (!canUserCompleteJob(rec, user)) {
+          toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(rec, user))
+          return
+        }
+      }
       const updateData = { status: nextStatus }
       if (nextStatus === 'COMPLETED' && !rec.completed_at) {
         updateData.completed_at = new Date().toISOString()

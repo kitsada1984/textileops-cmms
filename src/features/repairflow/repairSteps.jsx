@@ -24,6 +24,8 @@ import {
 } from '../../api/entities'
 import { isItemInText, toggleItemInText } from '../../utils/textToggle'
 import { WORK_ORDER_STATUS_OPTIONS } from '../workorders/workOrderNormalize.js'
+import { canUserCompleteJob, getCompletionPermissionNotice } from '../workorders/workOrderPermissions.js'
+import { useAuth } from '../../contexts/AuthContext'
 import { buildTechnicianAvailabilityMap } from '../workorders/workOrderTechAvailability.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate } from '../workorders/kiHistoryLookup.js'
 import {
@@ -840,7 +842,11 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 }
 
 /* ── Step 3: Complete (บันทึกผลงานช่าง & ปิดงาน) ──────────────────────────── */
-export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange }) {
+export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange, currentUser = null }) {
+  const auth = (typeof useAuth === 'function' ? useAuth() : null) || {}
+  const activeUser = currentUser || auth.user || null
+  const canComplete = activeUser ? canUserCompleteJob(request, activeUser) : true
+  const permissionNotice = activeUser ? getCompletionPermissionNotice(request, activeUser) : ''
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
   const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
   const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
@@ -988,6 +994,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
 
   const submit = async () => {
     if (saving) return
+    if (!canComplete) return setError(permissionNotice || 'เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์กดปิดงานซ่อมนี้')
     if (!details.trim()) return setError('กรุณาระบุรายละเอียดการซ่อม / วิธีแก้ไข')
     if (!tech.trim()) return setError('กรุณาระบุชื่อช่างผู้ปฏิบัติงาน')
     setSaving(true)
@@ -1330,7 +1337,40 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           </div>
         )}
 
-        <Btn onClick={submit} loading={saving} variant="success" style={{ marginTop: 4, padding: '14px 20px', fontSize: 16 }}>
+        {!canComplete && (
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              background: '#fffbeb',
+              border: '1.5px solid #fde68a',
+              color: '#b45309',
+              fontSize: 13,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginTop: 4,
+            }}
+          >
+            <span>🔒</span>
+            <span>{permissionNotice || 'เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์กดปิดงานซ่อมนี้'}</span>
+          </div>
+        )}
+
+        <Btn
+          onClick={submit}
+          loading={saving}
+          disabled={!canComplete}
+          variant={canComplete ? 'success' : 'secondary'}
+          style={{
+            marginTop: 4,
+            padding: '14px 20px',
+            fontSize: 16,
+            opacity: canComplete ? 1 : 0.6,
+            cursor: canComplete ? 'pointer' : 'not-allowed',
+          }}
+        >
           <CheckCircle size={18} /> ยืนยันบันทึกปิดงานซ่อม
         </Btn>
       </div>

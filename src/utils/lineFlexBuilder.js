@@ -438,7 +438,7 @@ export function buildTechnicianAssignedFlexMessage(request = {}, appBaseUrl) {
             color: '#0284c7',
             action: {
               type: 'uri',
-              label: '🔧 บันทึกผลการซ่อม (PWA App)',
+              label: '🔧 บันทึกผลการซ่อม (เริ่มนับเวลาแล้ว)',
               uri: actionUrl,
             },
           },
@@ -1106,7 +1106,7 @@ export function buildWorkOrderAssignedFlexMessage(job = {}, assignedTechs = [], 
             color: '#2563eb',
             action: {
               type: 'uri',
-              label: '🚀 เปิดดูใบสั่งงาน (PWA App)',
+              label: '🚀 เปิดดูใบสั่งงาน (เริ่มนับเวลาแล้ว)',
               uri: actionUrl,
             },
           },
@@ -1284,7 +1284,7 @@ export function buildInterruptionAssignedFlexMessage({
             color: '#ea580c',
             action: {
               type: 'uri',
-              label: '⚡ กดรับงานแทรกทันที',
+              label: '⚡ กดรับงานแทรกทันที (เริ่มนับเวลาแล้ว)',
               uri: acceptUrl,
             },
           },

@@ -24,6 +24,7 @@ import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSyn
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause } from './workOrderTechHandlers.js'
 import { startJob, completeJob, quickStatusChange } from './workOrderSubmitHandlers.js'
+import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
 import { confirmAndRemoveJob, saveEditJob } from './workOrderEdit.js'
 import { WorkOrderTechModal } from './WorkOrderTechModal.jsx'
@@ -1310,7 +1311,22 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* ══════════════════════════════════════════════════════════ */}
 
       {/* 1. Complete Job Modal */}
-      <WorkOrdersCompleteModal completeModalOpen={completeModalOpen} compJob={compJob} compCalcDuration={compCalcDuration} compEndDate={compEndDate} compEndTime={compEndTime} compSubmitting={compSubmitting} setCompEndDate={setCompEndDate} setCompEndTime={setCompEndTime} setCompleteModalOpen={setCompleteModalOpen} handleCompleteJob={handleCompleteJob} openInterruptionModal={openInterruptionModal} canEditDate={isAdminUser(user)} />
+      <WorkOrdersCompleteModal
+        completeModalOpen={completeModalOpen}
+        compJob={compJob}
+        compCalcDuration={compCalcDuration}
+        compEndDate={compEndDate}
+        compEndTime={compEndTime}
+        compSubmitting={compSubmitting}
+        setCompEndDate={setCompEndDate}
+        setCompEndTime={setCompEndTime}
+        setCompleteModalOpen={setCompleteModalOpen}
+        handleCompleteJob={handleCompleteJob}
+        openInterruptionModal={openInterruptionModal}
+        canEditDate={isAdminUser(user)}
+        canComplete={canUserCompleteJob(compJob, user)}
+        permissionNotice={getCompletionPermissionNotice(compJob, user)}
+      />
 
       {/* 2. Edit Job Modal */}
       <WorkOrdersEditModal

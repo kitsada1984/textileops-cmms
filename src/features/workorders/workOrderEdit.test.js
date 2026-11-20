@@ -273,4 +273,39 @@ describe('workOrderEdit characterization', () => {
     })
     expect(toast.success).toHaveBeenCalled()
   })
+
+  it('saveEditJob: blocks completion when user is unauthorized and succeeds when authorized', async () => {
+    const job = { Job_ID: 'JOB-AUTH-1', Status: 'IN_PROGRESS', Technicians: 'ช่างสมชาย' }
+    const unauthorizedUser = { role: 'technician', full_name: 'ช่างวิชัย' }
+    const authorizedAdmin = { role: 'admin', full_name: 'Admin' }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const toast = { success: vi.fn(), error: vi.fn() }
+
+    const base = {
+      editJob: { ...job, Status: 'COMPLETED' },
+      editTechs: ['ช่างสมชาย'],
+      user: unauthorizedUser,
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn(),
+      cylinders: [],
+      toast,
+      editSubmitting: false,
+    }
+
+    // Unauthorized attempt
+    await saveEditJob(base)
+    expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+    expect(saveJob).not.toHaveBeenCalled()
+
+    // Authorized attempt
+    toast.error.mockClear()
+    await saveEditJob({ ...base, user: authorizedAdmin })
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(saveJob).toHaveBeenCalled()
+  })
 })

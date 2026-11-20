@@ -2,7 +2,12 @@ import { Check, CheckCircle2, Clock } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 
 // Complete-job modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDuration, compEndDate, compEndTime, compSubmitting, setCompEndDate, setCompEndTime, setCompleteModalOpen, handleCompleteJob, openInterruptionModal, canEditDate = true }) {
+export function WorkOrdersCompleteModal({
+  completeModalOpen, compJob, compCalcDuration, compEndDate, compEndTime,
+  compSubmitting, setCompEndDate, setCompEndTime, setCompleteModalOpen,
+  handleCompleteJob, openInterruptionModal, canEditDate = true,
+  canComplete = true, permissionNotice = '',
+}) {
   return (
     <>
       {completeModalOpen && compJob && (
@@ -119,6 +124,13 @@ export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDu
               </button>
             </div>
 
+            {!canComplete && (
+              <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] flex items-center gap-2">
+                <span>🔒</span>
+                <span>{permissionNotice || 'เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์กดจบงาน'}</span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
@@ -130,8 +142,9 @@ export function WorkOrdersCompleteModal({ completeModalOpen, compJob, compCalcDu
               <button
                 type="button"
                 onClick={handleCompleteJob}
-                disabled={compSubmitting}
-                className="btn-success"
+                disabled={compSubmitting || !canComplete}
+                className={canComplete ? 'btn-success' : 'btn-outline opacity-60 cursor-not-allowed'}
+                title={!canComplete ? (permissionNotice || 'ไม่มีสิทธิ์จบงาน') : undefined}
               >
                 <Check size={14} />
                 <span>{compSubmitting ? 'กำลังบันทึก...' : 'ยืนยันจบงาน'}</span>
