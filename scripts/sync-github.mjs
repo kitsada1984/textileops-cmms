@@ -30,7 +30,12 @@ try {
   }
 
   console.log('🚀 Pushing to GitHub (origin master)...')
-  execSync('git push origin master', { cwd: rootDir, stdio: 'inherit' })
+  execSync('git push origin master', {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    timeout: 15000
+  })
   console.log('\n✅ Successfully pushed to GitHub master branch!\n')
 } catch (err) {
   console.error('\n❌ Git sync encountered an issue:')
