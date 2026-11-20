@@ -1419,10 +1419,14 @@ export async function notifyLineInterruptionAssigned({
       const targetReqId = logEntry.target_req_id || ''
       const targetSerial = logEntry.target_serial || ''
       const targetMc = logEntry.target_mc || ''
+      const targetWorkOrderId = logEntry.target_job_id || ''
+      const targetJobType = logEntry.target_job_type || ''
       const reqParam = targetReqId ? `&reqId=${encodeURIComponent(targetReqId)}` : ''
       const serialParam = targetSerial ? `&serial=${encodeURIComponent(targetSerial)}` : ''
       const mcParam = targetMc ? `&targetMc=${encodeURIComponent(targetMc)}` : ''
-      const directUrl = `${appUrl}/workorders?action=accept_interrupt&jobId=${encodeURIComponent(targetJobId)}&logId=${encodeURIComponent(logId)}${reqParam}${serialParam}${mcParam}&openExternalBrowser=1`
+      const woParam = targetWorkOrderId ? `&targetJobId=${encodeURIComponent(targetWorkOrderId)}` : ''
+      const typeParam = targetJobType ? `&jobType=${encodeURIComponent(targetJobType)}` : ''
+      const directUrl = `${appUrl}/workorders?action=accept_interrupt&jobId=${encodeURIComponent(targetJobId)}&logId=${encodeURIComponent(logId)}${reqParam}${serialParam}${mcParam}${woParam}${typeParam}&openExternalBrowser=1`
 
       const machine = job.MC || job.mc || '-'
       const task = logEntry.task_name || 'งานแทรกด่วน'

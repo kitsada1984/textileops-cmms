@@ -457,4 +457,24 @@ describe('Repair LINE Notification Client Helpers', () => {
     expect(fetchBody.targetId).toBe('U11111111111111111111111111111111')
     expect(fetchBody.messages[0].altText).toContain('ดึงตัวช่าง สมชาย')
   })
+
+  it('buildInterruptionAssignedFlexMessage appends targetJobId and jobType query params when provided', () => {
+    const flex = buildInterruptionAssignedFlexMessage({
+      job: { id: 'job-paused', MC: 'MC-01' },
+      logEntry: {
+        id: 'INT-PM-1',
+        task_name: 'PM ประจำเดือน MC-03',
+        target_mc: 'MC-03',
+        target_job_id: 'JOB-PM-03',
+        target_job_type: 'PM',
+      },
+      techName: 'สมชาย',
+      appBaseUrl: 'https://cmms.gemmaknits.com',
+    })
+
+    const acceptUri = flex.contents.footer.contents[0].action.uri
+    expect(acceptUri).toContain('targetJobId=JOB-PM-03')
+    expect(acceptUri).toContain('jobType=PM')
+    expect(acceptUri).toContain('targetMc=MC-03')
+  })
 })

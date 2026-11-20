@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { ArrowRight, Clock, FilePlus } from 'lucide-react'
 
+const CREATE_JOB_TYPE_OPTIONS = [
+  { value: 'REPAIR', label: '🛠️ แจ้งซ่อม' },
+  { value: 'DESIGN', label: '🎨 ปรับแบบ' },
+  { value: 'PM', label: '🧹 PM' },
+  { value: 'SETUP', label: '⚙️ เตรียมเครื่อง' },
+]
+
 export function InterruptionCreateNewCard({
   interruptionJob,
   selectedTechs = [],
@@ -10,6 +17,7 @@ export function InterruptionCreateNewCard({
 }) {
   const [targetMc, setTargetMc] = useState('')
   const [taskDetail, setTaskDetail] = useState('')
+  const [targetJobType, setTargetJobType] = useState('REPAIR')
 
   const handleCreateAndStart = () => {
     const techSnippet = selectedTechs.length > 0 ? ` [ช่าง: ${selectedTechs.join(', ')}]` : ''
@@ -19,7 +27,7 @@ export function InterruptionCreateNewCard({
 
     // Start timer on current job
     if (onStartImmediate) {
-      onStartImmediate(taskName, { selectedTechs, noTechRemaining })
+      onStartImmediate(taskName, { selectedTechs, noTechRemaining, targetJobType })
     }
 
     // Open create work order modal with initial prefill
@@ -28,6 +36,7 @@ export function InterruptionCreateNewCard({
         mc: targetMc.trim(),
         comment: `งานแทรกระหว่างทำใบงาน ${interruptionJob?.Job_ID || ''}${taskDetail.trim() ? ` - ${taskDetail.trim()}` : ''}`,
         selectedTechs,
+        jobType: targetJobType,
       })
     }
   }
@@ -38,6 +47,7 @@ export function InterruptionCreateNewCard({
         mc: targetMc.trim(),
         comment: `งานแทรกระหว่างทำใบงาน ${interruptionJob?.Job_ID || ''}`,
         selectedTechs,
+        jobType: targetJobType,
       })
     }
   }
@@ -60,6 +70,29 @@ export function InterruptionCreateNewCard({
               สร้างใบสั่งงานใหม่ในระบบทันที พร้อมหยุดเวลาใบงานปัจจุบันชั่วคราว
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Job Type Selector */}
+      <div>
+        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+          ประเภทงานแทรก (กำหนดปลายทางเมื่อช่างกดรับงาน)
+        </label>
+        <div className="flex flex-wrap gap-1.5">
+          {CREATE_JOB_TYPE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setTargetJobType(opt.value)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all border ${
+                targetJobType === opt.value
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 

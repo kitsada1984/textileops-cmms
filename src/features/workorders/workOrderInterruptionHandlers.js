@@ -76,6 +76,16 @@ export async function startInterruption({
       targetJob?.MC ||
       parseInterruptionTargetFromTitle(name).mc ||
       null,
+    target_job_id:
+      targetInfo?.targetJobId ||
+      targetJob?.Job_ID ||
+      targetJob?.WO_ID ||
+      (targetJob?.source === 'WORK_ORDER' ? targetJob?.refId : null) ||
+      null,
+    target_job_type: (() => {
+      const rawType = targetInfo?.targetJobType || targetInfo?.jobType || targetJob?.JobType || targetJob?.jobType || null
+      return rawType ? String(rawType).trim().toUpperCase() : null
+    })(),
   }
 
   const updatedLogs = [...currentLogs, newEntry]

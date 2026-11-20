@@ -33,6 +33,8 @@ export function extractSingleWorkOrderPending(wo, excludeJobId = null) {
     technicians: String(wo.Technicians || wo.Technician || wo.AssignedTech || wo.technician || '').trim(),
     createdAt: wo.created_at || wo.StartDate || wo.DateStart || '',
     priority: wo.Priority || wo.priority || 'NORMAL',
+    woId: wo.id || id,
+    raw: wo,
   }
 }
 

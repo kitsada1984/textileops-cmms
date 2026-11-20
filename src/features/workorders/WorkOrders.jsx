@@ -16,6 +16,7 @@ import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCause
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption } from './workOrderInterruptionHandlers.js'
+import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { approveRepairRequest } from '../../modules/repair/repairLifecycle.js'
 import { saveDailyLog, confirmCancelJob, deleteDailyLog } from './workOrderDailyLogHandlers.js'
@@ -571,6 +572,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     let selectedTechs = []
     let noTechRemaining = false
     let targetTask = null
+    let explicitJobType = null
 
     if (typeof taskNameOrOptions === 'string') {
       name = taskNameOrOptions
@@ -578,37 +580,47 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         selectedTechs = maybeOptions.selectedTechs || []
         noTechRemaining = Boolean(maybeOptions.noTechRemaining)
         targetTask = maybeOptions.targetTask || null
+        explicitJobType = maybeOptions.targetJobType || maybeOptions.jobType || null
       }
     } else if (taskNameOrOptions && typeof taskNameOrOptions === 'object') {
       name = taskNameOrOptions.taskName || ''
       selectedTechs = taskNameOrOptions.selectedTechs || []
       noTechRemaining = Boolean(taskNameOrOptions.noTechRemaining)
       targetTask = taskNameOrOptions.targetTask || null
+      explicitJobType = taskNameOrOptions.targetJobType || taskNameOrOptions.jobType || null
     }
 
     let targetJob = null
     if (targetTask && allJobs) {
       targetJob = allJobs.find(
-        (j) => (j.id && j.id === targetTask.refId) || (j.Job_ID && j.Job_ID === targetTask.refId)
+        (j) =>
+          (j.id && j.id === targetTask.refId) ||
+          (j.Job_ID && j.Job_ID === targetTask.refId) ||
+          (j.WO_ID && j.WO_ID === targetTask.refId)
       ) || targetTask.raw || null
     }
 
-    let derivedTargetInfo = interruptionTargetInfo
+    let derivedTargetInfo = interruptionTargetInfo ? { ...interruptionTargetInfo } : null
     if (!derivedTargetInfo && targetTask) {
       derivedTargetInfo = {
         reqId: targetTask.reqId || targetTask.raw?.id || (targetTask.source === 'REPAIR_REQUEST' ? targetTask.refId : null) || null,
         serial: targetTask.cylinder_serial || targetTask.raw?.cylinder_serial || null,
         mc: targetTask.mc || null,
+        targetJobId: targetTask.source === 'WORK_ORDER' ? (targetTask.refId || targetTask.woId || null) : null,
+        targetJobType: explicitJobType || targetTask.jobType || null,
       }
     }
     if (!derivedTargetInfo && name) {
       const parsed = parseInterruptionTargetFromTitle(name)
-      if (parsed.reqNo || parsed.mc) {
+      if (parsed.reqNo || parsed.mc || explicitJobType) {
         derivedTargetInfo = {
           reqId: parsed.reqNo,
           mc: parsed.mc,
+          targetJobType: explicitJobType || null,
         }
       }
+    } else if (derivedTargetInfo && explicitJobType && !derivedTargetInfo.targetJobType) {
+      derivedTargetInfo.targetJobType = explicitJobType
     }
 
     await startInterruption({
@@ -672,9 +684,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   // Open Create Work Order modal from Interruption
-  const handleOpenCreateWorkOrderFromInterruption = ({ mc: targetMc, comment: initialComment, selectedTechs: initialTechs } = {}) => {
+  const handleOpenCreateWorkOrderFromInterruption = ({ mc: targetMc, comment: initialComment, selectedTechs: initialTechs, jobType: initialJobType } = {}) => {
     if (targetMc) setMc(targetMc)
     if (initialComment) setComment(initialComment)
+    if (initialJobType) setJobType(initialJobType)
     if (Array.isArray(initialTechs) && initialTechs.length > 0) setSelectedTechs(initialTechs)
     setInterruptionModalOpen(false)
     setCreateModalOpen(true)
@@ -761,75 +774,65 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         const targetJobId = searchParams.get('jobId')
         const targetLogId = searchParams.get('logId')
         const techName = searchParams.get('tech')
-        const urlReqId = searchParams.get('reqId')
-        const urlSerial = searchParams.get('serial')
-        const urlMc = searchParams.get('targetMc')
+        const urlJobType = searchParams.get('jobType')
 
-        const triggerRedirectToComplete = (logRef) => {
-          const parsed = parseInterruptionTargetFromTitle(logRef?.task_name)
-          const finalReqId = urlReqId || logRef?.target_req_id || parsed.reqNo
-          const finalSerial = urlSerial || logRef?.target_serial
-          const finalMc = urlMc || logRef?.target_mc || parsed.mc
-
-          let resolvedReqId = finalReqId
-          let resolvedSerial = finalSerial
-
+        const routeAfterAccept = (logRef) => {
           const resolveAndGo = async () => {
-            try {
-              if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
-                const rrList = await RepairRequestAPI.list()
-                if (Array.isArray(rrList)) {
-                  const match = rrList.find(
-                    (r) =>
-                      (resolvedReqId &&
-                        (String(r.id) === String(resolvedReqId) ||
-                          String(r.request_no) === String(resolvedReqId))) ||
-                      (!resolvedReqId &&
-                        finalMc &&
-                        String(r.machine_mc || r.MC || '').trim().toUpperCase() ===
-                          String(finalMc).trim().toUpperCase() &&
-                        String(r.status || '').trim().toUpperCase() !== 'COMPLETED')
-                  )
-                  if (match) {
-                    resolvedReqId = resolvedReqId || match.id || match.request_no
-                    resolvedSerial = resolvedSerial || match.cylinder_serial
-
-                    // Auto-approve if the repair request was still in PENDING status
-                    if (match.status === 'PENDING') {
-                      try {
-                        await approveRepairRequest(
-                          resolvedReqId,
-                          {
-                            status: 'APPROVED',
-                            technician_name: techName || 'ช่างประจำกะ',
-                            approval_notes: '[งานแทรก] ช่างกดรับงานแทรกผ่าน LINE อัตโนมัติ',
-                            approved_by: 'หัวหน้างาน (งานแทรก)',
-                            approved_at: new Date().toISOString(),
-                          },
-                          { skipNotification: true }
-                        )
-                      } catch (apprErr) {
-                        console.warn('Auto-approve on accept warning:', apprErr)
-                      }
-                    }
-                  }
+            let rrList = []
+            const hintType = String(urlJobType || logRef?.target_job_type || '').trim().toUpperCase()
+            if (!ASSIGNED_WORKORDER_ROUTE_TYPES.has(hintType)) {
+              try {
+                if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
+                  const fetched = await RepairRequestAPI.list()
+                  if (Array.isArray(fetched)) rrList = fetched
                 }
+              } catch (e) {
+                console.warn('Failed to resolve repair request for redirect:', e)
               }
-            } catch (e) {
-              console.warn('Failed to resolve repair request for redirect:', e)
             }
 
-            if (resolvedReqId) {
-              const redirectSerial = resolvedSerial || finalMc || 'MCH'
-              const completeUrl = `/repair/${encodeURIComponent(redirectSerial)}?req=${encodeURIComponent(resolvedReqId)}&step=complete`
+            const route = resolveInterruptionAcceptAction({
+              searchParams,
+              logEntry: logRef,
+              allJobs,
+              repairRequests: rrList,
+            })
+
+            if (route.routeType === 'WORKORDER_ASSIGNED') {
+              setCurrentTab('records')
+              setTypeFilters([])
+              setStatusFilters([])
+              setCauseFilter('')
+              setShowDeleted(false)
+              setSearch(route.searchQuery || '')
+              const cleanTargetUrl = route.searchQuery
+                ? `${window.location.pathname}?job=${encodeURIComponent(route.searchQuery)}`
+                : window.location.pathname
+              window.history.replaceState({}, '', cleanTargetUrl)
+              return
+            }
+
+            if (route.shouldAutoApprove && route.reqId) {
+              try {
+                await approveRepairRequest(
+                  route.reqId,
+                  {
+                    status: 'APPROVED',
+                    technician_name: techName || 'ช่างประจำกะ',
+                    approval_notes: '[งานแทรก] ช่างกดรับงานแทรกผ่าน LINE อัตโนมัติ',
+                    approved_by: 'หัวหน้างาน (งานแทรก)',
+                    approved_at: new Date().toISOString(),
+                  },
+                  { skipNotification: true }
+                )
+              } catch (apprErr) {
+                console.warn('Auto-approve on accept warning:', apprErr)
+              }
+            }
+
+            if (route.url) {
               setTimeout(() => {
-                window.location.href = completeUrl
-              }, 400)
-            } else if (resolvedSerial || finalMc) {
-              const redirectSerial = resolvedSerial || finalMc
-              const completeUrl = `/repair/${encodeURIComponent(redirectSerial)}?step=complete`
-              setTimeout(() => {
-                window.location.href = completeUrl
+                window.location.href = route.url
               }, 400)
             }
           }
@@ -878,21 +881,21 @@ export default function WorkOrders({ defaultTab = 'records' }) {
               saveJob(updatedJob)
                 .then(() => {
                   toast.success('⚡ รับงานแทรกสำเร็จ', `${log.task_name} (เครื่อง ${targetJob.MC || '-'})`)
-                  triggerRedirectToComplete(updatedLog)
+                  routeAfterAccept(updatedLog)
                 })
                 .catch((err) => {
                   toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err.message)
-                  triggerRedirectToComplete(log)
+                  routeAfterAccept(log)
                 })
             } else {
               toast.info('คุณได้รับงานแทรกนี้ไปแล้ว', log.task_name)
-              triggerRedirectToComplete(log)
+              routeAfterAccept(log)
             }
           } else {
-            triggerRedirectToComplete(null)
+            routeAfterAccept(null)
           }
         } else {
-          triggerRedirectToComplete(null)
+          routeAfterAccept(null)
         }
         window.history.replaceState({}, '', window.location.pathname)
       }

@@ -36,6 +36,7 @@ export function WorkOrdersInterruptionModal({
   const [selectedTechs, setSelectedTechs] = useState([])
   const [selectedPendingTask, setSelectedPendingTask] = useState(null)
   const [approvingId, setApprovingId] = useState(null)
+  const [presetJobType, setPresetJobType] = useState('AUTO')
 
   const handleManualApprove = async (req, techs = []) => {
     if (!req || approvingId) return
@@ -119,6 +120,7 @@ export function WorkOrdersInterruptionModal({
       }
     } else {
       setSelectedPendingTask(null)
+      setPresetJobType('AUTO')
     }
   }, [interruptionModalOpen, pendingTasks.length])
 
@@ -140,10 +142,12 @@ export function WorkOrdersInterruptionModal({
         const triggerStart = (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
           if (handleStartInterruption) {
+            const explicitType = extraOptions?.targetJobType || (presetJobType !== 'AUTO' ? presetJobType : undefined)
             handleStartInterruption(title, {
               selectedTechs,
               noTechRemaining,
               targetTask: extraOptions?.targetTask || selectedPendingTask,
+              ...(explicitType ? { targetJobType: explicitType } : {}),
               ...extraOptions,
             })
           }
@@ -394,8 +398,8 @@ export function WorkOrdersInterruptionModal({
                       selectedTechs={selectedTechs}
                       noTechRemaining={noTechRemaining}
                       onOpenCreateWorkOrder={onOpenCreateWorkOrder}
-                      onStartImmediate={(title) => {
-                        triggerStart(title)
+                      onStartImmediate={(title, extra) => {
+                        triggerStart(title, extra)
                       }}
                     />
                   )}
@@ -415,6 +419,31 @@ export function WorkOrdersInterruptionModal({
                         >
                           {showManualAdd ? '⚡ สลับเป็นโหมดกดเริ่มสด' : '+ กรอกเวลาย้อนหลัง'}
                         </button>
+                      </div>
+
+                      {/* Optional Job Type Target Selector */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">ปลายทางหลังกดรับ:</span>
+                        {[
+                          { value: 'AUTO', label: '✨ อัตโนมัติ' },
+                          { value: 'REPAIR', label: '🛠️ งานซ่อม' },
+                          { value: 'DESIGN', label: '🎨 ปรับแบบ' },
+                          { value: 'PM', label: '🧹 PM' },
+                          { value: 'SETUP', label: '⚙️ เตรียมเครื่อง' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setPresetJobType(opt.value)}
+                            className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition-all border ${
+                              presetJobType === opt.value
+                                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
 
                       {/* Preset Quick Buttons */}

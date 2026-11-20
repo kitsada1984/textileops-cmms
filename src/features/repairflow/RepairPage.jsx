@@ -351,6 +351,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
             target_req_id: request.id || request.request_no || null,
             target_serial: fallbackSerial || null,
             target_mc: fallbackMc || null,
+            target_job_type: 'REPAIR',
           }
 
           const updatedBusyJob = {
@@ -1154,6 +1155,18 @@ export default function RepairPage() {
                 const m = likeNew
                 if (stripSuffix(m.Serial_NEW) === decodedSerial) mch = m
               }
+            }
+            // Fallback: ถ้าลิงก์ส่งมารูปแบบรหัสเครื่อง M/C (เช่น /repair/DP-341M) ให้ค้นหาจาก machines.Mc และ cylinders.NewMC
+            if (!mch && !cyl && decodedSerial && decodedSerial !== 'MCH') {
+              try {
+                mch = (await tryMachineEq('Mc', decodedSerial)) || null
+                const { data: mcCyls } = await db.from('cylinders').select('*').eq('NewMC', decodedSerial)
+                if (Array.isArray(mcCyls) && mcCyls.length > 0) {
+                  cyl =
+                    mcCyls.find((c) => String(c?.Machine_Ref || '').toLowerCase().startsWith('in-use')) ||
+                    mcCyls[0]
+                }
+              } catch {}
             }
             // ถ้าเจอกระบอกแล้ว ให้ลองผูกเครื่องผ่าน Mc = NewMC ด้วย (เผื่อ NewMC มีแต่ข้อมูลเครื่องเพิ่มเติม)
             if (!mch && cyl && normSerial(cyl.NewMC)) {

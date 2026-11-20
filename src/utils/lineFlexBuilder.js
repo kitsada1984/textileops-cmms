@@ -1145,6 +1145,8 @@ export function buildInterruptionAssignedFlexMessage({
   const targetReqId = logEntry.target_req_id || ''
   const targetSerial = logEntry.target_serial || ''
   const targetMc = logEntry.target_mc || ''
+  const targetWorkOrderId = logEntry.target_job_id || ''
+  const targetJobType = logEntry.target_job_type || ''
 
   const acceptUrl = buildPWALineUrl(appBaseUrl, '/workorders', {
     action: 'accept_interrupt',
@@ -1154,6 +1156,8 @@ export function buildInterruptionAssignedFlexMessage({
     ...(targetReqId ? { reqId: targetReqId } : {}),
     ...(targetSerial ? { serial: targetSerial } : {}),
     ...(targetMc ? { targetMc } : {}),
+    ...(targetWorkOrderId ? { targetJobId: targetWorkOrderId } : {}),
+    ...(targetJobType ? { jobType: targetJobType } : {}),
     openExternalBrowser: 1,
   })
 

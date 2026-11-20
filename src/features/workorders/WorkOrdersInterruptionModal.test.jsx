@@ -212,4 +212,37 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     fireEvent.click(returnToPoolBtn)
     expect(h.handleStopInterruption).toHaveBeenCalledWith('INT-ACTIVE-1', { returnTechsToJob: false })
   })
+
+  it('passes selected jobType (PM / DESIGN / SETUP) from create_new card and presets tab', () => {
+    const h = renderModal()
+
+    // Presets tab: pick PM target pill
+    fireEvent.click(screen.getByRole('button', { name: /🧹 PM/i }))
+    fireEvent.click(screen.getByText('⏸️ เริ่มจับเวลางานแทรกทันที (Auto Timestamp)'))
+    expect(h.handleStartInterruption).toHaveBeenCalledWith(
+      'ไปขึ้นด้าย',
+      expect.objectContaining({
+        targetJobType: 'PM',
+      })
+    )
+
+    // Switch to create_new tab and pick SETUP
+    fireEvent.click(screen.getByRole('button', { name: /งานใหม่/i }))
+    fireEvent.click(screen.getByRole('button', { name: /⚙️ เตรียมเครื่อง/i }))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น DP-341M/i), { target: { value: 'MC-88' } })
+    fireEvent.click(screen.getByRole('button', { name: /เริ่มจับเวลางานแทรก & เปิดใบงานใหม่/i }))
+
+    expect(h.handleStartInterruption).toHaveBeenLastCalledWith(
+      expect.stringContaining('MC-88'),
+      expect.objectContaining({
+        targetJobType: 'SETUP',
+      })
+    )
+    expect(h.onOpenCreateWorkOrder).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mc: 'MC-88',
+        jobType: 'SETUP',
+      })
+    )
+  })
 })
