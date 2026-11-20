@@ -605,7 +605,7 @@ export const WO_STATUS = [
   { value: 'ADJUSTING',   label: 'กำลังปรับ' },
   { value: 'REPAIRING',   label: 'กำลังแก้ไข' },
   { value: 'ADJUSTED',    label: 'งานปรับ' },
-  { value: 'REPAIRED',    label: 'งานแก้ไข' },
+  { value: 'REPAIRED',    label: 'แจ้งซ่อม' },
   { value: 'MAINTENANCE', label: 'งาน Maintenance' },
   { value: 'WAIT_TEST',   label: 'รอผลเทส' },
 ]
@@ -618,7 +618,7 @@ export const WO_PRIORITY = [
 ]
 
 export const WO_JOB_TYPE = [
-  { value: 'REPAIR', label: '🛠️ แก้ไข (Repair)' },
+  { value: 'REPAIR', label: '🛠️ แจ้งซ่อม (Repair)' },
   { value: 'DESIGN', label: '🎨 ปรับแบบ (Design)' },
   { value: 'PM',     label: '🧹 PM / ล้างเครื่อง' },
   { value: 'SETUP',  label: '⚙️ เตรียมเครื่อง (Setup)' },

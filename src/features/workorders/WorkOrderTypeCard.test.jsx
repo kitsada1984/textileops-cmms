@@ -10,10 +10,10 @@ const stats = { targetDays: 1, rate: 80, total: 10, onTime: 8, overdue: 2, avgDu
 describe('WorkOrderTypeCard characterization', () => {
   it('renders the repair card exactly', () => {
     const { container } = render(
-      <WorkOrderTypeCard icon="🛠️" title="งานแก้ไข (Repair)" stats={stats} accent="blue" badgeClass="badge-green" />
+      <WorkOrderTypeCard icon="🛠️" title="งานแจ้งซ่อม (Repair)" stats={stats} accent="blue" badgeClass="badge-green" />
     )
 
-    expect(screen.getByText('งานแก้ไข (Repair)')).toBeInTheDocument()
+    expect(screen.getByText('งานแจ้งซ่อม (Repair)')).toBeInTheDocument()
     expect(screen.getAllByText('80%').length).toBeGreaterThan(0)
     expect(container.querySelector('.border-blue-500\\/25')).not.toBeNull()
   })

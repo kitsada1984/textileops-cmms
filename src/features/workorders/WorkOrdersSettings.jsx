@@ -20,7 +20,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
 
             <div className="space-y-4 text-xs">
               <div>
-                <label className="label">🛠️ เป้าหมายงานแก้ไข (Repair) (จำนวนวัน)</label>
+                <label className="label">🛠️ เป้าหมายแจ้งซ่อม (Repair) (จำนวนวัน)</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"

@@ -54,7 +54,7 @@ export function WorkOrderCard({
             }`}
             style={{ height: 24, minHeight: 24, maxHeight: 24 }}
           >
-            {job.JobType === 'DESIGN' ? '🎨 ปรับแบบ' : job.JobType === 'PM' ? '🧹 PM' : job.JobType === 'SETUP' ? '⚙️ เตรียมเครื่อง' : '🛠️ แก้ไข'}
+            {job.JobType === 'DESIGN' ? '🎨 ปรับแบบ' : job.JobType === 'PM' ? '🧹 PM' : job.JobType === 'SETUP' ? '⚙️ เตรียมเครื่อง' : '🛠️ แจ้งซ่อม'}
           </span>
           {(job.ProblemCause || job.problem_cause) && (() => {
             const causeMeta = getProblemCauseMeta(job.ProblemCause || job.problem_cause)

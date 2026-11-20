@@ -39,7 +39,7 @@ describe('WorkOrdersDashboard characterization', () => {
   it('shows all four job-type cards', () => {
     renderDashboard()
 
-    expect(screen.getByText('งานแก้ไข (Repair)')).toBeInTheDocument()
+    expect(screen.getByText('งานแจ้งซ่อม (Repair)')).toBeInTheDocument()
     expect(screen.getByText('สรุปประสิทธิภาพตามประเภทงาน (KPI Breakdown by Job Type)')).toBeInTheDocument()
   })
 

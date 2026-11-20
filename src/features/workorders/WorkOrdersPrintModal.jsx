@@ -13,7 +13,7 @@ export function WorkOrdersPrintModal({ printModalOpen, printJob, setPrintModalOp
             ...printJob,
             WONumber: printJob.Job_ID || printJob['Job ID'],
             OrderDate: printJob.StartDate,
-            WOType: printJob.JobType === 'DESIGN' ? 'ปรับแบบ (Design)' : printJob.JobType === 'PM' ? 'บำรุงรักษา (PM)' : printJob.JobType === 'SETUP' ? 'เตรียมเครื่อง (Setup)' : 'แก้ไขเครื่อง (Repair)',
+            WOType: printJob.JobType === 'DESIGN' ? 'ปรับแบบ (Design)' : printJob.JobType === 'PM' ? 'บำรุงรักษา (PM)' : printJob.JobType === 'SETUP' ? 'เตรียมเครื่อง (Setup)' : 'แจ้งซ่อม (Repair)',
             MachineID: printJob.MC,
             KI: printJob.KI,
             Design: printJob.Design,

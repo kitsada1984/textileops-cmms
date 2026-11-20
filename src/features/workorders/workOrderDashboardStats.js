@@ -27,7 +27,7 @@ export const THAI_MONTHS_FULL = [
 ]
 
 export const JOB_TYPE_META = [
-  { key: 'REPAIR', icon: '🛠️', title: 'งานแก้ไข (Repair)', shortLabel: 'แก้ไข', accent: 'blue', barClass: 'bg-blue-500' },
+  { key: 'REPAIR', icon: '🛠️', title: 'งานแจ้งซ่อม (Repair)', shortLabel: 'แจ้งซ่อม', accent: 'blue', barClass: 'bg-blue-500' },
   { key: 'DESIGN', icon: '🎨', title: 'งานปรับแบบ (Design)', shortLabel: 'ปรับแบบ', accent: 'purple', barClass: 'bg-purple-500' },
   { key: 'PM', icon: '🧹', title: 'PM / ล้างเครื่อง', shortLabel: 'PM / ล้างเครื่อง', accent: 'emerald', barClass: 'bg-emerald-500' },
   { key: 'SETUP', icon: '⚙️', title: 'เตรียมเครื่อง (Setup)', shortLabel: 'เตรียมเครื่อง', accent: 'indigo', barClass: 'bg-indigo-500' },

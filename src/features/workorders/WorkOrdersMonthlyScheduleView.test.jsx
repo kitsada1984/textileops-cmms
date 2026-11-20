@@ -207,8 +207,8 @@ describe('WorkOrdersMonthlyScheduleView', () => {
       />
     )
 
-    // Select "แก้ไข" only
-    fireEvent.click(screen.getByRole('button', { name: /แก้ไข/ }))
+    // Select "แจ้งซ่อม" only
+    fireEvent.click(screen.getByRole('button', { name: /แจ้งซ่อม/ }))
     expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
     expect(screen.queryByTestId('gantt-row-WO-202611-002')).not.toBeInTheDocument()
 

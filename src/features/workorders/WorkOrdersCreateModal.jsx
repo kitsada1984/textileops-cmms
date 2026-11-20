@@ -251,7 +251,7 @@ export function WorkOrdersCreateModal({
                       onChange={(e) => setJobType(e.target.value)}
                       className="select font-semibold"
                     >
-                      <option value="REPAIR">🛠️ แก้ไข (Repair)</option>
+                      <option value="REPAIR">🛠️ แจ้งซ่อม (Repair)</option>
                       <option value="DESIGN">🎨 ปรับแบบ (Design)</option>
                       <option value="PM">🧹 PM / ล้างเครื่อง</option>
                       <option value="SETUP">⚙️ เตรียมเครื่อง (Setup)</option>

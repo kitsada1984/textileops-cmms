@@ -833,7 +833,7 @@ export function WorkOrdersDashboard({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <WorkOrderTypeCard icon="🛠️" title="งานแก้ไข (Repair)" stats={activeSummary.repair} accent="blue" badgeClass="badge-green" />
+          <WorkOrderTypeCard icon="🛠️" title="งานแจ้งซ่อม (Repair)" stats={activeSummary.repair} accent="blue" badgeClass="badge-green" />
           <WorkOrderTypeCard icon="🎨" title="งานปรับแบบ (Design)" stats={activeSummary.design} accent="amber" badgeClass="badge-yellow" />
           <WorkOrderTypeCard icon="🧹" title="PM / ล้างเครื่อง" stats={activeSummary.pm} accent="emerald" badgeClass="badge-green" />
           <WorkOrderTypeCard icon="⚙️" title="งานเตรียมเครื่อง (Setup)" stats={activeSummary.setup} accent="indigo" badgeClass="badge-indigo" optional />

@@ -17,7 +17,7 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
             </div>
 
             <div>
-              <label className="label">🛠️ งานแก้ไข (Repair) (เป้าหมายวัน)</label>
+              <label className="label">🛠️ งานแจ้งซ่อม (Repair) (เป้าหมายวัน)</label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"

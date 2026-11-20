@@ -138,7 +138,7 @@ describe('WorkOrdersReportModal Component', () => {
 
     // Check Filter Badges
     expect(screen.getByText(/ค้นหา: "MC-01"/i)).toBeInTheDocument()
-    expect(screen.getByText(/ประเภท: แก้ไข, ปรับแบบ/i)).toBeInTheDocument()
+    expect(screen.getByText(/ประเภท: แจ้งซ่อม, ปรับแบบ/i)).toBeInTheDocument()
     expect(screen.getByText(/สถานะ: กำลังทำ/i)).toBeInTheDocument()
 
     // Check Work Order rows

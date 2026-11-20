@@ -92,8 +92,8 @@ export const QUICK_INTERRUPTION_PRESETS = [
 export const WORK_ORDER_TYPE_OPTIONS = [
   {
     value: 'REPAIR',
-    label: 'แก้ไข',
-    fullLabel: '🛠️ แก้ไข (Repair)',
+    label: 'แจ้งซ่อม',
+    fullLabel: '🛠️ แจ้งซ่อม (Repair)',
     icon: '🛠️',
     activeClass: 'bg-blue-600 text-white border-blue-600 shadow-xs',
   },
