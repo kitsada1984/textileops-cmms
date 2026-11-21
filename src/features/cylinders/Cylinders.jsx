@@ -666,28 +666,39 @@ export default function Cylinders() {
                     {data.length} กระบอก
                   </span>
                 )}
-                <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors ml-auto pr-1">
-                  {isMobileFilterOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+                  {displayRows.length < data.length && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSearch('')
+                        setSelectedMachineRef('')
+                        setSelectedGroup('')
+                        setFilterSort(INIT_FS)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.stopPropagation()
+                          setSearch('')
+                          setSelectedMachineRef('')
+                          setSelectedGroup('')
+                          setFilterSort(INIT_FS)
+                        }
+                      }}
+                      className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                      title="ล้างตัวกรองทั้งหมด"
+                    >
+                      <X size={11} />
+                      <span>ล้าง</span>
+                    </span>
+                  )}
+                  <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                    {isMobileFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </div>
                 </div>
               </button>
-
-              {displayRows.length < data.length && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setSearch('')
-                    setSelectedMachineRef('')
-                    setSelectedGroup('')
-                    setFilterSort(INIT_FS)
-                  }}
-                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0 ml-1"
-                  title="ล้างตัวกรองทั้งหมด"
-                >
-                  <X size={11} />
-                  <span>ล้าง</span>
-                </button>
-              )}
             </div>
 
             {/* Collapsible Content */}
@@ -864,13 +875,13 @@ export default function Cylinders() {
       {/* ── UNIFIED SUMMARY CARD (MACHINE REF & SPEC GROUP) ─────────────── */}
       <div className="card overflow-hidden border border-slate-200/90 dark:border-slate-800/90 shadow-2xs rounded-2xl bg-white/95 dark:bg-slate-900/90 backdrop-blur-md">
         {/* Unified Card Header */}
-        <div className="flex items-center justify-between p-3.5 bg-slate-50/80 dark:bg-slate-900/60 flex-wrap gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <Layers size={14} className="text-blue-500" />
+        <div className="flex items-start justify-between p-3.5 bg-slate-50/80 dark:bg-slate-900/60 gap-3">
+          <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 shrink-0">
+              <Layers size={14} className="text-blue-500 shrink-0" />
               <span>สรุปอ้างอิง & สเปกเครื่องเดินงาน</span>
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 font-mono">
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 font-mono shrink-0">
               {data.length} กระบอก · {inUseCount} เครื่องเดินงาน
             </span>
             {selectedMachineRef && (
@@ -900,7 +911,7 @@ export default function Cylinders() {
           <button
             type="button"
             onClick={() => setShowUnifiedSummary((s) => !s)}
-            className="btn-outline text-[11px] py-1.5 px-3 flex items-center gap-1.5 min-h-[36px] rounded-xl cursor-pointer"
+            className="btn-outline text-[11px] py-1.5 px-3 flex items-center gap-1.5 min-h-[36px] rounded-xl cursor-pointer shrink-0 ml-auto"
             aria-expanded={showUnifiedSummary}
           >
             <span>{showUnifiedSummary ? 'ซ่อน' : 'แสดง'}</span>
