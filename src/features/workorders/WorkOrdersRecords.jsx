@@ -12,99 +12,107 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
   // Reset-all returns the status filter to its pre-ticked default.
   const statusIsDefault = isDefaultStatusSelection(statusFilters)
   return (
-        <div className="space-y-6">
-          {/* Search & Filter Toolbar */}
-          <div className="card p-3.5 sm:p-4 space-y-3 text-xs shadow-xs">
-            {/* Row 1: Search Input + Sheet Sync + Refresh in Same Row */}
-            <div className="flex items-center gap-2 w-full">
-              <div className="flex-1 min-w-0">
-                <SearchInput
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="ค้นหา Job ID, M/C, KI, ช่าง, ผู้ทำรายการ..."
-                  className="w-full"
-                />
-              </div>
+    <div className="space-y-3">
+      {/* ── Utility Action Buttons (พิมพ์รายงาน, อัปเดต Sheet, รีเฟรช) ── */}
+      {/* Placed directly below the sub-tabs navigation, single row, compact size matching Cylinders (h-7, text-[11px]) */}
+      <div
+        data-testid="workorders-action-buttons-row"
+        className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
+      >
+        {/* 1. พิมพ์รายงาน */}
+        <button
+          type="button"
+          onClick={() => setReportModalOpen(true)}
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all cursor-pointer"
+          title="พิมพ์รายงานใบสั่งงานตามเงื่อนไขที่กรองบนหน้าเว็บ"
+        >
+          <Printer size={12} />
+          <span>พิมพ์รายงาน</span>
+          <span className="px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900/70 text-blue-700 dark:text-blue-300 text-[10px] font-bold">
+            {filteredJobs.length}
+          </span>
+        </button>
 
-              {exportConfig && (
-                <GoogleSheetSyncButton
-                  sheetName={exportConfig.sheetName}
-                  columns={exportConfig.columns}
-                  fetchRows={workOrderList}
-                  valueGetters={exportConfig.valueGetters}
-                  className="btn-outline text-xs px-2.5 sm:px-3 py-2 min-h-[44px] h-[44px] flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer rounded-xl font-semibold shadow-xs"
-                />
-              )}
+        {/* 2. อัปเดต Sheet */}
+        {exportConfig && (
+          <GoogleSheetSyncButton
+            sheetName={exportConfig.sheetName}
+            columns={exportConfig.columns}
+            fetchRows={workOrderList}
+            valueGetters={exportConfig.valueGetters}
+            className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
+          />
+        )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  loadJobs?.()
-                  loadTechsAndSettings?.()
-                }}
-                className="btn-outline text-xs px-2.5 sm:px-3 py-2 min-h-[44px] h-[44px] flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer rounded-xl font-semibold shadow-xs"
-                title="รีเฟรชข้อมูล"
-                aria-label="รีเฟรชข้อมูล"
-              >
-                <RefreshCw size={14} className={`shrink-0 ${jobsLoading ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">รีเฟรช</span>
-              </button>
-            </div>
+        {/* 3. รีเฟรช */}
+        <button
+          type="button"
+          onClick={() => {
+            loadJobs?.()
+            loadTechsAndSettings?.()
+          }}
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all cursor-pointer"
+          title="รีเฟรชข้อมูล"
+          aria-label="รีเฟรชข้อมูล"
+        >
+          <RefreshCw size={12} className={`shrink-0 ${jobsLoading ? 'animate-spin text-blue-500' : ''}`} />
+          <span>รีเฟรช</span>
+        </button>
+      </div>
 
-            {/* Row 2: Action Buttons (Create, Print, Reset, Show Deleted) */}
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap w-full">
-              {canAdd && (
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(true)}
-                  className="btn-primary text-xs px-3.5 py-2 min-h-[44px] flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer flex-shrink-0"
-                  title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
-                >
-                  <Plus size={15} />
-                  <span>เปิดใบสั่งงาน</span>
-                </button>
-              )}
+      {/* Search & Filter Toolbar */}
+      <div className="card p-3.5 sm:p-4 space-y-3 text-xs shadow-xs">
+        {/* Row 1: Search Input (Full Width) */}
+        <div className="w-full">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="ค้นหา Job ID, M/C, KI, ช่าง, ผู้ทำรายการ..."
+            className="w-full"
+          />
+        </div>
 
-              <button
-                type="button"
-                onClick={() => setReportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors font-bold text-xs shadow-2xs flex-shrink-0 cursor-pointer"
-                title="พิมพ์รายงานใบสั่งงานตามเงื่อนไขที่กรองบนหน้าเว็บ"
-              >
-                <Printer size={13} />
-                <span>พิมพ์รายงาน</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-blue-200/80 dark:bg-blue-900/70 text-[10px]">
-                  {filteredJobs.length}
-                </span>
-              </button>
+        {/* Row 2: Action Buttons (Create Work Order, Reset Filter, Show Deleted) */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap w-full">
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => setCreateModalOpen(true)}
+              className="btn-primary text-xs px-3.5 py-2 min-h-[44px] flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer flex-shrink-0"
+              title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
+            >
+              <Plus size={15} />
+              <span>เปิดใบสั่งงาน</span>
+            </button>
+          )}
 
-              {(typeFilters.length > 0 || !statusIsDefault || Boolean(causeFilter) || search.trim()) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTypeFilters([])
-                    setStatusFilters(DEFAULT_ACTIVE_STATUS_FILTERS)
-                    setCauseFilter('')
-                    setSearch('')
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs flex-shrink-0 cursor-pointer"
-                  title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
-                >
-                  <RotateCcw size={12} />
-                  <span>ล้างตัวกรอง</span>
-                </button>
-              )}
+          {(typeFilters.length > 0 || !statusIsDefault || Boolean(causeFilter) || search.trim()) && (
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilters([])
+                setStatusFilters(DEFAULT_ACTIVE_STATUS_FILTERS)
+                setCauseFilter('')
+                setSearch('')
+              }}
+              className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs flex-shrink-0 cursor-pointer"
+              title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
+            >
+              <RotateCcw size={12} />
+              <span>ล้างตัวกรอง</span>
+            </button>
+          )}
 
-              <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2.5 py-1.5 min-h-[44px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium flex-shrink-0">
-                <input
-                  type="checkbox"
-                  checked={showDeleted}
-                  onChange={(e) => setShowDeleted(e.target.checked)}
-                  className="rounded text-blue-600 focus:ring-0"
-                />
-                <span>รายการที่ลบ</span>
-              </label>
-            </div>
+          <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2.5 py-1.5 min-h-[44px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium flex-shrink-0">
+            <input
+              type="checkbox"
+              checked={showDeleted}
+              onChange={(e) => setShowDeleted(e.target.checked)}
+              className="rounded text-blue-600 focus:ring-0"
+            />
+            <span>รายการที่ลบ</span>
+          </label>
+        </div>
 
             {/* Filter Cards Section — 3 Independent Collapsible Cards */}
             <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
