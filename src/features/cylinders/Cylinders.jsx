@@ -1209,20 +1209,20 @@ export default function Cylinders() {
       {/* ── UNIFIED SUMMARY CARD (MACHINE REF & SPEC GROUP) ─────────────── */}
       <div className="card overflow-hidden border border-slate-200/90 dark:border-slate-800/90 shadow-2xs rounded-2xl bg-white/95 dark:bg-slate-900/90 backdrop-blur-md">
         {/* Unified Card Header */}
-        <div className="flex items-center justify-between p-3 sm:p-3.5 bg-slate-50/80 dark:bg-slate-900/60 gap-2">
+        <div className="flex items-center justify-between px-3.5 py-2 bg-slate-50/80 dark:bg-slate-900/60 gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 overflow-x-auto no-scrollbar py-0.5">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 shrink-0 whitespace-nowrap">
               <Layers size={14} className="text-blue-500 shrink-0" />
               <span>สเป็กเครื่อง</span>
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 font-mono shrink-0 whitespace-nowrap">
+            <span className="px-1.5 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-bold tracking-tight bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 font-mono shrink-0 whitespace-nowrap">
               {data.length} กระบอก · {inUseCount} เครื่องเดินงาน
             </span>
             {selectedMachineRef && (
               <button
                 type="button"
                 onClick={() => setSelectedMachineRef('')}
-                className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                className="px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
                 title="กดเพื่อล้างการกรองอ้างอิง"
               >
                 <span className="whitespace-nowrap">อ้างอิง: <strong>{selectedMachineRef}</strong></span>
@@ -1233,7 +1233,7 @@ export default function Cylinders() {
               <button
                 type="button"
                 onClick={() => setSelectedGroup('')}
-                className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                className="px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
                 title="กดเพื่อล้างตัวกรองกลุ่มสเปกนี้"
               >
                 <span className="whitespace-nowrap">สเปก: <strong>{selectedGroup.replace(/\|/g, ', ')}</strong></span>
@@ -1245,12 +1245,12 @@ export default function Cylinders() {
           <button
             type="button"
             onClick={() => setShowUnifiedSummary((s) => !s)}
-            className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all flex-shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center shadow-2xs cursor-pointer shrink-0 ml-1.5"
+            className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all flex items-center justify-center shadow-2xs cursor-pointer shrink-0 ml-1.5"
             title={showUnifiedSummary ? 'พับเก็บสรุป' : 'เปิดดูสรุป'}
             aria-label={showUnifiedSummary ? 'พับเก็บสรุป' : 'เปิดดูสรุป'}
             aria-expanded={showUnifiedSummary}
           >
-            {showUnifiedSummary ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            {showUnifiedSummary ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
         </div>
 
