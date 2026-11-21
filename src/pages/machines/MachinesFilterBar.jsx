@@ -181,6 +181,7 @@ export default function MachinesFilterBar({ logic }) {
               value={search}
               onChange={setSearch}
               placeholder={t('mc_search_ph') || 'ค้นหาเครื่องจักร...'}
+              className="w-full"
             />
           </div>
         </div>
