@@ -642,7 +642,20 @@ export default function Cylinders() {
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
       {isMobile ? (
         /* Mobile Collapsible Search & Filter Card (ADR-0002 / ADR-0017) */
-        <div className="sticky top-0 z-20 -mx-3 px-3 py-1 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 transition-colors">
+        <div className="sticky top-0 z-20 -mx-3 px-3 py-1.5 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 transition-colors space-y-1.5">
+          {/* Row of 3 Action Buttons (Placed ABOVE the search box, single row, 40% smaller) */}
+          <CylinderActionButtons
+            cols={cols}
+            displayRows={displayRows}
+            totalCount={data.length}
+            onOpenBatchQr={() => setBatchQrOpen(true)}
+            canEdit={canEdit}
+            onOpenSwap={openSwapWithLatestData}
+            onOpenSwapCfg={() => setSwapCfgOpen(true)}
+            openingSwap={openingSwap}
+            loading={loading}
+          />
+
           <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
             {/* Card Accordion Header */}
             <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
@@ -736,19 +749,6 @@ export default function Cylinders() {
               </div>
             )}
           </div>
-
-          {/* Row of 3 Action Buttons (Outside the collapsible box, single row, 40% smaller) */}
-          <CylinderActionButtons
-            cols={cols}
-            displayRows={displayRows}
-            totalCount={data.length}
-            onOpenBatchQr={() => setBatchQrOpen(true)}
-            canEdit={canEdit}
-            onOpenSwap={openSwapWithLatestData}
-            onOpenSwapCfg={() => setSwapCfgOpen(true)}
-            openingSwap={openingSwap}
-            loading={loading}
-          />
         </div>
       ) : (
         /* Desktop & Tablet Toolbar */
