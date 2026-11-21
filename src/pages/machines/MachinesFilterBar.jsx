@@ -1,15 +1,11 @@
 import React from 'react'
 import {
-  MapPin,
-  Layers,
   X,
   Plus,
   RefreshCw,
-  Cpu,
-  Filter,
 } from 'lucide-react'
 import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel from '../../components/ui/FilterSortPanel'
+import MachinesFilterCards from './MachinesFilterCards'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 
 export default function MachinesFilterBar({ logic }) {
@@ -43,104 +39,6 @@ export default function MachinesFilterBar({ logic }) {
   const displayedCount = displayRows.length
   const isAllZones = activeLocationFilters.length === 0
   const isAllTypes = quickType === 'ALL'
-
-  // Sub-renderers (Clean-Code small focused functions)
-  const renderZonePills = () => (
-    <div className="flex items-center gap-1.5 text-xs">
-      <span className="text-slate-400 dark:text-slate-500 font-bold flex items-center gap-1 shrink-0 text-[11px]">
-        <MapPin size={13} className="text-indigo-500" />
-        โซน:
-      </span>
-      <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-xl border border-slate-200/60 dark:border-slate-700/60 flex-wrap">
-        <button
-          type="button"
-          onClick={() => {
-            if (!isAllZones) {
-              setFilterSort((prev) => {
-                const nextFilters = { ...prev.filters }
-                delete nextFilters.Location
-                return { ...prev, filters: nextFilters }
-              })
-            }
-          }}
-          className={`px-2.5 py-1 rounded-lg text-xs transition-all font-semibold ${
-            isAllZones
-              ? 'bg-indigo-600 text-white shadow-xs font-bold'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-700/80'
-          }`}
-        >
-          ทุกโซน <span className="text-[10px] opacity-80 font-mono">({totalCount})</span>
-        </button>
-
-        {stats.locationStats?.map((loc) => {
-          const isActive = activeLocationFilters.includes(loc.name.toLowerCase())
-          return (
-            <button
-              key={loc.name}
-              type="button"
-              onClick={() => toggleLocationFilter(loc.name)}
-              className={`px-2.5 py-1 rounded-lg text-xs transition-all font-semibold flex items-center gap-1 ${
-                isActive
-                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-700/80'
-              }`}
-            >
-              <span>{`${loc.name} (${loc.count})`}</span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-
-  const renderTypePills = () => (
-    <div className="flex items-center gap-1.5 text-xs">
-      <span className="text-slate-400 dark:text-slate-500 font-bold flex items-center gap-1 shrink-0 text-[11px]">
-        <Layers size={13} className="text-blue-500" />
-        ประเภท:
-      </span>
-      <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-xl border border-slate-200/60 dark:border-slate-700/60 flex-wrap">
-        <button
-          type="button"
-          onClick={() => setQuickType('ALL')}
-          className={`px-2.5 py-1 rounded-lg text-xs transition-all font-semibold ${
-            isAllTypes
-              ? 'bg-blue-600 text-white shadow-xs font-bold'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-700/80'
-          }`}
-        >
-          ทุกประเภท
-        </button>
-
-        {typeStats.map((item) => {
-          const isActive = quickType.toLowerCase() === item.type.toLowerCase()
-          return (
-            <button
-              key={item.type}
-              type="button"
-              onClick={() => toggleTypeFilter(item.type)}
-              className={`px-2.5 py-1 rounded-lg text-xs transition-all font-semibold flex items-center gap-1 ${
-                isActive
-                  ? 'bg-blue-600 text-white shadow-xs font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-700/80'
-              }`}
-            >
-              <span>{item.shortLabel}</span>
-              <span
-                className={`text-[10px] font-mono px-1 rounded ${
-                  isActive
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-400 dark:text-slate-400'
-                }`}
-              >
-                ({item.count})
-              </span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
 
   const renderActiveTags = () => {
     if (!hasActiveFilters) return null
@@ -278,18 +176,13 @@ export default function MachinesFilterBar({ logic }) {
       {/* Row 1: Search & Primary Action Controls */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 flex-1">
-          <div className="flex-1 max-w-sm">
+          <div className="flex-1 max-w-md">
             <SearchInput
               value={search}
               onChange={setSearch}
               placeholder={t('mc_search_ph') || 'ค้นหาเครื่องจักร...'}
             />
           </div>
-          <FilterSortPanel
-            cols={FS_COLS}
-            value={filterSort}
-            onChange={setFilterSort}
-          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -321,10 +214,9 @@ export default function MachinesFilterBar({ logic }) {
         </div>
       </div>
 
-      {/* Row 2: Multi-Dimensional Quick Segmented Pills */}
-      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        {renderZonePills()}
-        {renderTypePills()}
+      {/* Row 2: Multi-Dimensional Multi-Select Filter Cards */}
+      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+        <MachinesFilterCards logic={logic} isMobile={false} />
       </div>
 
       {/* Row 3: Active Filters & Clear All Strip */}

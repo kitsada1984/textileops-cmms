@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
 import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel from '../../components/ui/FilterSortPanel'
+import MachinesFilterCards from './MachinesFilterCards'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatMcType, getMachineImageUrl } from './useMachinesLogic'
@@ -117,152 +117,31 @@ export default function MachinesMobileView({ logic }) {
               data-testid="machines-mobile-filter-content"
               className="px-3 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-2 animate-fadeIn"
             >
-              {/* Row 1: Status summary chips + Refresh button */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
-                {/* All Filter Chip */}
-                <button
-                  type="button"
-                  onClick={() => setQuickStatus('ALL')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
-                    quickStatus === 'ALL'
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
-                  }`}
-                >
-                  <span className={quickStatus === 'ALL' ? 'text-blue-100' : 'text-slate-400'}>ทั้งหมด</span>
-                  <span className="font-mono font-bold">{stats.total}</span>
-                </button>
-
-                {/* Running Filter Chip */}
-                <button
-                  type="button"
-                  onClick={() => setQuickStatus((prev) => (prev === 'RUNNING' ? 'ALL' : 'RUNNING'))}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
-                    quickStatus === 'RUNNING'
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
-                      : 'bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/60'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>ปกติ</span>
-                  <span className="font-mono font-bold">{stats.running}</span>
-                </button>
-
-                {/* Maintenance / Stop Filter Chip */}
-                <button
-                  type="button"
-                  onClick={() => setQuickStatus((prev) => (prev === 'MAINTENANCE' ? 'ALL' : 'MAINTENANCE'))}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
-                    quickStatus === 'MAINTENANCE'
-                      ? 'bg-amber-600 text-white shadow-md shadow-amber-500/20'
-                      : 'bg-amber-50/80 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/60'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  <span>ซ่อม/หยุด</span>
-                  <span className="font-mono font-bold">{stats.maintenance}</span>
-                </button>
-
-                {/* Refresh Button */}
-                <button
-                  type="button"
-                  onClick={load}
-                  disabled={loading}
-                  className="p-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform ml-auto flex-shrink-0 min-w-[38px] min-h-[38px] flex items-center justify-center shadow-2xs"
-                  title="รีเฟรชข้อมูล"
-                  aria-label="รีเฟรชข้อมูล"
-                >
-                  <RefreshCw size={14} className={loading ? 'animate-spin text-blue-500' : ''} />
-                </button>
-              </div>
-
-              {/* Row 2: Zone / Location Quick Chips */}
-              {stats.locationStats?.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
-                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap pl-0.5 flex items-center gap-1 flex-shrink-0">
-                    <MapPin size={12} className="text-indigo-500" /> โซน:
-                  </span>
-                  {stats.locationStats.map((loc) => {
-                    const isActive = activeLocationFilters?.includes(loc.name.toLowerCase())
-                    return (
-                      <button
-                        key={loc.name}
-                        type="button"
-                        onClick={() => toggleLocationFilter(loc.name)}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20 ring-1.5 ring-indigo-400'
-                            : 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-200/80 dark:border-slate-700/80'
-                        }`}
-                      >
-                        <span>{loc.name}</span>
-                        <span
-                          className={`text-[10px] font-mono px-1 rounded ${
-                            isActive
-                              ? 'bg-indigo-700 text-white'
-                              : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300'
-                          }`}
-                        >
-                          {loc.count}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-
-              {/* Row 3: Machine Type Quick Chips */}
-              {typeStats?.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
-                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap pl-0.5 flex items-center gap-1 flex-shrink-0">
-                    <Layers size={12} className="text-blue-500" /> ประเภท:
-                  </span>
-                  {typeStats.map((item) => {
-                    const isActive = quickType?.toLowerCase() === item.type.toLowerCase()
-                    return (
-                      <button
-                        key={item.type}
-                        type="button"
-                        onClick={() => toggleTypeFilter(item.type)}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap transition-all active:scale-95 shadow-2xs ${
-                          isActive
-                            ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 ring-1.5 ring-blue-400'
-                            : 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 border border-slate-200/80 dark:border-slate-700/80'
-                        }`}
-                      >
-                        <span>{item.shortLabel}</span>
-                        <span
-                          className={`text-[10px] font-mono px-1 rounded ${
-                            isActive
-                              ? 'bg-blue-700 text-white'
-                              : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-
-              {/* Row 4: Search input + FilterSortPanel */}
+              {/* Row 1: Search input (full width) + Refresh button */}
               <div className="flex items-center gap-2 pt-0.5">
                 <div className="flex-1 min-w-0">
                   <SearchInput
                     value={search}
                     onChange={setSearch}
-                    placeholder={t('mc_search_ph')}
+                    placeholder={t('mc_search_ph') || 'ค้นหาเครื่องจักร...'}
                   />
                 </div>
-                <FilterSortPanel
-                  cols={FS_COLS}
-                  value={filterSort}
-                  onChange={setFilterSort}
-                />
+                <button
+                  type="button"
+                  onClick={load}
+                  disabled={loading}
+                  className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs"
+                  title="รีเฟรชข้อมูล"
+                  aria-label="รีเฟรชข้อมูล"
+                >
+                  <RefreshCw size={15} className={loading ? 'animate-spin text-blue-500' : ''} />
+                </button>
               </div>
 
-              {/* Row 5: Active Filter Notice & Reset */}
+              {/* Multi-Select Cards for All 7 Filter Topics & Sort */}
+              <MachinesFilterCards logic={logic} isMobile={true} />
+
+              {/* Active Filter Notice & Reset */}
               {hasActiveFilters && (
                 <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 text-[11px]">
                   <span className="text-blue-800 dark:text-blue-300 font-semibold truncate">

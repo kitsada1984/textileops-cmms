@@ -2,7 +2,7 @@
 // Headless Logic Hook for Machines Feature (ADR-0002)
 // Handles 100% of data loading, filters, permissions, mutation, and PDF generation
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { format } from 'date-fns'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import useEntity from '../../hooks/useEntity'
@@ -169,7 +169,7 @@ export const MC_FIELD_KEYS = {
 
 // คอลัมน์ที่กรองแบบเลือกหลายรายการได้ (ตัวเลือกมาจากข้อมูลจริงอัตโนมัติ)
 // < 5 ตัวเลือก แสดงเป็นการ์ดกดเลือก / ≥ 5 แสดงเป็นดรอปดาวน์ลิสต์ (ดู FilterSortPanel)
-const MACHINE_MULTI_FILTER_KEYS = ['Location', 'Mc', 'Serial_OLD', 'Manufacturer', 'Type', 'Diameter', 'Gauge']
+const MACHINE_MULTI_FILTER_KEYS = ['Location', 'Mc', 'Serial_OLD', 'Manufacturer', 'Type', 'Diameter', 'Gauge', 'Status']
 const MACHINE_MULTI_FILTER_SET = new Set(MACHINE_MULTI_FILTER_KEYS)
 const MACHINE_FILTER_EXCLUDE_SET = new Set()
 
@@ -238,27 +238,91 @@ export default function useMachinesLogic() {
     return { total, running, maintenance, uniqueLocations, locationStats }
   }, [data, locationStats])
 
-  // Toggle filter by Location chip
-  const toggleLocationFilter = (locName) => {
-    setFilterSort((prev) => {
-      const currentLoc = prev.filters?.Location
-      const currentList = Array.isArray(currentLoc)
-        ? currentLoc
-        : (currentLoc ? [currentLoc] : [])
-
-      const isCurrentActive = currentList.some(
-        (c) => String(c).toLowerCase() === String(locName).toLowerCase()
-      )
-
-      const newFilters = { ...prev.filters }
-      if (isCurrentActive) {
-        delete newFilters.Location
-      } else {
-        newFilters.Location = [locName]
+  // Additional Dynamic breakdown stats
+  const manufacturerStats = useMemo(() => {
+    const counts = {}
+    data.forEach((m) => {
+      const mfr = String(m.Manufacturer || '').trim()
+      if (mfr) {
+        counts[mfr] = (counts[mfr] || 0) + 1
       }
-      return { ...prev, filters: newFilters }
     })
-  }
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'th'))
+  }, [data])
+
+  const diameterStats = useMemo(() => {
+    const counts = {}
+    data.forEach((m) => {
+      const dia = String(m.Diameter || '').trim()
+      if (dia) {
+        counts[dia] = (counts[dia] || 0) + 1
+      }
+    })
+    return Object.entries(counts)
+      .map(([dia, count]) => ({ dia, label: `${dia}"`, count }))
+      .sort((a, b) => Number(a.dia) - Number(b.dia) || a.dia.localeCompare(b.dia))
+  }, [data])
+
+  const gaugeStats = useMemo(() => {
+    const counts = {}
+    data.forEach((m) => {
+      const gauge = String(m.Gauge || '').trim()
+      if (gauge) {
+        counts[gauge] = (counts[gauge] || 0) + 1
+      }
+    })
+    return Object.entries(counts)
+      .map(([gauge, count]) => ({ gauge, label: `${gauge}G`, count }))
+      .sort((a, b) => Number(a.gauge) - Number(b.gauge) || a.gauge.localeCompare(b.gauge))
+  }, [data])
+
+  const statusStats = useMemo(() => {
+    const running = data.filter((m) => m.Status === 'RUNNING').length
+    const maintenance = data.filter((m) => m.Status === 'MAINTENANCE' || m.Status === 'STOP').length
+    return [
+      { key: 'RUNNING', label: 'ปกติ', count: running },
+      { key: 'MAINTENANCE', label: 'ซ่อม/หยุด', count: maintenance },
+    ]
+  }, [data])
+
+  const sortOptions = useMemo(() => [
+    { key: 'Mc', label: t('mc_th_mc') || 'รหัสเครื่อง' },
+    { key: 'Location', label: t('mc_th_loc') || 'โซน' },
+    { key: 'Type', label: t('mc_th_type') || 'ประเภท' },
+    { key: 'Manufacturer', label: t('mc_th_mfr') || 'ผู้ผลิต' },
+    { key: 'Diameter', label: t('mc_th_dia') || 'ขนาด' },
+    { key: 'Gauge', label: t('mc_th_gauge') || 'เกจ' },
+    { key: 'updated_at', label: t('mc_th_updated') || 'อัปเดตล่าสุด' },
+  ], [t])
+
+  // Multi-select toggle helper
+  const toggleFilterItem = useCallback((field, value) => {
+    setFilterSort((prev) => {
+      const current = prev.filters?.[field]
+      const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
+      const idx = list.findIndex((x) => String(x).toLowerCase() === String(value).toLowerCase())
+      let nextList
+      if (idx >= 0) {
+        nextList = list.filter((_, i) => i !== idx)
+      } else {
+        nextList = [...list, value]
+      }
+      const nextFilters = { ...prev.filters }
+      if (nextList.length === 0) {
+        delete nextFilters[field]
+      } else {
+        nextFilters[field] = nextList
+      }
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  // Toggle filter by Location chip (Multi-Select)
+  const toggleLocationFilter = useCallback((locName) => {
+    toggleFilterItem('Location', locName)
+  }, [toggleFilterItem])
 
   const activeLocationFilters = useMemo(() => {
     const loc = filterSort.filters?.Location
@@ -286,30 +350,159 @@ export default function useMachinesLogic() {
       .sort((a, b) => b.count - a.count)
   }, [data])
 
-  const toggleStatusFilter = (statusVal) => {
-    setQuickStatus((prev) => (prev === statusVal ? 'ALL' : statusVal))
-  }
+  const toggleTypeFilter = useCallback((typeVal) => {
+    toggleFilterItem('Type', typeVal)
+    // Synchronize legacy quickType
+    setQuickType((prev) => {
+      const current = filterSort.filters?.Type
+      const list = Array.isArray(current) ? current : (current ? [current] : [])
+      const isCurrentlyIn = list.some((t) => String(t).toLowerCase() === String(typeVal).toLowerCase())
+      const nextLen = isCurrentlyIn ? list.length - 1 : list.length + 1
+      if (nextLen === 1) {
+        return isCurrentlyIn ? (list.find((t) => String(t).toLowerCase() !== String(typeVal).toLowerCase()) || 'ALL') : typeVal
+      }
+      return 'ALL'
+    })
+  }, [filterSort.filters?.Type, toggleFilterItem])
 
-  const toggleTypeFilter = (typeVal) => {
-    setQuickType((prev) => (prev === typeVal ? 'ALL' : typeVal))
-  }
+  const activeTypeFilters = useMemo(() => {
+    const t = filterSort.filters?.Type
+    if (Array.isArray(t)) return t.map((x) => String(x).toLowerCase())
+    if (t) return [String(t).toLowerCase()]
+    if (quickType && quickType !== 'ALL') return [quickType.toLowerCase()]
+    return []
+  }, [filterSort.filters?.Type, quickType])
 
-  const clearAllFilters = () => {
+  const toggleStatusFilter = useCallback((statusVal) => {
+    setFilterSort((prev) => {
+      const current = prev.filters?.Status
+      const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
+      const idx = list.indexOf(statusVal)
+      let nextList
+      if (idx >= 0) {
+        nextList = list.filter((s) => s !== statusVal)
+      } else {
+        nextList = [...list, statusVal]
+      }
+      const nextFilters = { ...prev.filters }
+      if (nextList.length === 0) {
+        delete nextFilters.Status
+        setQuickStatus('ALL')
+      } else {
+        nextFilters.Status = nextList
+        if (nextList.length === 1) setQuickStatus(nextList[0])
+        else setQuickStatus('ALL')
+      }
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const activeStatusFilters = useMemo(() => {
+    const s = filterSort.filters?.Status
+    if (Array.isArray(s)) return s
+    if (s) return [s]
+    if (quickStatus && quickStatus !== 'ALL') return [quickStatus]
+    return []
+  }, [filterSort.filters?.Status, quickStatus])
+
+  const toggleManufacturerFilter = useCallback((mfrName) => {
+    toggleFilterItem('Manufacturer', mfrName)
+  }, [toggleFilterItem])
+
+  const activeManufacturerFilters = useMemo(() => {
+    const m = filterSort.filters?.Manufacturer
+    if (Array.isArray(m)) return m.map((x) => String(x).toLowerCase())
+    if (m) return [String(m).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Manufacturer])
+
+  const toggleDiameterFilter = useCallback((diaVal) => {
+    toggleFilterItem('Diameter', diaVal)
+  }, [toggleFilterItem])
+
+  const activeDiameterFilters = useMemo(() => {
+    const d = filterSort.filters?.Diameter
+    if (Array.isArray(d)) return d.map((x) => String(x).toLowerCase())
+    if (d) return [String(d).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Diameter])
+
+  const toggleGaugeFilter = useCallback((gaugeVal) => {
+    toggleFilterItem('Gauge', gaugeVal)
+  }, [toggleFilterItem])
+
+  const activeGaugeFilters = useMemo(() => {
+    const g = filterSort.filters?.Gauge
+    if (Array.isArray(g)) return g.map((x) => String(x).toLowerCase())
+    if (g) return [String(g).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Gauge])
+
+  const clearCategoryFilter = useCallback((field) => {
+    if (field === 'Status') setQuickStatus('ALL')
+    if (field === 'Type') setQuickType('ALL')
+    setFilterSort((prev) => {
+      const nextFilters = { ...prev.filters }
+      delete nextFilters[field]
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleSort = useCallback((key) => {
+    setFilterSort((prev) => {
+      const currentKey = prev.sort?.key
+      const currentDir = prev.sort?.dir || 'asc'
+      if (currentKey === key) {
+        return {
+          ...prev,
+          sort: { key, dir: currentDir === 'asc' ? 'desc' : 'asc' },
+        }
+      }
+      return {
+        ...prev,
+        sort: { key, dir: 'asc' },
+      }
+    })
+  }, [])
+
+  const setSortDir = useCallback((dir) => {
+    setFilterSort((prev) => ({
+      ...prev,
+      sort: { key: prev.sort?.key || 'Mc', dir },
+    }))
+  }, [])
+
+  const clearAllFilters = useCallback(() => {
     setSearch('')
     setQuickStatus('ALL')
     setQuickType('ALL')
     setFilterSort({ sort: { key: '', dir: 'asc' }, filters: {} })
-  }
+  }, [])
 
   const hasActiveFilters = useMemo(() => {
     const hasSearch = !!search?.trim()
-    const hasStatus = quickStatus !== 'ALL'
-    const hasType = quickType !== 'ALL'
-    const hasFilterSort = Object.values(filterSort.filters || {}).some((v) =>
-      Array.isArray(v) ? v.length > 0 : !!v
-    )
-    return hasSearch || hasStatus || hasType || hasFilterSort
-  }, [search, quickStatus, quickType, filterSort])
+    const hasStatus = activeStatusFilters.length > 0 && !(activeStatusFilters.includes('RUNNING') && activeStatusFilters.includes('MAINTENANCE'))
+    const hasType = activeTypeFilters.length > 0
+    const hasLoc = activeLocationFilters.length > 0
+    const hasMfr = activeManufacturerFilters.length > 0
+    const hasDia = activeDiameterFilters.length > 0
+    const hasGauge = activeGaugeFilters.length > 0
+    const hasSort = !!filterSort.sort?.key
+    const hasOther = Object.entries(filterSort.filters || {}).some(([k, v]) => {
+      if (['Status', 'Type', 'Location', 'Manufacturer', 'Diameter', 'Gauge'].includes(k)) return false
+      return Array.isArray(v) ? v.length > 0 : !!v
+    })
+    return hasSearch || hasStatus || hasType || hasLoc || hasMfr || hasDia || hasGauge || hasSort || hasOther
+  }, [
+    search,
+    activeStatusFilters,
+    activeTypeFilters,
+    activeLocationFilters,
+    activeManufacturerFilters,
+    activeDiameterFilters,
+    activeGaugeFilters,
+    filterSort,
+  ])
 
   const renderMachineImageUrl = (row) => {
     const imageUrl = getMachineImageUrl(row)
@@ -432,7 +625,7 @@ export default function useMachinesLogic() {
 
   const machineFilterOptions = useMemo(() => {
     return MACHINE_MULTI_FILTER_KEYS.reduce((acc, key) => {
-      acc[key] = buildMachineFilterOptions(data, key)
+      acc[key] = key === 'Status' ? MACHINE_STATUS : buildMachineFilterOptions(data, key)
       return acc
     }, {})
   }, [data])
@@ -464,6 +657,36 @@ export default function useMachinesLogic() {
               return val.some((v) => r === String(v).trim().toLowerCase())
             }
             return r === String(val).trim().toLowerCase()
+          } : key === 'Type' ? (row, val) => {
+            if (!val || (Array.isArray(val) && val.length === 0)) return true
+            const list = Array.isArray(val) ? val : [val]
+            const r = String(row.Type || '').trim().toLowerCase()
+            return list.some((t) => {
+              const target = String(t).trim().toLowerCase()
+              return r === target || (TYPE_LABEL[t] && String(TYPE_LABEL[t]).toLowerCase() === r) || (TYPE_LABEL[row.Type] && String(TYPE_LABEL[row.Type]).toLowerCase() === target)
+            })
+          } : key === 'Status' ? (row, val) => {
+            if (!val || (Array.isArray(val) && val.length === 0)) return true
+            const list = Array.isArray(val) ? val : [val]
+            if (list.includes('RUNNING') && (list.includes('MAINTENANCE') || list.includes('STOP'))) return true
+            if (list.includes('RUNNING')) return row.Status === 'RUNNING'
+            if (list.includes('MAINTENANCE') || list.includes('STOP')) return row.Status === 'MAINTENANCE' || row.Status === 'STOP'
+            return list.some((s) => String(row.Status || '').trim().toLowerCase() === String(s).trim().toLowerCase())
+          } : key === 'Manufacturer' ? (row, val) => {
+            if (!val || (Array.isArray(val) && val.length === 0)) return true
+            const list = Array.isArray(val) ? val : [val]
+            const r = String(row.Manufacturer || '').trim().toLowerCase()
+            return list.some((m) => r === String(m).trim().toLowerCase())
+          } : key === 'Diameter' ? (row, val) => {
+            if (!val || (Array.isArray(val) && val.length === 0)) return true
+            const list = Array.isArray(val) ? val : [val]
+            const r = String(row.Diameter || '').trim().toLowerCase()
+            return list.some((d) => r === String(d).trim().toLowerCase())
+          } : key === 'Gauge' ? (row, val) => {
+            if (!val || (Array.isArray(val) && val.length === 0)) return true
+            const list = Array.isArray(val) ? val : [val]
+            const r = String(row.Gauge || '').trim().toLowerCase()
+            return list.some((g) => r === String(g).trim().toLowerCase())
           } : undefined,
         }
       }
@@ -498,16 +721,20 @@ export default function useMachinesLogic() {
 
   const baseFiltered = useMemo(() => {
     let rows = searched
-    if (quickStatus === 'RUNNING') {
-      rows = rows.filter((m) => m.Status === 'RUNNING')
-    } else if (quickStatus === 'MAINTENANCE') {
-      rows = rows.filter((m) => m.Status === 'MAINTENANCE' || m.Status === 'STOP')
+    if (!filterSort.filters?.Status) {
+      if (quickStatus === 'RUNNING') {
+        rows = rows.filter((m) => m.Status === 'RUNNING')
+      } else if (quickStatus === 'MAINTENANCE') {
+        rows = rows.filter((m) => m.Status === 'MAINTENANCE' || m.Status === 'STOP')
+      }
     }
-    if (quickType && quickType !== 'ALL') {
-      rows = rows.filter((m) => String(m.Type || '').trim().toLowerCase() === quickType.toLowerCase())
+    if (!filterSort.filters?.Type) {
+      if (quickType && quickType !== 'ALL') {
+        rows = rows.filter((m) => String(m.Type || '').trim().toLowerCase() === quickType.toLowerCase())
+      }
     }
     return rows
-  }, [searched, quickStatus, quickType])
+  }, [searched, quickStatus, quickType, filterSort.filters?.Status, filterSort.filters?.Type])
 
   const displayRows = useMemo(() => applyFilterSort(baseFiltered, FS_COLS, filterSort), [baseFiltered, FS_COLS, filterSort])
   const summary = useMemo(() => buildMachineSummary(data), [data])
@@ -659,6 +886,22 @@ export default function useMachinesLogic() {
     setQuickType,
     toggleTypeFilter,
     typeStats,
+    statusStats,
+    manufacturerStats,
+    diameterStats,
+    gaugeStats,
+    sortOptions,
+    activeTypeFilters,
+    activeStatusFilters,
+    activeManufacturerFilters,
+    activeDiameterFilters,
+    activeGaugeFilters,
+    toggleManufacturerFilter,
+    toggleDiameterFilter,
+    toggleGaugeFilter,
+    clearCategoryFilter,
+    toggleSort,
+    setSortDir,
     hasActiveFilters,
     clearAllFilters,
   }
