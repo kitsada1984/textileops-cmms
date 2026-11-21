@@ -147,20 +147,25 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                 </div>
 
                 {isTypeFilterOpen && (
-                  <div className="px-3.5 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 flex flex-wrap items-center gap-1.5 animate-fadeIn">
+                  <div
+                    data-testid="workorders-type-filter-container"
+                    className={`px-2.5 sm:px-3.5 pb-2.5 sm:pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 ${
+                      isMobile ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5'
+                    } animate-fadeIn`}
+                  >
                     {/* All Types Card */}
                     <button
                       type="button"
                       onClick={() => setTypeFilters([])}
-                      className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         typeFilters.length === 0
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      <span>ทุกประเภท</span>
+                      <span className="truncate text-[10.5px] sm:text-xs leading-tight">ทุกประเภท</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           typeFilters.length === 0
                             ? 'bg-blue-500 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -179,18 +184,20 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                           key={opt.value}
                           type="button"
                           onClick={() => toggleTypeFilter(opt.value)}
-                          className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                          className={`w-full px-1.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                             isSelected
                               ? opt.activeClass
                               : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                           }`}
                           title="คลิกเพื่อเลือกหรือยกเลิก (เลือกได้มากกว่า 1 ประเภท)"
                         >
-                          {isSelected && <Check size={12} strokeWidth={3} />}
-                          <span>{opt.icon}</span>
-                          <span>{opt.label}</span>
+                          <div className="flex items-center gap-1 min-w-0">
+                            {isSelected && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                            <span className="shrink-0 text-xs">{opt.icon}</span>
+                            <span className="truncate text-[10.5px] sm:text-xs leading-tight">{opt.label}</span>
+                          </div>
                           <span
-                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                               isSelected
                                 ? 'bg-white/25 text-white'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -244,20 +251,25 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                 </div>
 
                 {isStatusFilterOpen && (
-                  <div className="px-3.5 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 flex flex-wrap items-center gap-1.5 animate-fadeIn">
+                  <div
+                    data-testid="workorders-status-filter-container"
+                    className={`px-2.5 sm:px-3.5 pb-2.5 sm:pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 ${
+                      isMobile ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5'
+                    } animate-fadeIn`}
+                  >
                     {/* All Statuses Card */}
                     <button
                       type="button"
                       onClick={() => setStatusFilters([])}
-                      className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         statusFilters.length === 0
                           ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      <span>ทั้งหมด</span>
+                      <span className="truncate text-[10.5px] sm:text-xs leading-tight">ทั้งหมด</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           statusFilters.length === 0
                             ? 'bg-slate-700 dark:bg-slate-200 text-white dark:text-slate-900'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -276,18 +288,20 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                           key={opt.value}
                           type="button"
                           onClick={() => toggleStatusFilter(opt.value)}
-                          className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                          className={`w-full px-1.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                             isSelected
                               ? opt.activeClass
                               : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                           }`}
                           title="คลิกเพื่อเลือกหรือยกเลิก (เลือกได้มากกว่า 1 สถานะ)"
                         >
-                          {isSelected && <Check size={12} strokeWidth={3} />}
-                          <span>{opt.icon}</span>
-                          <span>{opt.label}</span>
+                          <div className="flex items-center gap-1 min-w-0">
+                            {isSelected && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                            <span className="shrink-0 text-xs">{opt.icon}</span>
+                            <span className="truncate text-[10.5px] sm:text-xs leading-tight">{opt.label}</span>
+                          </div>
                           <span
-                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                               isSelected
                                 ? 'bg-white/25 text-white'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -341,20 +355,25 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                 </div>
 
                 {isCauseFilterOpen && (
-                  <div className="px-3.5 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 flex flex-wrap items-center gap-1.5 animate-fadeIn">
+                  <div
+                    data-testid="workorders-cause-filter-container"
+                    className={`px-2.5 sm:px-3.5 pb-2.5 sm:pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 ${
+                      isMobile ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5'
+                    } animate-fadeIn`}
+                  >
                     {/* All Causes Card */}
                     <button
                       type="button"
                       onClick={() => setCauseFilter('')}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         !causeFilter
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      <span>ทุกสาเหตุ</span>
+                      <span className="truncate text-[10.5px] sm:text-xs leading-tight">ทุกสาเหตุ</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           !causeFilter
                             ? 'bg-indigo-500 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -368,17 +387,19 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('คน')}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'คน'
                           ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      {causeFilter === 'คน' && <Check size={12} strokeWidth={3} />}
-                      <span>👤</span>
-                      <span>คน</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {causeFilter === 'คน' && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                        <span className="shrink-0 text-xs">👤</span>
+                        <span className="truncate text-[10.5px] sm:text-xs leading-tight">คน</span>
+                      </div>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           causeFilter === 'คน'
                             ? 'bg-white/25 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -392,17 +413,19 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('เครื่องจักร')}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'เครื่องจักร'
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      {causeFilter === 'เครื่องจักร' && <Check size={12} strokeWidth={3} />}
-                      <span>⚙️</span>
-                      <span>เครื่องจักร</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {causeFilter === 'เครื่องจักร' && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                        <span className="shrink-0 text-xs">⚙️</span>
+                        <span className="truncate text-[10.5px] sm:text-xs leading-tight">เครื่องจักร</span>
+                      </div>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           causeFilter === 'เครื่องจักร'
                             ? 'bg-white/25 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -416,17 +439,19 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('วัตถุดิบ')}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'วัตถุดิบ'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      {causeFilter === 'วัตถุดิบ' && <Check size={12} strokeWidth={3} />}
-                      <span>🧵</span>
-                      <span>วัตถุดิบ</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {causeFilter === 'วัตถุดิบ' && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                        <span className="shrink-0 text-xs">🧵</span>
+                        <span className="truncate text-[10.5px] sm:text-xs leading-tight">วัตถุดิบ</span>
+                      </div>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           causeFilter === 'วัตถุดิบ'
                             ? 'bg-white/25 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -440,17 +465,19 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('UNSPECIFIED')}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-1.5 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-[10.5px] sm:text-xs min-h-[36px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'UNSPECIFIED'
                           ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
-                      {causeFilter === 'UNSPECIFIED' && <Check size={12} strokeWidth={3} />}
-                      <span>❓</span>
-                      <span>ยังไม่ระบุ</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {causeFilter === 'UNSPECIFIED' && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                        <span className="shrink-0 text-xs">❓</span>
+                        <span className="truncate text-[10.5px] sm:text-xs leading-tight">ยังไม่ระบุ</span>
+                      </div>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono shrink-0 ${
                           causeFilter === 'UNSPECIFIED'
                             ? 'bg-white/25 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
