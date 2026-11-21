@@ -13,7 +13,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
   const statusIsDefault = isDefaultStatusSelection(statusFilters)
   return (
     <div className="space-y-3">
-      {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet, รีเฟรช) ── */}
+      {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet) ── */}
       {/* Placed directly below the sub-tabs navigation, single row, compact size matching Cylinders (h-7, text-[11px]) */}
       <div
         data-testid="workorders-action-buttons-row"
@@ -56,33 +56,33 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
             className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
           />
         )}
-
-        {/* 4. รีเฟรช */}
-        <button
-          type="button"
-          onClick={() => {
-            loadJobs?.()
-            loadTechsAndSettings?.()
-          }}
-          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all cursor-pointer"
-          title="รีเฟรชข้อมูล"
-          aria-label="รีเฟรชข้อมูล"
-        >
-          <RefreshCw size={12} className={`shrink-0 ${jobsLoading ? 'animate-spin text-blue-500' : ''}`} />
-          <span>รีเฟรช</span>
-        </button>
       </div>
 
       {/* Search & Filter Toolbar */}
       <div className="card p-3.5 sm:p-4 space-y-3 text-xs shadow-xs">
-        {/* Row 1: Search Input (Full Width) */}
-        <div className="w-full">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="ค้นหา Job ID, M/C, KI, ช่าง, ผู้ทำรายการ..."
-            className="w-full"
-          />
+        {/* Row 1: Search input (flex-1) + Refresh button (Matching Cylinders style) */}
+        <div className="flex items-center gap-2 w-full">
+          <div className="flex-1 min-w-0">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="ค้นหา Job ID, M/C, KI, ช่าง, ผู้ทำรายการ..."
+              className="w-full"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              loadJobs?.()
+              loadTechsAndSettings?.()
+            }}
+            disabled={jobsLoading}
+            className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer"
+            title="รีเฟรชข้อมูล"
+            aria-label="รีเฟรชข้อมูล"
+          >
+            <RefreshCw size={15} className={jobsLoading ? 'animate-spin text-blue-500' : ''} />
+          </button>
         </div>
 
         {/* Row 2: Action Buttons (Reset Filter, Show Deleted) */}
