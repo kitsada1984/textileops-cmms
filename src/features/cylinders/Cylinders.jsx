@@ -358,8 +358,8 @@ export default function Cylinders() {
   const [detailRec, setDetailRec] = useState(null)
   const [qrRec, setQrRec] = useState(null)
   const [batchQrOpen, setBatchQrOpen] = useState(false)
-  const [showMachineRefSummary, setShowMachineRefSummary] = useState(false)
-  const [showSummary, setShowSummary] = useState(false)
+  const [showUnifiedSummary, setShowUnifiedSummary] = useState(false)
+  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(true)
 
   const summary = useMemo(() => buildCylinderSummary(data, { onlyInUse: specOnlyInUse }), [data, specOnlyInUse])
   const machineRefSummary = useMemo(() => buildMachineRefSummary(data), [data])
@@ -640,297 +640,441 @@ export default function Cylinders() {
       ) : (
         <>
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
-      <div className={`space-y-2 ${
-        isMobile
-          ? 'sticky top-0 z-20 -mx-3 px-3 py-2 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80'
-          : ''
-      }`}>
-        {/* Tier 1: Search & Desktop Actions */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex-1">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t('cyl_search')}
-              className="w-full"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              type="button"
-              onClick={load}
-              className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
-              title={t('refresh')}
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">{t('refresh')}</span>
-            </button>
-
-            {canAdd && (
+      {isMobile ? (
+        /* Mobile Collapsible Search & Filter Card (ADR-0002 / ADR-0017) */
+        <div className="sticky top-0 z-20 -mx-3 px-3 py-1 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 transition-colors">
+          <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
+            {/* Card Accordion Header */}
+            <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
               <button
                 type="button"
-                onClick={openNew}
-                className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                onClick={() => setIsMobileFilterOpen((prev) => !prev)}
+                className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+                title={isMobileFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+                aria-expanded={isMobileFilterOpen}
               >
-                <Plus size={15} />
-                <span>{t('cyl_add')}</span>
+                <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+                  ค้นหา & ตัวกรอง
+                </span>
+                {displayRows.length < data.length ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                    กำลังกรอง ({displayRows.length}/{data.length})
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                    {data.length} กระบอก
+                  </span>
+                )}
+                <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors ml-auto pr-1">
+                  {isMobileFilterOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </div>
               </button>
+
+              {displayRows.length < data.length && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSearch('')
+                    setSelectedMachineRef('')
+                    setSelectedGroup('')
+                    setFilterSort(INIT_FS)
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0 ml-1"
+                  title="ล้างตัวกรองทั้งหมด"
+                >
+                  <X size={11} />
+                  <span>ล้าง</span>
+                </button>
+              )}
+            </div>
+
+            {/* Collapsible Content */}
+            {isMobileFilterOpen && (
+              <div
+                data-testid="cylinders-mobile-filter-content"
+                className="px-3 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-2 animate-fadeIn"
+              >
+                {/* Row 1: Search input (full width) + Refresh button */}
+                <div className="flex items-center gap-2 pt-0.5">
+                  <div className="flex-1 min-w-0">
+                    <SearchInput
+                      value={search}
+                      onChange={setSearch}
+                      placeholder={t('cyl_search')}
+                      className="w-full"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={load}
+                    disabled={loading}
+                    className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs"
+                    title={t('refresh')}
+                    aria-label={t('refresh')}
+                  >
+                    <RefreshCw size={15} className={loading ? 'animate-spin text-blue-500' : ''} />
+                  </button>
+                </div>
+
+                {/* Row 2: Horizontal Utility Scroll Strip */}
+                <div className="toolbar-scroll-strip text-xs">
+                  <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+
+                  <GoogleSheetSyncButton
+                    sheetName="กระบอก"
+                    columns={cols}
+                    rows={displayRows}
+                    totalCount={data.length}
+                    valueGetters={{
+                      ImageUrl: getCylinderImageUrl,
+                      ImagePreview: getCylinderImageUrl,
+                      Comment: (row) => stripCylinderImageMeta(row.Comment),
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setBatchQrOpen(true)}
+                    className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 flex-shrink-0"
+                    title="ดาวน์โหลด QR ทั้งหมด"
+                  >
+                    <QrCode size={13} />
+                    <span className="hidden sm:inline">QR ทั้งหมด</span>
+                  </button>
+
+                  {/* Swap + settings button */}
+                  {canEdit && (
+                    <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 min-h-[44px]">
+                      <button
+                        type="button"
+                        onClick={openSwapWithLatestData}
+                        disabled={openingSwap || loading}
+                        className="btn text-xs px-3 py-2 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800"
+                      >
+                        {openingSwap ? <RefreshCw size={13} className="animate-spin" /> : <ArrowLeftRight size={13} />}
+                        <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSwapCfgOpen(true)}
+                        title="ตั้งค่าสลับกระบอก"
+                        className="p-2.5 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center"
+                      >
+                        <Settings2 size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>
-
-        {/* Tier 2: Horizontal Utility Scroll Strip */}
-        <div className="toolbar-scroll-strip text-xs">
-          <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-
-          <GoogleSheetSyncButton
-            sheetName="กระบอก"
-            columns={cols}
-            rows={displayRows}
-            totalCount={data.length}
-            valueGetters={{
-              ImageUrl: getCylinderImageUrl,
-              ImagePreview: getCylinderImageUrl,
-              Comment: (row) => stripCylinderImageMeta(row.Comment),
-            }}
-          />
-
-          <button
-            type="button"
-            onClick={() => setBatchQrOpen(true)}
-            className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 flex-shrink-0"
-            title="ดาวน์โหลด QR ทั้งหมด"
-          >
-            <QrCode size={13} />
-            <span className="hidden sm:inline">QR ทั้งหมด</span>
-          </button>
-
-          {/* Swap + settings button */}
-          {canEdit && (
-            <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 min-h-[44px]">
-              <button
-                type="button"
-                onClick={openSwapWithLatestData}
-                disabled={openingSwap || loading}
-                className="btn text-xs px-3 py-2 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800"
-              >
-                {openingSwap ? <RefreshCw size={13} className="animate-spin" /> : <ArrowLeftRight size={13} />}
-                <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSwapCfgOpen(true)}
-                title="ตั้งค่าสลับกระบอก"
-                className="p-2.5 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center"
-              >
-                <Settings2 size={14} />
-              </button>
+      ) : (
+        /* Desktop & Tablet Toolbar */
+        <div className="space-y-2">
+          {/* Tier 1: Search & Desktop Actions */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex-1">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder={t('cyl_search')}
+                className="w-full"
+              />
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* ── MACHINE REF SUMMARY CARDS ─────────────────────────── */}
-      <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div className="flex items-center justify-between p-3.5 bg-slate-50/80 dark:bg-slate-900/60">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">สรุปอ้างอิงกระบอก</span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-              {selectedMachineRef ? `${displayRows.length} / ${data.length}` : data.length} กระบอก
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={load}
+                className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
+                title={t('refresh')}
+              >
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                <span className="hidden sm:inline">{t('refresh')}</span>
+              </button>
+
+              {canAdd && (
+                <button
+                  type="button"
+                  onClick={openNew}
+                  className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                >
+                  <Plus size={15} />
+                  <span>{t('cyl_add')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Tier 2: Horizontal Utility Scroll Strip */}
+          <div className="toolbar-scroll-strip text-xs">
+            <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+
+            <GoogleSheetSyncButton
+              sheetName="กระบอก"
+              columns={cols}
+              rows={displayRows}
+              totalCount={data.length}
+              valueGetters={{
+                ImageUrl: getCylinderImageUrl,
+                ImagePreview: getCylinderImageUrl,
+                Comment: (row) => stripCylinderImageMeta(row.Comment),
+              }}
+            />
+
+            <button
+              type="button"
+              onClick={() => setBatchQrOpen(true)}
+              className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 flex-shrink-0"
+              title="ดาวน์โหลด QR ทั้งหมด"
+            >
+              <QrCode size={13} />
+              <span className="hidden sm:inline">QR ทั้งหมด</span>
+            </button>
+
+            {/* Swap + settings button */}
+            {canEdit && (
+              <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 min-h-[44px]">
+                <button
+                  type="button"
+                  onClick={openSwapWithLatestData}
+                  disabled={openingSwap || loading}
+                  className="btn text-xs px-3 py-2 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800"
+                >
+                  {openingSwap ? <RefreshCw size={13} className="animate-spin" /> : <ArrowLeftRight size={13} />}
+                  <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSwapCfgOpen(true)}
+                  title="ตั้งค่าสลับกระบอก"
+                  className="p-2.5 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center"
+                >
+                  <Settings2 size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── UNIFIED SUMMARY CARD (MACHINE REF & SPEC GROUP) ─────────────── */}
+      <div className="card overflow-hidden border border-slate-200/90 dark:border-slate-800/90 shadow-2xs rounded-2xl bg-white/95 dark:bg-slate-900/90 backdrop-blur-md">
+        {/* Unified Card Header */}
+        <div className="flex items-center justify-between p-3.5 bg-slate-50/80 dark:bg-slate-900/60 flex-wrap gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Layers size={14} className="text-blue-500" />
+              <span>สรุปอ้างอิง & สเปกเครื่องเดินงาน</span>
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 font-mono">
+              {data.length} กระบอก · {inUseCount} เครื่องเดินงาน
             </span>
             {selectedMachineRef && (
               <button
                 type="button"
                 onClick={() => setSelectedMachineRef('')}
-                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
-                title="กดเพื่อล้างการกรอง"
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                title="กดเพื่อล้างการกรองอ้างอิง"
               >
-                <span className="whitespace-nowrap">กรอง: <strong>{selectedMachineRef}</strong></span>
+                <span className="whitespace-nowrap">อ้างอิง: <strong>{selectedMachineRef}</strong></span>
+                <span className="text-amber-600 dark:text-amber-400 font-black text-xs shrink-0">✕</span>
+              </button>
+            )}
+            {selectedGroup && (
+              <button
+                type="button"
+                onClick={() => setSelectedGroup('')}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap shrink-0"
+                title="กดเพื่อล้างตัวกรองกลุ่มสเปกนี้"
+              >
+                <span className="whitespace-nowrap">สเปก: <strong>{selectedGroup.replace(/\|/g, ', ')}</strong></span>
                 <span className="text-amber-600 dark:text-amber-400 font-black text-xs shrink-0">✕</span>
               </button>
             )}
           </div>
+
           <button
             type="button"
-            onClick={() => setShowMachineRefSummary((s) => !s)}
-            className="btn-outline text-[11px] py-1 px-2.5 flex items-center gap-1"
+            onClick={() => setShowUnifiedSummary((s) => !s)}
+            className="btn-outline text-[11px] py-1.5 px-3 flex items-center gap-1.5 min-h-[36px] rounded-xl cursor-pointer"
+            aria-expanded={showUnifiedSummary}
           >
-            <span>{showMachineRefSummary ? 'ซ่อน' : 'แสดง'}</span>
-            {showMachineRefSummary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            <span>{showUnifiedSummary ? 'ซ่อน' : 'แสดง'}</span>
+            {showUnifiedSummary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
         </div>
 
-        {showMachineRefSummary && (
-          <div className="p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-            {machineRefSummary.map((item) => {
-              const isInUse = item.value.startsWith('In-use-')
-              const isSelected = selectedMachineRef === item.value
-              return (
-                <div
-                  key={item.value}
-                  onClick={() => handleToggleMachineRef(item.value)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleToggleMachineRef(item.value) }}
-                  className={`card p-3.5 flex items-center justify-between cursor-pointer transition-all duration-150 select-none hover:scale-[1.02] active:scale-[0.98] ${
-                    isSelected
-                      ? isInUse
-                        ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 ring-2 ring-blue-500/40 shadow-sm'
-                        : 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-2 ring-emerald-500/40 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs'
-                  }`}
-                  title={isSelected ? `คลิกซ้ำเพื่อยกเลิกการกรอง ${item.value}` : `คลิกเพื่อกรองเฉพาะ ${item.value}`}
-                >
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{item.value}</span>
-                      {isSelected && (
-                        <span className={`w-2 h-2 rounded-full ${isInUse ? 'bg-blue-500' : 'bg-emerald-500'} animate-pulse`} />
-                      )}
+        {/* Unified Card Body */}
+        {showUnifiedSummary && (
+          <div className="p-3.5 space-y-4 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 animate-fadeIn">
+            {/* Section 1: สรุปอ้างอิงกระบอก (In-use vs Spare) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Disc size={13} className="text-blue-500" />
+                  <span>สรุปอ้างอิงกระบอก ({machineRefSummary.length} กลุ่ม)</span>
+                </span>
+                {selectedMachineRef && (
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                    คลิกการ์ดที่เลือกซ้ำเพื่อยกเลิก
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {machineRefSummary.map((item) => {
+                  const isInUse = item.value.startsWith('In-use-')
+                  const isSelected = selectedMachineRef === item.value
+                  return (
+                    <div
+                      key={item.value}
+                      onClick={() => handleToggleMachineRef(item.value)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleToggleMachineRef(item.value) }}
+                      className={`card p-3 flex items-center justify-between cursor-pointer transition-all duration-150 select-none hover:scale-[1.02] active:scale-[0.98] ${
+                        isSelected
+                          ? isInUse
+                            ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 ring-2 ring-blue-500/40 shadow-sm'
+                            : 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-2 ring-emerald-500/40 shadow-sm'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-2xs'
+                      }`}
+                      title={isSelected ? `คลิกซ้ำเพื่อยกเลิกการกรอง ${item.value}` : `คลิกเพื่อกรองเฉพาะ ${item.value}`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{item.value}</span>
+                          {isSelected && (
+                            <span className={`w-2 h-2 rounded-full ${isInUse ? 'bg-blue-500' : 'bg-emerald-500'} animate-pulse`} />
+                          )}
+                        </div>
+                        <div className="text-lg sm:text-xl font-black mt-0.5" style={{ color: 'var(--text-900)' }}>
+                          {item.count.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center font-bold transition-transform ${
+                        isSelected ? 'scale-110' : ''
+                      } ${
+                        isInUse
+                          ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                          : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      }`}>
+                        <Disc size={16} />
+                      </div>
                     </div>
-                    <div className="text-xl font-black mt-0.5" style={{ color: 'var(--text-900)' }}>
-                      {item.count.toLocaleString()}
-                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Divider */}
+            <hr className="border-slate-100 dark:border-slate-800 my-1" />
+
+            {/* Section 2: สรุปสเปกเครื่องเดินงาน (Type / Dia / Gauge) */}
+            {summary.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Layers size={13} className="text-blue-500" />
+                      <span>{specOnlyInUse ? 'สเปกเครื่องเดินงาน (In-use)' : 'สเปกกระบอกทั้งหมด (รวม Spare)'}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
+                      {summary.length} กลุ่มสเปก
+                    </span>
                   </div>
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold transition-transform ${
-                    isSelected ? 'scale-110' : ''
-                  } ${
-                    isInUse
-                      ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
-                      : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                  }`}>
-                    <Disc size={18} />
+
+                  {/* Toggle Scope: In-use vs All */}
+                  <div className="flex items-center rounded-lg p-0.5 bg-slate-200/70 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setSpecOnlyInUse(true)}
+                      className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md transition-all ${
+                        specOnlyInUse
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                      title="สรุปเฉพาะกระบอกที่กำลังใช้งานบนเครื่องเดินงาน (In-use)"
+                    >
+                      เฉพาะ In-use ({inUseCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpecOnlyInUse(false)}
+                      className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md transition-all ${
+                        !specOnlyInUse
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                      title="สรุปกระบอกทั้งหมดในคลัง (รวม In-use และ Spare)"
+                    >
+                      ทั้งหมด ({data.length})
+                    </button>
                   </div>
                 </div>
-              )
-            })}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                  {summary.map((g) => {
+                    const key = `${g.Type}|${g.Diameter}|${g.Gauge}`
+                    const isSelected = selectedGroup === key
+                    const typeLabel = g.Type === 'D' ? 'D' : g.Type === 'S' ? 'S' : (g.Type || '—')
+                    const typeBadgeClass =
+                      g.Type === 'D'
+                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                        : g.Type === 'S'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                        : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+
+                    return (
+                      <div
+                        key={key}
+                        onClick={() => handleToggleGroup(key)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            handleToggleGroup(key)
+                          }
+                        }}
+                        className={`p-2 rounded-xl border text-xs cursor-pointer select-none transition-all duration-150 flex items-center justify-between gap-1.5 ${
+                          isSelected
+                            ? 'bg-blue-500/15 border-blue-500 text-blue-700 dark:text-blue-300 ring-2 ring-blue-500 shadow-sm scale-[1.02]'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800/90'
+                        }`}
+                        title={`คลิกเพื่อกรองเฉพาะกลุ่ม: ${typeLabel}, ${g.Diameter || '—'}", ${g.Gauge || '—'}G`}
+                      >
+                        <div className="min-w-0 pr-1 flex items-center gap-1.5 flex-wrap">
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${typeBadgeClass}`}>
+                            {typeLabel}
+                          </span>
+                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-xs whitespace-nowrap">
+                            {g.Diameter || '—'}" · {g.Gauge || '—'}G
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <span className="text-[11px] font-bold text-slate-400">=</span>
+                          <span className={`px-1.5 py-0.5 rounded-md font-mono font-extrabold text-[11px] flex items-center gap-0.5 flex-shrink-0 ${
+                            isSelected
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20'
+                          }`}>
+                            <span>{g.count}</span>
+                            <span className="text-[9px] font-bold opacity-80">{specOnlyInUse ? 'เครื่อง' : 'ตัว'}</span>
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
-
-      {/* ── SUMMARY ACCORDION (TYPE / DIA / GAUGE) ─────────────── */}
-      {summary.length > 0 && (
-        <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between p-3.5 bg-slate-50/80 dark:bg-slate-900/60 flex-wrap gap-2">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Layers size={14} className="text-blue-500" />
-                <span>{specOnlyInUse ? 'สรุปสเปกเครื่องเดินงาน (In-use)' : 'สรุปสเปกกระบอกทั้งหมด (รวม Spare)'}</span>
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-                {selectedGroup
-                  ? `${displayRows.length} / ${specOnlyInUse ? inUseCount : data.length}`
-                  : (specOnlyInUse ? inUseCount : data.length)
-                } {specOnlyInUse ? 'เครื่องเดินงาน' : 'กระบอก'} · {summary.length} กลุ่มสเปก
-              </span>
-              {/* Toggle Scope: In-use vs All */}
-              <div className="flex items-center rounded-lg p-0.5 bg-slate-200/70 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700">
-                <button
-                  type="button"
-                  onClick={() => setSpecOnlyInUse(true)}
-                  className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md transition-all ${
-                    specOnlyInUse
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                  title="สรุปเฉพาะกระบอกที่กำลังใช้งานบนเครื่องเดินงาน (In-use)"
-                >
-                  เฉพาะ In-use ({inUseCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSpecOnlyInUse(false)}
-                  className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md transition-all ${
-                    !specOnlyInUse
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                  title="สรุปกระบอกทั้งหมดในคลัง (รวม In-use และ Spare)"
-                >
-                  ทั้งหมด ({data.length})
-                </button>
-              </div>
-              {selectedGroup && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedGroup('')}
-                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                  title="คลิกเพื่อล้างตัวกรองกลุ่มสเปกนี้"
-                >
-                  <span className="whitespace-nowrap">ล้างตัวกรอง ({selectedGroup.replace(/\|/g, ', ')})</span>
-                  <X size={12} className="shrink-0" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSummary((s) => !s)}
-              className="btn-outline text-[11px] py-1 px-2.5 flex items-center gap-1"
-            >
-              <span>{showSummary ? 'ซ่อน' : 'แสดง'}</span>
-              {showSummary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-          </div>
-
-          {showSummary && (
-            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-              {summary.map((g) => {
-                const key = `${g.Type}|${g.Diameter}|${g.Gauge}`
-                const isSelected = selectedGroup === key
-                const typeLabel = g.Type === 'D' ? 'D' : g.Type === 'S' ? 'S' : (g.Type || '—')
-                const typeBadgeClass =
-                  g.Type === 'D'
-                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
-                    : g.Type === 'S'
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-
-                return (
-                  <div
-                    key={key}
-                    onClick={() => handleToggleGroup(key)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        handleToggleGroup(key)
-                      }
-                    }}
-                    className={`p-2.5 rounded-xl border text-xs cursor-pointer select-none transition-all duration-150 flex items-center justify-between gap-1.5 ${
-                      isSelected
-                        ? 'bg-blue-500/15 border-blue-500 text-blue-700 dark:text-blue-300 ring-2 ring-blue-500 shadow-sm scale-[1.02]'
-                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800/90'
-                    }`}
-                    title={`คลิกเพื่อกรองเฉพาะกลุ่ม: ${typeLabel}, ${g.Diameter || '—'}", ${g.Gauge || '—'}G`}
-                  >
-                    <div className="min-w-0 pr-1 flex items-center gap-1.5 flex-wrap">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${typeBadgeClass}`}>
-                        {typeLabel}
-                      </span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-xs whitespace-nowrap">
-                        {g.Diameter || '—'}" · {g.Gauge || '—'}G
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <span className="text-[11px] font-bold text-slate-400">=</span>
-                      <span className={`px-2 py-0.5 rounded-md font-mono font-extrabold text-[12px] flex items-center gap-0.5 flex-shrink-0 ${
-                        isSelected
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20'
-                      }`}>
-                        <span>{g.count}</span>
-                        <span className="text-[9px] font-bold opacity-80">{specOnlyInUse ? 'เครื่อง' : 'ตัว'}</span>
-                      </span>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* ── DATA PRESENTATION (Tri-View ADR-0002) ────────────────── */}
       {/* 1. Mobile View: Single Column Rich Card List + FAB */}

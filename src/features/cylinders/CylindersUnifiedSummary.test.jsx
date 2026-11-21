@@ -1,0 +1,125 @@
+import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import Cylinders from './Cylinders'
+
+let mockDeviceView = { isMobile: false, isTablet: false, isDesktop: true }
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin' } }),
+}))
+
+vi.mock('../../contexts/LanguageContext', () => ({
+  useT: () => ({ t: (k) => k }),
+}))
+
+vi.mock('../../hooks/useDeviceView', () => ({
+  default: () => mockDeviceView,
+}))
+
+vi.mock('../../components/ui/Toast', () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+}))
+
+vi.mock('../../hooks/usePagePerms', () => ({
+  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+}))
+
+vi.mock('../../hooks/useEntity', () => ({
+  default: () => ({
+    data: [
+      {
+        id: 'cyl-1',
+        Serial_NOW: 'CYL-2026-01',
+        Serial_OLD: 'OLD-01',
+        NewMC: 'MC-01',
+        Location: 'KNITTING-A',
+        Standard: 'STD-1',
+        Diameter: '30',
+        Gauge: '28',
+        Needle: '2640',
+        Machine_Ref: 'In-use-GMK1',
+        Type: 'D',
+        Comment: 'ตรวจเช็คปกติ',
+      },
+      {
+        id: 'cyl-2',
+        Serial_NOW: 'CYL-2026-02',
+        Serial_OLD: 'OLD-02',
+        NewMC: 'MC-02',
+        Location: 'KNITTING-B',
+        Standard: 'STD-2',
+        Diameter: '34',
+        Gauge: '24',
+        Needle: '2560',
+        Machine_Ref: 'Spare-GMK1',
+        Type: 'S',
+        Comment: 'กระบอกสำรอง',
+      },
+    ],
+    loading: false,
+    load: vi.fn(),
+    save: vi.fn(),
+    remove: vi.fn(),
+  }),
+}))
+
+vi.mock('../../hooks/useWebBuilderMenu', () => ({
+  default: () => ({ columns: [], loading: false }),
+  useWebBuilderColumn: () => ({ columns: [] }),
+}))
+
+describe('Cylinders Unified Summary & Mobile Filter Box', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDeviceView = { isMobile: false, isTablet: false, isDesktop: true }
+  })
+
+  it('renders the single unified summary card header and toggles content', async () => {
+    render(<Cylinders />)
+
+    // Verify Unified Header is present
+    expect(screen.getByText('สรุปอ้างอิง & สเปกเครื่องเดินงาน')).toBeInTheDocument()
+    expect(screen.getByText(/2 กระบอก · 1 เครื่องเดินงาน/)).toBeInTheDocument()
+
+    // Initially collapsed: inner summary sections should not be visible
+    expect(screen.queryByText(/สรุปอ้างอิงกระบอก \(/)).not.toBeInTheDocument()
+
+    // Click "แสดง" toggle button
+    const toggleBtn = screen.getByRole('button', { name: /แสดง/i })
+    fireEvent.click(toggleBtn)
+
+    // Now expanded: Both Machine Ref summary and Spec Group summary are visible in the same card!
+    expect(screen.getByText(/สรุปอ้างอิงกระบอก \(/)).toBeInTheDocument()
+    expect(screen.getByText(/สเปกเครื่องเดินงาน \(In-use\)/)).toBeInTheDocument()
+
+    // Toggle button now shows "ซ่อน"
+    expect(screen.getByRole('button', { name: /ซ่อน/i })).toBeInTheDocument()
+
+    // Click "ซ่อน" to collapse
+    fireEvent.click(screen.getByRole('button', { name: /ซ่อน/i }))
+    expect(screen.queryByText(/สรุปอ้างอิงกระบอก \(/)).not.toBeInTheDocument()
+  })
+
+  it('renders mobile collapsible search & filter box on mobile view', async () => {
+    mockDeviceView = { isMobile: true, isTablet: false, isDesktop: false }
+    render(<Cylinders />)
+
+    // Mobile filter card header should be visible
+    expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
+    expect(screen.getByText('2 กระบอก')).toBeInTheDocument()
+
+    // By default, content is open
+    expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
+
+    // Click header to collapse
+    const headerBtn = screen.getByTitle('คลิกเพื่อพับเก็บ')
+    fireEvent.click(headerBtn)
+
+    // Content should now be collapsed
+    expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
+
+    // Click again to expand
+    fireEvent.click(screen.getByTitle('คลิกเพื่อขยายตัวกรองและค้นหา'))
+    expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
+  })
+})
