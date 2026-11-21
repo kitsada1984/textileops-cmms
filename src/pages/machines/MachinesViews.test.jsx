@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import MachinesMobileView from './MachinesMobileView'
 import MachinesTabletView from './MachinesTabletView'
@@ -107,6 +107,33 @@ describe('Machines Views Render Characterization', () => {
       render(<MachinesMobileView logic={logic} />)
 
       expect(screen.getByText('loading')).toBeInTheDocument()
+    })
+
+    it('renders unified collapsible filter box and toggles collapse/expand on header click', () => {
+      const clearAllFilters = vi.fn()
+      const logic = mockLogic({ hasActiveFilters: true, clearAllFilters })
+      render(<MachinesMobileView logic={logic} />)
+
+      // Header is rendered with title and active badge
+      expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
+      expect(screen.getByText(/กำลังกรอง/)).toBeInTheDocument()
+
+      // Initially open
+      expect(screen.getByTestId('machines-mobile-filter-content')).toBeInTheDocument()
+
+      // Click header toggle to collapse
+      const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/i })
+      fireEvent.click(toggleBtn)
+      expect(screen.queryByTestId('machines-mobile-filter-content')).not.toBeInTheDocument()
+
+      // Click again to re-expand
+      fireEvent.click(toggleBtn)
+      expect(screen.getByTestId('machines-mobile-filter-content')).toBeInTheDocument()
+
+      // Test header clear button
+      const clearBtn = screen.getByTitle('ล้างตัวกรองทั้งหมด')
+      fireEvent.click(clearBtn)
+      expect(clearAllFilters).toHaveBeenCalledTimes(1)
     })
   })
 
