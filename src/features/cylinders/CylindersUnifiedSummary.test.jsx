@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Cylinders from './Cylinders'
 
@@ -121,5 +121,31 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     // Click again to expand
     fireEvent.click(screen.getByTitle('คลิกเพื่อขยายตัวกรองและค้นหา'))
     expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
+  })
+
+  it('renders 3 action buttons outside the collapsible box in a single row', async () => {
+    mockDeviceView = { isMobile: true, isTablet: false, isDesktop: false }
+    render(<Cylinders />)
+
+    // The action buttons row should be rendered outside the collapsible content
+    const actionRow = screen.getByTestId('cylinder-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+
+    // Verify all 3 buttons are present within the action row
+    expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
+    expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
+
+    // Collapse the search & filter box
+    fireEvent.click(screen.getByTitle('คลิกเพื่อพับเก็บ'))
+    expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
+
+    // Action buttons MUST still remain visible and accessible outside the box!
+    expect(screen.getByTestId('cylinder-action-buttons-row')).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
+    expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
   })
 })

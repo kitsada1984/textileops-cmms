@@ -36,7 +36,7 @@ import DetailDrawer from '../../components/ui/DetailDrawer'
 import CylinderQRModal from '../../components/CylinderQR'
 import BatchQRModal from '../../components/CylinderQRBatch'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import CylinderActionButtons from './CylinderActionButtons'
 import { applyFilterSort } from '../../utils/filterSort'
 import { uploadMedia } from '../../modules/media'
 import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
@@ -729,58 +729,26 @@ export default function Cylinders() {
                   </button>
                 </div>
 
-                {/* Row 2: Horizontal Utility Scroll Strip */}
-                <div className="toolbar-scroll-strip text-xs">
+                {/* Row 2: Filter & Sort Panel */}
+                <div className="pt-0.5">
                   <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-
-                  <GoogleSheetSyncButton
-                    sheetName="กระบอก"
-                    columns={cols}
-                    rows={displayRows}
-                    totalCount={data.length}
-                    valueGetters={{
-                      ImageUrl: getCylinderImageUrl,
-                      ImagePreview: getCylinderImageUrl,
-                      Comment: (row) => stripCylinderImageMeta(row.Comment),
-                    }}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => setBatchQrOpen(true)}
-                    className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 flex-shrink-0"
-                    title="ดาวน์โหลด QR ทั้งหมด"
-                  >
-                    <QrCode size={13} />
-                    <span className="hidden sm:inline">QR ทั้งหมด</span>
-                  </button>
-
-                  {/* Swap + settings button */}
-                  {canEdit && (
-                    <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 min-h-[44px]">
-                      <button
-                        type="button"
-                        onClick={openSwapWithLatestData}
-                        disabled={openingSwap || loading}
-                        className="btn text-xs px-3 py-2 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800"
-                      >
-                        {openingSwap ? <RefreshCw size={13} className="animate-spin" /> : <ArrowLeftRight size={13} />}
-                        <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSwapCfgOpen(true)}
-                        title="ตั้งค่าสลับกระบอก"
-                        className="p-2.5 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center"
-                      >
-                        <Settings2 size={14} />
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
           </div>
+
+          {/* Row of 3 Action Buttons (Outside the collapsible box, single row, 40% smaller) */}
+          <CylinderActionButtons
+            cols={cols}
+            displayRows={displayRows}
+            totalCount={data.length}
+            onOpenBatchQr={() => setBatchQrOpen(true)}
+            canEdit={canEdit}
+            onOpenSwap={openSwapWithLatestData}
+            onOpenSwapCfg={() => setSwapCfgOpen(true)}
+            openingSwap={openingSwap}
+            loading={loading}
+          />
         </div>
       ) : (
         /* Desktop & Tablet Toolbar */
@@ -820,54 +788,20 @@ export default function Cylinders() {
             </div>
           </div>
 
-          {/* Tier 2: Horizontal Utility Scroll Strip */}
-          <div className="toolbar-scroll-strip text-xs">
+          {/* Tier 2: FilterSortPanel + Compact Action Buttons */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-
-            <GoogleSheetSyncButton
-              sheetName="กระบอก"
-              columns={cols}
-              rows={displayRows}
+            <CylinderActionButtons
+              cols={cols}
+              displayRows={displayRows}
               totalCount={data.length}
-              valueGetters={{
-                ImageUrl: getCylinderImageUrl,
-                ImagePreview: getCylinderImageUrl,
-                Comment: (row) => stripCylinderImageMeta(row.Comment),
-              }}
+              onOpenBatchQr={() => setBatchQrOpen(true)}
+              canEdit={canEdit}
+              onOpenSwap={openSwapWithLatestData}
+              onOpenSwapCfg={() => setSwapCfgOpen(true)}
+              openingSwap={openingSwap}
+              loading={loading}
             />
-
-            <button
-              type="button"
-              onClick={() => setBatchQrOpen(true)}
-              className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 flex-shrink-0"
-              title="ดาวน์โหลด QR ทั้งหมด"
-            >
-              <QrCode size={13} />
-              <span className="hidden sm:inline">QR ทั้งหมด</span>
-            </button>
-
-            {/* Swap + settings button */}
-            {canEdit && (
-              <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 min-h-[44px]">
-                <button
-                  type="button"
-                  onClick={openSwapWithLatestData}
-                  disabled={openingSwap || loading}
-                  className="btn text-xs px-3 py-2 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800"
-                >
-                  {openingSwap ? <RefreshCw size={13} className="animate-spin" /> : <ArrowLeftRight size={13} />}
-                  <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSwapCfgOpen(true)}
-                  title="ตั้งค่าสลับกระบอก"
-                  className="p-2.5 min-h-[44px] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center"
-                >
-                  <Settings2 size={14} />
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}

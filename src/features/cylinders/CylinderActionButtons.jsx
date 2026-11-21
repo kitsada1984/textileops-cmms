@@ -1,0 +1,75 @@
+// src/features/cylinders/CylinderActionButtons.jsx
+// Compact Utility Action Buttons for Cylinders (Google Sheet Sync, Batch QR, Swap Cylinder)
+// Sized 40% smaller (~28px height) for clean, single-row mobile ergonomics.
+
+import React from 'react'
+import { QrCode, ArrowLeftRight, Settings2, RefreshCw } from 'lucide-react'
+import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import { getCylinderImageUrl, stripCylinderImageMeta } from '../../utils/cylinderImage'
+
+export default function CylinderActionButtons({
+  cols,
+  displayRows,
+  totalCount,
+  onOpenBatchQr,
+  canEdit,
+  onOpenSwap,
+  onOpenSwapCfg,
+  openingSwap,
+  loading,
+}) {
+  return (
+    <div
+      data-testid="cylinder-action-buttons-row"
+      className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
+    >
+      {/* 1. ปุ่มอัปเดต Sheet (ขนาดเล็กลง 40%: h-7, text-[11px], px-2.5 py-1) */}
+      <GoogleSheetSyncButton
+        sheetName="กระบอก"
+        columns={cols}
+        rows={displayRows}
+        totalCount={totalCount}
+        valueGetters={{
+          ImageUrl: getCylinderImageUrl,
+          ImagePreview: getCylinderImageUrl,
+          Comment: (row) => stripCylinderImageMeta(row.Comment),
+        }}
+        className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all"
+      />
+
+      {/* 2. ปุ่ม QR ทั้งหมด (ขนาดเล็กลง 40%: h-7, text-[11px], px-2.5 py-1) */}
+      <button
+        type="button"
+        onClick={onOpenBatchQr}
+        className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-purple-500 hover:text-purple-600 dark:hover:text-purple-400 active:scale-95 transition-all"
+        title="ดาวน์โหลด QR ทั้งหมด"
+      >
+        <QrCode size={12} />
+        <span>QR ทั้งหมด</span>
+      </button>
+
+      {/* 3. ปุ่มสลับกระบอก + ตั้งค่า (ขนาดเล็กลง 40%: h-7, text-[11px], px-2 py-1) */}
+      {canEdit && (
+        <div className="flex items-center rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xs shrink-0 min-h-[28px] h-7 bg-white dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={onOpenSwap}
+            disabled={openingSwap || loading}
+            className="btn text-[11px] px-2 py-1 min-h-[28px] h-7 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center gap-1 border-r border-slate-200 dark:border-slate-800 font-medium active:scale-95 transition-all"
+          >
+            {openingSwap ? <RefreshCw size={11} className="animate-spin" /> : <ArrowLeftRight size={11} />}
+            <span>{openingSwap ? 'โหลด...' : 'สลับกระบอก'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSwapCfg}
+            title="ตั้งค่าสลับกระบอก"
+            className="p-1 min-h-[28px] h-7 w-7 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center active:scale-95 transition-all"
+          >
+            <Settings2 size={12} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
