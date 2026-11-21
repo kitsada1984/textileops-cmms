@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
   Plus,
   RefreshCw,
@@ -35,9 +35,11 @@ import { useToast } from '../../components/ui/Toast'
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import CylinderQRModal from '../../components/CylinderQR'
 import BatchQRModal from '../../components/CylinderQRBatch'
-import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
+import CylindersFilterCards from './CylindersFilterCards'
 import CylinderActionButtons from './CylinderActionButtons'
 import { applyFilterSort } from '../../utils/filterSort'
+
+const INIT_FS = { sort: { key: '', dir: 'asc' }, filters: {} }
 import { uploadMedia } from '../../modules/media'
 import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateCylinderPdfProps } from '../../utils/pdfDocGenerators'
@@ -270,60 +272,352 @@ export default function Cylinders() {
     )
   }, [data, search])
 
-  const cylinderFilterOptions = useMemo(() => {
-    return CYLINDER_MULTI_FILTER_KEYS.reduce((acc, key) => {
-      acc[key] = key === 'Machine_Ref'
-        ? normalizeOptions(MACHINE_REF_OPTIONS)
-        : buildCylinderFilterOptions(data, key)
-      return acc
-    }, {})
+  const sortOptions = useMemo(() => [
+    { key: 'Standard', label: t('cyl_th_standard') || 'มาตรฐาน Mc' },
+    { key: 'NewMC', label: t('cyl_th_newmc') || 'เครื่องปัจจุบัน' },
+    { key: 'Status_Now', label: t('cyl_th_status_now') || 'สถานะ' },
+    { key: 'Location', label: t('cyl_th_loc') || 'ตำแหน่ง' },
+    { key: 'Type', label: t('cyl_th_type') || 'ประเภท' },
+    { key: 'Manufacturer', label: t('cyl_th_mfr') || 'ผู้ผลิต' },
+    { key: 'Diameter', label: t('cyl_th_dia') || 'เส้นผ่าศูนย์' },
+    { key: 'Gauge', label: t('cyl_th_gauge') || 'เกจ' },
+    { key: 'Machine_Ref', label: t('cyl_th_machine_ref') || 'อ้างอิงกระบอก' },
+  ], [t])
+
+  const statusStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const s = String(c.Status_Now || 'STANDARD').trim().toUpperCase()
+      counts[s] = (counts[s] || 0) + 1
+    })
+    const STATUS_LABEL_MAP = {
+      STANDARD: 'มาตรฐาน',
+      SWAPPED: 'สลับแล้ว',
+      SPARE: 'สำรอง',
+      REPAIR: 'ซ่อม',
+      RESERVE: 'สำรอง',
+      WAIT_SERVICE: 'รอซ่อม',
+      SCRAP: 'ตัดทิ้ง',
+    }
+    return Object.entries(counts).map(([key, count]) => ({
+      key,
+      label: STATUS_LABEL_MAP[key] || key,
+      count,
+    })).sort((a, b) => b.count - a.count)
   }, [data])
 
-  const FS_COLS = useMemo(() => {
-    const src = normalizedWbCols?.length ? normalizedWbCols : [
-      { field: 'Location', type: 'text' },
-      { field: 'Machine_Ref', type: 'select', options: MACHINE_REF_OPTIONS },
-      { field: 'Type', type: 'text' },
-      { field: 'Manufacturer', type: 'text' },
-      { field: 'Diameter', type: 'text' },
-      { field: 'Gauge', type: 'text' },
-      { field: 'updated_at', type: 'date' },
-    ]
-    return src.map((col) => {
-      const key = col.field || col.key
-      if (CYLINDER_FILTER_EXCLUDE_SET.has(key)) return null
-      const label = CYL_FIELD_KEYS[key] ? t(CYL_FIELD_KEYS[key]) : (col.label || key)
-      if (CYLINDER_MULTI_FILTER_SET.has(key)) {
+  const locationStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const loc = String(c.Location || '').trim()
+      if (loc) counts[loc] = (counts[loc] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }))
+  }, [data])
+
+  const typeStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const type = String(c.Type || '').trim()
+      if (type) counts[type] = (counts[type] || 0) + 1
+    })
+    const TYPE_NAME_MAP = { S: 'Single', D: 'Double', 'Jac.': 'Jacquard' }
+    return Object.entries(counts).map(([type, count]) => ({
+      type,
+      shortLabel: TYPE_NAME_MAP[type] || type,
+      label: TYPE_NAME_MAP[type] ? `${TYPE_NAME_MAP[type]} (${type})` : type,
+      count,
+    })).sort((a, b) => b.count - a.count)
+  }, [data])
+
+  const manufacturerStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const m = String(c.Manufacturer || '').trim()
+      if (m) counts[m] = (counts[m] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+  }, [data])
+
+  const diameterStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const d = String(c.Diameter || '').trim()
+      if (d) counts[d] = (counts[d] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([dia, count]) => ({ dia, label: dia.endsWith('"') ? dia : `${dia}"`, count }))
+      .sort((a, b) => Number(String(a.dia).replace(/"/g, '')) - Number(String(b.dia).replace(/"/g, '')) || String(a.dia).localeCompare(String(b.dia)))
+  }, [data])
+
+  const gaugeStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const g = String(c.Gauge || '').trim()
+      if (g) counts[g] = (counts[g] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([gauge, count]) => ({ gauge, label: /g$/i.test(gauge) ? gauge : `${gauge}G`, count }))
+      .sort((a, b) => Number(String(a.gauge).replace(/g/i, '')) - Number(String(b.gauge).replace(/g/i, '')) || String(a.gauge).localeCompare(String(b.gauge)))
+  }, [data])
+
+  const machineRefStats = useMemo(() => {
+    const counts = {}
+    data.forEach((c) => {
+      const ref = String(c.Machine_Ref || '').trim()
+      if (ref) counts[ref] = (counts[ref] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([ref, count]) => ({ ref, count }))
+      .sort((a, b) => b.count - a.count)
+  }, [data])
+
+  const toggleFilterItem = useCallback((field, value) => {
+    setFilterSort((prev) => {
+      const current = prev.filters?.[field]
+      const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
+      const idx = list.findIndex((x) => String(x).toLowerCase() === String(value).toLowerCase())
+      let nextList
+      if (idx >= 0) {
+        nextList = list.filter((_, i) => i !== idx)
+      } else {
+        nextList = [...list, value]
+      }
+      const nextFilters = { ...prev.filters }
+      if (nextList.length === 0) {
+        delete nextFilters[field]
+      } else {
+        nextFilters[field] = nextList
+      }
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleStatusFilter = useCallback((val) => toggleFilterItem('Status_Now', val), [toggleFilterItem])
+  const toggleLocationFilter = useCallback((val) => toggleFilterItem('Location', val), [toggleFilterItem])
+  const toggleTypeFilter = useCallback((val) => toggleFilterItem('Type', val), [toggleFilterItem])
+  const toggleManufacturerFilter = useCallback((val) => toggleFilterItem('Manufacturer', val), [toggleFilterItem])
+  const toggleDiameterFilter = useCallback((val) => toggleFilterItem('Diameter', val), [toggleFilterItem])
+  const toggleGaugeFilter = useCallback((val) => toggleFilterItem('Gauge', val), [toggleFilterItem])
+  const toggleMachineRefFilter = useCallback((val) => toggleFilterItem('Machine_Ref', val), [toggleFilterItem])
+
+  const clearCategoryFilter = useCallback((field) => {
+    setFilterSort((prev) => {
+      const nextFilters = { ...prev.filters }
+      delete nextFilters[field]
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleSort = useCallback((key) => {
+    setFilterSort((prev) => {
+      const currentKey = prev.sort?.key
+      const currentDir = prev.sort?.dir || 'asc'
+      if (currentKey === key) {
         return {
-          key,
-          label,
-          sortable: true,
-          getValue: key === 'ITEM' ? (row, index) => cylinderFilterValue(row, key, data.indexOf(row)) : undefined,
-          filter: { type: 'select', opts: cylinderFilterOptions[key] || [], multi: true },
+          ...prev,
+          sort: { key, dir: currentDir === 'asc' ? 'desc' : 'asc' },
         }
       }
-      if (['date', 'datetime', 'datetime-local'].includes(col.type)) {
-        return { key, label, sortable: true, filter: { type: 'date' } }
+      return {
+        ...prev,
+        sort: { key, dir: 'asc' },
       }
-      if (col.type === 'number') {
-        return { key, label, sortable: true, filter: { type: 'number' } }
-      }
-      if (['boolean', 'textarea'].includes(col.type)) {
-        return { key, label, sortable: true, filter: { type: 'text' } }
-      }
-      if (col.type === 'select') {
-        const opts = col.options?.length
-          ? col.options
-          : key === 'Status_Now'
-            ? CYL_STATUS
-            : key === 'Machine_Ref'
-              ? MACHINE_REF_OPTIONS
-              : null
-        return { key, label, sortable: true, ...(opts ? { filter: { type: 'select', opts } } : {}) }
-      }
-      return { key, label, sortable: true, filter: { type: 'text' } }
-    }).filter(Boolean)
-  }, [cylinderFilterOptions, data, normalizedWbCols, t])
+    })
+  }, [])
+
+  const setSortDir = useCallback((dir) => {
+    setFilterSort((prev) => ({
+      ...prev,
+      sort: { key: prev.sort?.key || 'Standard', dir },
+    }))
+  }, [])
+
+  const activeStatusFilters = useMemo(() => {
+    const s = filterSort.filters?.Status_Now
+    if (Array.isArray(s)) return s.map((x) => String(x).toLowerCase())
+    if (s) return [String(s).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Status_Now])
+
+  const activeLocationFilters = useMemo(() => {
+    const l = filterSort.filters?.Location
+    if (Array.isArray(l)) return l.map((x) => String(x).toLowerCase())
+    if (l) return [String(l).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Location])
+
+  const activeTypeFilters = useMemo(() => {
+    const t = filterSort.filters?.Type
+    if (Array.isArray(t)) return t.map((x) => String(x).toLowerCase())
+    if (t) return [String(t).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Type])
+
+  const activeManufacturerFilters = useMemo(() => {
+    const m = filterSort.filters?.Manufacturer
+    if (Array.isArray(m)) return m.map((x) => String(x).toLowerCase())
+    if (m) return [String(m).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Manufacturer])
+
+  const activeDiameterFilters = useMemo(() => {
+    const d = filterSort.filters?.Diameter
+    if (Array.isArray(d)) return d.map((x) => String(x).toLowerCase())
+    if (d) return [String(d).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Diameter])
+
+  const activeGaugeFilters = useMemo(() => {
+    const g = filterSort.filters?.Gauge
+    if (Array.isArray(g)) return g.map((x) => String(x).toLowerCase())
+    if (g) return [String(g).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Gauge])
+
+  const activeMachineRefFilters = useMemo(() => {
+    const r = filterSort.filters?.Machine_Ref
+    if (Array.isArray(r)) return r.map((x) => String(x).toLowerCase())
+    if (r) return [String(r).toLowerCase()]
+    return []
+  }, [filterSort.filters?.Machine_Ref])
+
+  const FS_COLS = useMemo(() => {
+    const base = [
+      {
+        key: 'Status_Now',
+        label: t('cyl_th_status_now') || 'สถานะ',
+        sortable: true,
+        filter: { type: 'select', opts: statusStats.map((s) => ({ value: s.key, label: s.label })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Status_Now || 'STANDARD').trim().toLowerCase()
+          return list.some((s) => rowVal === String(s).trim().toLowerCase())
+        },
+      },
+      {
+        key: 'Location',
+        label: t('cyl_th_loc') || 'ตำแหน่ง',
+        sortable: true,
+        filter: { type: 'select', opts: locationStats.map((l) => ({ value: l.name, label: l.name })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Location || '').trim().toLowerCase()
+          return list.some((l) => rowVal === String(l).trim().toLowerCase())
+        },
+      },
+      {
+        key: 'Type',
+        label: t('cyl_th_type') || 'ประเภท',
+        sortable: true,
+        filter: { type: 'select', opts: typeStats.map((tp) => ({ value: tp.type, label: tp.label })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Type || '').trim().toLowerCase()
+          const TYPE_NAME_MAP = { s: 'single', d: 'double', 'jac.': 'jacquard' }
+          return list.some((t) => {
+            const target = String(t).trim().toLowerCase()
+            return rowVal === target || (TYPE_NAME_MAP[rowVal] && TYPE_NAME_MAP[rowVal] === target)
+          })
+        },
+      },
+      {
+        key: 'Manufacturer',
+        label: t('cyl_th_mfr') || 'ผู้ผลิต',
+        sortable: true,
+        filter: { type: 'select', opts: manufacturerStats.map((m) => ({ value: m.name, label: m.name })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Manufacturer || '').trim().toLowerCase()
+          return list.some((m) => rowVal === String(m).trim().toLowerCase())
+        },
+      },
+      {
+        key: 'Diameter',
+        label: t('cyl_th_dia') || 'เส้นผ่าศูนย์',
+        sortable: true,
+        filter: { type: 'select', opts: diameterStats.map((d) => ({ value: d.dia, label: d.label })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Diameter || '').trim().toLowerCase()
+          return list.some((d) => {
+            const cleanD = String(d).replace(/"$/i, '').trim().toLowerCase()
+            const cleanR = rowVal.replace(/"$/i, '').trim()
+            return rowVal === String(d).trim().toLowerCase() || cleanR === cleanD
+          })
+        },
+      },
+      {
+        key: 'Gauge',
+        label: t('cyl_th_gauge') || 'เกจ',
+        sortable: true,
+        filter: { type: 'select', opts: gaugeStats.map((g) => ({ value: g.gauge, label: g.label })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Gauge || '').trim().toLowerCase()
+          return list.some((g) => {
+            const cleanG = String(g).replace(/g$/i, '').trim().toLowerCase()
+            const cleanR = rowVal.replace(/g$/i, '').trim()
+            return rowVal === String(g).trim().toLowerCase() || cleanR === cleanG
+          })
+        },
+      },
+      {
+        key: 'Machine_Ref',
+        label: t('cyl_th_machine_ref') || 'อ้างอิงกระบอก',
+        sortable: true,
+        filter: { type: 'select', opts: machineRefStats.map((r) => ({ value: r.ref, label: r.ref })), multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0)) return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Machine_Ref || '').trim().toLowerCase()
+          return list.some((r) => rowVal === String(r).trim().toLowerCase())
+        },
+      },
+      {
+        key: 'Standard',
+        label: t('cyl_th_standard') || 'มาตรฐาน Mc',
+        sortable: true,
+      },
+      {
+        key: 'NewMC',
+        label: t('cyl_th_newmc') || 'เครื่องปัจจุบัน',
+        sortable: true,
+      },
+      {
+        key: 'updated_at',
+        label: t('mc_th_updated') || 'อัปเดตล่าสุด',
+        sortable: true,
+        filter: { type: 'date' },
+      },
+    ]
+
+    if (normalizedWbCols?.length) {
+      const knownKeys = new Set(base.map((c) => c.key))
+      normalizedWbCols.forEach((wb) => {
+        const key = wb.field || wb.key
+        if (!key || knownKeys.has(key)) return
+        base.push({
+          key,
+          label: CYL_FIELD_KEYS[key] ? t(CYL_FIELD_KEYS[key]) : (wb.label || key),
+          sortable: true,
+          filter: wb.type === 'select' ? { type: 'select', opts: wb.options || [] } : { type: 'text' },
+        })
+      })
+    }
+
+    return base
+  }, [diameterStats, gaugeStats, locationStats, machineRefStats, manufacturerStats, normalizedWbCols, statusStats, t, typeStats])
 
   useEffect(() => {
     const valid = new Set(FS_COLS.map((c) => c.key))
@@ -354,6 +648,24 @@ export default function Cylinders() {
   const machineRefFiltered = useMemo(() => filterCylindersByMachineRef(searched, selectedMachineRef), [searched, selectedMachineRef])
   const groupFiltered = useMemo(() => filterCylindersByGroup(machineRefFiltered, selectedGroup, { onlyInUse: specOnlyInUse }), [machineRefFiltered, selectedGroup, specOnlyInUse])
   const displayRows = useMemo(() => applyFilterSort(groupFiltered, FS_COLS, filterSort), [groupFiltered, FS_COLS, filterSort])
+
+  const clearAllFilters = useCallback(() => {
+    setSearch('')
+    setSelectedMachineRef('')
+    setSelectedGroup('')
+    setFilterSort(INIT_FS)
+  }, [])
+
+  const hasActiveFilters = useMemo(() => {
+    const hasSearch = !!search?.trim()
+    const hasMachineRef = !!selectedMachineRef
+    const hasGroup = !!selectedGroup
+    const hasSort = !!filterSort.sort?.key
+    const hasFilters = Object.values(filterSort.filters || {}).some((v) =>
+      Array.isArray(v) ? v.length > 0 : !!v
+    )
+    return hasSearch || hasMachineRef || hasGroup || hasSort || hasFilters
+  }, [search, selectedMachineRef, selectedGroup, filterSort])
 
   const [detailRec, setDetailRec] = useState(null)
   const [qrRec, setQrRec] = useState(null)
@@ -680,24 +992,18 @@ export default function Cylinders() {
                   </span>
                 )}
                 <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
-                  {displayRows.length < data.length && (
+                  {(hasActiveFilters || displayRows.length < data.length) && (
                     <span
                       role="button"
                       tabIndex={0}
                       onClick={(e) => {
                         e.stopPropagation()
-                        setSearch('')
-                        setSelectedMachineRef('')
-                        setSelectedGroup('')
-                        setFilterSort(INIT_FS)
+                        clearAllFilters()
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.stopPropagation()
-                          setSearch('')
-                          setSelectedMachineRef('')
-                          setSelectedGroup('')
-                          setFilterSort(INIT_FS)
+                          clearAllFilters()
                         }
                       }}
                       className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
@@ -718,7 +1024,7 @@ export default function Cylinders() {
             {isMobileFilterOpen && (
               <div
                 data-testid="cylinders-mobile-filter-content"
-                className="px-3 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-2 animate-fadeIn"
+                className="px-3 pb-3 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-2.5 animate-fadeIn"
               >
                 {/* Row 1: Search input (full width) + Refresh button */}
                 <div className="flex items-center gap-2 pt-0.5">
@@ -742,17 +1048,61 @@ export default function Cylinders() {
                   </button>
                 </div>
 
-                {/* Row 2: Filter & Sort Panel */}
-                <div className="pt-0.5">
-                  <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-                </div>
+                {/* Row 2: Multi-Select Filter Cards (Horizontal scroll on mobile) */}
+                <CylindersFilterCards
+                  isMobile={true}
+                  totalCount={data.length}
+                  sortOptions={sortOptions}
+                  activeSortKey={filterSort.sort?.key || ''}
+                  activeSortDir={filterSort.sort?.dir || 'asc'}
+                  onToggleSort={toggleSort}
+                  onSetSortDir={setSortDir}
+                  statusStats={statusStats}
+                  locationStats={locationStats}
+                  typeStats={typeStats}
+                  manufacturerStats={manufacturerStats}
+                  diameterStats={diameterStats}
+                  gaugeStats={gaugeStats}
+                  machineRefStats={machineRefStats}
+                  activeStatusFilters={activeStatusFilters}
+                  activeLocationFilters={activeLocationFilters}
+                  activeTypeFilters={activeTypeFilters}
+                  activeManufacturerFilters={activeManufacturerFilters}
+                  activeDiameterFilters={activeDiameterFilters}
+                  activeGaugeFilters={activeGaugeFilters}
+                  activeMachineRefFilters={activeMachineRefFilters}
+                  toggleStatusFilter={toggleStatusFilter}
+                  toggleLocationFilter={toggleLocationFilter}
+                  toggleTypeFilter={toggleTypeFilter}
+                  toggleManufacturerFilter={toggleManufacturerFilter}
+                  toggleDiameterFilter={toggleDiameterFilter}
+                  toggleGaugeFilter={toggleGaugeFilter}
+                  toggleMachineRefFilter={toggleMachineRefFilter}
+                  clearCategoryFilter={clearCategoryFilter}
+                />
+
+                {/* Row 3: Active Filter Notice & Reset */}
+                {hasActiveFilters && (
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 text-[11px]">
+                    <span className="text-blue-800 dark:text-blue-300 font-semibold truncate">
+                      แสดง {displayRows.length} จาก {data.length} กระบอก
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="text-rose-600 dark:text-rose-400 font-bold hover:underline shrink-0 ml-2"
+                    >
+                      ล้างตัวกรอง
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
       ) : (
         /* Desktop & Tablet Toolbar */
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {/* Tier 1: Search & Desktop Actions */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex-1">
@@ -788,9 +1138,8 @@ export default function Cylinders() {
             </div>
           </div>
 
-          {/* Tier 2: FilterSortPanel + Compact Action Buttons */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+          {/* Tier 2: Compact Action Buttons (GoogleSheetSync, QR, Swap) */}
+          <div className="flex items-center justify-end gap-2 flex-wrap">
             <CylinderActionButtons
               cols={cols}
               displayRows={displayRows}
@@ -803,6 +1152,57 @@ export default function Cylinders() {
               loading={loading}
             />
           </div>
+
+          {/* Tier 3: CylindersFilterCards (Desktop wrap) */}
+          <div className="p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-2xs">
+            <CylindersFilterCards
+              isMobile={false}
+              totalCount={data.length}
+              sortOptions={sortOptions}
+              activeSortKey={filterSort.sort?.key || ''}
+              activeSortDir={filterSort.sort?.dir || 'asc'}
+              onToggleSort={toggleSort}
+              onSetSortDir={setSortDir}
+              statusStats={statusStats}
+              locationStats={locationStats}
+              typeStats={typeStats}
+              manufacturerStats={manufacturerStats}
+              diameterStats={diameterStats}
+              gaugeStats={gaugeStats}
+              machineRefStats={machineRefStats}
+              activeStatusFilters={activeStatusFilters}
+              activeLocationFilters={activeLocationFilters}
+              activeTypeFilters={activeTypeFilters}
+              activeManufacturerFilters={activeManufacturerFilters}
+              activeDiameterFilters={activeDiameterFilters}
+              activeGaugeFilters={activeGaugeFilters}
+              activeMachineRefFilters={activeMachineRefFilters}
+              toggleStatusFilter={toggleStatusFilter}
+              toggleLocationFilter={toggleLocationFilter}
+              toggleTypeFilter={toggleTypeFilter}
+              toggleManufacturerFilter={toggleManufacturerFilter}
+              toggleDiameterFilter={toggleDiameterFilter}
+              toggleGaugeFilter={toggleGaugeFilter}
+              toggleMachineRefFilter={toggleMachineRefFilter}
+              clearCategoryFilter={clearCategoryFilter}
+            />
+          </div>
+
+          {/* Tier 4: Active Filter Notice & Reset */}
+          {hasActiveFilters && (
+            <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 text-xs">
+              <span className="text-blue-800 dark:text-blue-300 font-semibold truncate">
+                แสดง {displayRows.length} จาก {data.length} กระบอก
+              </span>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="text-rose-600 dark:text-rose-400 font-bold hover:underline shrink-0 ml-2 cursor-pointer"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            </div>
+          )}
         </div>
       )}
 
