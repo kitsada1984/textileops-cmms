@@ -16,7 +16,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
         <button
           type="button"
           onClick={() => setActiveTab('parts')}
-          className={`tab-pill ${activeTab === 'parts' ? 'tab-pill-active' : ''}`}
+          className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'parts' ? 'tab-pill-active' : ''}`}
         >
           <Package size={16} className="shrink-0" />
           <span className="sm:hidden whitespace-nowrap">อะไหล่</span>
@@ -24,9 +24,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
           {partsCount != null && (
             <span
               className={`tab-pill-badge shrink-0 ${
-                activeTab === 'parts'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                activeTab === 'parts' ? 'bg-white/20 text-white' : ''
               }`}
             >
               {partsCount}
@@ -39,7 +37,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
         <button
           type="button"
           onClick={() => setActiveTab('purchasing')}
-          className={`tab-pill ${activeTab === 'purchasing' ? 'tab-pill-active' : ''}`}
+          className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'purchasing' ? 'tab-pill-active' : ''}`}
         >
           <ShoppingCart size={16} className="shrink-0" />
           <span className="sm:hidden whitespace-nowrap">จัดซื้อ</span>
@@ -51,7 +49,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
         <button
           type="button"
           onClick={() => setActiveTab('stock')}
-          className={`tab-pill ${activeTab === 'stock' ? 'tab-pill-active' : ''}`}
+          className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'stock' ? 'tab-pill-active' : ''}`}
         >
           <ArrowLeftRight size={16} className="shrink-0" />
           <span className="sm:hidden whitespace-nowrap">เคลื่อนไหวสต๊อก</span>

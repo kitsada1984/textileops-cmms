@@ -399,11 +399,11 @@ export default function D1TestPage({ initialTab }) {
           type="button"
           onClick={() => handleTabChange('quota')}
           className={clsx(
-            'tab-pill whitespace-nowrap',
+            'tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center',
             activeTab === 'quota' && 'tab-pill-active'
           )}
         >
-          <Activity size={16} />
+          <Activity size={16} className="shrink-0" />
           <span>สถานะโควต้าฟรี (Cloudflare Quota)</span>
         </button>
 
@@ -411,11 +411,11 @@ export default function D1TestPage({ initialTab }) {
           type="button"
           onClick={() => handleTabChange('line_quota')}
           className={clsx(
-            'tab-pill whitespace-nowrap',
+            'tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center',
             activeTab === 'line_quota' && 'tab-pill-active'
           )}
         >
-          <MessageCircle size={16} />
+          <MessageCircle size={16} className="shrink-0" />
           <span>lineโควต้า</span>
         </button>
 
@@ -423,11 +423,11 @@ export default function D1TestPage({ initialTab }) {
           type="button"
           onClick={() => handleTabChange('sandbox')}
           className={clsx(
-            'tab-pill whitespace-nowrap',
+            'tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center',
             activeTab === 'sandbox' && 'tab-pill-active'
           )}
         >
-          <Database size={16} />
+          <Database size={16} className="shrink-0" />
           <span>D1 Sandbox ทดสอบ</span>
         </button>
       </div>

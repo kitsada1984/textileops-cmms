@@ -9,16 +9,14 @@ export function PMTabNav({ activeTab, setActiveTab, displayRows = [] }) {
       <button
         type="button"
         onClick={() => setActiveTab('plan')}
-        className={`tab-pill ${activeTab === 'plan' ? 'tab-pill-active' : ''}`}
+        className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'plan' ? 'tab-pill-active' : ''}`}
       >
         <Calendar size={16} className="shrink-0" />
         <span className="sm:hidden whitespace-nowrap">แผน PM</span>
         <span className="hidden sm:inline whitespace-nowrap">แผน PM (PM Plan)</span>
         <span
           className={`tab-pill-badge shrink-0 ${
-            activeTab === 'plan'
-              ? 'bg-white/20 text-white'
-              : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+            activeTab === 'plan' ? 'bg-white/20 text-white' : ''
           }`}
         >
           {displayRows.length}
@@ -28,7 +26,7 @@ export function PMTabNav({ activeTab, setActiveTab, displayRows = [] }) {
       <button
         type="button"
         onClick={() => setActiveTab('center_check')}
-        className={`tab-pill ${activeTab === 'center_check' ? 'tab-pill-active' : ''}`}
+        className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'center_check' ? 'tab-pill-active' : ''}`}
       >
         <Target size={16} className="shrink-0" />
         <span className="sm:hidden whitespace-nowrap">ประวัติเช็คศูนย์</span>
@@ -38,7 +36,7 @@ export function PMTabNav({ activeTab, setActiveTab, displayRows = [] }) {
       <button
         type="button"
         onClick={() => setActiveTab('needle')}
-        className={`tab-pill ${activeTab === 'needle' ? 'tab-pill-active' : ''}`}
+        className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'needle' ? 'tab-pill-active' : ''}`}
       >
         <Sparkles size={16} className="shrink-0" />
         <span className="sm:hidden whitespace-nowrap">สภาพเข็ม</span>
@@ -48,7 +46,7 @@ export function PMTabNav({ activeTab, setActiveTab, displayRows = [] }) {
       <button
         type="button"
         onClick={() => setActiveTab('log')}
-        className={`tab-pill ${activeTab === 'log' ? 'tab-pill-active' : ''}`}
+        className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'log' ? 'tab-pill-active' : ''}`}
       >
         <ScrollText size={16} className="shrink-0" />
         <span className="sm:hidden whitespace-nowrap">Log PM</span>
@@ -58,7 +56,7 @@ export function PMTabNav({ activeTab, setActiveTab, displayRows = [] }) {
       <button
         type="button"
         onClick={() => setActiveTab('monthly_schedule')}
-        className={`tab-pill ${activeTab === 'monthly_schedule' ? 'tab-pill-active' : ''}`}
+        className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'monthly_schedule' ? 'tab-pill-active' : ''}`}
       >
         <CalendarRange size={16} className="shrink-0" />
         <span className="sm:hidden whitespace-nowrap">แผนรายเดือน</span>

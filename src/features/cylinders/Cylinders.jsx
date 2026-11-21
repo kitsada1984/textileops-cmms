@@ -587,7 +587,7 @@ export default function Cylinders() {
         <button
           type="button"
           onClick={() => setActiveTab('list')}
-          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'list' ? 'tab-pill-active' : ''}`}
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'list' ? 'tab-pill-active' : ''}`}
         >
           <Disc size={16} className="shrink-0" />
           <span className="whitespace-nowrap">รายการกระบอก</span>
@@ -599,7 +599,7 @@ export default function Cylinders() {
         <button
           type="button"
           onClick={() => setActiveTab('print_machine_tag')}
-          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
             activeTab === 'print_machine_tag'
               ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30 scale-[1.02]'
               : ''
@@ -613,7 +613,7 @@ export default function Cylinders() {
         <button
           type="button"
           onClick={() => setActiveTab('print_tag')}
-          className={`tab-pill flex-1 min-w-[210px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
             activeTab === 'print_tag'
               ? 'bg-amber-600 text-white shadow-md shadow-amber-500/30 scale-[1.02]'
               : ''

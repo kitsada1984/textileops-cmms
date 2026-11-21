@@ -34,12 +34,12 @@ export function ScrollableTabs({
             role="tab"
             aria-selected={isActive}
             onClick={() => onChange && onChange(tab.id)}
-            className={`tab-pill ${isActive ? 'tab-pill-active' : ''} ${sizeClass}`.trim()}
+            className={`tab-pill flex-1 min-w-[150px] sm:min-w-[180px] h-11 justify-center whitespace-nowrap text-center ${isActive ? 'tab-pill-active' : ''} ${sizeClass}`.trim()}
           >
             {tab.icon && <span className="shrink-0 flex items-center">{tab.icon}</span>}
-            <span>{tab.label}</span>
+            <span className="whitespace-nowrap">{tab.label}</span>
             {count !== undefined && count !== null && (
-              <span className={`tab-pill-badge ${isActive ? 'bg-white/20 text-white' : ''}`.trim()}>
+              <span className={`tab-pill-badge shrink-0 ${isActive ? 'bg-white/20 text-white' : ''}`.trim()}>
                 {count}
               </span>
             )}

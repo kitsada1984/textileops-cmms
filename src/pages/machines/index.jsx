@@ -62,23 +62,20 @@ export default function MachinesPage() {
   return (
     <div className="machines-page-root w-full">
       {/* ── 0. SUB-TABS NAVIGATION (Machines vs Yarn Belts) ─── */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 mb-5">
+      <div
+        className="tab-strip mb-5 pb-2 sm:pb-1.5 flex-nowrap"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         <button
           type="button"
           onClick={() => setActiveTab('machines')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'machines'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
+            activeTab === 'machines' ? 'tab-pill-active' : ''
           }`}
         >
-          <Cpu size={15} />
-          <span>ข้อมูลเครื่องจักร</span>
-          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-            activeTab === 'machines'
-              ? 'bg-blue-800 text-blue-100'
-              : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-          }`}>
+          <Cpu size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">ข้อมูลเครื่องจักร</span>
+          <span className={`tab-pill-badge shrink-0 ${activeTab === 'machines' ? 'bg-white/20 text-white' : ''}`}>
             {logic.data?.length || 0}
           </span>
         </button>
@@ -86,14 +83,12 @@ export default function MachinesPage() {
         <button
           type="button"
           onClick={() => setActiveTab('yarn_belts')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'yarn_belts'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
+            activeTab === 'yarn_belts' ? 'tab-pill-active' : ''
           }`}
         >
-          <Disc size={15} />
-          <span>สายพานส่งด้าย (เทป 1-5)</span>
+          <Disc size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">สายพานส่งด้าย (เทป 1-5)</span>
         </button>
       </div>
 

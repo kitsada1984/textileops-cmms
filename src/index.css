@@ -288,7 +288,7 @@ html.dark {
   /* ── Scrollable Tab Bar System (Horizontal Scrollable Tabs) ── */
   .tab-strip {
     @apply flex items-center gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800
-           overflow-x-auto flex-nowrap scroll-smooth;
+           overflow-x-auto flex-nowrap scroll-smooth overscroll-x-contain scroll-p-1.5;
     -ms-overflow-style: none;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -308,7 +308,7 @@ html.dark {
   }
 
   .tab-pill-badge {
-    @apply ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400;
+    @apply ml-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400;
   }
 
   .btn-fab {

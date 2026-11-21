@@ -480,19 +480,20 @@ export default function StockMovement() {
       <StockMovementStats stats={stats} />
 
       {/* ── VIEW SWITCH (Ledger vs Stock Inventory) ─────────── */}
-      <div className="flex items-center gap-2 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit border border-slate-200 dark:border-slate-800">
+      <div
+        className="tab-strip mb-4 pb-2 sm:pb-1.5 flex-nowrap"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         <button
           type="button"
           onClick={() => setActiveTab('transactions')}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-            activeTab === 'transactions'
-              ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
+            activeTab === 'transactions' ? 'tab-pill-active' : ''
           }`}
         >
-          <ArrowLeftRight size={14} />
-          <span>ประวัติเคลื่อนไหว (Ledger)</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-slate-700 text-[10px] font-mono">
+          <ArrowLeftRight size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">ประวัติเคลื่อนไหว (Ledger)</span>
+          <span className={`tab-pill-badge shrink-0 ${activeTab === 'transactions' ? 'bg-white/20 text-white' : ''}`}>
             {data.length}
           </span>
         </button>
@@ -503,15 +504,13 @@ export default function StockMovement() {
             setActiveTab('inventory')
             loadParts()
           }}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-            activeTab === 'inventory'
-              ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${
+            activeTab === 'inventory' ? 'tab-pill-active' : ''
           }`}
         >
-          <Package size={14} />
-          <span>สต๊อกพร้อมเบิก (Stock Inventory)</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 text-[10px] font-mono font-bold">
+          <Package size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">สต๊อกพร้อมเบิก (Stock Inventory)</span>
+          <span className={`tab-pill-badge shrink-0 ${activeTab === 'inventory' ? 'bg-white/20 text-white' : ''}`}>
             {parts.length}
           </span>
         </button>
