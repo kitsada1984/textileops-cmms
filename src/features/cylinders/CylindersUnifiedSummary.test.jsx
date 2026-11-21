@@ -78,7 +78,7 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     render(<Cylinders />)
 
     // Verify Unified Header is present
-    expect(screen.getByText('สรุปอ้างอิง & สเปกเครื่องเดินงาน')).toBeInTheDocument()
+    expect(screen.getByText('สเป็กเครื่อง')).toBeInTheDocument()
     expect(screen.getByText(/2 กระบอก · 1 เครื่องเดินงาน/)).toBeInTheDocument()
 
     // Initially collapsed: inner summary sections should not be visible
