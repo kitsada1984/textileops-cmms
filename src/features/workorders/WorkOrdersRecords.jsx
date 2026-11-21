@@ -13,13 +13,26 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
   const statusIsDefault = isDefaultStatusSelection(statusFilters)
   return (
     <div className="space-y-3">
-      {/* ── Utility Action Buttons (พิมพ์รายงาน, อัปเดต Sheet, รีเฟรช) ── */}
+      {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet, รีเฟรช) ── */}
       {/* Placed directly below the sub-tabs navigation, single row, compact size matching Cylinders (h-7, text-[11px]) */}
       <div
         data-testid="workorders-action-buttons-row"
         className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
       >
-        {/* 1. พิมพ์รายงาน */}
+        {/* 1. เปิดใบสั่งงาน (ย้ายมาไว้ข้างหน้าปุ่มพิมพ์รายงาน) */}
+        {canAdd && (
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="btn-primary text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
+            title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
+          >
+            <Plus size={12} />
+            <span>เปิดใบสั่งงาน</span>
+          </button>
+        )}
+
+        {/* 2. พิมพ์รายงาน */}
         <button
           type="button"
           onClick={() => setReportModalOpen(true)}
@@ -33,7 +46,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
           </span>
         </button>
 
-        {/* 2. อัปเดต Sheet */}
+        {/* 3. อัปเดต Sheet */}
         {exportConfig && (
           <GoogleSheetSyncButton
             sheetName={exportConfig.sheetName}
@@ -44,7 +57,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
           />
         )}
 
-        {/* 3. รีเฟรช */}
+        {/* 4. รีเฟรช */}
         <button
           type="button"
           onClick={() => {
@@ -72,20 +85,8 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
           />
         </div>
 
-        {/* Row 2: Action Buttons (Create Work Order, Reset Filter, Show Deleted) */}
+        {/* Row 2: Action Buttons (Reset Filter, Show Deleted) */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-nowrap w-full">
-          {canAdd && (
-            <button
-              type="button"
-              onClick={() => setCreateModalOpen(true)}
-              className="btn-primary text-xs px-3.5 py-2 min-h-[44px] flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer flex-shrink-0"
-              title="เปิดหน้าต่างบันทึกเริ่มงานซ่อม / เปิดใบสั่งงาน"
-            >
-              <Plus size={15} />
-              <span>เปิดใบสั่งงาน</span>
-            </button>
-          )}
-
           {(typeFilters.length > 0 || !statusIsDefault || Boolean(causeFilter) || search.trim()) && (
             <button
               type="button"
