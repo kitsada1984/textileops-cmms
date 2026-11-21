@@ -95,16 +95,16 @@ describe('WorkOrdersRecords characterization', () => {
     expect(screen.getByText('ไม่พบรายการใบสั่งงาน')).toBeInTheDocument()
   })
 
-  it('renders 3-column grid layout for Type, Status, and Cause filters on mobile', () => {
+  it('renders 2-column grid layout for Type, Status, and Cause filters on mobile', () => {
     renderTab({ isMobile: true })
 
     const typeContainer = screen.getByTestId('workorders-type-filter-container')
     const statusContainer = screen.getByTestId('workorders-status-filter-container')
     const causeContainer = screen.getByTestId('workorders-cause-filter-container')
 
-    expect(typeContainer.className).toContain('grid-cols-3')
-    expect(statusContainer.className).toContain('grid-cols-3')
-    expect(causeContainer.className).toContain('grid-cols-3')
+    expect(typeContainer.className).toContain('grid-cols-2')
+    expect(statusContainer.className).toContain('grid-cols-2')
+    expect(causeContainer.className).toContain('grid-cols-2')
   })
 
   it('renders flex wrap layout for filters on desktop view', () => {
