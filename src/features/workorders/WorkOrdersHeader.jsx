@@ -19,7 +19,7 @@ export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicia
           className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${currentTab === 'records' ? 'tab-pill-active' : ''}`}
         >
           <ClipboardList size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">รายการใบสั่งงาน & เปิดงาน</span>
+          <span className="whitespace-nowrap">ใบสั่งงาน</span>
           <span className={`tab-pill-badge shrink-0 ${currentTab === 'records' ? 'bg-white/20 text-white' : ''}`}>
             {allJobs.filter((j) => !j.IsDeleted).length}
           </span>
@@ -33,7 +33,7 @@ export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicia
           className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${currentTab === 'repair_requests' ? 'tab-pill-active' : ''}`}
         >
           <Wrench size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">แจ้งซ่อม (Repair Requests)</span>
+          <span className="whitespace-nowrap">แจ้งซ่อม</span>
         </button>
 
         <button

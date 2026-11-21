@@ -18,8 +18,8 @@ describe('WorkOrdersHeader characterization', () => {
   it('shows all five tabs with counts', () => {
     renderHeader()
 
-    expect(screen.getByText('รายการใบสั่งงาน & เปิดงาน')).toBeInTheDocument()
-    expect(screen.getByText('แจ้งซ่อม (Repair Requests)')).toBeInTheDocument()
+    expect(screen.getByText('ใบสั่งงาน')).toBeInTheDocument()
+    expect(screen.getByText('แจ้งซ่อม')).toBeInTheDocument()
     expect(screen.getByText('แดชบอร์ด & สรุป KPI')).toBeInTheDocument()
     expect(screen.getByText('ทะเบียนช่าง')).toBeInTheDocument()
     expect(screen.getByText('ตั้งค่าเป้าหมาย KPI')).toBeInTheDocument()
