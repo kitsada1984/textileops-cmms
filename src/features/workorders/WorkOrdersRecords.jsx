@@ -157,7 +157,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => setTypeFilters([])}
-                      className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         typeFilters.length === 0
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -184,7 +184,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                           key={opt.value}
                           type="button"
                           onClick={() => toggleTypeFilter(opt.value)}
-                          className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                          className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                             isSelected
                               ? opt.activeClass
                               : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -261,7 +261,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => setStatusFilters([])}
-                      className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         statusFilters.length === 0
                           ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -288,7 +288,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                           key={opt.value}
                           type="button"
                           onClick={() => toggleStatusFilter(opt.value)}
-                          className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                          className={`w-full px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                             isSelected
                               ? opt.activeClass
                               : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -365,7 +365,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => setCauseFilter('')}
-                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         !causeFilter
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -387,7 +387,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('คน')}
-                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'คน'
                           ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -413,7 +413,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('เครื่องจักร')}
-                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'เครื่องจักร'
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -439,7 +439,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('วัตถุดิบ')}
-                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'วัตถุดิบ'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -465,7 +465,7 @@ export function WorkOrdersRecords({ filteredJobs, jobsLoading, kpiTargets, typeC
                     <button
                       type="button"
                       onClick={() => toggleCauseFilter('UNSPECIFIED')}
-                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[38px] sm:min-h-[44px] cursor-pointer active:scale-[0.98] ${
+                      className={`w-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold transition-all flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 border text-xs min-h-[44px] cursor-pointer active:scale-[0.98] ${
                         causeFilter === 'UNSPECIFIED'
                           ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'

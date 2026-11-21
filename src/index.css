@@ -249,7 +249,27 @@ html.dark {
     border: 1px solid rgba(255, 255, 255, 0.12);
   }
 
-  /* Compact button for tables and cards (Exception Rule) */
+  /* ── 5-Tier Button Design System Scale (ADR 0017) ─────────── */
+  /* Tier 1: Extra Large / Action Tile (56px) */
+  .btn-xl {
+    @apply btn-tile;
+  }
+
+  /* Tier 2: Large / Primary Standard (44px) */
+  .btn-lg {
+    @apply btn;
+    min-height: 44px !important;
+  }
+
+  /* Tier 3: Medium / Card Tool Action (40px) */
+  .btn-md {
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold
+           transition-all duration-150 active:scale-95 cursor-pointer select-none whitespace-nowrap;
+    height: 40px !important;
+    min-height: 40px !important;
+  }
+
+  /* Tier 4: Compact button for tables and cards (36px - Exception Rule) */
   .btn-sm {
     @apply inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg font-semibold text-xs transition-all cursor-pointer;
     height: 36px !important;
@@ -264,6 +284,37 @@ html.dark {
     height: 40px !important;
     min-width: 40px !important;
     min-height: 40px !important;
+  }
+
+  /* Tier 5: Extra Small / Micro Utility (28–30px) */
+  .btn-xs {
+    @apply inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-xs font-semibold
+           transition-all duration-150 active:scale-95 cursor-pointer select-none whitespace-nowrap;
+    height: 30px !important;
+    min-height: 30px !important;
+  }
+
+  /* Dedicated 32x32px circular close button for modals & drawers */
+  .btn-close {
+    @apply inline-flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0
+           text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+  }
+
+  /* Dedicated 28x28px stepper button (+/-) for numerical inputs */
+  .btn-stepper {
+    @apply inline-flex items-center justify-center rounded-lg font-black text-sm transition-all duration-150
+           active:scale-90 cursor-pointer shrink-0 select-none
+           bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700
+           text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700
+           disabled:opacity-30 disabled:cursor-not-allowed;
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
   }
 
   /* ── Mobile Ergonomics & Toolbar Tokens ───────────────────── */

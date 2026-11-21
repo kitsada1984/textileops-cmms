@@ -268,7 +268,7 @@ export default function QuickSparePartStockModal({
                   type="button"
                   onClick={() => handleCountChange(countedStock - 1)}
                   disabled={countedStock <= 0}
-                  className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-black text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                  className="btn-stepper"
                   aria-label="ลดจำนวนนับ"
                 >
                   -
@@ -284,7 +284,7 @@ export default function QuickSparePartStockModal({
                 <button
                   type="button"
                   onClick={() => handleCountChange(countedStock + 1)}
-                  className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-black text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                  className="btn-stepper"
                   aria-label="เพิ่มจำนวนนับ"
                 >
                   +

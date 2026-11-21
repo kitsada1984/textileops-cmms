@@ -19,6 +19,26 @@ describe('Button Design System Component', () => {
     expect(btn.querySelector('.btn-tile-text')).toBeInTheDocument();
   });
 
+  it('renders 5-tier scale sizes correctly (ADR 0017)', () => {
+    const { rerender } = render(<Button size="xl">XL Action</Button>);
+    expect(screen.getByRole('button', { name: /XL Action/i }).className).toContain('btn-tile-primary');
+
+    rerender(<Button size="lg">LG Standard</Button>);
+    expect(screen.getByRole('button', { name: /LG Standard/i }).className).toContain('btn-primary');
+
+    rerender(<Button size="md">MD Action</Button>);
+    expect(screen.getByRole('button', { name: /MD Action/i }).className).toContain('btn-md');
+
+    rerender(<Button size="xs">XS Micro</Button>);
+    expect(screen.getByRole('button', { name: /XS Micro/i }).className).toContain('btn-xs');
+
+    rerender(<Button size="close" aria-label="Close dialog" />);
+    expect(screen.getByRole('button', { name: /Close dialog/i }).className).toContain('btn-close');
+
+    rerender(<Button size="stepper" aria-label="Increment" />);
+    expect(screen.getByRole('button', { name: /Increment/i }).className).toContain('btn-stepper');
+  });
+
   it('renders compact table button with btn-sm', () => {
     render(<Button size="sm" variant="danger">ลบแถว</Button>);
     const btn = screen.getByRole('button', { name: /ลบแถว/i });
