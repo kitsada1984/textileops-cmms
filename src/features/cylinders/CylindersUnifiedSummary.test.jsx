@@ -84,19 +84,19 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     // Initially collapsed: inner summary sections should not be visible
     expect(screen.queryByText(/สรุปอ้างอิงกระบอก \(/)).not.toBeInTheDocument()
 
-    // Click "แสดง" toggle button
-    const toggleBtn = screen.getByRole('button', { name: /แสดง/i })
+    // Click toggle button (icon-only button with aria-label)
+    const toggleBtn = screen.getByRole('button', { name: /เปิดดูสรุป/i })
     fireEvent.click(toggleBtn)
 
     // Now expanded: Both Machine Ref summary and Spec Group summary are visible in the same card!
     expect(screen.getByText(/สรุปอ้างอิงกระบอก \(/)).toBeInTheDocument()
     expect(screen.getByText(/สเปกเครื่องเดินงาน \(In-use\)/)).toBeInTheDocument()
 
-    // Toggle button now shows "ซ่อน"
-    expect(screen.getByRole('button', { name: /ซ่อน/i })).toBeInTheDocument()
+    // Toggle button now shows label "พับเก็บสรุป"
+    expect(screen.getByRole('button', { name: /พับเก็บสรุป/i })).toBeInTheDocument()
 
-    // Click "ซ่อน" to collapse
-    fireEvent.click(screen.getByRole('button', { name: /ซ่อน/i }))
+    // Click to collapse
+    fireEvent.click(screen.getByRole('button', { name: /พับเก็บสรุป/i }))
     expect(screen.queryByText(/สรุปอ้างอิงกระบอก \(/)).not.toBeInTheDocument()
   })
 

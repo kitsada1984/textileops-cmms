@@ -911,11 +911,12 @@ export default function Cylinders() {
           <button
             type="button"
             onClick={() => setShowUnifiedSummary((s) => !s)}
-            className="btn-outline text-[11px] py-1.5 px-3 flex items-center gap-1.5 min-h-[36px] rounded-xl cursor-pointer shrink-0 ml-auto"
+            className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-all flex-shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center shadow-2xs cursor-pointer shrink-0 ml-auto"
+            title={showUnifiedSummary ? 'พับเก็บสรุป' : 'เปิดดูสรุป'}
+            aria-label={showUnifiedSummary ? 'พับเก็บสรุป' : 'เปิดดูสรุป'}
             aria-expanded={showUnifiedSummary}
           >
-            <span>{showUnifiedSummary ? 'ซ่อน' : 'แสดง'}</span>
-            {showUnifiedSummary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            {showUnifiedSummary ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         </div>
 
