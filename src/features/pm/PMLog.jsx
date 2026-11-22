@@ -105,10 +105,12 @@ export default function PMLog() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="ค้นหา Serial, Machine, ตำแหน่ง..." />
+      <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-0.5 select-none whitespace-nowrap">
+        <div className="min-w-[200px] flex-1 max-w-sm">
+          <SearchInput value={search} onChange={setSearch} placeholder="ค้นหา Serial, Machine, ตำแหน่ง..." className="w-full" />
+        </div>
         <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-        <button className="btn-outline ml-auto" onClick={load}><RefreshCw size={14}/> {t('refresh')}</button>
+        <button type="button" className="btn-outline ml-auto shrink-0 flex items-center gap-1.5" onClick={load}><RefreshCw size={14}/> {t('refresh')}</button>
       </div>
 
       <div className="table-wrap">

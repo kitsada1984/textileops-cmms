@@ -67,9 +67,8 @@ export default function WorkOrdersFilterCards({
   const isAllStatuses = statusFilters.length === 0 || statusFilters.includes('ALL')
   const isAllCauses = !causeFilters || causeFilters.length === 0 || causeFilters === 'ALL' || (Array.isArray(causeFilters) && causeFilters.includes('ALL'))
 
-  const pillRowClass = isMobile
-    ? 'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs select-none'
-    : 'flex items-center gap-1.5 flex-wrap text-xs select-none'
+  const pillRowClass =
+    'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs select-none'
 
   const labelClass = 'text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap flex items-center gap-1 shrink-0'
   const inactivePillClass = 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-700 font-medium'

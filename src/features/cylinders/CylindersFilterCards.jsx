@@ -51,9 +51,8 @@ export default function CylindersFilterCards({
   const isAllGauge = activeGaugeFilters.length === 0
   const isAllRef = activeMachineRefFilters.length === 0
 
-  const pillRowClass = isMobile
-    ? 'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs'
-    : 'flex items-center gap-1.5 flex-wrap text-xs'
+  const pillRowClass =
+    'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs select-none'
 
   const labelClass = 'text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap flex items-center gap-1 shrink-0'
 

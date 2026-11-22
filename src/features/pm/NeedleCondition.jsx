@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import jsQR from 'jsqr'
 import { format } from 'date-fns'
+import {
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  X,
+} from 'lucide-react'
 import {
   CylinderAPI,
   MachineAPI,
@@ -53,6 +59,27 @@ export default function NeedleCondition() {
   const [filterSort, setFilterSort] = useState(INIT_FS)
   const [selectedType, setSelectedType] = useState('ALL')
   const [selectedStatus, setSelectedStatus] = useState('ALL')
+
+  const [isFilterOpen, setIsFilterOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem('needle_condition_filter_open')
+      return saved !== null ? JSON.parse(saved) : true
+    } catch {
+      return true
+    }
+  })
+
+  const toggleFilter = useCallback(() => {
+    setIsFilterOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('needle_condition_filter_open', JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }, [])
 
   // Modals & Drawers
   const [formModalOpen, setFormModalOpen] = useState(false)
@@ -650,6 +677,13 @@ export default function NeedleCondition() {
     )
   }
 
+  const hasActiveFilters = Boolean(search.trim() || selectedType !== 'ALL' || selectedStatus !== 'ALL')
+  const clearAllFilters = useCallback(() => {
+    setSearch('')
+    setSelectedType('ALL')
+    setSelectedStatus('ALL')
+  }, [])
+
   return (
     <div className="space-y-4">
       {/* ── TOP UTILITY ACTION BUTTONS ROW (Placed directly below menu tabs) ── */}
@@ -669,40 +703,107 @@ export default function NeedleCondition() {
       {/* ── TOP KPI STATS SUMMARY ─────────────────────────────────── */}
       <NeedleConditionStats stats={stats} />
 
-      {/* ── SEARCH & FILTERS TOOLBAR ─────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          placeholder="ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ..."
-          className="w-full sm:w-80"
-        />
+      {/* ── UNIFIED COLLAPSIBLE SEARCH & FILTERS TOOLBAR ─────────────────────────────── */}
+      <div
+        data-testid="needle-condition-unified-filter-box"
+        className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all"
+      >
+        {/* Accordion Header */}
+        <div className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer select-none bg-slate-50/50 dark:bg-slate-800/40">
+          <button
+            type="button"
+            onClick={toggleFilter}
+            className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+            title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+            aria-expanded={isFilterOpen}
+          >
+            <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+              ค้นหา & ตัวกรอง
+            </span>
+            {hasActiveFilters ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                กำลังกรอง ({displayRows.length}/{records.length})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                {records.length} รายการ
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+              {hasActiveFilters && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    clearAllFilters()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation()
+                      clearAllFilters()
+                    }
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  title="ล้างตัวกรองทั้งหมด"
+                >
+                  <X size={11} />
+                  <span>ล้าง</span>
+                </span>
+              )}
+              <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </div>
+            </div>
+          </button>
+        </div>
 
-        {/* Type Filter */}
-        <select
-          value={selectedType}
-          onChange={(e) => setSelectedType(e.target.value)}
-          className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
-        >
-          <option value="ALL">ทุกประเภทเครื่อง</option>
-          <option value="Single">🔵 Single Jersey</option>
-          <option value="Double">🟢 Double Jersey</option>
-          <option value="Jac">✨ Jacquard</option>
-        </select>
+        {/* Collapsible Content */}
+        {isFilterOpen && (
+          <div
+            data-testid="needle-condition-filter-content"
+            className="p-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+          >
+            {/* Single-row horizontal scrollable search & filters */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 select-none whitespace-nowrap">
+              <div className="min-w-[220px] sm:min-w-[280px] flex-1">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ..."
+                  className="w-full"
+                />
+              </div>
 
-        {/* Status Filter */}
-        <select
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
-          className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
-        >
-          <option value="ALL">ทุกสภาพเข็ม</option>
-          {NEEDLE_STATUSES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+              {/* Type Filter */}
+              <select
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value)}
+                className="select text-xs font-semibold py-2 px-3 min-w-[130px] shrink-0"
+              >
+                <option value="ALL">ทุกประเภทเครื่อง</option>
+                <option value="Single">🔵 Single Jersey</option>
+                <option value="Double">🟢 Double Jersey</option>
+                <option value="Jac">✨ Jacquard</option>
+              </select>
+
+              {/* Status Filter */}
+              <select
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                className="select text-xs font-semibold py-2 px-3 min-w-[130px] shrink-0"
+              >
+                <option value="ALL">ทุกสภาพเข็ม</option>
+                {NEEDLE_STATUSES.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
       </div>
 
       <NeedleConditionTable displayRows={displayRows} loading={loading} canEdit={canEdit} canDelete={canDelete} historyMap={historyMap} setDetailItem={setDetailItem} setHistoryDrawerItem={setHistoryDrawerItem} setPdfItem={setPdfItem} setPreviewImageModal={setPreviewImageModal} handleEdit={handleEdit} handleDelete={handleDelete} renderStatusBadge={renderStatusBadge} />

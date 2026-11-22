@@ -107,16 +107,19 @@ describe('WorkOrdersRecords characterization', () => {
     expect(causeContainer.className).toContain('overflow-x-auto')
   })
 
-  it('renders flex wrap layout for filters on desktop view', () => {
+  it('renders single-row horizontal scroll layout for filters on desktop view', () => {
     renderTab({ isMobile: false, isDesktop: true })
 
     const typeContainer = screen.getByTestId('workorders-type-filter-container')
     const statusContainer = screen.getByTestId('workorders-status-filter-container')
     const causeContainer = screen.getByTestId('workorders-cause-filter-container')
 
-    expect(typeContainer.className).toContain('flex-wrap')
-    expect(statusContainer.className).toContain('flex-wrap')
-    expect(causeContainer.className).toContain('flex-wrap')
+    expect(typeContainer.className).toContain('overflow-x-auto')
+    expect(statusContainer.className).toContain('overflow-x-auto')
+    expect(causeContainer.className).toContain('overflow-x-auto')
+    expect(typeContainer.className).not.toContain('flex-wrap')
+    expect(statusContainer.className).not.toContain('flex-wrap')
+    expect(causeContainer.className).not.toContain('flex-wrap')
   })
 
   it('renders accordion toggle and collapsible filter content', () => {

@@ -241,8 +241,8 @@ export function WorkOrdersTrackingTable({
           </div>
         </div>
 
-        {/* Quick Filter Chips */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Quick Filter Chips (Single-row horizontal scroll) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 select-none whitespace-nowrap">
           <ListFilter size={13} className="text-slate-400 mr-0.5" />
           {chips.map((ch) => (
             <button

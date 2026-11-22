@@ -154,4 +154,30 @@ describe('NeedleCondition characterization', () => {
 
     expect(await screen.findAllByText(/สแกน QR Code บนตัวกระบอก \/ เครื่องจักร/)).not.toHaveLength(0)
   })
+
+  it('renders Unified Collapsible Filter Box and toggles collapse/expand on header click', async () => {
+    localStorage.clear()
+    render(<NeedleCondition />)
+    await screen.findAllByText('SN-001')
+
+    const filterBox = screen.getByTestId('needle-condition-unified-filter-box')
+    expect(filterBox).toBeInTheDocument()
+
+    // Initially expanded
+    expect(screen.getByTestId('needle-condition-filter-content')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ...')).toBeInTheDocument()
+
+    // Click accordion header to collapse
+    const accordionBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(accordionBtn)
+
+    // Collapsed
+    expect(screen.queryByTestId('needle-condition-filter-content')).not.toBeInTheDocument()
+    expect(localStorage.getItem('needle_condition_filter_open')).toBe('false')
+
+    // Click again to expand
+    fireEvent.click(accordionBtn)
+    expect(screen.getByTestId('needle-condition-filter-content')).toBeInTheDocument()
+    expect(localStorage.getItem('needle_condition_filter_open')).toBe('true')
+  })
 })
