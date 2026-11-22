@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { WorkOrdersMonthlyScheduleView } from './WorkOrdersMonthlyScheduleView'
 
 const mockTasks = [
@@ -44,6 +44,9 @@ const mockTasks = [
 ]
 
 describe('WorkOrdersMonthlyScheduleView', () => {
+  beforeEach(() => {
+    localStorage.setItem('gemma_monthly_schedule_filter_open', 'true')
+  })
   it('renders monthly header, 6 KPI cards, and Gantt timeline with 30 days for November', () => {
     const onBackToOverview = vi.fn()
     render(
@@ -258,6 +261,7 @@ describe('WorkOrdersMonthlyScheduleView', () => {
   })
 
   it('collapses and expands the Unified Collapsible Filter Box', () => {
+    localStorage.clear()
     render(
       <WorkOrdersMonthlyScheduleView
         tasks={mockTasks}
@@ -270,17 +274,17 @@ describe('WorkOrdersMonthlyScheduleView', () => {
       />
     )
 
-    // Accordion header & content are present
+    // Accordion header is present, content is collapsed by default
     expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
-    expect(screen.getByTestId('monthly-schedule-filter-box-content')).toBeInTheDocument()
-
-    // Click header to collapse
-    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
     expect(screen.queryByTestId('monthly-schedule-filter-box-content')).not.toBeInTheDocument()
 
     // Click header to expand
     fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
     expect(screen.getByTestId('monthly-schedule-filter-box-content')).toBeInTheDocument()
+
+    // Click header to collapse again
+    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
+    expect(screen.queryByTestId('monthly-schedule-filter-box-content')).not.toBeInTheDocument()
   })
 
   it('triggers onRefresh when clicking the refresh button next to search', () => {

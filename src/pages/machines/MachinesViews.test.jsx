@@ -96,6 +96,9 @@ describe('Machines Views Render Characterization', () => {
       const logic = mockLogic()
       render(<MachinesMobileView logic={logic} />)
 
+      // Expand collapsible filter
+      fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/i }))
+
       // Verify machine type label with Layers icon exists and renders
       expect(screen.getByText(/ประเภท:/)).toBeInTheDocument()
       expect(screen.getByText('SC-368M')).toBeInTheDocument()
@@ -118,19 +121,20 @@ describe('Machines Views Render Characterization', () => {
       expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
       expect(screen.getByText(/กำลังกรอง/)).toBeInTheDocument()
 
-      // Initially open
+      // Initially collapsed
+      expect(screen.queryByTestId('machines-mobile-filter-content')).not.toBeInTheDocument()
+
+      // Click header toggle to expand
+      const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/i })
+      fireEvent.click(toggleBtn)
       expect(screen.getByTestId('machines-mobile-filter-content')).toBeInTheDocument()
 
-      // Click header toggle to collapse
-      const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/i })
+      // Click again to collapse
       fireEvent.click(toggleBtn)
       expect(screen.queryByTestId('machines-mobile-filter-content')).not.toBeInTheDocument()
 
-      // Click again to re-expand
+      // Expand again to test header clear button inside or on header
       fireEvent.click(toggleBtn)
-      expect(screen.getByTestId('machines-mobile-filter-content')).toBeInTheDocument()
-
-      // Test header clear button
       const clearBtn = screen.getByTitle('ล้างตัวกรองทั้งหมด')
       fireEvent.click(clearBtn)
       expect(clearAllFilters).toHaveBeenCalledTimes(1)

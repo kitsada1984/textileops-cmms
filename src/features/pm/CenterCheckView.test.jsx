@@ -84,6 +84,7 @@ describe('CenterCheck characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.print = vi.fn()
+    localStorage.setItem('gemma_center_check_filter_open', 'true')
   })
 
   afterEach(() => {

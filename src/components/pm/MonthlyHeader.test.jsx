@@ -29,28 +29,38 @@ describe('MonthlyHeader component', () => {
     localStorage.clear()
   })
 
-  it('renders title, current month badge, and is open by default', () => {
+  it('renders title, current month badge, and is collapsed by default', () => {
     render(<MonthlyHeader {...defaultProps} />)
 
     expect(screen.getByText('จัดทำแผน PM รายเดือน')).toBeInTheDocument()
     expect(screen.getByText('พฤศจิกายน 2026')).toBeInTheDocument()
     expect(screen.getByText(/3 วัน\/เครื่อง \(ไม่รวมอาทิตย์\)/)).toBeInTheDocument()
 
-    // Content should be visible
-    expect(screen.getByText('แผนรายเดือน')).toBeInTheDocument()
-    expect(screen.getByText('สรุปภาพรวมทั้งปี (12 เดือน)')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /บันทึกแผน/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /ลบแผนเดือนนี้/ })).toBeInTheDocument()
+    const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
+    expect(headerBar).toHaveAttribute('aria-expanded', 'false')
+
+    // Inner controls should be collapsed by default
+    expect(screen.queryByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /บันทึกแผน/ })).not.toBeInTheDocument()
   })
 
-  it('toggles collapse and expand when header bar is clicked and persists to localStorage', () => {
+  it('toggles expand and collapse when header bar is clicked and persists to localStorage', () => {
     render(<MonthlyHeader {...defaultProps} />)
 
     const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
-    expect(headerBar).toHaveAttribute('aria-expanded', 'true')
+    expect(headerBar).toHaveAttribute('aria-expanded', 'false')
 
-    // Click to collapse
+    // Click to expand
+    fireEvent.click(headerBar)
+    expect(headerBar).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('pm_monthly_schedule_header_open')).toBe('true')
+    expect(screen.getByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).toBeInTheDocument()
+
+    // Title and badge still visible
+    expect(screen.getByText('จัดทำแผน PM รายเดือน')).toBeInTheDocument()
+    expect(screen.getByText('พฤศจิกายน 2026')).toBeInTheDocument()
+
+    // Click to collapse again
     fireEvent.click(headerBar)
     expect(headerBar).toHaveAttribute('aria-expanded', 'false')
     expect(localStorage.getItem('pm_monthly_schedule_header_open')).toBe('false')
@@ -58,36 +68,27 @@ describe('MonthlyHeader component', () => {
     // Inner controls should be collapsed/unmounted
     expect(screen.queryByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /บันทึกแผน/ })).not.toBeInTheDocument()
-
-    // Title and badge still visible in collapsed state
-    expect(screen.getByText('จัดทำแผน PM รายเดือน')).toBeInTheDocument()
-    expect(screen.getByText('พฤศจิกายน 2026')).toBeInTheDocument()
-
-    // Click to expand again
-    fireEvent.click(headerBar)
-    expect(headerBar).toHaveAttribute('aria-expanded', 'true')
-    expect(localStorage.getItem('pm_monthly_schedule_header_open')).toBe('true')
-    expect(screen.getByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).toBeInTheDocument()
   })
 
   it('supports keyboard toggling with Enter and Space keys', () => {
     render(<MonthlyHeader {...defaultProps} />)
     const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
-
-    fireEvent.keyDown(headerBar, { key: 'Enter' })
     expect(headerBar).toHaveAttribute('aria-expanded', 'false')
 
-    fireEvent.keyDown(headerBar, { key: ' ' })
+    fireEvent.keyDown(headerBar, { key: 'Enter' })
     expect(headerBar).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(headerBar, { key: ' ' })
+    expect(headerBar).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('initializes as collapsed when localStorage has false', () => {
-    localStorage.setItem('pm_monthly_schedule_header_open', 'false')
+  it('initializes as expanded when localStorage has true', () => {
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
     render(<MonthlyHeader {...defaultProps} />)
 
     const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
-    expect(headerBar).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).not.toBeInTheDocument()
+    expect(headerBar).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).toBeInTheDocument()
   })
 
   it('shows annual summary label in badge when viewMode is annual', () => {
@@ -97,6 +98,8 @@ describe('MonthlyHeader component', () => {
 
   it('triggers action callbacks when action buttons are clicked', () => {
     render(<MonthlyHeader {...defaultProps} />)
+    const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
+    fireEvent.click(headerBar)
 
     fireEvent.click(screen.getByRole('button', { name: /สร้างแผนอัตโนมัติ/ }))
     expect(defaultProps.handleAutoGenerate).toHaveBeenCalledTimes(1)
@@ -113,6 +116,8 @@ describe('MonthlyHeader component', () => {
 
   it('switches viewMode and selects months/years', () => {
     render(<MonthlyHeader {...defaultProps} />)
+    const headerBar = screen.getByRole('button', { name: 'จัดทำแผน PM รายเดือน' })
+    fireEvent.click(headerBar)
 
     fireEvent.click(screen.getByText('สรุปภาพรวมทั้งปี (12 เดือน)'))
     expect(defaultProps.setViewMode).toHaveBeenCalledWith('annual')

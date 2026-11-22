@@ -163,21 +163,21 @@ describe('NeedleCondition characterization', () => {
     const filterBox = screen.getByTestId('needle-condition-unified-filter-box')
     expect(filterBox).toBeInTheDocument()
 
-    // Initially expanded
-    expect(screen.getByTestId('needle-condition-filter-content')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ...')).toBeInTheDocument()
+    // Initially collapsed
+    expect(screen.queryByTestId('needle-condition-filter-content')).not.toBeInTheDocument()
 
-    // Click accordion header to collapse
+    // Click accordion header to expand
     const accordionBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
     fireEvent.click(accordionBtn)
 
-    // Collapsed
+    // Expanded
+    expect(screen.getByTestId('needle-condition-filter-content')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ...')).toBeInTheDocument()
+    expect(localStorage.getItem('needle_condition_filter_open')).toBe('true')
+
+    // Click again to collapse
+    fireEvent.click(accordionBtn)
     expect(screen.queryByTestId('needle-condition-filter-content')).not.toBeInTheDocument()
     expect(localStorage.getItem('needle_condition_filter_open')).toBe('false')
-
-    // Click again to expand
-    fireEvent.click(accordionBtn)
-    expect(screen.getByTestId('needle-condition-filter-content')).toBeInTheDocument()
-    expect(localStorage.getItem('needle_condition_filter_open')).toBe('true')
   })
 })

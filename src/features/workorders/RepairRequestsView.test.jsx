@@ -61,7 +61,7 @@ describe('RepairRequests characterization', () => {
     vi.clearAllMocks()
     window.print = vi.fn()
     try {
-      localStorage.removeItem('textileops_rr_show_finished')
+      localStorage.clear()
     } catch {}
   })
 
@@ -132,6 +132,9 @@ describe('RepairRequests characterization', () => {
 
     expect(screen.getAllByText('REQ-001').length).toBeGreaterThan(0)
     expect(screen.queryByText('REQ-002')).not.toBeInTheDocument()
+
+    // Expand filter box to access checkbox
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
     fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
 
@@ -219,6 +222,9 @@ describe('RepairRequests characterization', () => {
     const accordionToggle = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
     expect(accordionToggle).toBeInTheDocument()
 
+    // Expand accordion
+    fireEvent.click(accordionToggle)
+
     // 2. Filter content
     const filterBox = screen.getByTestId('repair-requests-filter-box-content')
     expect(filterBox).toBeInTheDocument()
@@ -240,12 +246,12 @@ describe('RepairRequests characterization', () => {
     await screen.findAllByText('รอแก้ไข')
 
     const accordionToggle = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
-    expect(screen.getByTestId('repair-requests-filter-box-content')).toBeInTheDocument()
-
-    fireEvent.click(accordionToggle)
     expect(screen.queryByTestId('repair-requests-filter-box-content')).not.toBeInTheDocument()
 
     fireEvent.click(accordionToggle)
     expect(screen.getByTestId('repair-requests-filter-box-content')).toBeInTheDocument()
+
+    fireEvent.click(accordionToggle)
+    expect(screen.queryByTestId('repair-requests-filter-box-content')).not.toBeInTheDocument()
   })
 })

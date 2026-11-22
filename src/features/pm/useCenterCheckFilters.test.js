@@ -62,7 +62,7 @@ describe('useCenterCheckFilters', () => {
     expect(result.current.selectedStatuses).toEqual(['ALL'])
     expect(result.current.sortKey).toBe('')
     expect(result.current.sortDir).toBe('asc')
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     expect(result.current.filteredRecords).toHaveLength(4)
     expect(result.current.hasActiveFilters).toBe(false)
 
@@ -193,7 +193,14 @@ describe('useCenterCheckFilters', () => {
   it('toggles accordion and persists in localStorage', () => {
     const { result } = renderHook(() => useCenterCheckFilters(mockRecords))
 
+    expect(result.current.isFilterOpen).toBe(false)
+
+    act(() => {
+      result.current.toggleAccordion()
+    })
+
     expect(result.current.isFilterOpen).toBe(true)
+    expect(localStorage.getItem('gemma_center_check_filter_open')).toBe('true')
 
     act(() => {
       result.current.toggleAccordion()

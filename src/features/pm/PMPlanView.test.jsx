@@ -108,6 +108,7 @@ describe('PMPlan characterization', () => {
     vi.clearAllMocks()
     window.print = vi.fn()
     localStorage.setItem('textileops_tbl_cylinders', JSON.stringify(seedCylinders))
+    localStorage.setItem('gemma_pm_plan_filter_open', 'true')
   })
 
   afterEach(() => {

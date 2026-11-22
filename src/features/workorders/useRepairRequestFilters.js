@@ -30,9 +30,9 @@ export function useRepairRequestFilters(data = []) {
   })
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY_FILTER_OPEN) !== 'false'
+      return localStorage.getItem(STORAGE_KEY_FILTER_OPEN) === 'true'
     } catch {
-      return true
+      return false
     }
   })
 

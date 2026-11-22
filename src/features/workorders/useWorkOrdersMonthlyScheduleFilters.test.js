@@ -62,7 +62,7 @@ describe('useWorkOrdersMonthlyScheduleFilters', () => {
     expect(result.current.monthTasks.length).toBe(3)
     expect(result.current.filteredTasks.length).toBe(3)
     expect(result.current.hasActiveFilters).toBe(false)
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     expect(result.current.filterCounts.types.REPAIR).toBe(1)
     expect(result.current.filterCounts.types.DESIGN).toBe(1)
     expect(result.current.filterCounts.types.PM).toBe(1)

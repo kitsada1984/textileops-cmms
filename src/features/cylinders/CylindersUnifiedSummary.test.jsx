@@ -108,19 +108,19 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
     expect(screen.getByText('2 กระบอก')).toBeInTheDocument()
 
-    // By default, content is open
-    expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
-
-    // Click header to collapse
-    const headerBtn = screen.getByTitle('คลิกเพื่อพับเก็บ')
-    fireEvent.click(headerBtn)
-
-    // Content should now be collapsed
+    // By default, content is collapsed
     expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
 
-    // Click again to expand
-    fireEvent.click(screen.getByTitle('คลิกเพื่อขยายตัวกรองและค้นหา'))
+    // Click header to expand
+    const headerBtn = screen.getByTitle('คลิกเพื่อขยายตัวกรองและค้นหา')
+    fireEvent.click(headerBtn)
+
+    // Content should now be expanded
     expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
+
+    // Click again to collapse
+    fireEvent.click(screen.getByTitle('คลิกเพื่อพับเก็บ'))
+    expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
   })
 
   it('renders action buttons outside the collapsible box on mobile in a single row', async () => {
@@ -138,8 +138,7 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
     expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
 
-    // Collapse the search & filter box
-    fireEvent.click(screen.getByTitle('คลิกเพื่อพับเก็บ'))
+    // The search & filter box is initially collapsed
     expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
 
     // Action buttons MUST still remain visible and accessible outside the box!
@@ -167,11 +166,15 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
     expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
 
-    // Initially desktop filter content is open
+    // Initially desktop filter content is collapsed
+    expect(screen.queryByTestId('cylinders-desktop-filter-content')).not.toBeInTheDocument()
+
+    // Click desktop accordion header to expand
+    const collapseBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(collapseBtn)
     expect(screen.getByTestId('cylinders-desktop-filter-content')).toBeInTheDocument()
 
-    // Click desktop accordion header to collapse
-    const collapseBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    // Click again to collapse
     fireEvent.click(collapseBtn)
     expect(screen.queryByTestId('cylinders-desktop-filter-content')).not.toBeInTheDocument()
 

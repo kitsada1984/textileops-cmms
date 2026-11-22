@@ -1,6 +1,6 @@
 import React from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import MachinesFilterBar from './MachinesFilterBar'
 
 const mockLogic = (overrides = {}) => ({
@@ -45,9 +45,14 @@ const mockLogic = (overrides = {}) => ({
 })
 
 describe('MachinesFilterBar', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
   it('renders search input and multi-pill filters for zones and machine types', () => {
     const logic = mockLogic()
     render(<MachinesFilterBar logic={logic} />)
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
     // Search input
     expect(screen.getByPlaceholderText('mc_search_ph')).toBeInTheDocument()
@@ -69,6 +74,7 @@ describe('MachinesFilterBar', () => {
     const toggleLocationFilter = vi.fn()
     const logic = mockLogic({ toggleLocationFilter })
     render(<MachinesFilterBar logic={logic} />)
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
     const gk3Btn = screen.getByRole('button', { name: /GK3 \(25\)/ })
     fireEvent.click(gk3Btn)
@@ -80,6 +86,7 @@ describe('MachinesFilterBar', () => {
     const toggleTypeFilter = vi.fn()
     const logic = mockLogic({ toggleTypeFilter })
     render(<MachinesFilterBar logic={logic} />)
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
     const singleBtn = screen.getByRole('button', { name: /Single · S \(54\)/ })
     fireEvent.click(singleBtn)
@@ -104,6 +111,7 @@ describe('MachinesFilterBar', () => {
     })
 
     render(<MachinesFilterBar logic={logic} />)
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
     // Displays active badges
     expect(screen.getByText(/ค้นหา: "LA341"/)).toBeInTheDocument()
@@ -134,21 +142,21 @@ describe('MachinesFilterBar', () => {
     const logic = mockLogic()
     render(<MachinesFilterBar logic={logic} />)
 
-    // Initially expanded
-    expect(screen.getByTestId('machines-filter-bar-content')).toBeInTheDocument()
-    expect(screen.getByText('93 เครื่อง')).toBeInTheDocument()
+    // Initially collapsed
+    expect(screen.queryByTestId('machines-filter-bar-content')).not.toBeInTheDocument()
 
-    // Click accordion header to collapse
+    // Click accordion header to expand
     const accordionBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
     fireEvent.click(accordionBtn)
 
-    // Content is collapsed
+    // Content is expanded
+    expect(screen.getByTestId('machines-filter-bar-content')).toBeInTheDocument()
+    expect(screen.getByText('93 เครื่อง')).toBeInTheDocument()
+    expect(localStorage.getItem('machines_filter_open')).toBe('true')
+
+    // Click again to collapse
+    fireEvent.click(accordionBtn)
     expect(screen.queryByTestId('machines-filter-bar-content')).not.toBeInTheDocument()
     expect(localStorage.getItem('machines_filter_open')).toBe('false')
-
-    // Click again to expand
-    fireEvent.click(accordionBtn)
-    expect(screen.getByTestId('machines-filter-bar-content')).toBeInTheDocument()
-    expect(localStorage.getItem('machines_filter_open')).toBe('true')
   })
 })

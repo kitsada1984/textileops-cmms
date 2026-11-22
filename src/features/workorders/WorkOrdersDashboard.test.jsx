@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { WorkOrdersDashboard } from './WorkOrdersDashboard'
 
 // Characterization: lock the dashboard tab exactly as WorkOrders rendered it.
@@ -122,6 +122,9 @@ const liveRepairRequests = [
 ]
 
 describe('WorkOrdersDashboard live 2-source & interactive controls', () => {
+  beforeEach(() => {
+    localStorage.setItem('gemma_dashboard_filter_open', 'true')
+  })
   it('merges deduplicated Work Orders and Repair Requests including COMPLETED and CANCELLED', () => {
     render(
       <WorkOrdersDashboard

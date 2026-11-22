@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { WorkOrdersDashboard } from './WorkOrdersDashboard'
 
 const testJobs = [
@@ -59,7 +59,12 @@ const testRepairs = [
 ]
 
 describe('WorkOrdersDashboard Unified Collapsible Filter Box', () => {
+  beforeEach(() => {
+    localStorage.setItem('gemma_dashboard_filter_open', 'true')
+  })
+
   it('renders Accordion Header with initial count and can collapse / expand', () => {
+    localStorage.clear()
     render(
       <WorkOrdersDashboard
         allJobs={testJobs}
@@ -71,16 +76,16 @@ describe('WorkOrdersDashboard Unified Collapsible Filter Box', () => {
     expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
     expect(screen.getByText('4 งาน')).toBeInTheDocument()
 
-    // Filter box content is visible initially
-    expect(screen.getByTestId('dashboard-filter-box-content')).toBeInTheDocument()
-
-    // Click accordion header to collapse
-    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
+    // Filter box content is collapsed initially
     expect(screen.queryByTestId('dashboard-filter-box-content')).not.toBeInTheDocument()
 
-    // Click again to expand
+    // Click accordion header to expand
     fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
     expect(screen.getByTestId('dashboard-filter-box-content')).toBeInTheDocument()
+
+    // Click again to collapse
+    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
+    expect(screen.queryByTestId('dashboard-filter-box-content')).not.toBeInTheDocument()
   })
 
   it('filters rows dynamically with search input', () => {

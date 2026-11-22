@@ -44,9 +44,9 @@ export function PMToolbar({
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('gemma_pm_plan_filter_open')
-      return saved !== null ? JSON.parse(saved) : true
+      return saved !== null ? JSON.parse(saved) : false
     } catch {
-      return true
+      return false
     }
   })
 

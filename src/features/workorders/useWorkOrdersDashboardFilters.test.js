@@ -62,7 +62,7 @@ describe('useWorkOrdersDashboardFilters composable hook', () => {
     expect(result.current.causeFilters).toEqual([])
     expect(result.current.source).toBe('ALL')
     expect(result.current.displayLimit).toBe(25)
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     expect(result.current.hasActiveFilters).toBe(false)
     expect(result.current.filteredTasks).toHaveLength(3)
   })
@@ -123,12 +123,12 @@ describe('useWorkOrdersDashboardFilters composable hook', () => {
   it('toggles accordion and persists in localStorage', () => {
     const { result } = renderHook(() => useWorkOrdersDashboardFilters(mockTasks, 2026))
 
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     act(() => {
       result.current.toggleAccordion()
     })
-    expect(result.current.isFilterOpen).toBe(false)
-    expect(localStorage.getItem('gemma_dashboard_filter_open')).toBe('false')
+    expect(result.current.isFilterOpen).toBe(true)
+    expect(localStorage.getItem('gemma_dashboard_filter_open')).toBe('true')
   })
 
   it('resets all filters at once', () => {

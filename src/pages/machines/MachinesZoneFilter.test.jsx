@@ -109,6 +109,9 @@ describe('Machines Views - Zone/Location Breakdown and Filter', () => {
       const logic = createMockLogic({ toggleLocationFilter })
       render(<MachinesMobileView logic={logic} />)
 
+      // Expand collapsible filter
+      fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+
       expect(screen.getByText(/โซน:/i)).toBeInTheDocument()
       expect(screen.getByText('GK1')).toBeInTheDocument()
       expect(screen.getByText('GK3')).toBeInTheDocument()

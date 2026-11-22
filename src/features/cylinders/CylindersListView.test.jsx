@@ -92,6 +92,8 @@ describe('Cylinders list tab characterization', () => {
     render(<Cylinders />)
     await screen.findAllByText('CYL-2026-01')
 
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+
     fireEvent.change(screen.getByPlaceholderText('cyl_search'), {
       target: { value: 'CYL-2026-01' },
     })

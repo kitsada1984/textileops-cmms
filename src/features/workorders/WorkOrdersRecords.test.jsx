@@ -20,6 +20,7 @@ function renderTab(over = {}) {
     typeFilters: [], setTypeFilters: vi.fn(), statusFilters: [...DEFAULT_ACTIVE_STATUS_FILTERS], setStatusFilters: vi.fn(),
     causeFilter: '', setCauseFilter: vi.fn(), showDeleted: false, setShowDeleted: vi.fn(),
     isTypeFilterOpen: true, isStatusFilterOpen: true, isCauseFilterOpen: true,
+    isFilterOpen: true,
     toggleTypeFilterOpen: vi.fn(), toggleStatusFilterOpen: vi.fn(), toggleCauseFilterOpen: vi.fn(),
     toggleTypeFilter: vi.fn(), toggleStatusFilter: vi.fn(), toggleCauseFilter: vi.fn(),
     canAdd: true, canEdit: true, canDelete: true,

@@ -49,7 +49,7 @@ describe('usePMMonthlyScheduleFilters', () => {
     expect(result.current.selectedTypes).toEqual(['ALL'])
     expect(result.current.filteredItems).toHaveLength(3)
     expect(result.current.hasActiveFilters).toBe(false)
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
   })
 
   it('filters items correctly by search term', () => {
@@ -157,18 +157,18 @@ describe('usePMMonthlyScheduleFilters', () => {
   it('toggles accordion and persists state to localStorage', () => {
     const { result } = renderHook(() => usePMMonthlyScheduleFilters(mockItems))
 
-    expect(result.current.isFilterOpen).toBe(true)
-
-    act(() => {
-      result.current.toggleAccordion()
-    })
     expect(result.current.isFilterOpen).toBe(false)
-    expect(localStorage.getItem('pm_monthly_schedule_filter_open')).toBe('false')
 
     act(() => {
       result.current.toggleAccordion()
     })
     expect(result.current.isFilterOpen).toBe(true)
     expect(localStorage.getItem('pm_monthly_schedule_filter_open')).toBe('true')
+
+    act(() => {
+      result.current.toggleAccordion()
+    })
+    expect(result.current.isFilterOpen).toBe(false)
+    expect(localStorage.getItem('pm_monthly_schedule_filter_open')).toBe('false')
   })
 })

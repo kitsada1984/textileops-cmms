@@ -48,9 +48,9 @@ export function useWorkOrdersDashboardFilters(tasks = [], defaultYear = new Date
   const [displayLimit, setDisplayLimit] = useState(25) // 25 | 50 | 100 | 'ALL'
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY_DASHBOARD_FILTER_OPEN) !== 'false'
+      return localStorage.getItem(STORAGE_KEY_DASHBOARD_FILTER_OPEN) === 'true'
     } catch {
-      return true
+      return false
     }
   })
 

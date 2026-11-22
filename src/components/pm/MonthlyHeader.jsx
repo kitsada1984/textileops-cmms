@@ -40,9 +40,9 @@ export function MonthlyHeader({
   const [isHeaderOpen, setIsHeaderOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('pm_monthly_schedule_header_open')
-      return saved !== null ? JSON.parse(saved) : true
+      return saved !== null ? JSON.parse(saved) : false
     } catch {
-      return true
+      return false
     }
   })
 

@@ -31,7 +31,7 @@ const CARD_ACTION_BTN_CLASS =
 
 export default function MachinesMobileView({ logic }) {
   const [parentList] = useAutoAnimate()
-  const [isFilterOpen, setIsFilterOpen] = useState(true)
+  const [isFilterOpen, setIsFilterOpen] = useState(false)
   const {
     t,
     canAdd,

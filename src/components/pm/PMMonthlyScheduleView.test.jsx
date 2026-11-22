@@ -277,6 +277,8 @@ describe('PMMonthlyScheduleView UI Component', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
     vi.clearAllMocks()
     window.confirm = vi.fn().mockReturnValue(true)
   })
@@ -603,6 +605,8 @@ describe('Dual Timeline View & 3-Mode Filter Controls', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
     const now = new Date()
     const y = now.getFullYear()
     const m = String(now.getMonth() + 1).padStart(2, '0')
@@ -715,6 +719,8 @@ describe('Location Toolbar Filter & Modal UI Interaction', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
     const now = new Date()
     const y = now.getFullYear()
     const m = String(now.getMonth() + 1).padStart(2, '0')
@@ -907,6 +913,13 @@ describe('Countdown Priority & Most Overdue First Scheduling Logic', () => {
 })
 
 describe('Configurable Days Per Machine (1, 2, 3, 4, 5 days/machine)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+  })
+
   it('buildDayBlocks chunks working days into specified days per machine and skips Sundays', () => {
     const octWorkingDays = getMonthlyWorkingDays(2026, 10) // 27 working days in Oct 2026
 
@@ -1005,6 +1018,8 @@ describe('Save Plan, Delete Month Plan, and Item Actions (Edit/Delete)', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
     const now = new Date()
     const y = now.getFullYear()
     const m = String(now.getMonth() + 1).padStart(2, '0')
@@ -1160,6 +1175,13 @@ describe('PM Work Order Deletion Sync (removePMWorkOrderFromMonthlyPlan & remove
     { NewMC: 'DA-306M', Serial_OLD: '66936', Location: 'GK3', Type: 'D' },
     { NewMC: 'DP-341M', Serial_OLD: '74753', Location: 'GK4', Type: 'D' }
   ]
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+  })
 
   it('completely removes unplanned item (isUnplanned: true) from monthly schedule when its PM work order is deleted', () => {
     const monthlyItems = [
@@ -1419,21 +1441,22 @@ describe('PM Work Order Deletion Sync (removePMWorkOrderFromMonthlyPlan & remove
   })
 
   it('renders Unified Collapsible Filter Box and toggles accordion', async () => {
+    localStorage.clear()
     render(<PMMonthlyScheduleView machinesList={mockMachines} />)
 
     const filterBox = screen.getByTestId('pm-monthly-unified-filter-box')
     expect(filterBox).toBeInTheDocument()
     expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
-    expect(screen.getByTestId('pm-monthly-filter-box-content')).toBeInTheDocument()
+    expect(screen.queryByTestId('pm-monthly-filter-box-content')).not.toBeInTheDocument()
 
     // Clicking header toggles accordion
     const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
     fireEvent.click(toggleBtn)
 
-    expect(screen.queryByTestId('pm-monthly-filter-box-content')).not.toBeInTheDocument()
-
-    // Clicking again expands it
-    fireEvent.click(toggleBtn)
     expect(screen.getByTestId('pm-monthly-filter-box-content')).toBeInTheDocument()
+
+    // Clicking again collapses it
+    fireEvent.click(toggleBtn)
+    expect(screen.queryByTestId('pm-monthly-filter-box-content')).not.toBeInTheDocument()
   })
 })

@@ -53,7 +53,7 @@ describe('useRepairRequestFilters composable hook', () => {
     expect(result.current.statusFilters).toEqual([])
     expect(result.current.causeFilters).toEqual([])
     expect(result.current.showFinished).toBe(false)
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     expect(result.current.availableYears).toEqual(['2026', '2025'])
     expect(result.current.hasActiveFilters).toBe(false)
     // By default without showFinished, COMPLETED is excluded -> 2 rows
@@ -116,12 +116,12 @@ describe('useRepairRequestFilters composable hook', () => {
   it('toggles accordion and persists in localStorage', () => {
     const { result } = renderHook(() => useRepairRequestFilters(mockData))
 
-    expect(result.current.isFilterOpen).toBe(true)
+    expect(result.current.isFilterOpen).toBe(false)
     act(() => {
       result.current.toggleAccordion()
     })
-    expect(result.current.isFilterOpen).toBe(false)
-    expect(localStorage.getItem('gemma_rr_filter_open')).toBe('false')
+    expect(result.current.isFilterOpen).toBe(true)
+    expect(localStorage.getItem('gemma_rr_filter_open')).toBe('true')
   })
 
   it('clears all filters at once', () => {

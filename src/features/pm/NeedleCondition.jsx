@@ -63,9 +63,9 @@ export default function NeedleCondition() {
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('needle_condition_filter_open')
-      return saved !== null ? JSON.parse(saved) : true
+      return saved !== null ? JSON.parse(saved) : false
     } catch {
-      return true
+      return false
     }
   })
 

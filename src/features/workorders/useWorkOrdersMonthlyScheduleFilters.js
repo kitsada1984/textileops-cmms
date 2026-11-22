@@ -73,9 +73,9 @@ export function useWorkOrdersMonthlyScheduleFilters(tasks = [], year, month) {
   const [selectedCauseFilters, setSelectedCauseFilters] = useState(['ALL'])
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY_MONTHLY_FILTER_OPEN) !== 'false'
+      return localStorage.getItem(STORAGE_KEY_MONTHLY_FILTER_OPEN) === 'true'
     } catch {
-      return true
+      return false
     }
   })
 

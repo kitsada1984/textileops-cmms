@@ -45,7 +45,7 @@ export function CenterCheckToolbar({
   // Status & Accordion
   hasActiveFilters = false,
   clearAllFilters,
-  isFilterOpen = true,
+  isFilterOpen = false,
   toggleAccordion,
 }) {
   const { isMobile } = useDeviceView()

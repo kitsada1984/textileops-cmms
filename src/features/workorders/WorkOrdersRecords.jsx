@@ -94,9 +94,9 @@ export function WorkOrdersRecords({
 }) {
   const [internalFilterOpen, setInternalFilterOpen] = useState(() => {
     try {
-      return localStorage.getItem('gemma_wo_filter_open') !== 'false'
+      return localStorage.getItem('gemma_wo_filter_open') === 'true'
     } catch {
-      return true
+      return false
     }
   })
   const isAccordionOpen = isFilterOpen !== undefined ? isFilterOpen : internalFilterOpen
