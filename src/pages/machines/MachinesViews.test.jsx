@@ -69,9 +69,6 @@ const mockLogic = (overrides = {}) => ({
     { key: 'location', label: 'Location', render: (m) => m.location },
     { key: 'type', label: 'Type', render: (m) => m.type },
   ],
-  summary: { total: 2 },
-  showSummary: true,
-  setShowSummary: vi.fn(),
   openNew: vi.fn(),
   openEdit: vi.fn(),
   del: vi.fn(),
@@ -82,11 +79,19 @@ const mockLogic = (overrides = {}) => ({
   activeLocationFilters: [],
   quickStatus: 'ALL',
   setQuickStatus: vi.fn(),
+  toggleStatusFilter: vi.fn(),
+  clearCategoryFilter: vi.fn(),
   quickType: 'ALL',
   setQuickType: vi.fn(),
   toggleTypeFilter: vi.fn(),
   hasActiveFilters: false,
   clearAllFilters: vi.fn(),
+  summary: [
+    { Type: 'S', Diameter: '30', Gauge: '28', count: 1 },
+    { Type: 'D', Diameter: '34', Gauge: '24', count: 1 },
+  ],
+  showSummary: false,
+  setShowSummary: vi.fn(),
   ...overrides,
 })
 
@@ -138,6 +143,42 @@ describe('Machines Views Render Characterization', () => {
       const clearBtn = screen.getByTitle('ล้างตัวกรองทั้งหมด')
       fireEvent.click(clearBtn)
       expect(clearAllFilters).toHaveBeenCalledTimes(1)
+    })
+
+    it('renders all 4 Top KPI Summary Cards and Group Summary accordion in mobile view', () => {
+      const toggleStatusFilter = vi.fn()
+      const toggleLocationFilter = vi.fn()
+      const setShowSummary = vi.fn()
+      const logic = mockLogic({
+        toggleStatusFilter,
+        toggleLocationFilter,
+        setShowSummary,
+      })
+      render(<MachinesMobileView logic={logic} />)
+
+      // 1. All Machines Card
+      expect(screen.getByText('เครื่องจักรทั้งหมด')).toBeInTheDocument()
+
+      // 2. Running Status Card
+      expect(screen.getByText('สถานะปกติ (Running)')).toBeInTheDocument()
+      fireEvent.click(screen.getByText('สถานะปกติ (Running)'))
+      expect(toggleStatusFilter).toHaveBeenCalledWith('RUNNING')
+
+      // 3. Maintenance Status Card
+      expect(screen.getByText('ซ่อมบำรุง / หยุด')).toBeInTheDocument()
+      fireEvent.click(screen.getByText('ซ่อมบำรุง / หยุด'))
+      expect(toggleStatusFilter).toHaveBeenCalledWith('MAINTENANCE')
+
+      // 4. Locations & Zones Card + Zone chips
+      expect(screen.getByText('โซน / ตำแหน่ง')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /GK1/ })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /GK1/ }))
+      expect(toggleLocationFilter).toHaveBeenCalledWith('GK1')
+
+      // 5. Group Summary Accordion
+      expect(screen.getByText(/สรุปแยกตามประเภท \/ ขนาด/)).toBeInTheDocument()
+      fireEvent.click(screen.getByText(/สรุปแยกตามประเภท \/ ขนาด/))
+      expect(setShowSummary).toHaveBeenCalled()
     })
   })
 

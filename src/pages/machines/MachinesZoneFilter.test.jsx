@@ -113,11 +113,11 @@ describe('Machines Views - Zone/Location Breakdown and Filter', () => {
       fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
 
       expect(screen.getByText(/โซน:/i)).toBeInTheDocument()
-      expect(screen.getByText('GK1')).toBeInTheDocument()
-      expect(screen.getByText('GK3')).toBeInTheDocument()
-      expect(screen.getByText('GK4')).toBeInTheDocument()
+      expect(screen.getAllByText('GK1').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('GK3').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('GK4').length).toBeGreaterThan(0)
 
-      const gk1Btn = screen.getByRole('button', { name: /GK1 12/i })
+      const gk1Btn = screen.getAllByRole('button', { name: /GK1 12/i })[0]
       fireEvent.click(gk1Btn)
       expect(toggleLocationFilter).toHaveBeenCalledWith('GK1')
     })

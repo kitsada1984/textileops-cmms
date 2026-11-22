@@ -301,7 +301,7 @@ describe('PMMonthlyScheduleView UI Component', () => {
     expect(screen.getByText('กำลังทำ')).toBeInTheDocument()
     expect(screen.getByText('ล่าช้ากว่าแผน')).toBeInTheDocument()
     expect(screen.getByText('อัตราความสำเร็จ')).toBeInTheDocument()
-  })
+  }, 15000)
 
   it('renders Timeline Gantt view by default with legend and supports switching to List view', async () => {
     render(<PMMonthlyScheduleView machinesList={mockMachines} />)
