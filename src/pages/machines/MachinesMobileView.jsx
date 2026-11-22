@@ -73,7 +73,7 @@ export default function MachinesMobileView({ logic }) {
   return (
     <div className="space-y-3 pb-28 machines-mobile-view select-none">
       {/* ── 1. TOP KPI SUMMARY STATS CARDS ─────────────────── */}
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 gap-2">
         {/* Card 1: All Machines (Interactive) */}
         <button
           type="button"
@@ -81,7 +81,7 @@ export default function MachinesMobileView({ logic }) {
             setQuickStatus('ALL')
             clearCategoryFilter?.('Status')
           }}
-          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
+          className={`card p-2 sm:p-2.5 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
             quickStatus === 'ALL'
               ? 'border-2 border-blue-500 bg-gradient-to-br from-blue-50/50 to-white dark:from-blue-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-blue-400/20'
               : 'border border-slate-200 dark:border-slate-800 hover:border-blue-300'
@@ -89,21 +89,21 @@ export default function MachinesMobileView({ logic }) {
         >
           <div className="flex items-center justify-between w-full">
             <div>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tight flex items-center gap-1">
                 <span className={`w-1.5 h-1.5 rounded-full ${quickStatus === 'ALL' ? 'bg-blue-600' : 'bg-slate-400'}`} />
                 เครื่องจักรทั้งหมด
               </div>
-              <div className="text-lg font-black mt-0.5 text-slate-900 dark:text-slate-100 font-mono">
-                {stats?.total ?? 0} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              <div className="text-sm sm:text-base font-black mt-0.5 text-slate-900 dark:text-slate-100 font-mono leading-tight">
+                {stats?.total ?? 0} <span className="text-[9px] sm:text-[10px] font-normal text-slate-400">เครื่อง</span>
               </div>
             </div>
-            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold shrink-0">
-              <Cpu size={16} />
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold shrink-0">
+              <Cpu size={13} />
             </div>
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[9px] text-slate-400 leading-tight">
             <span>{quickStatus === 'ALL' ? '✓ แสดงทั้งหมด' : 'แตะเพื่อดูทั้งหมด'}</span>
-            <span className="font-mono font-bold text-blue-600 dark:text-blue-400">100%</span>
+            <span className="text-[9px] font-mono font-bold text-blue-600 dark:text-blue-400">100%</span>
           </div>
         </button>
 
@@ -111,7 +111,7 @@ export default function MachinesMobileView({ logic }) {
         <button
           type="button"
           onClick={() => toggleStatusFilter?.('RUNNING')}
-          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
+          className={`card p-2 sm:p-2.5 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
             quickStatus === 'RUNNING'
               ? 'border-2 border-emerald-500 bg-gradient-to-br from-emerald-50/50 to-white dark:from-emerald-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-emerald-400/20'
               : 'border border-slate-200 dark:border-slate-800 hover:border-emerald-300'
@@ -119,21 +119,21 @@ export default function MachinesMobileView({ logic }) {
         >
           <div className="flex items-center justify-between w-full">
             <div>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tight flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 สถานะปกติ (Running)
               </div>
-              <div className="text-lg font-black mt-0.5 text-emerald-600 dark:text-emerald-400 font-mono">
-                {stats?.running ?? 0} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              <div className="text-sm sm:text-base font-black mt-0.5 text-emerald-600 dark:text-emerald-400 font-mono leading-tight">
+                {stats?.running ?? 0} <span className="text-[9px] sm:text-[10px] font-normal text-slate-400">เครื่อง</span>
               </div>
             </div>
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold shrink-0">
-              <CheckCircle2 size={16} />
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold shrink-0">
+              <CheckCircle2 size={13} />
             </div>
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
-            <span>{quickStatus === 'RUNNING' ? '✓ กรองเครื่องปกติ' : 'แตะเพื่อกรอง'}</span>
-            <span className="text-[9.5px] bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-1 py-0.2 rounded font-mono font-bold">
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[9px] text-slate-400 leading-tight">
+            <span>{quickStatus === 'RUNNING' ? '✓ เครื่องปกติ' : 'แตะเพื่อกรอง'}</span>
+            <span className="text-[8.5px] bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-1 py-0.2 rounded font-mono font-bold">
               พร้อมใช้งาน
             </span>
           </div>
@@ -143,7 +143,7 @@ export default function MachinesMobileView({ logic }) {
         <button
           type="button"
           onClick={() => toggleStatusFilter?.('MAINTENANCE')}
-          className={`card p-3 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
+          className={`card p-2 sm:p-2.5 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] ${
             quickStatus === 'MAINTENANCE'
               ? 'border-2 border-amber-500 bg-gradient-to-br from-amber-50/50 to-white dark:from-amber-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-amber-400/20'
               : 'border border-slate-200 dark:border-slate-800 hover:border-amber-300'
@@ -151,43 +151,43 @@ export default function MachinesMobileView({ logic }) {
         >
           <div className="flex items-center justify-between w-full">
             <div>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tight flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                 ซ่อมบำรุง / หยุด
               </div>
-              <div className="text-lg font-black mt-0.5 text-amber-600 dark:text-amber-400 font-mono">
-                {stats?.maintenance ?? 0} <span className="text-xs font-normal text-slate-400">เครื่อง</span>
+              <div className="text-sm sm:text-base font-black mt-0.5 text-amber-600 dark:text-amber-400 font-mono leading-tight">
+                {stats?.maintenance ?? 0} <span className="text-[9px] sm:text-[10px] font-normal text-slate-400">เครื่อง</span>
               </div>
             </div>
-            <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold shrink-0">
-              <AlertTriangle size={16} />
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold shrink-0">
+              <AlertTriangle size={13} />
             </div>
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
-            <span>{quickStatus === 'MAINTENANCE' ? '✓ กรองเครื่องซ่อม' : 'แตะเพื่อกรอง'}</span>
-            <span className="text-[9.5px] bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 px-1 py-0.2 rounded font-mono font-bold">
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[9px] text-slate-400 leading-tight">
+            <span>{quickStatus === 'MAINTENANCE' ? '✓ เครื่องหยุดซ่อม' : 'แตะเพื่อกรอง'}</span>
+            <span className="text-[8.5px] bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 px-1 py-0.2 rounded font-mono font-bold">
               {stats?.maintenance > 0 ? `${stats.maintenance} เครื่อง` : '0% ขัดข้อง'}
             </span>
           </div>
         </button>
 
         {/* Card 4: Location / Zones */}
-        <div className="card p-3 flex flex-col justify-between border border-slate-200 dark:border-slate-800">
+        <div className="card p-2 sm:p-2.5 flex flex-col justify-between border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">โซน / ตำแหน่ง</div>
-              <div className="text-lg font-black mt-0.5 text-indigo-600 dark:text-indigo-400 font-mono">
-                {stats?.uniqueLocations ?? 0} <span className="text-xs font-normal text-slate-400">โซน</span>
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tight">โซน / ตำแหน่ง</div>
+              <div className="text-sm sm:text-base font-black mt-0.5 text-indigo-600 dark:text-indigo-400 font-mono leading-tight">
+                {stats?.uniqueLocations ?? 0} <span className="text-[9px] sm:text-[10px] font-normal text-slate-400">โซน</span>
               </div>
             </div>
-            <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center font-bold shrink-0">
-              <MapPin size={16} />
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-indigo-500/10 text-indigo-600 flex items-center justify-center font-bold shrink-0">
+              <MapPin size={13} />
             </div>
           </div>
 
           {/* Dynamic zone breakdown chips: GK1, GK3, GK4 */}
           {stats?.locationStats?.length > 0 && (
-            <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-1">
+            <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-1">
               {stats.locationStats.map((loc) => {
                 const isActive = activeLocationFilters?.includes(loc.name.toLowerCase())
                 return (
@@ -196,7 +196,7 @@ export default function MachinesMobileView({ logic }) {
                     type="button"
                     onClick={() => toggleLocationFilter(loc.name)}
                     title={`กรองเครื่องจักรโซน ${loc.name} (${loc.count} เครื่อง) - คลิกเพื่อสลับ`}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold transition-all active:scale-95 cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-bold transition-all active:scale-95 cursor-pointer ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-xs ring-1.5 ring-indigo-400'
                         : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/60'
@@ -204,7 +204,7 @@ export default function MachinesMobileView({ logic }) {
                   >
                     <span>{loc.name}</span>
                     <span
-                      className={`text-[9.5px] font-mono px-1 rounded ${
+                      className={`text-[8.5px] font-mono px-1 rounded ${
                         isActive
                           ? 'bg-indigo-700 text-white'
                           : 'bg-indigo-200/60 dark:bg-indigo-900/80 text-indigo-900 dark:text-indigo-200'
