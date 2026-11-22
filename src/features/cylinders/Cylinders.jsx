@@ -1120,121 +1120,123 @@ export default function Cylinders() {
           </div>
         </div>
       ) : (
-        /* Desktop & Tablet Unified Collapsible Filter Box */
-        <div
-          data-testid="cylinders-desktop-unified-filter-box"
-          className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all"
-        >
-          {/* Card Accordion Header */}
-          <div className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer select-none bg-slate-50/50 dark:bg-slate-800/40">
-            <button
-              type="button"
-              onClick={toggleFilter}
-              className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
-              title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
-              aria-expanded={isFilterOpen}
-            >
-              <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
-              <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
-                ค้นหา & ตัวกรอง
-              </span>
-              {displayRows.length < data.length ? (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
-                  กำลังกรอง ({displayRows.length}/{data.length})
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
-                  {data.length} กระบอก
-                </span>
-              )}
-              <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
-                {(hasActiveFilters || displayRows.length < data.length) && (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      clearAllFilters()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.stopPropagation()
-                        clearAllFilters()
-                      }
-                    }}
-                    className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                    title="ล้างตัวกรองทั้งหมด"
-                  >
-                    <X size={11} />
-                    <span>ล้าง</span>
-                  </span>
-                )}
-                <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
-                  {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </div>
-              </div>
-            </button>
+        /* Desktop & Tablet View */
+        <div className="space-y-3">
+          {/* Top Utility Action Buttons Row (Placed directly below menu tabs, matching Mobile) */}
+          <div className="flex items-center justify-end gap-2 overflow-x-auto no-scrollbar py-0.5 select-none">
+            <CylinderActionButtons
+              cols={cols}
+              displayRows={displayRows}
+              totalCount={data.length}
+              onOpenBatchQr={() => setBatchQrOpen(true)}
+              canEdit={canEdit}
+              onOpenSwap={openSwapWithLatestData}
+              onOpenSwapCfg={() => setSwapCfgOpen(true)}
+              openingSwap={openingSwap}
+              loading={loading}
+            />
           </div>
 
-          {/* Collapsible Content */}
-          {isFilterOpen && (
-            <div
-              data-testid="cylinders-desktop-filter-content"
-              className="p-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
-            >
-              {/* Row 1: Search & Desktop Actions */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex-1">
-                  <SearchInput
-                    value={search}
-                    onChange={setSearch}
-                    placeholder={t('cyl_search')}
-                    className="w-full"
-                  />
+          {/* Desktop & Tablet Unified Collapsible Filter Box */}
+          <div
+            data-testid="cylinders-desktop-unified-filter-box"
+            className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all"
+          >
+            {/* Card Accordion Header */}
+            <div className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer select-none bg-slate-50/50 dark:bg-slate-800/40">
+              <button
+                type="button"
+                onClick={toggleFilter}
+                className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+                title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+                aria-expanded={isFilterOpen}
+              >
+                <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+                  ค้นหา & ตัวกรอง
+                </span>
+                {displayRows.length < data.length ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                    กำลังกรอง ({displayRows.length}/{data.length})
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                    {data.length} กระบอก
+                  </span>
+                )}
+                <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+                  {(hasActiveFilters || displayRows.length < data.length) && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        clearAllFilters()
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.stopPropagation()
+                          clearAllFilters()
+                        }
+                      }}
+                      className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                      title="ล้างตัวกรองทั้งหมด"
+                    >
+                      <X size={11} />
+                      <span>ล้าง</span>
+                    </span>
+                  )}
+                  <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                    {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </div>
                 </div>
+              </button>
+            </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={load}
-                    className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
-                    title={t('refresh')}
-                  >
-                    <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-                    <span className="hidden sm:inline">{t('refresh')}</span>
-                  </button>
+            {/* Collapsible Content */}
+            {isFilterOpen && (
+              <div
+                data-testid="cylinders-desktop-filter-content"
+                className="p-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+              >
+                {/* Row 1: Search & Desktop Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex-1">
+                    <SearchInput
+                      value={search}
+                      onChange={setSearch}
+                      placeholder={t('cyl_search')}
+                      className="w-full"
+                    />
+                  </div>
 
-                  {canAdd && (
+                  <div className="flex items-center gap-2 flex-shrink-0">
                     <button
                       type="button"
-                      onClick={openNew}
-                      className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                      onClick={load}
+                      className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
+                      title={t('refresh')}
                     >
-                      <Plus size={15} />
-                      <span>{t('cyl_add')}</span>
+                      <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                      <span className="hidden sm:inline">{t('refresh')}</span>
                     </button>
-                  )}
+
+                    {canAdd && (
+                      <button
+                        type="button"
+                        onClick={openNew}
+                        className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                      >
+                        <Plus size={15} />
+                        <span>{t('cyl_add')}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              {/* Row 2: Compact Action Buttons (GoogleSheetSync, QR, Swap) in a single-row scrollable strip */}
-              <div className="flex items-center justify-end gap-2 overflow-x-auto no-scrollbar py-0.5 select-none">
-                <CylinderActionButtons
-                  cols={cols}
-                  displayRows={displayRows}
-                  totalCount={data.length}
-                  onOpenBatchQr={() => setBatchQrOpen(true)}
-                  canEdit={canEdit}
-                  onOpenSwap={openSwapWithLatestData}
-                  onOpenSwapCfg={() => setSwapCfgOpen(true)}
-                  openingSwap={openingSwap}
-                  loading={loading}
-                />
-              </div>
-
-              {/* Row 3: CylindersFilterCards (Single row scroll) */}
-              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                <CylindersFilterCards
+                {/* Row 2: CylindersFilterCards (Single row scroll) */}
+                <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                  <CylindersFilterCards
                   isMobile={false}
                   totalCount={data.length}
                   sortOptions={sortOptions}
@@ -1285,7 +1287,8 @@ export default function Cylinders() {
             </div>
           )}
         </div>
-      )}
+      </div>
+    )}
 
       {/* ── UNIFIED SUMMARY CARD (MACHINE REF & SPEC GROUP) ─────────────── */}
       <div className="card overflow-hidden border border-slate-200/90 dark:border-slate-800/90 shadow-2xs rounded-2xl bg-white/95 dark:bg-slate-900/90 backdrop-blur-md">

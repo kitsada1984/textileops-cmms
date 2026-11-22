@@ -123,7 +123,7 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
   })
 
-  it('renders 3 action buttons outside the collapsible box in a single row', async () => {
+  it('renders 3 action buttons outside the collapsible box on mobile in a single row', async () => {
     mockDeviceView = { isMobile: true, isTablet: false, isDesktop: false }
     render(<Cylinders />)
 
@@ -140,6 +140,37 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     // Collapse the search & filter box
     fireEvent.click(screen.getByTitle('คลิกเพื่อพับเก็บ'))
     expect(screen.queryByTestId('cylinders-mobile-filter-content')).not.toBeInTheDocument()
+
+    // Action buttons MUST still remain visible and accessible outside the box!
+    expect(screen.getByTestId('cylinder-action-buttons-row')).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
+    expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
+  })
+
+  it('renders 3 action buttons outside the collapsible box on desktop and tablet views in a single row', async () => {
+    mockDeviceView = { isMobile: false, isTablet: true, isDesktop: true }
+    localStorage.clear()
+    render(<Cylinders />)
+
+    // The action buttons row should be rendered outside the desktop collapsible filter box
+    const actionRow = screen.getByTestId('cylinder-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+
+    // Verify all 3 buttons are present within the action row
+    expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
+    expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
+
+    // Initially desktop filter content is open
+    expect(screen.getByTestId('cylinders-desktop-filter-content')).toBeInTheDocument()
+
+    // Click desktop accordion header to collapse
+    const collapseBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(collapseBtn)
+    expect(screen.queryByTestId('cylinders-desktop-filter-content')).not.toBeInTheDocument()
 
     // Action buttons MUST still remain visible and accessible outside the box!
     expect(screen.getByTestId('cylinder-action-buttons-row')).toBeInTheDocument()
