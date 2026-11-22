@@ -9,34 +9,30 @@ import {
   AlertTriangle,
   Play,
   TrendingUp,
-  Search,
   ArrowUpRight,
+  RefreshCw,
+  SlidersHorizontal,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
   X,
 } from 'lucide-react'
+import useDeviceView from '../../hooks/useDeviceView'
+import SearchInput from '../../components/ui/SearchInput'
 import {
   JOB_TYPE_META,
   THAI_MONTHS_FULL,
 } from './workOrderDashboardStats.js'
 import {
   getTaskDayRange,
-  filterMonthlyScheduleTasks,
   computeMonthlyKpiStats,
-  toggleMultiFilter,
 } from './workOrdersMonthlyTimeline.js'
 import { MonthlyTimelineMachineCell } from './MonthlyTimelineMachineCell.jsx'
 import { MonthlyTaskDetailModal } from './MonthlyTaskDetailModal.jsx'
+import WorkOrdersMonthlyScheduleFilterCards from './WorkOrdersMonthlyScheduleFilterCards.jsx'
+import { useWorkOrdersMonthlyScheduleFilters } from './useWorkOrdersMonthlyScheduleFilters.js'
 
 const TYPE_META_BY_KEY = Object.fromEntries(JOB_TYPE_META.map((t) => [t.key, t]))
-const ALL_JOB_TYPE_KEYS = JOB_TYPE_META.map((t) => t.key)
-
-const STATUS_FILTER_OPTIONS = [
-  { key: 'ALL', label: 'ทั้งหมด' },
-  { key: 'IN_PROGRESS', label: 'กำลังทำ', dot: 'bg-amber-500' },
-  { key: 'COMPLETED', label: 'เสร็จสิ้น', dot: 'bg-emerald-500' },
-  { key: 'OVERDUE', label: 'เกิน SLA', dot: 'bg-rose-500' },
-  { key: 'CANCELLED', label: 'ยกเลิก', dot: 'bg-slate-400' },
-]
-const ALL_STATUS_KEYS = STATUS_FILTER_OPTIONS.filter((o) => o.key !== 'ALL').map((o) => o.key)
 
 function getBarGradient(task) {
   if (task.isCancelled) {
@@ -67,20 +63,32 @@ export function WorkOrdersMonthlyScheduleView({
   onSelectMonth,
   onBackToOverview,
   onNavigateToTask,
+  onRefresh,
+  loading = false,
 }) {
+  const { isMobile } = useDeviceView()
   const [scheduleDisplayMode, setScheduleDisplayMode] = useState('timeline') // 'timeline' | 'table'
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedJobTypes, setSelectedJobTypes] = useState(['ALL'])
-  const [selectedStatusFilters, setSelectedStatusFilters] = useState(['ALL'])
   const [selectedTaskKey, setSelectedTaskKey] = useState(null)
 
-  const handleToggleJobType = (key) => {
-    setSelectedJobTypes((prev) => toggleMultiFilter(prev, key, ALL_JOB_TYPE_KEYS))
-  }
-
-  const handleToggleStatusFilter = (key) => {
-    setSelectedStatusFilters((prev) => toggleMultiFilter(prev, key, ALL_STATUS_KEYS))
-  }
+  const {
+    searchQuery,
+    setSearchQuery,
+    selectedJobTypes,
+    selectedStatusFilters,
+    selectedCauseFilters,
+    isFilterOpen,
+    filterCounts,
+    filteredTasks,
+    hasActiveFilters,
+    handleToggleJobType,
+    handleClearJobTypes,
+    handleToggleStatusFilter,
+    handleClearStatusFilters,
+    handleToggleCauseFilter,
+    handleClearCauseFilters,
+    handleClearAllFilters,
+    toggleAccordion,
+  } = useWorkOrdersMonthlyScheduleFilters(tasks, selectedYear, selectedMonth)
 
   const daysInMonth = useMemo(
     () => new Date(selectedYear, selectedMonth, 0).getDate(),
@@ -111,17 +119,7 @@ export function WorkOrdersMonthlyScheduleView({
     [tasks, selectedYear, selectedMonth],
   )
 
-  const filteredTasks = useMemo(
-    () =>
-      filterMonthlyScheduleTasks(tasks, {
-        year: selectedYear,
-        month: selectedMonth,
-        searchQuery,
-        jobType: selectedJobTypes,
-        statusFilter: selectedStatusFilters,
-      }),
-    [tasks, selectedYear, selectedMonth, searchQuery, selectedJobTypes, selectedStatusFilters],
-  )
+
 
   const inspectedTask = useMemo(() => {
     if (!selectedTaskKey) return null
@@ -338,109 +336,135 @@ export function WorkOrdersMonthlyScheduleView({
         </div>
       </div>
 
-      {/* ── Filter & Search Toolbar ─────────────────────────────────── */}
-      <div className="card p-3.5 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Search Box */}
-          <div className="relative min-w-[220px] sm:w-72">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ค้นหา M/C, Design, KI, ช่าง, เลขที่งาน..."
-              className="input pl-8 py-1.5 text-xs w-full min-h-[38px]"
-            />
-            {searchQuery && (
+      {/* ── UNIFIED COLLAPSIBLE FILTER BOX ───────────────────────── */}
+      <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
+        {/* Accordion Header */}
+        <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
+          <button
+            type="button"
+            onClick={toggleAccordion}
+            className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+            title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+            aria-expanded={isFilterOpen}
+          >
+            <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+              ค้นหา & ตัวกรอง
+            </span>
+            {filteredTasks.length < monthlyKpi.total ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                กำลังกรอง ({filteredTasks.length}/{monthlyKpi.total})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                {monthlyKpi.total} รายการ
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+              {hasActiveFilters && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleClearAllFilters()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation()
+                      handleClearAllFilters()
+                    }
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  title="ล้างตัวกรองทั้งหมด"
+                >
+                  <X size={11} />
+                  <span>ล้าง</span>
+                </span>
+              )}
+              <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* Collapsible Content */}
+        {isFilterOpen && (
+          <div
+            data-testid="monthly-schedule-filter-box-content"
+            className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+          >
+            {/* Row 1: Search input (full width) + Refresh button */}
+            <div className="flex items-center gap-2 pt-0.5">
+              <div className="flex-1 min-w-0">
+                <SearchInput
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder="ค้นหา M/C, Design, KI, ช่าง, เลขที่งาน..."
+                  className="w-full"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                onClick={onRefresh || (() => {})}
+                disabled={loading}
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer"
+                title="รีเฟรชข้อมูล"
+                aria-label="รีเฟรชข้อมูล"
               >
-                <X size={13} />
+                <RefreshCw size={15} className={loading ? 'animate-spin text-blue-500' : ''} />
               </button>
-            )}
-          </div>
+            </div>
 
-          {/* Job Type Filter Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-              <span>ประเภท:</span>
-              {!selectedJobTypes.includes('ALL') && selectedJobTypes.length > 0 && (
-                <span className="inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-bold">
-                  {selectedJobTypes.length}
+            {/* Row 2: Multi-Select Filter Cards (Types, Statuses, Causes) */}
+            <WorkOrdersMonthlyScheduleFilterCards
+              isMobile={isMobile}
+              totalCount={monthlyKpi.total}
+              // 1. Job Types
+              selectedJobTypes={selectedJobTypes}
+              typeCounts={filterCounts.types}
+              onToggleType={handleToggleJobType}
+              onClearTypes={handleClearJobTypes}
+              // 2. Statuses
+              selectedStatusFilters={selectedStatusFilters}
+              statusCounts={filterCounts.statuses}
+              onToggleStatus={handleToggleStatusFilter}
+              onClearStatuses={handleClearStatusFilters}
+              // 3. Causes
+              selectedCauseFilters={selectedCauseFilters}
+              causeCounts={filterCounts.causes}
+              onToggleCause={handleToggleCauseFilter}
+              onClearCauses={handleClearCauseFilters}
+            />
+
+            {/* Row 3: Bottom utility bar (Item count string + Hint + Clear All button) */}
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80 flex-wrap gap-2 text-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
+                  แสดงผล {filteredTasks.length} / {monthlyKpi.total} รายการ
+                </div>
+                <span className="text-[11px] text-slate-400 italic hidden sm:inline">
+                  *คลิกแถบงานในไทม์ไลน์เพื่อดูรายละเอียดและนำทางไปที่ใบสั่งงาน
                 </span>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={() => handleToggleJobType('ALL')}
-              className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                selectedJobTypes.includes('ALL')
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-              }`}
-            >
-              ทุกประเภท
-            </button>
-            {JOB_TYPE_META.map((meta) => {
-              const isSelected = !selectedJobTypes.includes('ALL') && selectedJobTypes.includes(meta.key)
-              return (
-                <button
-                  key={meta.key}
-                  type="button"
-                  onClick={() => handleToggleJobType(meta.key)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1 ${
-                    isSelected
-                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-1 ring-blue-400/40'
-                      : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-                  }`}
-                >
-                  <span>{meta.icon}</span>
-                  <span>{meta.shortLabel}</span>
-                </button>
-              )
-            })}
-          </div>
+              </div>
 
-          {/* Status Filter Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-              <span>สถานะ:</span>
-              {!selectedStatusFilters.includes('ALL') && selectedStatusFilters.length > 0 && (
-                <span className="inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-bold">
-                  {selectedStatusFilters.length}
-                </span>
-              )}
-            </span>
-            {STATUS_FILTER_OPTIONS.map((opt) => {
-              const isAll = opt.key === 'ALL'
-              const isSelected = isAll
-                ? selectedStatusFilters.includes('ALL')
-                : !selectedStatusFilters.includes('ALL') && selectedStatusFilters.includes(opt.key)
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => handleToggleStatusFilter(opt.key)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                    isSelected
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs ring-1 ring-indigo-400/40'
-                      : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
-                  }`}
-                >
-                  {opt.dot && <span className={`w-2 h-2 rounded-full ${opt.dot}`} />}
-                  <span>{opt.label}</span>
-                </button>
-              )
-            })}
+              <div className="flex items-center gap-2 ml-auto">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs cursor-pointer"
+                    title="ล้างตัวกรองกลับเป็นค่าเริ่มต้น"
+                  >
+                    <RotateCcw size={12} />
+                    <span>ล้างตัวกรอง</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-
-        <div className="text-[11px] font-mono text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <span>แสดงผล {filteredTasks.length} / {monthlyKpi.total} รายการ</span>
-          <span>*คลิกแถบงานในไทม์ไลน์เพื่อดูรายละเอียดและนำทางไปที่ใบสั่งงาน</span>
-        </div>
+        )}
       </div>
 
       {/* ── MODE 1: GANTT TIMELINE CALENDAR VIEW ────────────────────── */}

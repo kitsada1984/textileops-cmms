@@ -1,11 +1,25 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { RepairStatusRow, isFinishedRepairStatus } from './repairStatusRow.jsx'
+import { RepairStatusRow } from './repairStatusRow.jsx'
 import { isAdminUser } from './workOrderNormalize.js'
 import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
 import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
-import { Wrench, RefreshCw, ArrowUpRight, Pencil, Trash2, Plus, QrCode, FileText } from 'lucide-react'
+import {
+  Wrench,
+  RefreshCw,
+  ArrowUpRight,
+  Pencil,
+  Trash2,
+  Plus,
+  QrCode,
+  FileText,
+  SlidersHorizontal,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  X,
+} from 'lucide-react'
 import { format } from 'date-fns'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
@@ -13,7 +27,6 @@ import { RepairRequestAPI, CylinderAPI, WorkOrderAPI, TechnicianAPI, REPAIR_STAT
 import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import Modal from '../../components/ui/Modal'
@@ -37,10 +50,12 @@ import {
 } from '../../modules/repair'
 import CylinderQRModal from '../../components/CylinderQR'
 import { useT } from '../../contexts/LanguageContext'
-import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
 import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateRepairRequestPdfProps } from '../../utils/pdfDocGenerators'
 import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/problemCause'
+import useDeviceView from '../../hooks/useDeviceView'
+import RepairRequestsFilterCards from './RepairRequestsFilterCards.jsx'
+import { useRepairRequestFilters } from './useRepairRequestFilters.js'
 
 const EMPTY = {
   request_no: '', status: 'PENDING',
@@ -88,19 +103,18 @@ export function calculateRepairDaysDuration(row) {
 }
 
 export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null, onRepairDeleted = null, onRepairChanged = null } = {}) {
+  const { isMobile } = useDeviceView()
   const { t } = useT()
   const { user } = useAuth()
   const { canAdd, canEdit, canDelete } = usePagePerms('workorders')
   const toast = useToast()
   const { data, loading, load, save, remove } = useEntity(RepairRequestAPI)
-  const [search,    setSearch]    = useState('')
   const [detailRec, setDetailRec] = useState(null)
   const [pdfItem,   setPdfItem]   = useState(null)
   const [modal,     setModal]     = useState(false)
   const [form,      setForm]      = useState(EMPTY)
   const [saving,    setSaving]    = useState(false)
   const [cylinders, setCylinders] = useState([])
-  const [filterSort, setFilterSort] = useState(INIT_FS)
   const [qrModalCylinder, setQrModalCylinder] = useState(null)
   const [pendingKiConfirm, setPendingKiConfirm] = useState(false)
   const lastAutoRef = useRef({ mc: '', design: '', serial: '' })
@@ -161,22 +175,6 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
         }
       })
   }, [internalTechs, availabilityMap, form?.technician_name, form?.repair_type, form?.status, user])
-  // Default view shows pending repairs only (completed hidden).
-  // Persisted so the user does not re-filter on every visit.
-  const [showFinished, setShowFinished] = useState(() => {
-    try {
-      return localStorage.getItem('textileops_rr_show_finished') === 'true'
-    } catch {
-      return false
-    }
-  })
-
-  const handleShowFinishedChange = (next) => {
-    setShowFinished(next)
-    try {
-      localStorage.setItem('textileops_rr_show_finished', String(next))
-    } catch {}
-  }
 
   useEffect(() => {
     CylinderAPI.list().then(setCylinders).catch(() => setCylinders([]))
@@ -507,13 +505,6 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
   ]
 
   const normalizedData = useMemo(() => (Array.isArray(data) ? data.map(normalizeRepairRecord) : []), [data])
-
-  const searched = normalizedData
-    .filter((r) => showFinished || !isFinishedRepairStatus(r.status))
-    .filter(r =>
-      [r.request_no, r.cylinder_serial, r.cylinder_location, r.Design, r.KI, r.roll_no, r.RollNo, r.reported_by, r.technician_name, r.problem_description, r.problem_cause, r.repair_type]
-        .some(v => String(v || '').toLowerCase().includes(search.toLowerCase()))
-    )
   const byStatus = REPAIR_STATUS.reduce((acc, s) => { acc[s.value] = normalizedData.filter(r => r.status === s.value).length; return acc }, {})
 
   const wbCols = useWebBuilderMenu('/repair-requests')
@@ -539,10 +530,39 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
     }
     return list
   })()
-  const FS_COLS = useMemo(() => buildFilterSortColumns(cols, {
-    selectOptions: { status: REPAIR_STATUS_OPTIONS, repair_type: REPAIR_TYPE_OPTIONS, problem_cause: PROBLEM_CAUSE_OPTIONS },
-  }), [cols])
-  const displayRows = useMemo(() => applyFilterSort(searched, FS_COLS, filterSort), [searched, FS_COLS, filterSort])
+
+  const {
+    search,
+    setSearch,
+    selectedYears,
+    dateFrom,
+    setDateFrom,
+    dateTo,
+    setDateTo,
+    sort,
+    typeFilters,
+    statusFilters,
+    causeFilters,
+    showFinished,
+    isFilterOpen,
+    availableYears,
+    filterCounts,
+    displayRows,
+    hasActiveFilters,
+    toggleYearFilter,
+    clearYearFilter,
+    toggleTypeFilter,
+    clearTypeFilters,
+    toggleStatusFilter,
+    clearStatusFilters,
+    toggleCauseFilter,
+    clearCauseFilters,
+    toggleSort,
+    setSortDir,
+    handleShowFinishedChange,
+    handleClearAllFilters,
+    toggleAccordion,
+  } = useRepairRequestFilters(normalizedData)
 
   const renderRRCell = (row, col) => {
     const val = row[col.field]
@@ -683,58 +703,187 @@ export default function RepairRequests({ passedTechnicians = null, passedJobs = 
 
   return (
     <div className="space-y-4">
+      {/* ── Utility Action Buttons (แจ้งซ่อมใหม่, อัปเดต Sheet) ── */}
+      {/* Placed directly below the sub-tabs navigation, single row, compact size matching Cylinders & WorkOrders (h-7, text-[11px]) */}
+      <div
+        data-testid="repair-requests-action-buttons-row"
+        className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
+      >
+        {/* 1. แจ้งซ่อมใหม่ */}
+        {canAdd && (
+          <button
+            type="button"
+            onClick={openAdd}
+            className="btn-primary text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
+            title="เปิดหน้าต่างแจ้งซ่อมใหม่"
+          >
+            <Plus size={12} />
+            <span>แจ้งซ่อมใหม่</span>
+          </button>
+        )}
+
+        {/* 2. อัปเดต Sheet */}
+        <GoogleSheetSyncButton
+          sheetName="แจ้งซ่อม"
+          columns={cols}
+          rows={displayRows}
+          totalCount={data.length}
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
+        />
+      </div>
 
       {/* Stats row (Horizontally scrollable on mobile) */}
       <RepairStatusRow byStatus={byStatus} STATUS_CFG={STATUS_CFG} />
 
 
-      {/* Toolbar (Responsive search and horizontally scrollable action buttons) */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
-        <div className="w-full sm:w-auto flex-1 max-w-full sm:max-w-xs">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('rr_search')} className="w-full sm:w-60" />
-        </div>
-        <div
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar scrollbar-none py-0.5 flex-nowrap justify-between sm:justify-end"
-          style={{ WebkitOverflowScrolling: 'touch' }}
-        >
-          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2.5 py-2 min-h-[44px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium whitespace-nowrap" title="ค่าเริ่มต้นซ่อนงานที่แก้ไขสำเร็จ เห็นเฉพาะงานค้าง">
-            <input
-              type="checkbox"
-              checked={showFinished}
-              onChange={(e) => handleShowFinishedChange(e.target.checked)}
-              className="rounded text-blue-600 focus:ring-0"
-            />
-            <span>งานที่เสร็จแล้ว</span>
-          </label>
-          <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-          <GoogleSheetSyncButton
-            sheetName="แจ้งซ่อม"
-            columns={cols}
-            rows={displayRows}
-            totalCount={data.length}
-            className="btn-outline text-xs flex items-center gap-1.5 active:scale-95 transition-all duration-150 py-2 px-3 rounded-xl whitespace-nowrap min-h-[44px]"
-          />
-          <div className="flex items-center gap-2 flex-shrink-0">
-            {canAdd && (
-              <button
-                className="btn-primary text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all duration-150 py-2 px-3.5 rounded-xl whitespace-nowrap min-h-[44px]"
-                onClick={openAdd}
-              >
-                <Plus size={14} />
-                <span>แจ้งซ่อมใหม่</span>
-              </button>
+      {/* ── Unified Collapsible Filter Box (Matching Machines, Cylinders & WorkOrders) ── */}
+      <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
+        {/* Accordion Header */}
+        <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
+          <button
+            type="button"
+            onClick={toggleAccordion}
+            className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+            title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+            aria-expanded={isFilterOpen}
+          >
+            <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+              ค้นหา & ตัวกรอง
+            </span>
+            {displayRows.length < normalizedData.length ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                กำลังกรอง ({displayRows.length}/{normalizedData.length})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                {normalizedData.length} รายการ
+              </span>
             )}
-            <button
-              className="btn-ghost text-xs flex items-center gap-1.5 active:scale-95 transition-all duration-150 py-2 px-3 rounded-xl whitespace-nowrap min-h-[44px]"
-              onClick={load}
-              disabled={loading}
-              aria-label={t('refresh')}
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              <span className="hidden xs:inline">{t('refresh')}</span>
-            </button>
-          </div>
+            <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+              {hasActiveFilters && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleClearAllFilters()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation()
+                      handleClearAllFilters()
+                    }
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  title="ล้างตัวกรองทั้งหมด"
+                >
+                  <X size={11} />
+                  <span>ล้าง</span>
+                </span>
+              )}
+              <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </div>
+            </div>
+          </button>
         </div>
+
+        {/* Collapsible Content */}
+        {isFilterOpen && (
+          <div
+            data-testid="repair-requests-filter-box-content"
+            className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+          >
+            {/* Row 1: Search input (full width) + Refresh button */}
+            <div className="flex items-center gap-2 pt-0.5">
+              <div className="flex-1 min-w-0">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t('rr_search')}
+                  className="w-full"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={load}
+                disabled={loading}
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer"
+                title={t('refresh')}
+                aria-label={t('refresh')}
+              >
+                <RefreshCw size={15} className={loading ? 'animate-spin text-blue-500' : ''} />
+              </button>
+            </div>
+
+            {/* Row 2: Multi-Select Filter Cards (All 5 Categories) */}
+            <RepairRequestsFilterCards
+              isMobile={isMobile}
+              totalCount={normalizedData.length}
+              // 1. Date Range & Years
+              availableYears={availableYears}
+              selectedYears={selectedYears}
+              yearCounts={filterCounts.years}
+              onToggleYear={toggleYearFilter}
+              onClearYears={clearYearFilter}
+              dateFrom={dateFrom}
+              setDateFrom={setDateFrom}
+              dateTo={dateTo}
+              setDateTo={setDateTo}
+              // 2. Sort
+              activeSortKey={sort?.key || 'created_at'}
+              activeSortDir={sort?.dir || 'desc'}
+              onToggleSort={toggleSort}
+              onSetSortDir={setSortDir}
+              // 3. Repair Type
+              typeFilters={typeFilters}
+              typeCounts={filterCounts.types}
+              onToggleType={toggleTypeFilter}
+              onClearTypes={clearTypeFilters}
+              // 4. Status
+              statusFilters={statusFilters}
+              statusCounts={filterCounts.statuses}
+              onToggleStatus={toggleStatusFilter}
+              onClearStatuses={clearStatusFilters}
+              // 5. Problem Cause
+              causeFilters={causeFilters}
+              causeCounts={filterCounts.causes}
+              onToggleCause={toggleCauseFilter}
+              onClearCauses={clearCauseFilters}
+            />
+
+            {/* Row 3: Bottom utility row (Show Finished checkbox + Reset All) */}
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80 flex-wrap gap-2 text-xs">
+              <label
+                className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium shrink-0"
+                title="ค่าเริ่มต้นซ่อนงานที่แก้ไขสำเร็จ เห็นเฉพาะงานค้าง"
+              >
+                <input
+                  type="checkbox"
+                  checked={showFinished}
+                  onChange={(e) => handleShowFinishedChange(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-0"
+                />
+                <span>งานที่เสร็จแล้ว</span>
+              </label>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs cursor-pointer"
+                    title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
+                  >
+                    <RotateCcw size={12} />
+                    <span>ล้างตัวกรองทั้งหมด</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Mobile Card List View (Visible on small screens < md) */}

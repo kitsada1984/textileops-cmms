@@ -35,7 +35,7 @@ console.log(`  ✓ Updated package.json: version = "${targetSemver}"`)
 const versionJsPath = path.join(rootDir, 'src', 'version.js')
 let versionJsContent = fs.readFileSync(versionJsPath, 'utf8')
 versionJsContent = versionJsContent.replace(
-  /export const APP_VERSION = 'v\d+\.\d+\.\d+'/,
+  /export const APP_VERSION = 'v[^']*'/,
   `export const APP_VERSION = '${targetVersionWithV}'`
 )
 versionJsContent = versionJsContent.replace(
@@ -49,7 +49,7 @@ console.log(`  ✓ Updated src/version.js: APP_VERSION = '${targetVersionWithV}'
 const swJsPath = path.join(rootDir, 'public', 'sw.js')
 let swJsContent = fs.readFileSync(swJsPath, 'utf8')
 swJsContent = swJsContent.replace(
-  /const CACHE_NAME = 'textileops-v\d+\.\d+\.\d+'/,
+  /const CACHE_NAME = 'textileops-v[^']*'/,
   `const CACHE_NAME = 'textileops-${targetVersionWithV}'`
 )
 fs.writeFileSync(swJsPath, swJsContent, 'utf8')

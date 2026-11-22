@@ -25,12 +25,10 @@ import {
   DEFAULT_DOUBLE_CHECKLIST_ITEMS,
   generateCenterCheckDocNo,
 } from '../../api/entities'
-import SearchInput from '../../components/ui/SearchInput'
 import { useT } from '../../contexts/LanguageContext'
 import { useAuth } from '../../contexts/AuthContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import { uploadImageToGoogleDrive } from '../../utils/googleDriveUpload'
 import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
@@ -40,7 +38,7 @@ import { pickPreviousWithCounter } from '../../utils/counterDiff'
 import { sendPMReportLineNotification } from '../../utils/line'
 import { CENTER_CHECK_IMAGE_FOLDER } from './centerCheckParts.jsx'
 import { CenterCheckToolbar } from './centerCheckToolbar.jsx'
-import { CenterCheckTabs } from './centerCheckTabs.jsx'
+import { useCenterCheckFilters } from './useCenterCheckFilters'
 import { CenterCheckForm } from './centerCheckForm.jsx'
 import { CenterCheckTable } from './centerCheckTable.jsx'
 import { CenterCheckViewModal } from './centerCheckViewModal.jsx'
@@ -48,7 +46,7 @@ import { CenterCheckStandardsModal } from './centerCheckStandardsModal.jsx'
 import { CenterCheckSqlModal } from './centerCheckSqlModal.jsx'
 import { CenterCheckPrintModal } from './centerCheckPrintModal.jsx'
 import { CenterCheckImageModal } from './centerCheckImageModal.jsx'
-import { CenterCheckHeader } from './centerCheckHeader.jsx'
+import CenterCheckActionButtons from './CenterCheckActionButtons.jsx'
 import { CenterCheckStats } from './centerCheckStats.jsx'
 
 export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPlan, onRecordSaved }) {
@@ -74,10 +72,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   // Sub-tabs: 'history' | 'single_form' | 'double_form'
   const [activeSubTab, setActiveSubTab] = useState('history')
 
-  // Search & Filters
-  const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState('ALL') // 'ALL' | 'Single' | 'Double'
-  const [statusFilter, setStatusFilter] = useState('ALL') // 'ALL' | 'ผ่าน' | 'ไม่ผ่าน'
+
 
   // Form State
   const [editingId, setEditingId] = useState(null)
@@ -194,23 +189,32 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     }))
   }, [rawRecords])
 
-  // Filtered records
-  const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
-      const q = search.trim().toLowerCase()
-      const matchSearch =
-        !q ||
-        r.doc_no.toLowerCase().includes(q) ||
-        r.mc.toLowerCase().includes(q) ||
-        r.mechanic.toLowerCase().includes(q) ||
-        (r.serial && r.serial.toLowerCase().includes(q))
-
-      const matchType = typeFilter === 'ALL' || r.type === typeFilter
-      const matchStatus = statusFilter === 'ALL' || r.status === statusFilter
-
-      return matchSearch && matchType && matchStatus
-    })
-  }, [records, search, typeFilter, statusFilter])
+  // Search, Multi-Select Filters, and Sorting via useCenterCheckFilters
+  const {
+    search,
+    setSearch,
+    selectedMcs,
+    selectedTypes,
+    selectedStatuses,
+    sortKey,
+    sortDir,
+    isFilterOpen,
+    toggleAccordion,
+    mcStats,
+    typeStats,
+    statusStats,
+    filteredRecords,
+    hasActiveFilters,
+    handleToggleMc,
+    handleClearMcs,
+    handleToggleType,
+    handleClearTypes,
+    handleToggleStatus,
+    handleClearStatuses,
+    handleToggleSort,
+    handleSetSortDir,
+    handleClearAllFilters,
+  } = useCenterCheckFilters(records)
 
   // Statistics
   const stats = useMemo(() => {
@@ -894,20 +898,68 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   return (
     <div className="space-y-6">
-      <CenterCheckHeader initNewForm={initNewForm} activeSubTab={activeSubTab} editingId={editingId} formType={formType} canAdd={canAdd} onBackToPMPlan={onBackToPMPlan} records={records} recordsLoading={recordsLoading} loadRecords={loadRecords} setActiveSubTab={setActiveSubTab} setStandardsDraft={setStandardsDraft} setStandardsTab={setStandardsTab} setStandardsModalOpen={setStandardsModalOpen} setSqlModalOpen={setSqlModalOpen} standardsConfig={standardsConfig} />
-
+      {/* ── TOP UTILITY ACTION BUTTONS ROW (Placed directly below menu, matching Cylinders / PM Plan) ── */}
+      <CenterCheckActionButtons
+        activeSubTab={activeSubTab}
+        setActiveSubTab={setActiveSubTab}
+        count={filteredRecords.length}
+        editingId={editingId}
+        formType={formType}
+        canAdd={canAdd}
+        onBackToPMPlan={onBackToPMPlan}
+        initNewForm={initNewForm}
+        sheetColumns={sheetColumns}
+        filteredRecords={filteredRecords}
+        loadRecords={loadRecords}
+        recordsLoading={recordsLoading}
+        onOpenStandards={() => {
+          setStandardsDraft(JSON.parse(JSON.stringify(standardsConfig)))
+          setStandardsTab(formType === 'Double' ? 'Double' : 'Single')
+          setStandardsModalOpen(true)
+        }}
+        onOpenSql={() => setSqlModalOpen(true)}
+      />
 
       {/* ── STATS SUMMARY CARDS ────────────────────────────── */}
       <CenterCheckStats stats={stats} />
-
-
-      <CenterCheckTabs activeSubTab={activeSubTab} setActiveSubTab={setActiveSubTab} editingId={editingId} formType={formType} count={filteredRecords.length} />
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB CONTENT: 1. HISTORY LOG ──────────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {activeSubTab === 'history' && (
         <div className="space-y-4">
-          <CenterCheckToolbar search={search} setSearch={setSearch} typeFilter={typeFilter} setTypeFilter={setTypeFilter} statusFilter={statusFilter} setStatusFilter={setStatusFilter} sheetColumns={sheetColumns} filteredRecords={filteredRecords} />
+          <CenterCheckToolbar
+            search={search}
+            setSearch={setSearch}
+            loading={recordsLoading}
+            loadRecords={loadRecords}
+            totalCount={records.length}
+            displayedCount={filteredRecords.length}
+            // Sort
+            activeSortKey={sortKey}
+            activeSortDir={sortDir}
+            onToggleSort={handleToggleSort}
+            onSetSortDir={handleSetSortDir}
+            // Machine M/C
+            mcStats={mcStats}
+            selectedMcs={selectedMcs}
+            onToggleMc={handleToggleMc}
+            onClearMcs={handleClearMcs}
+            // Type
+            typeStats={typeStats}
+            selectedTypes={selectedTypes}
+            onToggleType={handleToggleType}
+            onClearTypes={handleClearTypes}
+            // Inspection Status
+            statusStats={statusStats}
+            selectedStatuses={selectedStatuses}
+            onToggleStatus={handleToggleStatus}
+            onClearStatuses={handleClearStatuses}
+            // Status & Accordion
+            hasActiveFilters={hasActiveFilters}
+            clearAllFilters={handleClearAllFilters}
+            isFilterOpen={isFilterOpen}
+            toggleAccordion={toggleAccordion}
+          />
 
 
           {/* Records Table */}

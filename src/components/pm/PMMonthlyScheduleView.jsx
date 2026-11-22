@@ -7,24 +7,27 @@ import {
   Play,
   TrendingUp,
   BarChart3,
-  Plus,
   Edit3,
   Trash2,
   RefreshCw,
-  FileText,
   X,
   Layers,
   Users,
-  Search,
-  Tag,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
-import { format, parseISO, isAfter, isBefore, startOfDay } from 'date-fns'
+import { format, parseISO, isAfter, startOfDay } from 'date-fns'
 import { AppConfigAPI, WorkOrderAPI, CylinderAPI, PMPlanAPI, countWorkingDaysExcludingSundays, isSystemWorkOrder } from '../../api/entities'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../ui/Modal'
+import SearchInput from '../ui/SearchInput'
 import PMMonthlyPrintModal from './PMMonthlyPrintModal'
+import PMMonthlyScheduleFilterCards from './PMMonthlyScheduleFilterCards'
+import PMMonthlyViewControls from './PMMonthlyViewControls'
+import { usePMMonthlyScheduleFilters } from './usePMMonthlyScheduleFilters'
 import {
   matchMachineBySerial,
   matchMachineByCode,
@@ -46,13 +49,12 @@ import {
   buildUnplannedSyncItem,
   resolveEffectiveActualEnd,
 } from './monthlySyncItem'
-import { buildPlannedBlockItem, THAI_MONTHS, SHORT_THAI_MONTHS, AVAILABLE_LOCATIONS, matchesLocation, SCHEDULE_STATUS_OPTIONS, sortMachinesByCountdownPriority, getMonthlyWorkingDays, matchScheduleFilter } from './monthlyPlanGenerate'
+import { buildPlannedBlockItem, THAI_MONTHS, SHORT_THAI_MONTHS, AVAILABLE_LOCATIONS, matchesLocation, SCHEDULE_STATUS_OPTIONS, sortMachinesByCountdownPriority, getMonthlyWorkingDays } from './monthlyPlanGenerate'
 import { MonthlyHeader } from './MonthlyHeader'
 import { MonthlyUpdateModal } from './MonthlyUpdateModal'
 import { MonthlyAddEditModal } from './MonthlyAddEditModal'
 import { MonthlyGenerateModal } from './MonthlyGenerateModal'
 import { MonthlyAnnualView } from './MonthlyAnnualView'
-import { MonthlyFilterBar } from './MonthlyFilterBar'
 import { MonthlyEmptyState } from './MonthlyEmptyState'
 
 export { SCHEDULE_STATUS_OPTIONS, AVAILABLE_LOCATIONS, matchesLocation, THAI_MONTHS, SHORT_THAI_MONTHS, sortMachinesByCountdownPriority, getMonthlyWorkingDays, resolveEffectiveActualEnd }
@@ -652,10 +654,6 @@ export default function PMMonthlyScheduleView({
   const [loadingSchedule, setLoadingSchedule] = useState(false)
   const [savingSchedule, setSavingSchedule] = useState(false)
 
-  // Search & Filter state
-  const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('ALL')
-  const [viewLocationFilter, setViewLocationFilter] = useState(['ALL'])
 
   // Days Per Machine Configuration State (จำนวนวันทำการต่อเครื่อง)
   const [daysPerMachine, setDaysPerMachine] = useState(() => {
@@ -1179,11 +1177,33 @@ export default function PMMonthlyScheduleView({
     })
   }
 
-  // Filter items
-  // Filter items
-  const filteredItems = useMemo(() => {
-    return currentItems.filter(item => matchScheduleFilter(item, { statusFilter, viewLocationFilter, searchQuery }))
-  }, [currentItems, statusFilter, viewLocationFilter, searchQuery])
+  // Search, Multi-Select Filters, and Sorting via usePMMonthlyScheduleFilters
+  const {
+    searchQuery,
+    setSearchQuery,
+    selectedStatuses,
+    selectedLocations,
+    selectedTypes,
+    sortKey,
+    sortDir,
+    isFilterOpen,
+    toggleAccordion,
+    statusCounts,
+    locationCounts,
+    availableTypes,
+    typeCounts,
+    hasActiveFilters,
+    filteredItems,
+    handleToggleStatus,
+    handleClearStatuses,
+    handleToggleLocation,
+    handleClearLocations,
+    handleToggleType,
+    handleClearTypes,
+    handleToggleSort,
+    handleSetSortDir,
+    handleClearAllFilters,
+  } = usePMMonthlyScheduleFilters(currentItems)
 
   // Current Month KPI Stats
   const monthlyStats = useMemo(() => {
@@ -1343,132 +1363,144 @@ export default function PMMonthlyScheduleView({
 
           {/* Schedule Container */}
           <div className="card p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
-            {/* Filter & Search Bar: Tier 1 - Search & Filters */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="relative min-w-[200px] sm:w-72">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ค้นหา M/C, KI, ช่าง, สถานที่..."
-                  className="input pl-8 py-1.5 text-xs w-full min-h-[44px]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-
-              <MonthlyFilterBar statusFilter={statusFilter} setStatusFilter={setStatusFilter} viewLocationFilter={viewLocationFilter} setViewLocationFilter={setViewLocationFilter} currentItems={currentItems} />
-            </div>
-
-            {/* Filter & Search Bar: Tier 2 - View Modes & Action Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                {/* Switcher: Timeline vs List View */}
-                <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setScheduleDisplayMode('timeline')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer min-h-[44px] ${
-                      scheduleDisplayMode === 'timeline'
-                        ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                    title="แสดงแถบเวลาตามปฏิทิน 1-31 วัน"
-                  >
-                    <BarChart3 size={13} />
-                    <span>แถบเวลา (Timeline)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScheduleDisplayMode('list')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer min-h-[44px] ${
-                      scheduleDisplayMode === 'list'
-                        ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                    title="แสดงตารางรายการข้อมูลละเอียด"
-                  >
-                    <Layers size={13} />
-                    <span>ตารางรายการ</span>
-                  </button>
-                </div>
-
-                {/* Timeline Mode Filter: Both vs Planned vs Actual */}
-                {scheduleDisplayMode === 'timeline' && (
-                  <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setTimelineBarFilter('both')}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer min-h-[44px] ${
-                        timelineBarFilter === 'both'
-                          ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                      title="แสดงแถบคู่: แผนงาน (แถวบน) และ ทำจริง (แถวล่าง) พร้อมกัน"
-                    >
-                      <span>📊 ดูคู่กัน (แผน+จริง)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTimelineBarFilter('planned')}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer min-h-[44px] ${
-                        timelineBarFilter === 'planned'
-                          ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                      title="แสดงเฉพาะแถบสีน้ำเงินตามแผน 3 วัน"
-                    >
-                      <span>📅 เฉพาะแผน</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTimelineBarFilter('actual')}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer min-h-[44px] ${
-                        timelineBarFilter === 'actual'
-                          ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                      title="แสดงเฉพาะผลงานทำจริงจากใบสั่งงาน PM"
-                    >
-                      <span>🛠️ เฉพาะทำจริง</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Action Buttons: Sync Work Orders & Add Machine */}
-              <div className="flex items-center gap-2 shrink-0">
+            {/* ── UNIFIED COLLAPSIBLE FILTER BOX ── */}
+            <div
+              data-testid="pm-monthly-unified-filter-box"
+              className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all"
+            >
+              {/* Accordion Header */}
+              <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
                 <button
                   type="button"
-                  onClick={() => syncWithWorkOrders(currentItems, true)}
-                  disabled={syncingWO}
-                  className="btn-outline text-xs px-2.5 py-1.5 min-h-[44px] flex items-center gap-1.5 cursor-pointer shrink-0"
-                  title="คลิกเพื่อดึงใบสั่งงาน PM ล่าสุดเข้าสู่แผน"
+                  onClick={toggleAccordion}
+                  className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+                  title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+                  aria-expanded={isFilterOpen}
                 >
-                  <RefreshCw size={13} className={syncingWO ? "animate-spin text-blue-500" : ""} />
-                  <span className="hidden sm:inline">ซิงค์ใบสั่งงาน PM</span>
-                  <span className="sm:hidden">ซิงค์ WO</span>
-                </button>
+                  <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+                    ค้นหา & ตัวกรอง
+                  </span>
 
-                {canAdd && (
-                  <button
-                    type="button"
-                    onClick={handleOpenAddModal}
-                    className="btn-outline text-xs px-3 py-1.5 min-h-[44px] flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Plus size={14} />
-                    <span>เพิ่มเครื่องในแผน</span>
-                  </button>
-                )}
+                  {/* Active / Total Count Badge */}
+                  {filteredItems.length < currentItems.length ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                      กำลังกรอง ({filteredItems.length}/{currentItems.length})
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                      {currentItems.length} เครื่อง
+                    </span>
+                  )}
+
+                  {/* View Mode Badge */}
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80 shrink-0 hidden xs:inline-flex items-center gap-1">
+                    {scheduleDisplayMode === 'timeline' ? (
+                      <>
+                        <BarChart3 size={11} className="text-blue-500" />
+                        <span>แถบเวลา</span>
+                      </>
+                    ) : (
+                      <>
+                        <Layers size={11} className="text-purple-500" />
+                        <span>ตารางรายการ</span>
+                      </>
+                    )}
+                  </span>
+
+                  {/* Header Action Badges & Chevron */}
+                  <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+                    {hasActiveFilters && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleClearAllFilters()
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.stopPropagation()
+                            handleClearAllFilters()
+                          }
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                        title="ล้างตัวกรองทั้งหมด"
+                      >
+                        <X size={11} />
+                        <span>ล้าง</span>
+                      </span>
+                    )}
+                    <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                      {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                    </div>
+                  </div>
+                </button>
               </div>
+
+              {/* Collapsible Content */}
+              {isFilterOpen && (
+                <div
+                  data-testid="pm-monthly-filter-box-content"
+                  className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+                >
+                  {/* Row 1: Full-width Search Input + Refresh Button */}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <div className="flex-1 min-w-0">
+                      <SearchInput
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        placeholder="ค้นหา M/C, KI, ช่าง, สถานที่, ประเภท, หมายเหตุ..."
+                        className="w-full"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => syncWithWorkOrders(currentItems, true)}
+                      disabled={syncingWO}
+                      className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer hover:text-blue-600 dark:hover:text-blue-400"
+                      title="ซิงค์และรีเฟรชข้อมูลใบสั่งงาน PM"
+                      aria-label="รีเฟรชข้อมูล"
+                    >
+                      <RefreshCw size={15} className={syncingWO ? 'animate-spin text-blue-500' : ''} />
+                    </button>
+                  </div>
+
+                  {/* Row 2: View Modes & Action Controls */}
+                  <PMMonthlyViewControls
+                    scheduleDisplayMode={scheduleDisplayMode}
+                    setScheduleDisplayMode={setScheduleDisplayMode}
+                    timelineBarFilter={timelineBarFilter}
+                    setTimelineBarFilter={setTimelineBarFilter}
+                    canAdd={canAdd}
+                    onOpenAddModal={handleOpenAddModal}
+                    onSyncWorkOrders={() => syncWithWorkOrders(currentItems, true)}
+                    syncingWO={syncingWO}
+                  />
+
+                  {/* Row 3: Multi-Select Filter Cards */}
+                  <PMMonthlyScheduleFilterCards
+                    totalCount={currentItems.length}
+                    activeSortKey={sortKey}
+                    activeSortDir={sortDir}
+                    onToggleSort={handleToggleSort}
+                    onSetSortDir={handleSetSortDir}
+                    selectedStatuses={selectedStatuses}
+                    statusCounts={statusCounts}
+                    onToggleStatus={handleToggleStatus}
+                    onClearStatuses={handleClearStatuses}
+                    selectedLocations={selectedLocations}
+                    locationCounts={locationCounts}
+                    onToggleLocation={handleToggleLocation}
+                    onClearLocations={handleClearLocations}
+                    availableTypes={availableTypes}
+                    selectedTypes={selectedTypes}
+                    typeCounts={typeCounts}
+                    onToggleType={handleToggleType}
+                    onClearTypes={handleClearTypes}
+                  />
+                </div>
+              )}
             </div>
 
             {/* ── MODE 1: TIMELINE GANTT VIEW (แสดงแถบการทำงานของแผนแต่ละเครื่อง) ── */}
@@ -1875,7 +1907,7 @@ export default function PMMonthlyScheduleView({
         items={currentItems}
         stats={monthlyStats}
         daysPerMachine={daysPerMachine}
-        locationFilter={viewLocationFilter.includes('ALL') ? 'ALL' : viewLocationFilter.join(', ')}
+        locationFilter={selectedLocations.includes('ALL') ? 'ALL' : selectedLocations.join(', ')}
       />
     </div>
   )

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import PMPlan from './PMPlan'
 
@@ -123,6 +123,16 @@ describe('PMPlan characterization', () => {
     expect(screen.getAllByRole('button').length).toBeGreaterThan(5)
   })
 
+  it('renders top action buttons row with ซิงค์วันที่เช็คศูนย์ and GoogleSheetSyncButton', async () => {
+    render(<PMPlan />)
+    await screen.findAllByText('MC-01')
+
+    const actionRow = screen.getByTestId('pm-plan-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ซิงค์วันที่เช็คศูนย์/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /อัปเดต Sheet/ })).toBeInTheDocument()
+  })
+
   it('shows type summary counts from seeded cylinders', async () => {
     render(<PMPlan />)
 
@@ -191,6 +201,32 @@ describe('PMPlan characterization', () => {
 
     const search = screen.getByPlaceholderText('ค้นหา Machine, ช่าง...')
     fireEvent.change(search, { target: { value: 'MC-01' } })
+
+    await waitFor(() => {
+      expect(screen.queryAllByText('MC-02')).toHaveLength(0)
+    })
+    expect(screen.getAllByText('MC-01')).not.toHaveLength(0)
+  })
+
+  it('renders Unified Collapsible Filter Box with refresh button', async () => {
+    render(<PMPlan />)
+    await screen.findAllByText('MC-01')
+
+    const filterBox = screen.getByTestId('pm-plan-unified-filter-box')
+    expect(filterBox).toBeInTheDocument()
+
+    const refreshBtn = screen.getByRole('button', { name: /รีเฟรชข้อมูล/ })
+    expect(refreshBtn).toBeInTheDocument()
+    fireEvent.click(refreshBtn)
+  })
+
+  it('filters rows by location card click', async () => {
+    render(<PMPlan />)
+    await screen.findAllByText('MC-01')
+
+    const locationContainer = screen.getByTestId('pm-plan-location-container')
+    const gmk1Btn = within(locationContainer).getByText('GMK1')
+    fireEvent.click(gmk1Btn)
 
     await waitFor(() => {
       expect(screen.queryAllByText('MC-02')).toHaveLength(0)

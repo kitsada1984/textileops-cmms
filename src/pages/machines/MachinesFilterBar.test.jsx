@@ -128,4 +128,27 @@ describe('MachinesFilterBar', () => {
     fireEvent.click(clearStatusBtn)
     expect(setQuickStatus).toHaveBeenCalledWith('ALL')
   })
+
+  it('toggles collapsible accordion and persists state to localStorage', () => {
+    localStorage.clear()
+    const logic = mockLogic()
+    render(<MachinesFilterBar logic={logic} />)
+
+    // Initially expanded
+    expect(screen.getByTestId('machines-filter-bar-content')).toBeInTheDocument()
+    expect(screen.getByText('93 เครื่อง')).toBeInTheDocument()
+
+    // Click accordion header to collapse
+    const accordionBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(accordionBtn)
+
+    // Content is collapsed
+    expect(screen.queryByTestId('machines-filter-bar-content')).not.toBeInTheDocument()
+    expect(localStorage.getItem('machines_filter_open')).toBe('false')
+
+    // Click again to expand
+    fireEvent.click(accordionBtn)
+    expect(screen.getByTestId('machines-filter-bar-content')).toBeInTheDocument()
+    expect(localStorage.getItem('machines_filter_open')).toBe('true')
+  })
 })

@@ -95,16 +95,16 @@ describe('WorkOrdersRecords characterization', () => {
     expect(screen.getByText('ไม่พบรายการใบสั่งงาน')).toBeInTheDocument()
   })
 
-  it('renders 2-column grid layout for Type, Status, and Cause filters on mobile', () => {
+  it('renders horizontal scroll layout for Type, Status, and Cause filters on mobile', () => {
     renderTab({ isMobile: true })
 
     const typeContainer = screen.getByTestId('workorders-type-filter-container')
     const statusContainer = screen.getByTestId('workorders-status-filter-container')
     const causeContainer = screen.getByTestId('workorders-cause-filter-container')
 
-    expect(typeContainer.className).toContain('grid-cols-2')
-    expect(statusContainer.className).toContain('grid-cols-2')
-    expect(causeContainer.className).toContain('grid-cols-2')
+    expect(typeContainer.className).toContain('overflow-x-auto')
+    expect(statusContainer.className).toContain('overflow-x-auto')
+    expect(causeContainer.className).toContain('overflow-x-auto')
   })
 
   it('renders flex wrap layout for filters on desktop view', () => {
@@ -114,9 +114,16 @@ describe('WorkOrdersRecords characterization', () => {
     const statusContainer = screen.getByTestId('workorders-status-filter-container')
     const causeContainer = screen.getByTestId('workorders-cause-filter-container')
 
-    expect(typeContainer.className).toContain('sm:flex')
-    expect(statusContainer.className).toContain('sm:flex')
-    expect(causeContainer.className).toContain('sm:flex')
+    expect(typeContainer.className).toContain('flex-wrap')
+    expect(statusContainer.className).toContain('flex-wrap')
+    expect(causeContainer.className).toContain('flex-wrap')
+  })
+
+  it('renders accordion toggle and collapsible filter content', () => {
+    renderTab()
+
+    expect(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })).toBeInTheDocument()
+    expect(screen.getByTestId('workorders-filter-box-content')).toBeInTheDocument()
   })
 
   it('toggles type and cause filters correctly', () => {

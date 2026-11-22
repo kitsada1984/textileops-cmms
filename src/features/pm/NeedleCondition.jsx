@@ -1,19 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  QrCode,
-  Plus,
-  Search,
-  Sliders,
-  ExternalLink,
-  X,
-  Disc,
-  FileSpreadsheet,
-  Printer,
-  Eye,
-  Wrench,
-  ChevronRight,
-  Info,
-} from 'lucide-react'
 import jsQR from 'jsqr'
 import { format } from 'date-fns'
 import {
@@ -29,8 +14,7 @@ import { useToast } from '../../components/ui/Toast'
 import { useT } from '../../contexts/LanguageContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import SearchInput from '../../components/ui/SearchInput'
-import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { applyFilterSort } from '../../utils/filterSort'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
@@ -43,6 +27,7 @@ import {
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
 
 import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine } from './needleConditionParts.jsx'
+import NeedleConditionActionButtons from './NeedleConditionActionButtons.jsx'
 import { NeedleConditionStats } from './needleConditionStats.jsx'
 import { NeedleConditionTable } from './needleConditionTable.jsx'
 import { NeedleConditionForm } from './needleConditionForm.jsx'
@@ -666,88 +651,58 @@ export default function NeedleCondition() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      {/* ── TOP UTILITY ACTION BUTTONS ROW (Placed directly below menu tabs) ── */}
+      <NeedleConditionActionButtons
+        canAdd={canAdd}
+        openQrScanner={openQrScanner}
+        onOpenCreateForm={() => {
+          setFormData(initialForm)
+          setFormModalOpen(true)
+        }}
+        cols={cols}
+        displayRows={displayRows}
+        loadData={loadData}
+        loading={loading}
+      />
+
       {/* ── TOP KPI STATS SUMMARY ─────────────────────────────────── */}
       <NeedleConditionStats stats={stats} />
 
+      {/* ── SEARCH & FILTERS TOOLBAR ─────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ..."
+          className="w-full sm:w-80"
+        />
 
-      {/* ── TOOLBAR & ACTIONS ─────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 flex-1">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="ค้นหา Serial, เครื่อง MC, ตำแหน่ง, ช่างผู้ตรวจ..."
-            className="w-full sm:w-80"
-          />
+        {/* Type Filter */}
+        <select
+          value={selectedType}
+          onChange={(e) => setSelectedType(e.target.value)}
+          className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
+        >
+          <option value="ALL">ทุกประเภทเครื่อง</option>
+          <option value="Single">🔵 Single Jersey</option>
+          <option value="Double">🟢 Double Jersey</option>
+          <option value="Jac">✨ Jacquard</option>
+        </select>
 
-          {/* Type Filter */}
-          <select
-            value={selectedType}
-            onChange={(e) => setSelectedType(e.target.value)}
-            className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
-          >
-            <option value="ALL">ทุกประเภทเครื่อง</option>
-            <option value="Single">🔵 Single Jersey</option>
-            <option value="Double">🟢 Double Jersey</option>
-            <option value="Jac">✨ Jacquard</option>
-          </select>
-
-          {/* Status Filter */}
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
-          >
-            <option value="ALL">ทุกสภาพเข็ม</option>
-            {NEEDLE_STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-
-          <GoogleSheetSyncButton
-            sheetName="สภาพเข็ม"
-            columns={cols}
-            rows={displayRows}
-            valueGetters={{
-              images: (r) => (Array.isArray(r.images) ? r.images.join(', ') : r.images || ''),
-            }}
-          />
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2">
-          {canAdd && (
-            <>
-              {/* QR Scanner Trigger */}
-              <button
-                type="button"
-                onClick={openQrScanner}
-                className="btn-primary text-xs px-3.5 py-2 flex items-center gap-1.5 shadow-md shadow-blue-500/20"
-                title="เปิดกล้องสแกน QR Code ตัวกระบอก/เครื่องจักร"
-              >
-                <QrCode size={15} />
-                <span>สแกน QR บันทึกสภาพเข็ม</span>
-              </button>
-
-              {/* Manual Form Trigger */}
-              <button
-                type="button"
-                onClick={() => {
-                  setFormData(initialForm)
-                  setFormModalOpen(true)
-                }}
-                className="btn-outline text-xs px-3 py-2 flex items-center gap-1.5 font-bold"
-                title="กรอกบันทึกสภาพเข็มด้วยตัวเอง"
-              >
-                <Plus size={14} />
-                <span className="hidden sm:inline">เพิ่มข้อมูล</span>
-              </button>
-            </>
-          )}
-        </div>
+        {/* Status Filter */}
+        <select
+          value={selectedStatus}
+          onChange={(e) => setSelectedStatus(e.target.value)}
+          className="select text-xs font-semibold py-2 px-3 min-w-[130px]"
+        >
+          <option value="ALL">ทุกสภาพเข็ม</option>
+          {NEEDLE_STATUSES.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <NeedleConditionTable displayRows={displayRows} loading={loading} canEdit={canEdit} canDelete={canDelete} historyMap={historyMap} setDetailItem={setDetailItem} setHistoryDrawerItem={setHistoryDrawerItem} setPdfItem={setPdfItem} setPreviewImageModal={setPreviewImageModal} handleEdit={handleEdit} handleDelete={handleDelete} renderStatusBadge={renderStatusBadge} />

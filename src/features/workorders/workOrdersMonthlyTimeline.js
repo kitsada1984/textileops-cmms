@@ -143,6 +143,23 @@ export function toggleMultiFilter(currentList = ['ALL'], clickedKey, allAvailabl
   return nextList
 }
 
+function matchesProblemCause(task, causeFilter) {
+  if (!causeFilter || causeFilter === 'ALL') return true
+  if (Array.isArray(causeFilter)) {
+    if (causeFilter.length === 0 || causeFilter.includes('ALL')) return true
+    return causeFilter.some((cf) => {
+      if (cf === 'UNSPECIFIED' || cf === 'ยังไม่ระบุ') {
+        return !task.problemCause || task.problemCause === 'UNSPECIFIED' || task.problemCause === 'ยังไม่ระบุ'
+      }
+      return task.problemCause === cf
+    })
+  }
+  if (causeFilter === 'UNSPECIFIED' || causeFilter === 'ยังไม่ระบุ') {
+    return !task.problemCause || task.problemCause === 'UNSPECIFIED' || task.problemCause === 'ยังไม่ระบุ'
+  }
+  return task.problemCause === causeFilter
+}
+
 function matchesSearch(task, query) {
   if (!query) return true
   const q = query.toLowerCase()
@@ -152,7 +169,8 @@ function matchesSearch(task, query) {
     String(task.ki || '').toLowerCase().includes(q) ||
     String(task.code || '').toLowerCase().includes(q) ||
     String(task.technicians || '').toLowerCase().includes(q) ||
-    String(task.details || '').toLowerCase().includes(q)
+    String(task.details || '').toLowerCase().includes(q) ||
+    String(task.problemCause || '').toLowerCase().includes(q)
   )
 }
 
@@ -165,6 +183,7 @@ export function filterMonthlyScheduleTasks(tasks = [], {
   searchQuery = '',
   jobType = 'ALL',
   statusFilter = 'ALL',
+  causeFilter = 'ALL',
 } = {}) {
   const daysInMonth = new Date(year, month, 0).getDate()
 
@@ -173,6 +192,7 @@ export function filterMonthlyScheduleTasks(tasks = [], {
     if (!range) return false
     if (!matchesJobType(t, jobType)) return false
     if (!matchesStatusFilter(t, statusFilter)) return false
+    if (!matchesProblemCause(t, causeFilter)) return false
     if (!matchesSearch(t, searchQuery)) return false
     return true
   })

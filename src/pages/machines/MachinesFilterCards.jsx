@@ -1,4 +1,3 @@
-import React from 'react'
 import {
   ArrowUpDown,
   ArrowUp,
@@ -9,7 +8,6 @@ import {
   Factory,
   Disc,
   Sliders,
-  Check,
 } from 'lucide-react'
 
 export default function MachinesFilterCards({ logic, isMobile = false }) {
@@ -51,10 +49,9 @@ export default function MachinesFilterCards({ logic, isMobile = false }) {
   const isAllDia = activeDiameterFilters.length === 0
   const isAllGauge = activeGaugeFilters.length === 0
 
-  // Common card style classes
-  const pillRowClass = isMobile
-    ? 'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs'
-    : 'flex items-center gap-1.5 flex-wrap text-xs'
+  // Common card style classes: Single-row horizontal scroll on all screen sizes
+  const pillRowClass =
+    'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs select-none'
 
   const labelClass = 'text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap flex items-center gap-1 shrink-0'
 

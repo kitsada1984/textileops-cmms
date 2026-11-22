@@ -1,45 +1,38 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Activity,
   ArrowRight,
-  Calendar,
   CheckCircle2,
   ClipboardList,
   Clock,
-  Filter,
   PieChart,
   Sliders,
   Target,
   UserCheck,
+  RefreshCw,
+  SlidersHorizontal,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  X,
 } from 'lucide-react'
+import useDeviceView from '../../hooks/useDeviceView'
+import SearchInput from '../../components/ui/SearchInput'
 import { WorkOrderTypeCard } from './WorkOrderTypeCard.jsx'
 import { WorkOrdersMonthlyProgress } from './WorkOrdersMonthlyProgress.jsx'
 import { WorkOrdersTrackingTable } from './WorkOrdersTrackingTable.jsx'
 import { WorkOrdersMonthlyScheduleView } from './WorkOrdersMonthlyScheduleView.jsx'
+import WorkOrdersDashboardFilterCards from './WorkOrdersDashboardFilterCards.jsx'
+import { useWorkOrdersDashboardFilters } from './useWorkOrdersDashboardFilters.js'
 import {
   DASHBOARD_STATUS_OPTIONS,
   DEFAULT_KPI_TARGETS,
-  JOB_TYPE_META,
   THAI_MONTHS_SHORT,
   buildDashboardTasks,
   computeDashboardSummary,
   computeMonthlyProgress,
   filterDashboardTasks,
-  getAvailableYears,
 } from './workOrderDashboardStats.js'
-
-const SOURCE_OPTIONS = [
-  { key: 'ALL', label: 'ทั้งหมด' },
-  { key: 'WORK_ORDER', label: 'ใบสั่งงาน' },
-  { key: 'REPAIR_REQUEST', label: 'ใบแจ้งซ่อม' },
-]
-
-const PRESET_OPTIONS = [
-  { key: 'YEAR', label: 'ทั้งปี' },
-  { key: 'MONTH', label: 'เดือนนี้' },
-  { key: 'LAST_90', label: '90 วัน' },
-  { key: 'ALL_TIME', label: 'ทั้งหมด' },
-]
 
 const CAUSE_CARD_CONFIGS = [
   {
@@ -89,185 +82,7 @@ const CAUSE_CARD_CONFIGS = [
   },
 ]
 
-function formatLocalYmd(date) {
-  const yyyy = date.getFullYear()
-  const mm = String(date.getMonth() + 1).padStart(2, '0')
-  const dd = String(date.getDate()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd}`
-}
 
-function resolveInitialYear(tasks, fallbackYear) {
-  if (tasks.some((t) => t.year === fallbackYear)) return fallbackYear
-  const years = tasks.map((t) => t.year).filter((y) => Number.isInteger(y))
-  return years.length > 0 ? Math.max(...years) : fallbackYear
-}
-
-function computePresetDates(presetKey, year, now = new Date()) {
-  if (presetKey === 'MONTH') {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1)
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-    return { preset: 'MONTH', displayYear: now.getFullYear(), startDate: formatLocalYmd(start), endDate: formatLocalYmd(end) }
-  }
-  if (presetKey === 'LAST_90') {
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 89)
-    return { preset: 'LAST_90', displayYear: now.getFullYear(), startDate: formatLocalYmd(start), endDate: formatLocalYmd(now) }
-  }
-  if (presetKey === 'ALL_TIME') {
-    return { preset: 'ALL_TIME', displayYear: year, startDate: '', endDate: '' }
-  }
-  return { preset: 'YEAR', displayYear: year, startDate: `${year}-01-01`, endDate: `${year}-12-31` }
-}
-
-function DashboardFilterBar({
-  selectedType,
-  onSelectType,
-  selectedSource,
-  onSelectSource,
-  availableYears,
-  dateFilter,
-  onYearChange,
-  onStartDateChange,
-  onEndDateChange,
-  onSelectPreset,
-  visibleCount,
-  totalCount,
-}) {
-  return (
-    <div className="card p-3.5 sm:p-4 border border-slate-200 dark:border-slate-800 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold inline-flex items-center gap-1 mr-1" style={{ color: 'var(--text-500)' }}>
-            <Filter size={13} />
-            ประเภทงาน:
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectType('ALL')}
-            className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-              selectedType === 'ALL'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-            }`}
-          >
-            ทุกประเภทงาน
-          </button>
-          {JOB_TYPE_META.map((tm) => (
-            <button
-              key={tm.key}
-              type="button"
-              onClick={() => onSelectType(selectedType === tm.key ? 'ALL' : tm.key)}
-              className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                selectedType === tm.key
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-              }`}
-            >
-              {tm.icon} {tm.shortLabel}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold mr-1" style={{ color: 'var(--text-500)' }}>แหล่งข้อมูล:</span>
-          {SOURCE_OPTIONS.map((src) => (
-            <button
-              key={src.key}
-              type="button"
-              onClick={() => onSelectSource(src.key)}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
-                selectedSource === src.key
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-indigo-400'
-              }`}
-            >
-              {src.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-xs font-bold" style={{ color: 'var(--text-700)' }}>
-            <Calendar size={14} className="text-blue-500" />
-            ช่วงวันที่:
-          </span>
-
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="dashboard-year-select" className="text-[11px] font-semibold" style={{ color: 'var(--text-500)' }}>
-              ปี
-            </label>
-            <select
-              id="dashboard-year-select"
-              aria-label="ปีที่แสดงผล"
-              value={dateFilter.displayYear}
-              onChange={(e) => onYearChange(parseInt(e.target.value, 10))}
-              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold font-mono"
-              style={{ color: 'var(--text-900)' }}
-            >
-              {availableYears.map((y) => (
-                <option key={y} value={y}>
-                  {y + 543} ({y})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="dashboard-start-date" className="text-[11px] font-semibold" style={{ color: 'var(--text-500)' }}>
-              ตั้งแต่
-            </label>
-            <input
-              id="dashboard-start-date"
-              type="date"
-              aria-label="ตั้งแต่"
-              value={dateFilter.startDate}
-              onChange={(e) => onStartDateChange(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-              style={{ color: 'var(--text-900)' }}
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="dashboard-end-date" className="text-[11px] font-semibold" style={{ color: 'var(--text-500)' }}>
-              ถึง
-            </label>
-            <input
-              id="dashboard-end-date"
-              type="date"
-              aria-label="ถึง"
-              value={dateFilter.endDate}
-              onChange={(e) => onEndDateChange(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-              style={{ color: 'var(--text-900)' }}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1">
-            {PRESET_OPTIONS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => onSelectPreset(p.key)}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                  dateFilter.preset === p.key
-                    ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/40'
-                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-400'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
-          แสดงผล {visibleCount} / {totalCount} งาน (ใบสั่งงาน + แจ้งซ่อมทุกสถานะ)
-        </div>
-      </div>
-    </div>
-  )
-}
 
 function DashboardTopKpiStrip({ summary, hasLiveData }) {
   const pendingCount = summary?.statusCounts?.PENDING || 0
@@ -621,6 +436,22 @@ function DashboardUserMetricsSection({ userMetrics = [] }) {
   )
 }
 
+function resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, fallbackYear) {
+  if (selectedYears && selectedYears.length > 0) {
+    const num = parseInt(selectedYears[0], 10)
+    if (Number.isInteger(num)) return num
+  }
+  if (dateFrom && dateFrom.length >= 4) {
+    const y = parseInt(dateFrom.slice(0, 4), 10)
+    if (Number.isInteger(y) && y > 1900) return y
+  }
+  if (dateTo && dateTo.length >= 4) {
+    const y = parseInt(dateTo.slice(0, 4), 10)
+    if (Number.isInteger(y) && y > 1900) return y
+  }
+  return fallbackYear
+}
+
 export function WorkOrdersDashboard({
   kpiStats,
   allJobs,
@@ -630,7 +461,10 @@ export function WorkOrdersDashboard({
   setKpiModalOpen,
   handleDrilldownByCause,
   onNavigateToTask,
+  onRefresh,
+  loading = false,
 }) {
+  const { isMobile } = useDeviceView()
   const nowYear = new Date().getFullYear()
   const hasLiveData = Array.isArray(allJobs)
 
@@ -639,50 +473,50 @@ export function WorkOrdersDashboard({
     [hasLiveData, allJobs, repairRequests, repairsLoaded, kpiTargets],
   )
 
-  const availableYears = useMemo(
-    () => getAvailableYears(allTasks, nowYear),
-    [allTasks, nowYear],
-  )
+  const {
+    search,
+    setSearch,
+    selectedYears,
+    setSelectedYears,
+    dateFrom,
+    setDateFrom,
+    dateTo,
+    setDateTo,
+    preset,
+    sort,
+    typeFilters,
+    statusFilters,
+    causeFilters,
+    source,
+    setSource,
+    displayLimit,
+    setDisplayLimit,
+    isFilterOpen,
+    availableYears,
+    filterCounts,
+    filteredTasks,
+    hasActiveFilters,
+    toggleYearFilter,
+    clearYearFilter,
+    selectPreset,
+    toggleTypeFilter,
+    clearTypeFilters,
+    toggleStatusFilter,
+    clearStatusFilters,
+    toggleCauseFilter,
+    clearCauseFilters,
+    toggleSort,
+    setSortDir,
+    handleClearAllFilters,
+    toggleAccordion,
+  } = useWorkOrdersDashboardFilters(allTasks, nowYear)
 
-  const [selectedType, setSelectedType] = useState('ALL')
-  const [selectedSource, setSelectedSource] = useState('ALL')
   const [selectedMonth, setSelectedMonth] = useState(null)
-  const [statusFilter, setStatusFilter] = useState('')
   const [viewMode, setViewMode] = useState('overview') // 'overview' | 'monthly'
-  const [dateFilter, setDateFilter] = useState(() => {
-    const initialYear = resolveInitialYear(allTasks, nowYear)
-    return {
-      preset: 'YEAR',
-      displayYear: initialYear,
-      startDate: `${initialYear}-01-01`,
-      endDate: `${initialYear}-12-31`,
-      userCustomized: false,
-    }
-  })
 
-  // Auto-sync to actual data year before manual edits if initial mount started empty
-  useEffect(() => {
-    if (dateFilter.userCustomized || allTasks.length === 0) return
-    if (allTasks.some((t) => t.year === dateFilter.displayYear)) return
-    const targetYear = resolveInitialYear(allTasks, nowYear)
-    setDateFilter({
-      preset: 'YEAR',
-      displayYear: targetYear,
-      startDate: `${targetYear}-01-01`,
-      endDate: `${targetYear}-12-31`,
-      userCustomized: false,
-    })
-  }, [allTasks, dateFilter.displayYear, dateFilter.userCustomized, nowYear])
-
-  const filteredTasks = useMemo(
-    () =>
-      filterDashboardTasks(allTasks, {
-        jobType: selectedType,
-        source: selectedSource,
-        startDate: dateFilter.startDate,
-        endDate: dateFilter.endDate,
-      }),
-    [allTasks, selectedType, selectedSource, dateFilter.startDate, dateFilter.endDate],
+  const displayYear = useMemo(
+    () => resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, availableYears[0] || nowYear),
+    [selectedYears, dateFrom, dateTo, availableYears, nowYear],
   )
 
   const liveSummary = useMemo(
@@ -694,110 +528,215 @@ export function WorkOrdersDashboard({
 
   const monthlyProgress = useMemo(
     () =>
-      computeMonthlyProgress(filteredTasks, dateFilter.displayYear, {
-        startDate: dateFilter.startDate,
-        endDate: dateFilter.endDate,
+      computeMonthlyProgress(filteredTasks, displayYear, {
+        startDate: dateFrom,
+        endDate: dateTo,
       }),
-    [filteredTasks, dateFilter.displayYear, dateFilter.startDate, dateFilter.endDate],
+    [filteredTasks, displayYear, dateFrom, dateTo],
   )
 
-  const handleYearChange = (newYear) => {
-    if (!Number.isInteger(newYear)) return
-    setSelectedMonth(null)
-    setDateFilter({
-      preset: 'YEAR',
-      displayYear: newYear,
-      startDate: `${newYear}-01-01`,
-      endDate: `${newYear}-12-31`,
-      userCustomized: true,
-    })
-  }
-
-  const handleStartDateChange = (val) => {
-    const parsedYear = val && val.length >= 4 ? parseInt(val.slice(0, 4), 10) : NaN
-    setSelectedMonth(null)
-    setDateFilter((prev) => ({
-      ...prev,
-      preset: 'CUSTOM',
-      startDate: val,
-      displayYear: Number.isInteger(parsedYear) && parsedYear > 1900 ? parsedYear : prev.displayYear,
-      userCustomized: true,
-    }))
-  }
-
-  const handleEndDateChange = (val) => {
-    setSelectedMonth(null)
-    setDateFilter((prev) => ({
-      ...prev,
-      preset: 'CUSTOM',
-      endDate: val,
-      userCustomized: true,
-    }))
-  }
-
-  const handleSelectPreset = (presetKey) => {
-    setSelectedMonth(null)
-    const next = computePresetDates(presetKey, dateFilter.displayYear, new Date())
-    setDateFilter({ ...next, userCustomized: true })
-  }
-
   const selectedMonthLabel = selectedMonth
-    ? `${THAI_MONTHS_SHORT[selectedMonth - 1]} ${dateFilter.displayYear + 543}`
+    ? `${THAI_MONTHS_SHORT[selectedMonth - 1]} ${displayYear + 543}`
     : ''
 
   const monthlyScheduleTasks = useMemo(
-    () => filterDashboardTasks(allTasks.length > 0 ? allTasks : filteredTasks, { source: selectedSource }),
-    [allTasks, filteredTasks, selectedSource],
+    () => filterDashboardTasks(allTasks.length > 0 ? allTasks : filteredTasks, { source }),
+    [allTasks, filteredTasks, source],
   )
+
+  const visibleCount = hasLiveData ? filteredTasks.length : activeSummary.total
+  const totalCount = hasLiveData ? allTasks.length : activeSummary.total
 
   if (viewMode === 'monthly') {
     return (
       <WorkOrdersMonthlyScheduleView
         tasks={monthlyScheduleTasks}
-        selectedYear={dateFilter.displayYear}
+        selectedYear={displayYear}
         selectedMonth={selectedMonth || (new Date().getMonth() + 1)}
         availableYears={availableYears}
-        onSelectYear={handleYearChange}
+        onSelectYear={(newYear) => {
+          setSelectedMonth(null)
+          setSelectedYears([String(newYear)])
+        }}
         onSelectMonth={setSelectedMonth}
         onBackToOverview={() => setViewMode('overview')}
         onNavigateToTask={onNavigateToTask}
+        onRefresh={onRefresh}
+        loading={loading}
       />
     )
   }
 
   return (
     <div className="space-y-6">
-      <DashboardFilterBar
-        selectedType={selectedType}
-        onSelectType={setSelectedType}
-        selectedSource={selectedSource}
-        onSelectSource={setSelectedSource}
-        availableYears={availableYears}
-        dateFilter={dateFilter}
-        onYearChange={handleYearChange}
-        onStartDateChange={handleStartDateChange}
-        onEndDateChange={handleEndDateChange}
-        onSelectPreset={handleSelectPreset}
-        visibleCount={hasLiveData ? filteredTasks.length : activeSummary.total}
-        totalCount={hasLiveData ? allTasks.length : activeSummary.total}
-      />
+      {/* ── UNIFIED COLLAPSIBLE FILTER BOX ── */}
+      <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
+        {/* Accordion Header */}
+        <div className="flex items-center justify-between px-3.5 py-2 cursor-pointer select-none">
+          <button
+            type="button"
+            onClick={toggleAccordion}
+            className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+            title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+            aria-expanded={isFilterOpen}
+          >
+            <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+              ค้นหา & ตัวกรอง
+            </span>
+            {visibleCount < totalCount ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                กำลังกรอง ({visibleCount}/{totalCount})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                {totalCount} งาน
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+              {hasActiveFilters && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleClearAllFilters()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation()
+                      handleClearAllFilters()
+                    }
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  title="ล้างตัวกรองทั้งหมด"
+                >
+                  <X size={11} />
+                  <span>ล้าง</span>
+                </span>
+              )}
+              <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+                {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* Collapsible Content */}
+        {isFilterOpen && (
+          <div
+            data-testid="dashboard-filter-box-content"
+            className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+          >
+            {/* Row 1: Search input (full width) + Refresh button */}
+            <div className="flex items-center gap-2 pt-0.5">
+              <div className="flex-1 min-w-0">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="ค้นหาตามรหัสงาน, รหัสเครื่อง (MC), แบบงาน, ช่าง, อาการ/รายละเอียด..."
+                  className="w-full"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={onRefresh || (() => {})}
+                disabled={loading}
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer"
+                title="รีเฟรชข้อมูล"
+                aria-label="รีเฟรชข้อมูล"
+              >
+                <RefreshCw size={15} className={loading ? 'animate-spin text-blue-500' : ''} />
+              </button>
+            </div>
+
+            {/* Row 2: Multi-Select Filter Cards (All 6 Categories + Source) */}
+            <WorkOrdersDashboardFilterCards
+              isMobile={isMobile}
+              totalCount={totalCount}
+              // 1. Date Range & Years
+              availableYears={availableYears}
+              selectedYears={selectedYears}
+              yearCounts={filterCounts.years}
+              onToggleYear={toggleYearFilter}
+              onClearYears={clearYearFilter}
+              dateFrom={dateFrom}
+              setDateFrom={setDateFrom}
+              dateTo={dateTo}
+              setDateTo={setDateTo}
+              preset={preset}
+              onSelectPreset={(p) => selectPreset(p, displayYear)}
+              // 2. Sort
+              activeSortKey={sort?.key || 'dateKey'}
+              activeSortDir={sort?.dir || 'desc'}
+              onToggleSort={toggleSort}
+              onSetSortDir={setSortDir}
+              // 3. Job Types
+              typeFilters={typeFilters}
+              typeCounts={filterCounts.types}
+              onToggleType={toggleTypeFilter}
+              onClearTypes={clearTypeFilters}
+              // 4. Status
+              statusFilters={statusFilters}
+              statusCounts={filterCounts.statuses}
+              onToggleStatus={toggleStatusFilter}
+              onClearStatuses={clearStatusFilters}
+              // 5. Causes
+              causeFilters={causeFilters}
+              causeCounts={filterCounts.causes}
+              onToggleCause={toggleCauseFilter}
+              onClearCauses={clearCauseFilters}
+              // 6. Display Limit
+              displayLimit={displayLimit}
+              onSelectDisplayLimit={setDisplayLimit}
+              // 7. Source
+              source={source}
+              onSelectSource={setSource}
+            />
+
+            {/* Row 3: Bottom utility bar (Item count string + Clear All button) */}
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80 flex-wrap gap-2 text-xs">
+              <div className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400">
+                แสดงผล {visibleCount} / {totalCount} งาน (ใบสั่งงาน + แจ้งซ่อมทุกสถานะ)
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs cursor-pointer"
+                    title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
+                  >
+                    <RotateCcw size={12} />
+                    <span>ล้างตัวกรองทั้งหมด</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       <DashboardTopKpiStrip summary={activeSummary} hasLiveData={hasLiveData} />
 
       <DashboardStatusPipeline
         statusCounts={activeSummary.statusCounts}
-        statusFilter={statusFilter}
-        onToggleStatus={setStatusFilter}
+        statusFilter={statusFilters.length === 1 ? statusFilters[0] : ''}
+        onToggleStatus={toggleStatusFilter}
       />
 
       <WorkOrdersMonthlyProgress
         monthlyProgress={monthlyProgress}
-        displayYear={dateFilter.displayYear}
+        displayYear={displayYear}
         selectedMonth={selectedMonth}
         onSelectMonth={setSelectedMonth}
         summary={activeSummary}
-        selectedType={selectedType}
-        onSelectType={setSelectedType}
+        selectedType={typeFilters.length === 1 ? typeFilters[0] : 'ALL'}
+        onSelectType={(t) => {
+          if (t === 'ALL') clearTypeFilters()
+          else toggleTypeFilter(t)
+        }}
         onOpenMonthlySchedule={(monthNum) => {
           setSelectedMonth(monthNum)
           setViewMode('monthly')
@@ -806,13 +745,14 @@ export function WorkOrdersDashboard({
 
       <WorkOrdersTrackingTable
         tasks={filteredTasks}
-        displayYear={dateFilter.preset === 'ALL_TIME' ? null : dateFilter.displayYear}
+        displayYear={preset === 'ALL_TIME' ? null : displayYear}
         selectedMonth={selectedMonth}
         selectedMonthLabel={selectedMonthLabel}
-        statusFilter={statusFilter}
+        statusFilter={statusFilters.length === 1 ? statusFilters[0] : ''}
         onClearMonth={() => setSelectedMonth(null)}
-        onClearStatusFilter={() => setStatusFilter('')}
+        onClearStatusFilter={clearStatusFilters}
         onNavigateToTask={onNavigateToTask}
+        displayLimit={displayLimit}
       />
 
       <div className="card p-5 space-y-4">
@@ -842,7 +782,12 @@ export function WorkOrdersDashboard({
 
       <DashboardProblemCauseSection
         summary={activeSummary}
-        handleDrilldownByCause={handleDrilldownByCause}
+        handleDrilldownByCause={(causeKey) => {
+          toggleCauseFilter(causeKey)
+          if (handleDrilldownByCause) {
+            handleDrilldownByCause(causeKey)
+          }
+        }}
       />
 
       <DashboardUserMetricsSection userMetrics={activeSummary.userMetrics} />

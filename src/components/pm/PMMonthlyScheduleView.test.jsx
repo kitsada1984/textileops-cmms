@@ -1417,4 +1417,23 @@ describe('PM Work Order Deletion Sync (removePMWorkOrderFromMonthlyPlan & remove
     expect(screen.getByText(/พรีวิวแผนงานบำรุงรักษาเชิงป้องกันประจำเดือน/)).toBeInTheDocument()
     expect(screen.getByText(/บริษัท เจมม่านิต จำกัด/)).toBeInTheDocument()
   })
+
+  it('renders Unified Collapsible Filter Box and toggles accordion', async () => {
+    render(<PMMonthlyScheduleView machinesList={mockMachines} />)
+
+    const filterBox = screen.getByTestId('pm-monthly-unified-filter-box')
+    expect(filterBox).toBeInTheDocument()
+    expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
+    expect(screen.getByTestId('pm-monthly-filter-box-content')).toBeInTheDocument()
+
+    // Clicking header toggles accordion
+    const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(toggleBtn)
+
+    expect(screen.queryByTestId('pm-monthly-filter-box-content')).not.toBeInTheDocument()
+
+    // Clicking again expands it
+    fireEvent.click(toggleBtn)
+    expect(screen.getByTestId('pm-monthly-filter-box-content')).toBeInTheDocument()
+  })
 })

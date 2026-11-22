@@ -12,7 +12,7 @@ import {
 } from './workOrderNormalize.js'
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
-import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, togglePersistedOpen } from './workOrderFilters.js'
+import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, togglePersistedOpen, getJobYear } from './workOrderFilters.js'
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption } from './workOrderInterruptionHandlers.js'
@@ -168,6 +168,14 @@ export function matchesWorkOrderStatusFilter(jobStatus, filterValue = 'ALL') {
 export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
   if (!filterVal || filterVal === 'ALL') return true
   const c = String(jobCause || '').trim()
+  if (Array.isArray(filterVal) || filterVal instanceof Set) {
+    const list = Array.isArray(filterVal) ? filterVal : Array.from(filterVal)
+    if (list.length === 0 || list.includes('ALL')) return true
+    return list.some((f) => {
+      if (f === 'UNSPECIFIED') return !c
+      return c === f
+    })
+  }
   if (filterVal === 'UNSPECIFIED') {
     return !c
   }
@@ -406,6 +414,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Default: the 5 pending-work statuses pre-ticked, finished / cancelled unticked.
   const [statusFilters, setStatusFilters] = useState(DEFAULT_ACTIVE_STATUS_FILTERS)
   const [causeFilter, setCauseFilter] = useState('') // '' = ALL, 'คน', 'เครื่องจักร', 'วัตถุดิบ', 'UNSPECIFIED'
+  const [causeFilters, setCauseFilters] = useState([]) // Multi-select array of causes
+  const [selectedYears, setSelectedYears] = useState([])
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [sort, setSort] = useState({ key: '', dir: 'asc' })
   const [showDeleted, setShowDeleted] = useState(false)
 
   // Collapsible Filter Panels with localStorage persistence
@@ -459,7 +472,31 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Toggle helper for Problem Cause Filter Cards
   const toggleCauseFilter = (val) => {
+    setCauseFilters((prev) => nextMultiFilter(prev, val))
     setCauseFilter(nextCauseFilter(causeFilter, val))
+  }
+
+  const toggleYearFilter = (yr) => {
+    setSelectedYears((prev) => nextMultiFilter(prev, yr))
+  }
+
+  const clearYearFilter = () => {
+    setSelectedYears([])
+    setDateFrom('')
+    setDateTo('')
+  }
+
+  const toggleSort = (key) => {
+    setSort((prev) => {
+      if (prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      }
+      return { key, dir: 'asc' }
+    })
+  }
+
+  const setSortDir = (dir) => {
+    setSort((prev) => ({ ...prev, dir }))
   }
 
   // Interactive Quick Drilldown from Dashboard to Records Tab
@@ -707,6 +744,27 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Active jobs list filter with legacy and new column normalization
   const allJobs = useMemo(() => normalizeAllJobs(rawJobs), [rawJobs])
 
+  // Dynamic available years and counts
+  const availableYears = useMemo(() => {
+    const yearSet = new Set()
+    allJobs.forEach((j) => {
+      const yr = getJobYear(j)
+      if (yr) yearSet.add(yr)
+    })
+    return Array.from(yearSet).sort((a, b) => b.localeCompare(a))
+  }, [allJobs])
+
+  const yearCounts = useMemo(() => {
+    const counts = { ALL: 0 }
+    const relevant = allJobs.filter((j) => (showDeleted ? isDeletedRecord(j) : !isDeletedRecord(j)))
+    counts.ALL = relevant.length
+    relevant.forEach((j) => {
+      const yr = getJobYear(j)
+      if (yr) counts[yr] = (counts[yr] || 0) + 1
+    })
+    return counts
+  }, [allJobs, showDeleted])
+
   // Live counts for Job Types filter cards
   const typeCounts = useMemo(() => computeTypeCounts(allJobs, showDeleted), [allJobs, showDeleted])
 
@@ -716,7 +774,25 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Live counts for Problem Cause filter cards
   const causeCounts = useMemo(() => computeCauseCounts(allJobs, showDeleted), [allJobs, showDeleted])
 
-  const filteredJobs = useMemo(() => filterWorkOrderJobs(allJobs, { showDeleted, typeFilters, statusFilters, causeFilter, search }), [allJobs, typeFilters, statusFilters, showDeleted, search]);
+  const effectiveCauseFilter = useMemo(() => {
+    if (causeFilters.length > 0) return causeFilters
+    return causeFilter
+  }, [causeFilters, causeFilter])
+
+  const filteredJobs = useMemo(
+    () => filterWorkOrderJobs(allJobs, {
+      showDeleted,
+      typeFilters,
+      statusFilters,
+      causeFilter: effectiveCauseFilter,
+      search,
+      selectedYears,
+      dateFrom,
+      dateTo,
+      sort,
+    }),
+    [allJobs, typeFilters, statusFilters, effectiveCauseFilter, showDeleted, search, selectedYears, dateFrom, dateTo, sort]
+  );
 
   // KPI Breakdown Calculations
   const kpiStats = useMemo(() => computeKpiStats(allJobs, kpiTargets), [allJobs, kpiTargets])
@@ -1219,6 +1295,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           setKpiModalOpen={setKpiModalOpen}
           handleDrilldownByCause={handleDrilldownByCause}
           onNavigateToTask={handleNavigateFromDashboard}
+          onRefresh={async () => {
+            if (typeof loadJobs === 'function') await loadJobs()
+            if (typeof loadRepairRequests === 'function') await loadRepairRequests()
+          }}
+          loading={jobsLoading}
         />
       )}
 
@@ -1242,6 +1323,21 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           setStatusFilters={setStatusFilters}
           causeFilter={causeFilter}
           setCauseFilter={setCauseFilter}
+          causeFilters={causeFilters}
+          setCauseFilters={setCauseFilters}
+          availableYears={availableYears}
+          selectedYears={selectedYears}
+          yearCounts={yearCounts}
+          toggleYearFilter={toggleYearFilter}
+          clearYearFilter={clearYearFilter}
+          dateFrom={dateFrom}
+          setDateFrom={setDateFrom}
+          dateTo={dateTo}
+          setDateTo={setDateTo}
+          sort={sort}
+          toggleSort={toggleSort}
+          setSortDir={setSortDir}
+          allJobs={allJobs}
           showDeleted={showDeleted}
           setShowDeleted={setShowDeleted}
           isTypeFilterOpen={isTypeFilterOpen}

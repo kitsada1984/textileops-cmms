@@ -170,6 +170,7 @@ export function WorkOrdersTrackingTable({
   onClearMonth,
   onClearStatusFilter,
   onNavigateToTask,
+  displayLimit = 25,
 }) {
   const [quickChip, setQuickChip] = useState('ALL')
   const [hoveredKey, setHoveredKey] = useState(null)
@@ -184,7 +185,8 @@ export function WorkOrdersTrackingTable({
   const cancelledCount = monthScoped.filter((t) => t.isCancelled).length
 
   const filteredRows = filterTrackingRows(tasks, { selectedMonth, displayYear, quickChip, statusFilter })
-  const visibleRows = showAllRows ? filteredRows : filteredRows.slice(0, 25)
+  const limitNumber = displayLimit === 'ALL' ? Infinity : (typeof displayLimit === 'number' ? displayLimit : 25)
+  const visibleRows = (showAllRows || displayLimit === 'ALL') ? filteredRows : filteredRows.slice(0, limitNumber)
 
   const hoveredTask = filteredRows.find((t) => t.key === hoveredKey) || null
   const pinnedTask = filteredRows.find((t) => t.key === pinnedKey) || null
@@ -371,14 +373,14 @@ export function WorkOrdersTrackingTable({
               })}
             </div>
 
-            {filteredRows.length > 25 && (
+            {filteredRows.length > (limitNumber || 25) && (
               <div className="pt-2 text-center">
                 <button
                   type="button"
                   onClick={() => setShowAllRows((prev) => !prev)}
                   className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                 >
-                  {showAllRows ? 'ย่อแสดง 25 รายการแรก' : `แสดงทั้งหมด (${filteredRows.length} รายการ)`}
+                  {showAllRows ? `ย่อแสดง ${limitNumber} รายการแรก` : `แสดงทั้งหมด (${filteredRows.length} รายการ)`}
                 </button>
               </div>
             )}

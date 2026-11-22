@@ -1,8 +1,11 @@
-import React from 'react'
+import { useState, useCallback } from 'react'
 import {
   X,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
 import SearchInput from '../../components/ui/SearchInput'
 import MachinesFilterCards from './MachinesFilterCards'
@@ -14,8 +17,6 @@ export default function MachinesFilterBar({ logic }) {
     canAdd,
     loading,
     load,
-    stats,
-    typeStats = [],
     search,
     setSearch,
     filterSort,
@@ -30,15 +31,33 @@ export default function MachinesFilterBar({ logic }) {
     setQuickStatus,
     quickType = 'ALL',
     setQuickType,
-    toggleTypeFilter,
     hasActiveFilters,
     clearAllFilters,
   } = logic
 
+  const [isFilterOpen, setIsFilterOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem('machines_filter_open')
+      return saved !== null ? JSON.parse(saved) : true
+    } catch {
+      return true
+    }
+  })
+
+  const toggleFilter = useCallback(() => {
+    setIsFilterOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('machines_filter_open', JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
+
   const totalCount = data.length
   const displayedCount = displayRows.length
-  const isAllZones = activeLocationFilters.length === 0
-  const isAllTypes = quickType === 'ALL'
 
   const renderActiveTags = () => {
     if (!hasActiveFilters) return null
@@ -172,56 +191,122 @@ export default function MachinesFilterBar({ logic }) {
   }
 
   return (
-    <div className="p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md shadow-xs space-y-3">
-      {/* Row 1: Search & Primary Action Controls */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 flex-1">
-          <div className="flex-1 max-w-md">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t('mc_search_ph') || 'ค้นหาเครื่องจักร...'}
-              className="w-full"
-            />
-          </div>
-        </div>
+    <div
+      data-testid="machines-filter-bar-card"
+      className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md shadow-xs overflow-hidden transition-all"
+    >
+      {/* Accordion Header Bar (Collapsible in PC & Tablet) */}
+      <div className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer select-none bg-slate-50/50 dark:bg-slate-800/40">
+        <button
+          type="button"
+          onClick={toggleFilter}
+          className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+          title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+          aria-expanded={isFilterOpen}
+        >
+          <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+          <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+            ค้นหา & ตัวกรอง
+          </span>
 
-        <div className="flex items-center gap-2">
-          <GoogleSheetSyncButton
-            type="machines"
-            data={displayRows}
-            label={t('sync_sheets') || 'Google Sheets'}
-          />
-          <button
-            type="button"
-            onClick={load}
-            disabled={loading}
-            className="btn-outline p-2"
-            title="รีเฟรชข้อมูล"
-            aria-label="รีเฟรชข้อมูล"
-          >
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-          </button>
-          {canAdd && (
-            <button
-              type="button"
-              onClick={openNew}
-              className="btn-primary flex items-center gap-1.5 text-xs font-semibold px-3 py-2"
-            >
-              <Plus size={15} />
-              <span>{t('mc_btn_add')}</span>
-            </button>
+          {/* Active / Total Count Badge */}
+          {hasActiveFilters ? (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+              กำลังกรอง ({displayedCount}/{totalCount})
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+              {totalCount} เครื่อง
+            </span>
           )}
+
+          {/* Header Action Badges & Chevron */}
+          <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
+            {hasActiveFilters && (
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  clearAllFilters?.()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    clearAllFilters?.()
+                  }
+                }}
+                className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                title="ล้างตัวกรองทั้งหมด"
+              >
+                <X size={11} />
+                <span>ล้าง</span>
+              </span>
+            )}
+            <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
+              {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </div>
+          </div>
+        </button>
+      </div>
+
+      {/* Collapsible Content (Visible when isFilterOpen is true) */}
+      {isFilterOpen && (
+        <div
+          data-testid="machines-filter-bar-content"
+          className="p-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3"
+        >
+          {/* Row 1: Search & Primary Action Controls */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-1">
+              <div className="flex-1 max-w-md">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t('mc_search_ph') || 'ค้นหาเครื่องจักร...'}
+                  className="w-full"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <GoogleSheetSyncButton
+                type="machines"
+                data={displayRows}
+                label={t('sync_sheets') || 'Google Sheets'}
+              />
+              <button
+                type="button"
+                onClick={load}
+                disabled={loading}
+                className="btn-outline p-2"
+                title="รีเฟรชข้อมูล"
+                aria-label="รีเฟรชข้อมูล"
+              >
+                <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              </button>
+              {canAdd && (
+                <button
+                  type="button"
+                  onClick={openNew}
+                  className="btn-primary flex items-center gap-1.5 text-xs font-semibold px-3 py-2"
+                >
+                  <Plus size={15} />
+                  <span>{t('mc_btn_add')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Multi-Dimensional Multi-Select Filter Cards */}
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+            <MachinesFilterCards logic={logic} isMobile={false} />
+          </div>
+
+          {/* Row 3: Active Filters & Clear All Strip */}
+          {renderActiveTags()}
         </div>
-      </div>
-
-      {/* Row 2: Multi-Dimensional Multi-Select Filter Cards */}
-      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
-        <MachinesFilterCards logic={logic} isMobile={false} />
-      </div>
-
-      {/* Row 3: Active Filters & Clear All Strip */}
-      {renderActiveTags()}
+      )}
     </div>
   )
 }

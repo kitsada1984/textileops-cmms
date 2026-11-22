@@ -89,6 +89,17 @@ describe('NeedleCondition characterization', () => {
     expect(screen.getAllByText('ซีเรียล (Serial)').length).toBeGreaterThan(0)
   })
 
+  it('renders top action buttons row directly below sub-tab menu', async () => {
+    render(<NeedleCondition />)
+    await screen.findAllByText('SN-001')
+
+    const actionRow = screen.getByTestId('needle-condition-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+    expect(screen.getByText('สแกน QR บันทึกสภาพเข็ม')).toBeInTheDocument()
+    expect(screen.getByText('เพิ่มข้อมูล')).toBeInTheDocument()
+    expect(screen.getByTitle('รีเฟรชข้อมูล')).toBeInTheDocument()
+  })
+
   it('opens the entry form modal from the toolbar button', async () => {
     render(<NeedleCondition />)
     await screen.findAllByText('SN-001')

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CalendarRange,
   ScrollText,
@@ -19,12 +19,10 @@ import { useRealtimeTables } from '../../api/realtimeSync'
 import { AuditLogAPI, CylinderAPI, PMPlanAPI, CenterCheckAPI, PM_TYPE, PM_STATUS, WO_PRIORITY, countWorkingDaysExcludingSundays } from '../../api/entities'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import StatusBadge from '../../components/ui/StatusBadge'
-import SearchInput from '../../components/ui/SearchInput'
 import { useT } from '../../contexts/LanguageContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
-import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { applyFilterSort } from '../../utils/filterSort'
 import { uploadMedia } from '../../modules/media'
 import { useAuth } from '../../contexts/AuthContext'
@@ -60,6 +58,7 @@ import {
   getPMCycleValue,
 } from './pmHelpers.jsx'
 import { PMTabNav } from './pmTabNav.jsx'
+import PMPlanActionButtons from './PMPlanActionButtons.jsx'
 import { PMToolbar } from './pmToolbar.jsx'
 import { PMPlanTable } from './pmPlanTable.jsx'
 import { PMSyncModal } from './pmSyncModal.jsx'
@@ -779,26 +778,138 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     return counts
   }, [normalizedRows])
 
-  const pmLocationOptions = useMemo(() => {
-    const seen = new Set()
-    return normalizedRows
-      .map((row) => String(row.Location || '').trim())
-      .filter(Boolean)
-      .filter((value) => {
-        const key = value.toLowerCase()
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      .sort((a, b) => a.localeCompare(b, 'th', { numeric: true, sensitivity: 'base' }))
-      .map((value) => ({ value, label: value }))
+  const typeStats = useMemo(() => {
+    return [
+      { key: 'S', label: 'Single Jersey', count: typeSummary.S },
+      { key: 'D', label: 'Double Jersey', count: typeSummary.D },
+      { key: 'Jac.', label: 'Jacquard', count: typeSummary.Jac },
+    ]
+  }, [typeSummary])
+
+  const locationStats = useMemo(() => {
+    const counts = {}
+    normalizedRows.forEach((row) => {
+      const loc = String(row.Location || '').trim()
+      if (loc) {
+        counts[loc] = (counts[loc] || 0) + 1
+      }
+    })
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true, sensitivity: 'base' }))
   }, [normalizedRows])
+
+  const pmLocationOptions = useMemo(() => {
+    return locationStats.map((loc) => ({ value: loc.name, label: loc.name }))
+  }, [locationStats])
 
   const pmTypeFilterOptions = useMemo(() => [
     { value: 'S', label: 'Single Jersey (S)' },
     { value: 'D', label: 'Double Jersey (D)' },
     { value: 'Jac.', label: 'Jacquard (Jac.)' },
   ], [])
+
+  const activeLocationFilters = useMemo(() => {
+    const l = filterSort.filters?.Location
+    if (Array.isArray(l)) return l
+    if (l && l !== 'ALL') return [String(l)]
+    return []
+  }, [filterSort.filters?.Location])
+
+  const activeTypeFilters = useMemo(() => {
+    const t = filterSort.filters?.Type
+    if (Array.isArray(t)) return t
+    if (t && t !== 'ALL') return [String(t)]
+    return []
+  }, [filterSort.filters?.Type])
+
+  const activeSortKey = filterSort.sort?.key || ''
+  const activeSortDir = filterSort.sort?.dir || 'asc'
+
+  const toggleLocationFilter = useCallback((locName) => {
+    setFilterSort((p) => {
+      const cur = p.filters?.Location
+      const arr = Array.isArray(cur) ? cur : (cur && cur !== 'ALL' ? [cur] : [])
+      const exists = arr.some((x) => String(x).toLowerCase() === String(locName).toLowerCase())
+      const next = exists
+        ? arr.filter((x) => String(x).toLowerCase() !== String(locName).toLowerCase())
+        : [...arr, locName]
+      const nextFilters = { ...p.filters }
+      if (next.length === 0) {
+        delete nextFilters.Location
+      } else {
+        nextFilters.Location = next
+      }
+      return { ...p, filters: nextFilters }
+    })
+  }, [])
+
+  const clearLocationFilters = useCallback(() => {
+    setFilterSort((p) => {
+      const nextFilters = { ...p.filters }
+      delete nextFilters.Location
+      return { ...p, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleTypeFilter = useCallback((typeName) => {
+    setFilterSort((p) => {
+      const cur = p.filters?.Type
+      const arr = Array.isArray(cur) ? cur : (cur && cur !== 'ALL' ? [cur] : [])
+      const exists = arr.some((x) => String(x).toLowerCase() === String(typeName).toLowerCase())
+      const next = exists
+        ? arr.filter((x) => String(x).toLowerCase() !== String(typeName).toLowerCase())
+        : [...arr, typeName]
+      const nextFilters = { ...p.filters }
+      if (next.length === 0) {
+        delete nextFilters.Type
+      } else {
+        nextFilters.Type = next
+      }
+      return { ...p, filters: nextFilters }
+    })
+  }, [])
+
+  const clearTypeFilters = useCallback(() => {
+    setFilterSort((p) => {
+      const nextFilters = { ...p.filters }
+      delete nextFilters.Type
+      return { ...p, filters: nextFilters }
+    })
+  }, [])
+
+  const handleToggleSort = useCallback((sortKey) => {
+    setFilterSort((p) => {
+      if (p.sort?.key === sortKey) {
+        return { ...p, sort: { key: sortKey, dir: p.sort?.dir === 'asc' ? 'desc' : 'asc' } }
+      }
+      return { ...p, sort: { key: sortKey, dir: 'asc' } }
+    })
+  }, [])
+
+  const handleSetSortDir = useCallback((dir) => {
+    setFilterSort((p) => ({
+      ...p,
+      sort: { ...p.sort, dir },
+    }))
+  }, [])
+
+  const hasActiveFilters = useMemo(() => {
+    const hasSearch = !!search?.trim()
+    const hasSort = !!filterSort.sort?.key
+    const hasLoc = activeLocationFilters.length > 0
+    const hasType = activeTypeFilters.length > 0
+    const hasOthers = Object.entries(filterSort.filters || {}).some(([k, v]) => {
+      if (k === 'Location' || k === 'Type') return false
+      return Array.isArray(v) ? v.length > 0 : !!v
+    })
+    return hasSearch || hasSort || hasLoc || hasType || hasOthers
+  }, [search, filterSort, activeLocationFilters, activeTypeFilters])
+
+  const clearAllFilters = useCallback(() => {
+    setSearch('')
+    setFilterSort(INIT_FS)
+  }, [setSearch])
 
   const wbCols = useWebBuilderMenu('/pm')
   const normalizedWbCols = useMemo(() => (wbCols && wbCols.length > 0)
@@ -820,10 +931,36 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     const key = col.field || col.key
     const label = pmColumnLabel(col, t)
     if (key === 'Location') {
-      return { key, label, sortable: true, filter: { type: 'select', opts: pmLocationOptions } }
+      return {
+        key,
+        label,
+        sortable: true,
+        filter: { type: 'select', opts: pmLocationOptions, multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0) || val === 'ALL') return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Location || '').trim().toLowerCase()
+          return list.some((l) => rowVal === String(l).trim().toLowerCase())
+        },
+      }
     }
     if (key === 'Type') {
-      return { key, label, sortable: true, filter: { type: 'select', opts: pmTypeFilterOptions } }
+      return {
+        key,
+        label,
+        sortable: true,
+        filter: { type: 'select', opts: pmTypeFilterOptions, multi: true },
+        matcher: (row, val) => {
+          if (!val || (Array.isArray(val) && val.length === 0) || val === 'ALL') return true
+          const list = Array.isArray(val) ? val : [val]
+          const rowVal = String(row.Type || '').trim().toLowerCase()
+          const TYPE_MAP = { s: 'single', d: 'double', 'jac.': 'jacquard' }
+          return list.some((t) => {
+            const target = String(t).trim().toLowerCase()
+            return rowVal === target || (TYPE_MAP[rowVal] && TYPE_MAP[rowVal] === target)
+          })
+        },
+      }
     }
     if (key === 'Status') {
       return { key, label, sortable: true, filter: { type: 'select', opts: PM_STATUS.map((s) => ({ value: s.value, label: s.label })) } }
@@ -1276,10 +1413,43 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         />
       ) : (
         <>
+          {/* ── TOP UTILITY ACTION BUTTONS ROW (Placed directly below menu tabs, matching Cylinders / Work Orders) ── */}
+          <PMPlanActionButtons
+            cols={cols}
+            displayRows={displayRows}
+            totalCount={cylinderDrivenPMRows.length}
+            syncLatestFromCenterCheck={syncLatestFromCenterCheck}
+            syncingPM={syncingPM}
+            getPMCylinderType={getPMCylinderType}
+            canAdd={canAdd}
+            openSyncPMModal={openSyncPMModal}
+            cylinderPMSource={cylinderPMSource}
+          />
+
           <PMTypeCards filterSort={filterSort} setFilterSort={setFilterSort} typeSummary={typeSummary} />
 
-
-          <PMToolbar search={search} setSearch={setSearch} openSyncPMModal={openSyncPMModal} syncingPM={syncingPM} canAdd={canAdd} cylinderPMSource={cylinderPMSource} FS_COLS={FS_COLS} filterSort={filterSort} setFilterSort={setFilterSort} cols={cols} displayRows={displayRows} syncLatestFromCenterCheck={syncLatestFromCenterCheck} getPMCylinderType={getPMCylinderType} />
+          <PMToolbar
+            search={search}
+            setSearch={setSearch}
+            loading={loading}
+            load={load}
+            totalCount={cylinderDrivenPMRows.length}
+            displayedCount={displayRows.length}
+            activeSortKey={activeSortKey}
+            activeSortDir={activeSortDir}
+            onToggleSort={handleToggleSort}
+            onSetSortDir={handleSetSortDir}
+            locationStats={locationStats}
+            activeLocationFilters={activeLocationFilters}
+            onToggleLocation={toggleLocationFilter}
+            onClearLocations={clearLocationFilters}
+            typeStats={typeStats}
+            activeTypeFilters={activeTypeFilters}
+            onToggleType={toggleTypeFilter}
+            onClearTypes={clearTypeFilters}
+            hasActiveFilters={hasActiveFilters}
+            clearAllFilters={clearAllFilters}
+          />
 
 
           {/* ── DATA TABLE ────────────────────────────────────────── */}

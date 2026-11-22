@@ -256,4 +256,76 @@ describe('WorkOrdersMonthlyScheduleView', () => {
     expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
     expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
   })
+
+  it('collapses and expands the Unified Collapsible Filter Box', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    // Accordion header & content are present
+    expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
+    expect(screen.getByTestId('monthly-schedule-filter-box-content')).toBeInTheDocument()
+
+    // Click header to collapse
+    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
+    expect(screen.queryByTestId('monthly-schedule-filter-box-content')).not.toBeInTheDocument()
+
+    // Click header to expand
+    fireEvent.click(screen.getByText('ค้นหา & ตัวกรอง'))
+    expect(screen.getByTestId('monthly-schedule-filter-box-content')).toBeInTheDocument()
+  })
+
+  it('triggers onRefresh when clicking the refresh button next to search', () => {
+    const onRefresh = vi.fn()
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+        onRefresh={onRefresh}
+      />
+    )
+
+    const refreshBtn = screen.getByRole('button', { name: 'รีเฟรชข้อมูล' })
+    fireEvent.click(refreshBtn)
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears all active filters when Clear All button is clicked', () => {
+    render(
+      <WorkOrdersMonthlyScheduleView
+        tasks={mockTasks}
+        selectedYear={2026}
+        selectedMonth={11}
+        onSelectYear={vi.fn()}
+        onSelectMonth={vi.fn()}
+        onBackToOverview={vi.fn()}
+        onNavigateToTask={vi.fn()}
+      />
+    )
+
+    const searchInput = screen.getByPlaceholderText(/ค้นหา M\/C, Design, KI/)
+    fireEvent.change(searchInput, { target: { value: 'RIB' } })
+    expect(screen.getByText(/กำลังกรอง \(1\/2\)/)).toBeInTheDocument()
+
+    const clearAllBtn = screen.getByRole('button', { name: /ล้างตัวกรอง/ })
+    fireEvent.click(clearAllBtn)
+
+    expect(searchInput.value).toBe('')
+    expect(screen.getByText('2 รายการ')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-001')).toBeInTheDocument()
+    expect(screen.getByTestId('gantt-row-WO-202611-002')).toBeInTheDocument()
+  })
 })

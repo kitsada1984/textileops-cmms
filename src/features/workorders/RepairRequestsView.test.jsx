@@ -195,4 +195,57 @@ describe('RepairRequests characterization', () => {
 
     expect(window.confirm).toHaveBeenCalledWith('ยืนยันการลบรายการนี้?')
   })
+
+  it('renders action buttons row with แจ้งซ่อมใหม่ and GoogleSheetSyncButton at the top', async () => {
+    render(<RepairRequests />)
+    await screen.findAllByText('รอแก้ไข')
+
+    const actionRow = screen.getByTestId('repair-requests-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+    expect(actionRow).toHaveClass('overflow-x-auto')
+
+    const addBtn = screen.getByText('แจ้งซ่อมใหม่')
+    expect(actionRow).toContainElement(addBtn)
+
+    const syncBtn = screen.getByText('อัปเดต Sheet')
+    expect(actionRow).toContainElement(syncBtn)
+  })
+
+  it('renders Unified Collapsible Filter Box with search input, refresh button, and all 5 filter categories', async () => {
+    render(<RepairRequests />)
+    await screen.findAllByText('รอแก้ไข')
+
+    // 1. Accordion header
+    const accordionToggle = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    expect(accordionToggle).toBeInTheDocument()
+
+    // 2. Filter content
+    const filterBox = screen.getByTestId('repair-requests-filter-box-content')
+    expect(filterBox).toBeInTheDocument()
+
+    // 3. Search and refresh in Row 1
+    expect(screen.getByPlaceholderText('rr_search')).toBeInTheDocument()
+    expect(screen.getByTitle('refresh')).toBeInTheDocument()
+
+    // 4. All 5 Filter Categories
+    expect(screen.getByTestId('repair-requests-date-container')).toBeInTheDocument()
+    expect(screen.getByTestId('repair-requests-sort-container')).toBeInTheDocument()
+    expect(screen.getByTestId('repair-requests-type-filter-container')).toBeInTheDocument()
+    expect(screen.getByTestId('repair-requests-status-filter-container')).toBeInTheDocument()
+    expect(screen.getByTestId('repair-requests-cause-filter-container')).toBeInTheDocument()
+  })
+
+  it('toggles accordion open and closed', async () => {
+    render(<RepairRequests />)
+    await screen.findAllByText('รอแก้ไข')
+
+    const accordionToggle = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    expect(screen.getByTestId('repair-requests-filter-box-content')).toBeInTheDocument()
+
+    fireEvent.click(accordionToggle)
+    expect(screen.queryByTestId('repair-requests-filter-box-content')).not.toBeInTheDocument()
+
+    fireEvent.click(accordionToggle)
+    expect(screen.getByTestId('repair-requests-filter-box-content')).toBeInTheDocument()
+  })
 })

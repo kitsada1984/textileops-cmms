@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import CenterCheck from './CenterCheck'
 
@@ -189,12 +189,52 @@ describe('CenterCheck characterization', () => {
     expect(await screen.findAllByText(/รูปถ่ายสภาพเข็ม \/ ชิ้นส่วน/)).not.toHaveLength(0)
   })
 
-  it('shows the page header with entry actions', async () => {
+  it('shows entry actions in top action row', async () => {
     render(<CenterCheck />)
     await screen.findAllByText('CS-S-001')
 
-    expect(screen.getAllByText('บันทึกประวัติการตั้งศูนย์เครื่องถักกลม').length).toBeGreaterThan(0)
     expect(screen.getAllByText('เช็คศูนย์ Single Jersey').length).toBeGreaterThan(0)
     expect(screen.getAllByText('เช็คศูนย์ Double Jersey').length).toBeGreaterThan(0)
+  })
+
+  it('renders unified collapsible filter box and filters by multi-select cards', async () => {
+    render(<CenterCheck />)
+    await screen.findAllByText('CS-S-001')
+
+    // Unified filter box is rendered
+    expect(screen.getByTestId('center-check-unified-filter-box')).toBeInTheDocument()
+    expect(screen.getByText('ค้นหา & ตัวกรอง')).toBeInTheDocument()
+
+    // Filter cards are visible
+    expect(screen.getByTestId('center-check-sort-container')).toBeInTheDocument()
+    expect(screen.getByTestId('center-check-mc-filter-row')).toBeInTheDocument()
+    expect(screen.getByTestId('center-check-type-filter-row')).toBeInTheDocument()
+    expect(screen.getByTestId('center-check-status-filter-row')).toBeInTheDocument()
+
+    // Filter by Double Jersey type using the filter row specifically
+    const typeRow = screen.getByTestId('center-check-type-filter-row')
+    fireEvent.click(within(typeRow).getByText('Double Jersey'))
+
+    await waitFor(() => {
+      expect(screen.queryAllByText('CS-S-001')).toHaveLength(0)
+      expect(screen.getAllByText('CS-D-001')).not.toHaveLength(0)
+    })
+
+    // Filter by MC-01 (should return empty since CS-D-001 is on MC-02)
+    const mcRow = screen.getByTestId('center-check-mc-filter-row')
+    fireEvent.click(within(mcRow).getByText('MC-01'))
+
+    await waitFor(() => {
+      expect(screen.queryAllByText('CS-D-001')).toHaveLength(0)
+      expect(screen.getAllByText('ยังไม่มีประวัติการเช็คศูนย์')).not.toHaveLength(0)
+    })
+
+    // Reset filters using clear button
+    fireEvent.click(screen.getByTitle('ล้างตัวกรองกลับเป็นค่าเริ่มต้น'))
+
+    await waitFor(() => {
+      expect(screen.getAllByText('CS-S-001')).not.toHaveLength(0)
+      expect(screen.getAllByText('CS-D-001')).not.toHaveLength(0)
+    })
   })
 })

@@ -11,8 +11,62 @@ import { isDeletedRecord } from './workOrderNormalize.js'
 // The default pending-only view comes from the pre-ticked statusFilters
 // (DEFAULT_ACTIVE_STATUS_FILTERS), not from this function: an empty
 // selection still means ALL, including finished work.
-export function filterWorkOrderJobs(allJobs, { showDeleted, typeFilters, statusFilters, causeFilter, search }) {
-  return allJobs.filter((job) => {
+export function getJobYear(job) {
+  if (!job) return ''
+  const d = job.StartDate || job['Start Date'] || job.Date || job.date || (job.created_at ? String(job.created_at).slice(0, 10) : '')
+  if (!d) return ''
+  const m = String(d).match(/\b(20\d{2}|19\d{2})\b/)
+  return m ? m[1] : ''
+}
+
+export function getJobDate(job) {
+  if (!job) return ''
+  const d = job.StartDate || job['Start Date'] || job.Date || job.date || (job.created_at ? String(job.created_at).slice(0, 10) : '')
+  return String(d || '').slice(0, 10)
+}
+
+export function sortWorkOrderJobs(jobs, sort = {}) {
+  const { key, dir = 'asc' } = sort || {}
+  if (!key) return jobs
+
+  return [...jobs].sort((a, b) => {
+    let valA = ''
+    let valB = ''
+
+    if (key === 'MC' || key === 'mc') {
+      valA = String(a?.MC || a?.mc || '')
+      valB = String(b?.MC || b?.mc || '')
+    } else if (key === 'Design' || key === 'design') {
+      valA = String(a?.Design || a?.design || '')
+      valB = String(b?.Design || b?.design || '')
+    } else if (key === 'Date' || key === 'date') {
+      valA = getJobDate(a)
+      valB = getJobDate(b)
+    } else if (key === 'Job_ID' || key === 'jobId') {
+      valA = String(a?.Job_ID || a?.['Job ID'] || a?.id || '')
+      valB = String(b?.Job_ID || b?.['Job ID'] || b?.id || '')
+    } else {
+      valA = String(a?.[key] || '')
+      valB = String(b?.[key] || '')
+    }
+
+    const cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' })
+    return dir === 'desc' ? -cmp : cmp
+  })
+}
+
+export function filterWorkOrderJobs(allJobs, {
+  showDeleted = false,
+  typeFilters = [],
+  statusFilters = [],
+  causeFilter = '',
+  search = '',
+  selectedYears = [],
+  dateFrom = '',
+  dateTo = '',
+  sort = { key: '', dir: 'asc' },
+} = {}) {
+  const filtered = allJobs.filter((job) => {
     const isDel = isDeletedRecord(job)
     if (!showDeleted && isDel) return false
     if (showDeleted && !isDel) return false
@@ -21,7 +75,16 @@ export function filterWorkOrderJobs(allJobs, { showDeleted, typeFilters, statusF
     if (!matchesWorkOrderStatusFilter(job.Status, statusFilters)) return false
     if (!matchesWorkOrderProblemCauseFilter(job.ProblemCause || job.problem_cause, causeFilter)) return false
 
-    if (search.trim()) {
+    if (selectedYears && selectedYears.length > 0 && !selectedYears.includes('ALL')) {
+      const yr = getJobYear(job)
+      if (!yr || !selectedYears.includes(yr)) return false
+    }
+
+    const jobDate = getJobDate(job)
+    if (dateFrom && jobDate && jobDate < dateFrom) return false
+    if (dateTo && jobDate && jobDate > dateTo) return false
+
+    if (search && search.trim()) {
       const q = search.toLowerCase()
       const match =
         String(job.Job_ID || job['Job ID'] || '').toLowerCase().includes(q) ||
@@ -38,6 +101,8 @@ export function filterWorkOrderJobs(allJobs, { showDeleted, typeFilters, statusF
     }
     return true
   })
+
+  return sortWorkOrderJobs(filtered, sort)
 }
 
 // Multi-select value-toggle cores moved verbatim out of the WorkOrders
