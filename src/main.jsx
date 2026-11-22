@@ -3,6 +3,12 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import './index.css'
+import { setupDesktopHorizontalScroll } from './utils/horizontalScroll'
+
+// Enable desktop mouse horizontal scrolling (wheel & drag-to-scroll) for overflow rows
+if (typeof window !== 'undefined') {
+  setupDesktopHorizontalScroll()
+}
 
 // Global handler for Vite dynamic import & chunk preload errors (deployment version mismatch)
 if (typeof window !== 'undefined') {
