@@ -1,6 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
-  Plus,
   RefreshCw,
   ArrowLeftRight,
   Settings2,
@@ -974,12 +973,14 @@ export default function Cylinders() {
       {isMobile ? (
         /* Mobile Collapsible Search & Filter Card (ADR-0002 / ADR-0017) */
         <div className="sticky top-0 z-20 -mx-3 px-3 py-1.5 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 transition-colors space-y-1.5">
-          {/* Row of 3 Action Buttons (Placed ABOVE the search box, single row, 40% smaller) */}
+          {/* Row of Action Buttons (Placed ABOVE the search box, single row, 40% smaller) */}
           <CylinderActionButtons
             cols={cols}
             displayRows={displayRows}
             totalCount={data.length}
             onOpenBatchQr={() => setBatchQrOpen(true)}
+            canAdd={canAdd}
+            onOpenNew={openNew}
             canEdit={canEdit}
             onOpenSwap={openSwapWithLatestData}
             onOpenSwapCfg={() => setSwapCfgOpen(true)}
@@ -1129,6 +1130,8 @@ export default function Cylinders() {
               displayRows={displayRows}
               totalCount={data.length}
               onOpenBatchQr={() => setBatchQrOpen(true)}
+              canAdd={canAdd}
+              onOpenNew={openNew}
               canEdit={canEdit}
               onOpenSwap={openSwapWithLatestData}
               onOpenSwapCfg={() => setSwapCfgOpen(true)}
@@ -1220,17 +1223,6 @@ export default function Cylinders() {
                       <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                       <span className="hidden sm:inline">{t('refresh')}</span>
                     </button>
-
-                    {canAdd && (
-                      <button
-                        type="button"
-                        onClick={openNew}
-                        className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
-                      >
-                        <Plus size={15} />
-                        <span>{t('cyl_add')}</span>
-                      </button>
-                    )}
                   </div>
                 </div>
 

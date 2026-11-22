@@ -1,9 +1,10 @@
 // src/features/cylinders/CylinderActionButtons.jsx
-// Compact Utility Action Buttons for Cylinders (Google Sheet Sync, Batch QR, Swap Cylinder)
+// Compact Utility Action Buttons for Cylinders (Add Cylinder, Google Sheet Sync, Batch QR, Swap Cylinder)
 // Sized 40% smaller (~28px height) for clean, single-row mobile ergonomics.
 
 import React from 'react'
-import { QrCode, ArrowLeftRight, Settings2, RefreshCw } from 'lucide-react'
+import { Plus, QrCode, ArrowLeftRight, Settings2, RefreshCw } from 'lucide-react'
+import { useT } from '../../contexts/LanguageContext'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import { getCylinderImageUrl, stripCylinderImageMeta } from '../../utils/cylinderImage'
 
@@ -12,17 +13,34 @@ export default function CylinderActionButtons({
   displayRows,
   totalCount,
   onOpenBatchQr,
+  canAdd,
+  onOpenNew,
   canEdit,
   onOpenSwap,
   onOpenSwapCfg,
   openingSwap,
   loading,
 }) {
+  const { t } = useT()
+
   return (
     <div
       data-testid="cylinder-action-buttons-row"
       className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
     >
+      {/* 0. ปุ่มเพิ่ม Cylinder (ขนาดเล็กลง 40%: h-7, text-[11px], px-2.5 py-1 หน้าปุ่มอัปเดต Sheet) */}
+      {canAdd && (
+        <button
+          type="button"
+          onClick={onOpenNew}
+          className="btn-primary text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
+          title={t('cyl_add')}
+        >
+          <Plus size={12} />
+          <span>{t('cyl_add')}</span>
+        </button>
+      )}
+
       {/* 1. ปุ่มอัปเดต Sheet (ขนาดเล็กลง 40%: h-7, text-[11px], px-2.5 py-1) */}
       <GoogleSheetSyncButton
         sheetName="กระบอก"

@@ -123,7 +123,7 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     expect(screen.getByTestId('cylinders-mobile-filter-content')).toBeInTheDocument()
   })
 
-  it('renders 3 action buttons outside the collapsible box on mobile in a single row', async () => {
+  it('renders action buttons outside the collapsible box on mobile in a single row', async () => {
     mockDeviceView = { isMobile: true, isTablet: false, isDesktop: false }
     render(<Cylinders />)
 
@@ -131,7 +131,8 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     const actionRow = screen.getByTestId('cylinder-action-buttons-row')
     expect(actionRow).toBeInTheDocument()
 
-    // Verify all 3 buttons are present within the action row
+    // Verify all 4 buttons (Add Cylinder, Update Sheet, Batch QR, Swap Cylinder) are present within the action row
+    expect(within(actionRow).getByRole('button', { name: /cyl_add|เพิ่ม Cylinder/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
@@ -143,13 +144,14 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
 
     // Action buttons MUST still remain visible and accessible outside the box!
     expect(screen.getByTestId('cylinder-action-buttons-row')).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /cyl_add|เพิ่ม Cylinder/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
     expect(within(actionRow).getByTitle('ตั้งค่าสลับกระบอก')).toBeInTheDocument()
   })
 
-  it('renders 3 action buttons outside the collapsible box on desktop and tablet views in a single row', async () => {
+  it('renders action buttons outside the collapsible box on desktop and tablet views in a single row', async () => {
     mockDeviceView = { isMobile: false, isTablet: true, isDesktop: true }
     localStorage.clear()
     render(<Cylinders />)
@@ -158,7 +160,8 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
     const actionRow = screen.getByTestId('cylinder-action-buttons-row')
     expect(actionRow).toBeInTheDocument()
 
-    // Verify all 3 buttons are present within the action row
+    // Verify all 4 buttons are present within the action row
+    expect(within(actionRow).getByRole('button', { name: /cyl_add|เพิ่ม Cylinder/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
@@ -174,6 +177,7 @@ describe('Cylinders Unified Summary & Mobile Filter Box', () => {
 
     // Action buttons MUST still remain visible and accessible outside the box!
     expect(screen.getByTestId('cylinder-action-buttons-row')).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /cyl_add|เพิ่ม Cylinder/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /QR ทั้งหมด/i })).toBeInTheDocument()
     expect(within(actionRow).getByRole('button', { name: /^สลับกระบอก$/i })).toBeInTheDocument()
