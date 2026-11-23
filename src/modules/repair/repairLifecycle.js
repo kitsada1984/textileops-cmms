@@ -12,6 +12,7 @@ import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { normalizeRepairRecord } from './repairNormalizer'
 import { buildRepairWorkOrderPayload, durationHoursBetween } from './repairWorkOrderSync'
+import { isFinishedStatusValue, parseStatusHistory } from './statusHistory'
 import {
   dispatchNewRepairNotification,
   dispatchTechnicianAssignedNotification,
@@ -219,21 +220,27 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
  */
 export async function completeRepairRequest(id, completionPayload, options = {}) {
   const { skipNotification = false } = options
+  const requestedStatus = completionPayload.status || 'COMPLETED'
+  const targetRepairStatus = mapWorkOrderStatusToRepairStatus(requestedStatus) || 'COMPLETED'
+  const isCompleted = targetRepairStatus === 'COMPLETED'
+  const isClosed = isCompleted || targetRepairStatus === 'CANCELLED' || targetRepairStatus === 'REJECTED'
   const nowIso = completionPayload.completed_at || new Date().toISOString()
 
   const payload = {
-    status: 'COMPLETED',
+    status: targetRepairStatus,
     repair_details: String(completionPayload.repair_details || '').trim(),
     parts_used: completionPayload.parts_used || '',
-    completed_at: nowIso,
-    completed_by: String(completionPayload.completed_by || '').trim(),
+    completed_at: isCompleted ? nowIso : null,
+    completed_by: isCompleted ? String(completionPayload.completed_by || '').trim() : '',
     interruption_logs: completionPayload.interruption_logs || [],
-    gross_duration_hours: completionPayload.gross_duration_hours ?? null,
-    sunday_duration_hours: completionPayload.sunday_duration_hours ?? null,
-    lost_duration_hours: completionPayload.lost_duration_hours ?? null,
-    net_working_hours: completionPayload.net_working_hours ?? null,
+    gross_duration_hours: isCompleted ? (completionPayload.gross_duration_hours ?? null) : null,
+    sunday_duration_hours: isCompleted ? (completionPayload.sunday_duration_hours ?? null) : null,
+    lost_duration_hours: isCompleted ? (completionPayload.lost_duration_hours ?? null) : null,
+    net_working_hours: isCompleted ? (completionPayload.net_working_hours ?? null) : null,
     ...(completionPayload.machine_mc ? { machine_mc: completionPayload.machine_mc } : {}),
     ...(completionPayload.cylinder_serial ? { cylinder_serial: completionPayload.cylinder_serial } : {}),
+    ...(completionPayload.problem_description ? { problem_description: completionPayload.problem_description } : {}),
+    ...(isClosed ? {} : { updated_at: new Date().toISOString() }),
   }
 
   const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
@@ -251,7 +258,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
 
   emitRepairTableChange('UPDATE', { new: normalized })
 
-  if (!skipNotification) {
+  if (isCompleted && !skipNotification) {
     dispatchRepairCompletedNotification(normalized).catch((err) => {
       console.warn('[RepairLifecycle] Completion notify warning:', err)
     })
@@ -419,23 +426,36 @@ export function mapRepairStatusToWorkOrderStatus(rawStatus, techName = '') {
 function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallback) {
   const isClosed = targetStatus === 'COMPLETED' || targetStatus === 'CANCELLED'
   const techName =
-    savedRecord.technician_name ||
-    fallback.technician_name ||
-    (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : '')
+    savedRecord.technician_name !== undefined
+      ? savedRecord.technician_name
+      : (fallback.technician_name || (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : ''))
+  const cleanTechName = techName || (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : '')
   const startIso = savedRecord.approved_at || savedRecord.created_at || existingWo?.StartTime || existingWo?.DateStart || new Date().toISOString()
   const endIso = isClosed ? (savedRecord.completed_at || existingWo?.EndTime || existingWo?.DateEnd || new Date().toISOString()) : ''
   const durationHours = targetStatus === 'COMPLETED' ? (savedRecord.net_working_hours ?? durationHoursBetween(startIso, endIso)) : 0
   const detail = savedRecord.repair_details || fallback.repair_details || existingWo?.Detail || ''
 
+  const existingMeta = existingWo ? parseCommentJson(existingWo.Comment) : null
+  const repairHistory = parseStatusHistory(savedRecord)
+  const woHistory = existingWo ? parseStatusHistory(existingWo) : []
+  const mergedHistory = repairHistory.length >= woHistory.length ? repairHistory : woHistory
+  const extraComment = {
+    ...(Array.isArray(existingMeta?.daily_logs) && existingMeta.daily_logs.length > 0 ? { daily_logs: existingMeta.daily_logs } : {}),
+    ...(Array.isArray(existingMeta?.interruption_logs) && existingMeta.interruption_logs.length > 0 ? { interruption_logs: existingMeta.interruption_logs } : {}),
+    ...(mergedHistory.length > 0 ? { status_history: mergedHistory } : {}),
+    ...(fallback?.extraComment && typeof fallback.extraComment === 'object' ? fallback.extraComment : {}),
+  }
+
   return buildRepairWorkOrderPayload({
     woId,
     record: { ...savedRecord, repair_details: detail },
-    techName,
+    techName: cleanTechName,
     startIso,
     endIso,
     durationHours,
     detail,
     woStatus: targetStatus,
+    extraComment,
   })
 }
 
@@ -447,12 +467,13 @@ async function findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId) {
 
 /**
  * Synchronizes a Repair Request into Work Orders:
- * - Creates a synced Work Order (`WO-{request_no}`) on first completion.
+ * - Creates a synced Work Order (`WO-{request_no}`) on first completion (or when `createIfMissing` is true).
  * - Updates an already-synced Work Order if the repair request is edited or reopened.
  */
 export async function syncRepairWorkOrderRecord(savedRecord, {
   fallback = {},
   workOrderApi = WorkOrderAPI,
+  createIfMissing = false,
 } = {}) {
   if (!savedRecord || !workOrderApi || typeof workOrderApi.list !== 'function') {
     return { action: 'none', workOrder: null }
@@ -463,17 +484,18 @@ export async function syncRepairWorkOrderRecord(savedRecord, {
   const woId = `WO-${reqNo || `REQ-${String(reqId || Date.now()).slice(0, 6)}`}`
   const existingWo = await findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId)
 
+  const tech = savedRecord.technician_name !== undefined ? savedRecord.technician_name : fallback.technician_name
+  const targetStatus = mapRepairStatusToWorkOrderStatus(savedRecord.status, tech)
+
   if (!existingWo) {
-    if (String(savedRecord.status || '').trim().toUpperCase() !== 'COMPLETED') {
+    if (!createIfMissing && String(savedRecord.status || '').trim().toUpperCase() !== 'COMPLETED') {
       return { action: 'none', workOrder: null }
     }
-    const payload = buildSyncedWoPayload(savedRecord, null, woId, 'COMPLETED', fallback)
+    const payload = buildSyncedWoPayload(savedRecord, null, woId, targetStatus, fallback)
     const created = typeof workOrderApi.create === 'function' ? await workOrderApi.create(payload) : payload
     return { action: 'created', workOrder: created || payload }
   }
 
-  const tech = savedRecord.technician_name || fallback.technician_name
-  const targetStatus = mapRepairStatusToWorkOrderStatus(savedRecord.status, tech)
   const updatePayload = buildSyncedWoPayload(savedRecord, existingWo, existingWo.WO_ID || woId, targetStatus, fallback)
   const woTargetId = existingWo.id || existingWo._id || existingWo.WO_ID
   const updated = woTargetId && typeof workOrderApi.update === 'function'
@@ -485,13 +507,17 @@ export async function syncRepairWorkOrderRecord(savedRecord, {
 export const WO_TO_REPAIR_STATUS_MAP = {
   COMPLETED: 'COMPLETED',
   เสร็จสิ้น: 'COMPLETED',
+  ซ่อมเสร็จ: 'COMPLETED',
+  แก้ไขสำเร็จ: 'COMPLETED',
   CANCELLED: 'CANCELLED',
   ยกเลิก: 'CANCELLED',
+  REJECTED: 'REJECTED',
+  ไม่อนุมัติ: 'REJECTED',
   WAITING_PARTS: 'WAIT_PARTS',
   WAIT_PARTS: 'WAIT_PARTS',
   รออะไหล่: 'WAIT_PARTS',
-  WAITING_TECH: 'APPROVED',
-  รอช่าง: 'APPROVED',
+  WAITING_TECH: 'WAITING_TECH',
+  รอช่าง: 'WAITING_TECH',
   WAITING_SUMMARY: 'WAITING_SUMMARY',
   รอสรุป: 'WAITING_SUMMARY',
   WAITING_DYE_TEST: 'WAITING_DYE_TEST',
@@ -503,29 +529,49 @@ export const WO_TO_REPAIR_STATUS_MAP = {
 
 /**
  * Maps a Work Order canonical status into a Repair Request status code.
+ * Returns null if the status string is unrecognised (prevents silent drift).
  */
 export function mapWorkOrderStatusToRepairStatus(woStatus) {
-  const s = String(woStatus || '').trim().toUpperCase()
-  return WO_TO_REPAIR_STATUS_MAP[s] || WO_TO_REPAIR_STATUS_MAP[String(woStatus || '').trim()] || 'IN_PROGRESS'
+  const raw = String(woStatus || '').trim()
+  if (!raw) return null
+  const s = raw.toUpperCase()
+  return WO_TO_REPAIR_STATUS_MAP[s] || WO_TO_REPAIR_STATUS_MAP[raw] || null
 }
 
 /**
  * Reverse sync: Synchronizes updates from a Work Order back into its linked Repair Request.
- * Loop guard: only updates if fields have genuinely changed, and passes skipWoSync: true.
+ * Hardened:
+ * - Preserves PENDING / REJECTED approval gates (only supervisor approves/rejects).
+ * - Clears completed_at when a previously finished job is reopened.
+ * - Avoids full-table RR list() scans when parent state already provided loaded repairs.
+ * - Reports failures cleanly via onRepairChanged({ type: 'sync_error' }) with no fake records.
  */
 export async function syncWorkOrderToRepairRequest(workOrder, {
   repairRequests = [],
+  repairsLoaded = null,
   repairRequestApi = RepairRequestAPI,
   onRepairChanged = null,
 } = {}) {
   if (!workOrder) return { action: 'none', record: null }
 
-  // Check if work order is linked to a repair request
+  const woCode = String(workOrder.WO_ID || workOrder.Job_ID || workOrder['Job ID'] || '').trim().toUpperCase()
+  const rawComment = String(workOrder.Comment || '')
+  const hasRepairLink =
+    woCode.startsWith('WO-RR') ||
+    rawComment.includes('synced_from_repair') ||
+    rawComment.includes('"request_no"') ||
+    rawComment.includes('"req_id"')
+
+  if (!hasRepairLink) {
+    return { action: 'none', record: null }
+  }
+
   let targetRepair = (Array.isArray(repairRequests) ? repairRequests : []).find((r) =>
     r && isWorkOrderLinkedToRepair(workOrder, { reqNo: r.request_no, reqId: r.id ?? r._id })
   )
 
-  if (!targetRepair && repairRequestApi && typeof repairRequestApi.list === 'function') {
+  const alreadyLoaded = repairsLoaded === true || (Array.isArray(repairRequests) && repairRequests.length > 0)
+  if (!targetRepair && !alreadyLoaded && repairRequestApi && typeof repairRequestApi.list === 'function') {
     const fetched = await repairRequestApi.list().catch(() => [])
     targetRepair = (Array.isArray(fetched) ? fetched : []).find((r) =>
       r && isWorkOrderLinkedToRepair(workOrder, { reqNo: r.request_no, reqId: r.id ?? r._id })
@@ -540,23 +586,30 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   if (!targetId) return { action: 'none', record: null }
 
   const nextStatus = mapWorkOrderStatusToRepairStatus(workOrder.Status)
-  const isComp = nextStatus === 'COMPLETED'
-  const isCancelled = nextStatus === 'CANCELLED'
+  const currentUpper = String(targetRepair.status || '').trim().toUpperCase()
+  const isGateLocked = currentUpper === 'PENDING' || currentUpper === 'REJECTED'
 
-  const techVal = String(workOrder.Technicians || workOrder.Tech || '').trim()
+  const nextIsFinished = nextStatus ? isFinishedStatusValue(nextStatus) : isFinishedStatusValue(currentUpper)
+  const wasCompleted = currentUpper === 'COMPLETED'
+
+  const rawTech = workOrder.Technicians !== undefined ? workOrder.Technicians : workOrder.Tech
+  const techVal = String(rawTech || '').trim()
+  const cleanedTech = ['-', '—', '--'].includes(techVal) ? '' : techVal
   const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
 
   const patch = {}
-  if (nextStatus && targetRepair.status !== nextStatus) {
+  if (nextStatus && !isGateLocked && targetRepair.status !== nextStatus) {
     patch.status = nextStatus
   }
-  if (techVal && targetRepair.technician_name !== techVal && !['-', '—', '--'].includes(techVal)) {
-    patch.technician_name = techVal
+  if (rawTech !== undefined && !['-', '—', '--'].includes(techVal) && (targetRepair.technician_name || '') !== cleanedTech) {
+    if (cleanedTech || nextStatus === 'WAITING_TECH') {
+      patch.technician_name = cleanedTech
+    }
   }
   if (causeVal && targetRepair.problem_cause !== causeVal) {
     patch.problem_cause = causeVal
   }
-  if (isComp) {
+  if (nextStatus === 'COMPLETED') {
     const endIso = workOrder.EndTimestamp || workOrder.DateEnd || new Date().toISOString()
     if (!targetRepair.completed_at) patch.completed_at = endIso
     const compBy = workOrder.CompletedBy || workOrder.UpdatedBy || 'ช่างประจำกะ'
@@ -564,9 +617,11 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
     if (workOrder.WorkingHoursDecimal != null && !targetRepair.net_working_hours) {
       patch.net_working_hours = parseFloat(workOrder.WorkingHoursDecimal) || 0
     }
+  } else if (wasCompleted && nextStatus && !nextIsFinished && targetRepair.completed_at) {
+    patch.completed_at = null
   }
 
-  // If nothing changed, loop guard exits early without DB call
+  // Loop guard: exit early if no effective field changed
   if (Object.keys(patch).length === 0) {
     return { action: 'noop', record: targetRepair }
   }
@@ -576,17 +631,28 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   let updated = null
   try {
     const res = await updateRepairRequest(targetId, patch)
-    updated = res?.data || { ...targetRepair, ...patch }
+    updated = res?.data || null
   } catch (err) {
     console.warn('[syncWorkOrderToRepairRequest] updateRepairRequest warning:', err)
     if (repairRequestApi && typeof repairRequestApi.update === 'function') {
-      updated = await repairRequestApi.update(targetId, patch).catch(() => ({ ...targetRepair, ...patch }))
+      try {
+        updated = await repairRequestApi.update(targetId, patch)
+      } catch (fallbackErr) {
+        onRepairChanged?.({ type: 'sync_error', error: fallbackErr, workOrder, targetRepair })
+        return { action: 'failed', record: null, error: fallbackErr }
+      }
     } else {
-      updated = { ...targetRepair, ...patch }
+      onRepairChanged?.({ type: 'sync_error', error: err, workOrder, targetRepair })
+      return { action: 'failed', record: null, error: err }
     }
   }
 
-  if (updated && onRepairChanged) {
+  if (!updated) {
+    onRepairChanged?.({ type: 'sync_error', error: new Error('Empty response'), workOrder, targetRepair })
+    return { action: 'failed', record: null }
+  }
+
+  if (onRepairChanged) {
     onRepairChanged({
       type: 'update',
       record: updated,

@@ -1,5 +1,6 @@
 import { CalendarClock, CheckCircle2, Clock, Pause, Pencil, Printer, Trash2 } from 'lucide-react'
 import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { computeStatusDurations, formatStatusDurationsText } from '../../modules/repair/statusHistory'
 import { getProblemCauseMeta } from '../../constants/problemCause'
 
 // Row cells moved verbatim from the WorkOrders table mapper (props only).
@@ -142,11 +143,22 @@ export function formatWorkOrderDurationDays(job, sla, isCompleted) {
 }
 
 export function WorkOrderDurationCell({ job, sla, isCompleted }) {
+  const statusDurationsText = formatStatusDurationsText(
+    computeStatusDurations(job?.StatusHistory || job, {
+      currentStatus: job?.Status,
+      fallbackStartIso: job?.StartTimestamp || job?.DateStart || job?.created_at,
+    })
+  )
   return (
     <td className="font-mono" style={{ color: isCompleted ? 'var(--text-900)' : 'var(--text-400)' }}>
       <div className="font-bold text-xs">
         {formatWorkOrderDurationDays(job, sla, isCompleted)}
       </div>
+      {statusDurationsText && (
+        <div className="text-[9.5px] font-sans text-slate-400 dark:text-slate-500 mt-0.5 leading-tight max-w-[200px] truncate" title={statusDurationsText}>
+          {statusDurationsText}
+        </div>
+      )}
       {sla?.isWaitingTech && (
         <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-0.5 mt-0.5 font-semibold">
           <span>⏸️ หยุดเวลา (รอช่าง)</span>

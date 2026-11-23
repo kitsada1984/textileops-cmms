@@ -7,10 +7,16 @@ import {
   createRepairRequest,
   approveRepairRequest,
   completeRepairRequest,
+  updateRepairRequest,
+  syncWorkOrderToRepairRequest,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
+  appendStatusHistoryEntry,
+  parseStatusHistory,
+  computeStatusDurations,
+  formatStatusDurationsText,
 } from '../../modules/repair'
 import {
   TechnicianAPI,
@@ -28,6 +34,9 @@ import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateRepairRequestPdfProps } from '../../utils/pdfDocGenerators'
 import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/problemCause'
 import { buildTechnicianAvailabilityMap, parseTechNames } from '../workorders/workOrderTechAvailability.js'
+import { resolveAutoWaitingStatus } from '../workorders/workOrderNormalize.js'
+import { isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
+import { useAuth } from '../../contexts/AuthContext'
 import { getJobInterruptions } from '../workorders/workOrderInterruptions.js'
 import { deductTechnicians } from '../workorders/workOrderInterruptionHandlers.js'
 import { parseJobTechnicians } from '../workorders/workOrderPendingMachines.js'
@@ -77,9 +86,13 @@ import { getRepairViewKey, REPAIR_STEP_ANIM_CSS } from './repairStepTransition.j
 const STATUS_LABEL = {
   PENDING:    { label: 'รอการอนุมัติ',  color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.3)', dot: '#f59e0b' },
   APPROVED:   { label: 'อนุมัติแล้ว (รอดำเนินการ)', color: '#6366f1', bg: 'rgba(99,102,241,0.12)', border: 'rgba(99,102,241,0.3)', dot: '#6366f1' },
+  WAITING_TECH: { label: 'รอช่าง', color: '#f97316', bg: 'rgba(249,115,22,0.12)', border: 'rgba(249,115,22,0.3)', dot: '#f97316' },
   REJECTED:   { label: 'ไม่อนุมัติ',    color: '#ef4444', bg: 'rgba(239,68,68,0.12)',  border: 'rgba(239,68,68,0.3)', dot: '#ef4444' },
+  CANCELLED:  { label: 'ยกเลิก',        color: '#64748b', bg: 'rgba(100,116,139,0.12)', border: 'rgba(100,116,139,0.3)', dot: '#64748b' },
   IN_PROGRESS:{ label: 'กำลังดำเนินการซ่อม', color: '#3b82f6', bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.3)', dot: '#3b82f6' },
   WAIT_PARTS: { label: 'รออะไหล่',      color: '#a855f7', bg: 'rgba(168,85,247,0.12)', border: 'rgba(168,85,247,0.3)', dot: '#a855f7' },
+  WAITING_SUMMARY: { label: 'รอสรุป', color: '#3b82f6', bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.3)', dot: '#3b82f6' },
+  WAITING_DYE_TEST: { label: 'รอเทส-ย้อม', color: '#14b8a6', bg: 'rgba(20,184,166,0.12)', border: 'rgba(20,184,166,0.3)', dot: '#14b8a6' },
   COMPLETED:  { label: 'ซ่อมเสร็จสมบูรณ์', color: '#10b981', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.3)', dot: '#10b981' },
 }
 
@@ -110,13 +123,17 @@ function Card({ children, style, className = '' }) {
 
 
 /* ── Step 2: Approve & Assign (อนุมัติและมอบหมายช่าง) ─────────────────────── */
-export function StepApprove({ request, cylinder, machine, onUpdated }) {
+export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null }) {
+  const auth = (typeof useAuth === 'function' ? useAuth() : null) || {}
+  const activeUser = currentUser || auth.user || null
+  const canApprove = activeUser ? isPrivilegedStaff(activeUser) : true
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
   const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
   const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
   const fallbackStandard = request.cylinder_standard || cylinder?.Standard || null
   const [techList, setTechList] = useState([])
   const [allJobsList, setAllJobsList] = useState([])
+  const [allRepairsList, setAllRepairsList] = useState([])
   const [tech, setTech] = useState(request.technician_name || '')
   const [notes, setNotes] = useState(request.approval_notes || '')
   const [saving, setSaving] = useState('')
@@ -150,6 +167,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
       const allRepairs = rrRes.status === 'fulfilled' && Array.isArray(rrRes.value) ? rrRes.value : []
 
       setAllJobsList(allJobs)
+      setAllRepairsList(allRepairs)
 
       const availMap = buildTechnicianAvailabilityMap({
         technicians: [...tgTechs, ...regTechs],
@@ -242,11 +260,14 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
     })
   }, [request.id, request.request_no])
 
-  if (request.status === 'REJECTED') {
+  if (request.status === 'REJECTED' || request.status === 'CANCELLED') {
+    const isRejected = request.status === 'REJECTED'
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <XCircle size={52} style={{ color: '#ef4444', margin: '0 auto 12px' }} />
-        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่อนุมัติ - งานถูกปฏิเสธแล้ว</div>
+        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>
+          {isRejected ? 'ไม่อนุมัติ - งานถูกปฏิเสธแล้ว' : 'งานถูกยกเลิกแล้ว'}
+        </div>
         <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
           หากต้องการแจ้งซ่อมใหม่ กรุณาสแกน QR Code อีกครั้ง
         </div>
@@ -254,13 +275,13 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
     )
   }
 
-  if (['APPROVED', 'IN_PROGRESS', 'COMPLETED'].includes(request.status)) {
+  if (request.status && request.status !== 'PENDING') {
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <CheckCircle size={52} style={{ color: '#10b981', margin: '0 auto 12px' }} />
         <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>อนุมัติและมอบหมายเรียบร้อยแล้ว</div>
         <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
-          ช่างผู้รับผิดชอบ: <strong style={{ color: '#2563eb' }}>{request.technician_name}</strong>
+          ช่างผู้รับผิดชอบ: <strong style={{ color: '#2563eb' }}>{request.technician_name || 'รอระบุช่าง'}</strong>
         </div>
         {request.status !== 'COMPLETED' && (
           <div style={{ marginTop: 20, display: 'flex', justifyContent: 'center' }}>
@@ -280,8 +301,20 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
     )
   }
 
+  if (!canApprove) {
+    return (
+      <div style={{ padding: '36px 20px', textAlign: 'center' }}>
+        <AlertTriangle size={52} style={{ color: '#f59e0b', margin: '0 auto 12px' }} />
+        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่มีสิทธิ์อนุมัติใบแจ้งซ่อม</div>
+        <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+          เฉพาะหัวหน้าช่าง (Supervisor) หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม
+        </div>
+      </div>
+    )
+  }
+
   const handle = async (action) => {
-    if (saving) return
+    if (saving || !canApprove) return
     if (action === 'approve' && !tech.trim()) return setError('กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบ')
     setSaving(action)
     setError('')
@@ -292,14 +325,14 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
           technician_name: tech.trim(),
           approval_notes: notes.trim(),
           approved_at: new Date().toISOString(),
-          approved_by: 'Supervisor',
+          approved_by: activeUser?.full_name || activeUser?.username || 'Supervisor',
         })
         onUpdated(data)
         setSaving('')
         return
       }
 
-      // One-Stop Interruption Flow when selecting a busy technician
+      // One-Stop Interruption Flow when selecting a busy technician (from either WorkOrder OR active RepairRequest)
       if (isSelectedBusy) {
         const busyJob = allJobsList.find((j) => {
           if (
@@ -315,8 +348,21 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
           return techs.includes(tech.trim())
         })
 
+        const busyRepair = !busyJob
+          ? allRepairsList.find((r) => {
+              if (!r || String(r.id) === String(request.id)) return false
+              if (selectedTechInfo?.jobId && (String(r.id) === String(selectedTechInfo.jobId) || String(r.request_no) === String(selectedTechInfo.jobId))) {
+                return true
+              }
+              return (
+                String(r.technician_name || '').trim() === tech.trim() &&
+                ['APPROVED', 'IN_PROGRESS'].includes(String(r.status || '').toUpperCase())
+              )
+            })
+          : null
+
         let autoNotes = notes.trim()
-        const oldMc = busyJob?.MC || busyJob?.mc || selectedTechInfo?.machineMc || '-'
+        const oldMc = busyJob?.MC || busyJob?.mc || busyRepair?.machine_mc || selectedTechInfo?.machineMc || '-'
         const tag = `[งานแทรก] ดึงช่าง ${tech.trim()} จากเครื่อง ${oldMc}`
         autoNotes = autoNotes ? `${autoNotes} (${tag})` : tag
 
@@ -354,8 +400,19 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
             target_job_type: 'REPAIR',
           }
 
+          const nextBusyStatus = resolveAutoWaitingStatus({
+            currentStatus: busyJob.Status || busyJob.status || 'IN_PROGRESS',
+            technicians: remainingTechs,
+          })
+          const nextBusyHistory = appendStatusHistoryEntry(parseStatusHistory(busyJob), nextBusyStatus, {
+            nowIso: newEntry.start_time,
+            techNames: remainingTechs,
+          })
+
           const updatedBusyJob = {
             ...busyJob,
+            Status: nextBusyStatus,
+            StatusHistory: nextBusyHistory,
             Technicians: remainingTechs.join(', '),
             ...(busyJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
             Interruption_Logs: [...currentLogs, newEntry],
@@ -363,6 +420,11 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
 
           try {
             await WorkOrderAPI.save(updatedBusyJob)
+            await syncWorkOrderToRepairRequest(updatedBusyJob, {
+              repairRequests: allRepairsList,
+              repairsLoaded: true,
+              repairRequestApi: RepairRequestAPI,
+            }).catch(() => {})
           } catch (saveErr) {
             console.warn('[StepApprove] Failed to save interrupted job:', saveErr)
           }
@@ -377,6 +439,34 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
           } catch (lineErr) {
             console.warn('[StepApprove] notifyLineInterruptionAssigned error:', lineErr)
           }
+        } else if (busyRepair) {
+          // Source job is an active RepairRequest without a WorkOrder yet:
+          // detach technician and flip status to WAITING_TECH automatically.
+          const pullIso = new Date().toISOString()
+          const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(busyRepair), 'WAITING_TECH', {
+            nowIso: pullIso,
+            techNames: '',
+          })
+          const normBusy = normalizeRepairRecord(busyRepair)
+          const sourceProblem = encodeRepairProblemDescription(normBusy.problem_description || '', {
+            Design: normBusy.Design,
+            KI: normBusy.KI,
+            roll_no: normBusy.roll_no || normBusy.RollNo,
+            priority: normBusy.priority || 'ปกติ',
+            repair_type: normBusy.repair_type || 'COMPLEX',
+            problem_cause: normBusy.problem_cause,
+            status_history: sourceNextHist,
+          })
+          try {
+            await updateRepairRequest(busyRepair.id, {
+              status: 'WAITING_TECH',
+              technician_name: '',
+              problem_description: sourceProblem,
+              updated_at: pullIso,
+            })
+          } catch (rrErr) {
+            console.warn('[StepApprove] Failed to detach tech from source repair request:', rrErr)
+          }
         }
 
         const { data } = await approveRepairRequest(
@@ -386,7 +476,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
             technician_name: tech.trim(),
             approval_notes: autoNotes,
             approved_at: new Date().toISOString(),
-            approved_by: 'หัวหน้างาน (งานแทรก)',
+            approved_by: activeUser?.full_name || activeUser?.username || 'หัวหน้างาน (งานแทรก)',
           },
           { skipNotification: Boolean(busyJob) }
         )
@@ -400,7 +490,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated }) {
             technician_name: tech.trim(),
             approval_notes: notes.trim(),
             approved_at: new Date().toISOString(),
-            approved_by: tech.trim() || 'Supervisor',
+            approved_by: activeUser?.full_name || activeUser?.username || tech.trim() || 'Supervisor',
           },
           { skipNotification: false }
         )
@@ -1014,6 +1104,15 @@ function StatusView({ request, cylinder, machine, onOpenPdf }) {
           })()}
           highlight
         />
+        {(() => {
+          const perStatusText = formatStatusDurationsText(
+            computeStatusDurations(request, {
+              currentStatus: request.status,
+              fallbackStartIso: request.created_at || request.approved_at,
+            })
+          )
+          return perStatusText ? <FieldRow label="เวลาแยกตามสถานะ" value={perStatusText} /> : null
+        })()}
       </div>
 
       {/* Action Toolbar */}
@@ -1414,7 +1513,11 @@ export default function RepairPage() {
               ? 'บันทึกปิดงานซ่อมเรียบร้อย'
               : request.status === 'APPROVED'
               ? 'อนุมัติและมอบหมายช่างเรียบร้อย'
-              : 'ส่งใบแจ้งซ่อมเข้าสู่ระบบเรียบร้อย'}
+              : request.status === 'REJECTED' || request.status === 'CANCELLED'
+              ? 'บันทึกไม่อนุมัติ / ยกเลิกใบแจ้งซ่อมเรียบร้อย'
+              : request.status === 'PENDING'
+              ? 'ส่งใบแจ้งซ่อมเข้าสู่ระบบเรียบร้อย'
+              : 'บันทึกสถานะค้างติดตามต่อเรียบร้อย'}
           </div>
           <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
             แจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว

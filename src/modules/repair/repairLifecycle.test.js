@@ -564,11 +564,65 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       })
       expect(res2.action).toBe('noop')
 
-      // Unlinked work order returns none
+      // Unlinked work order returns none without fetching repairRequests when loaded
+      const mockList = vi.fn()
       const resUnlinked = await syncWorkOrderToRepairRequest({ WO_ID: 'WO-999', Status: 'IN_PROGRESS' }, {
         repairRequests: [existingRepair],
+        repairsLoaded: true,
+        repairRequestApi: { list: mockList },
       })
       expect(resUnlinked.action).toBe('none')
+      expect(mockList).not.toHaveBeenCalled()
+    })
+
+    it('completeRepairRequest honors non-completed status (keeps completed_at null and skips completion notification)', async () => {
+      telegramUtils.notifyCompleted.mockClear()
+      const mockSingle = vi.fn().mockResolvedValue({ data: { id: 601, status: 'WAITING_DYE_TEST' }, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+      const res = await completeRepairRequest(601, {
+        status: 'WAITING_DYE_TEST',
+        repair_details: 'รอเทสย้อมสี',
+        completed_by: 'ช่างหนึ่ง',
+      })
+      expect(res.data.status).toBe('WAITING_DYE_TEST')
+      expect(res.data.completed_at).toBeNull()
+      expect(telegramUtils.notifyCompleted).not.toHaveBeenCalled()
+    })
+
+    it('syncWorkOrderToRepairRequest preserves WAITING_TECH round-trip, protects PENDING gate, clears completed_at on reopen, and emits sync_error on DB failure', async () => {
+      const mockSingle = vi.fn().mockResolvedValue({ data: { id: 701, status: 'WAITING_TECH', completed_at: null }, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+      // 1. Reopen completed RR + flip WO -> WAITING_TECH
+      const completedRepair = { id: 701, request_no: 'RR202611-0071', status: 'COMPLETED', completed_at: '2026-11-20T08:00:00Z' }
+      const woWaiting = { WO_ID: 'WO-RR202611-0071', Status: 'WAITING_TECH', Technicians: '' }
+      const resWait = await syncWorkOrderToRepairRequest(woWaiting, { repairRequests: [completedRepair] })
+      expect(resWait.action).toBe('updated')
+      expect(resWait.record.status).toBe('WAITING_TECH')
+      expect(resWait.record.completed_at).toBeNull()
+
+      // 2. PENDING repair gate is protected
+      const pendingRepair = { id: 702, request_no: 'RR202611-0072', status: 'PENDING', technician_name: '' }
+      const woInProg = { WO_ID: 'WO-RR202611-0072', Status: 'IN_PROGRESS', Technicians: '' }
+      const resLocked = await syncWorkOrderToRepairRequest(woInProg, { repairRequests: [pendingRepair] })
+      expect(resLocked.action).toBe('noop')
+
+      // 3. DB error notifies sync_error without returning a fabricated record
+      const mockErrSingle = vi.fn().mockResolvedValue({ data: null, error: { message: 'DB failure' } })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: mockErrSingle }) }) }) })
+      const onRepairChanged = vi.fn()
+      const resFail = await syncWorkOrderToRepairRequest(
+        { WO_ID: 'WO-RR202611-0071', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ' },
+        { repairRequests: [completedRepair], repairRequestApi: { update: vi.fn().mockRejectedValue(new Error('DB failure')) }, onRepairChanged }
+      )
+      expect(resFail.action).toBe('failed')
+      expect(resFail.record).toBeNull()
+      expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync_error' }))
     })
   })
 });

@@ -5,6 +5,7 @@ import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
 import { resolveNeedleImageSource, resolveNeedleSetMachine, resolveNeedleSetGrade, resolveNeedleSetDates, resolveNeedleSetPlace, resolveNeedleLogHead, resolveNeedleLogMeta, resolveNeedleLogStock } from './needleNormalize'
 import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, isJobWaitingTech } from './slaPerformance'
+import { encodeStatusHistoryIntoWorkOrderComment, parseStatusHistory, stripStatusHistTag } from '../modules/repair/statusHistory'
 
 export const DEFAULT_TECHS = []
 
@@ -31,12 +32,51 @@ export function isSystemWorkOrder(item = {}) {
 }
 
 const rawWorkOrderClient = createEntityClient('workorders')
+
+function encodeWorkOrderForDb(item = {}) {
+  if (!item || typeof item !== 'object') return item
+  const { StatusHistory, status_history, ...rest } = item
+  const history = Array.isArray(StatusHistory) ? StatusHistory : (Array.isArray(status_history) ? status_history : null)
+  if (!history || history.length === 0) return rest
+  const encodedComment = encodeStatusHistoryIntoWorkOrderComment(rest.Comment ?? rest.Detail ?? '', history)
+  return {
+    ...rest,
+    ...(encodedComment !== undefined ? { Comment: encodedComment } : {}),
+  }
+}
+
+function decodeWorkOrderFromDb(row = {}) {
+  if (!row || typeof row !== 'object') return row
+  const history = parseStatusHistory(row)
+  const rawComment = row.Comment
+  const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+    ? stripStatusHistTag(rawComment)
+    : rawComment
+  return {
+    ...row,
+    ...(cleanComment !== rawComment ? { Comment: cleanComment } : {}),
+    ...(history.length > 0 ? { StatusHistory: history } : {}),
+  }
+}
+
 export const WorkOrderAPI = {
   ...rawWorkOrderClient,
   list: async (filters = {}) => {
     const res = await rawWorkOrderClient.list(filters)
     const items = Array.isArray(res) ? res : (res?.data || [])
-    return items.filter((item) => !isSystemWorkOrder(item))
+    return items.filter((item) => !isSystemWorkOrder(item)).map(decodeWorkOrderFromDb)
+  },
+  get: async (id) => {
+    const row = await rawWorkOrderClient.get(id)
+    return row ? decodeWorkOrderFromDb(row) : row
+  },
+  create: async (item) => {
+    const created = await rawWorkOrderClient.create(encodeWorkOrderForDb(item))
+    return created ? decodeWorkOrderFromDb(created) : created
+  },
+  update: async (id, item) => {
+    const updated = await rawWorkOrderClient.update(id, encodeWorkOrderForDb(item))
+    return updated ? decodeWorkOrderFromDb(updated) : updated
   },
   rawList: async (filters = {}) => {
     return rawWorkOrderClient.list(filters)

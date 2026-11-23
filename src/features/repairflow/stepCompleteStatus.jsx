@@ -1,14 +1,14 @@
 import { AlertTriangle, CheckCircle, XCircle } from 'lucide-react'
 
 // Status gates moved verbatim from StepComplete (returns JSX or null).
-export function getStepCompleteGate(request, onApprove = null, approving = false) {
+export function getStepCompleteGate(request, onApprove = null, approving = false, canApprove = false) {
   if (request.status === 'PENDING') {
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <AlertTriangle size={52} style={{ color: '#f59e0b', margin: '0 auto 12px' }} />
         <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>ไม่สามารถปิดงานได้</div>
         <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>งานซ่อมนี้ยังไม่ได้รับการอนุมัติจากหัวหน้า กรุณารอการอนุมัติก่อน</div>
-        {typeof onApprove === 'function' && (
+        {canApprove && typeof onApprove === 'function' && (
           <div style={{ marginTop: 20 }}>
             <button
               type="button"
@@ -37,12 +37,17 @@ export function getStepCompleteGate(request, onApprove = null, approving = false
     )
   }
 
-  if (request.status === 'REJECTED') {
+  if (request.status === 'REJECTED' || request.status === 'CANCELLED') {
+    const isRejected = request.status === 'REJECTED'
     return (
       <div style={{ padding: '36px 20px', textAlign: 'center' }}>
         <XCircle size={52} style={{ color: '#ef4444', margin: '0 auto 12px' }} />
-        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>งานถูกปฏิเสธแล้ว</div>
-        <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>ไม่สามารถบันทึกผลซ่อมสำหรับงานที่ไม่อนุมัติได้</div>
+        <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>
+          {isRejected ? 'งานถูกปฏิเสธแล้ว' : 'งานถูกยกเลิกแล้ว'}
+        </div>
+        <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+          {isRejected ? 'ไม่สามารถบันทึกผลซ่อมสำหรับงานที่ไม่อนุมัติได้' : 'ไม่สามารถบันทึกผลซ่อมสำหรับงานที่ยกเลิกแล้วได้'}
+        </div>
       </div>
     )
   }

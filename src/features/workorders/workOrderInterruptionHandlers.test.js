@@ -96,7 +96,28 @@ describe('workOrderInterruptionHandlers behavior', () => {
 
     const savedJob1 = d.saveJob.mock.calls[0][0]
     expect(savedJob1.Technicians).toBe('')
+    expect(savedJob1.Status).toBe('WAITING_TECH')
     expect(savedJob1.Interruption_Logs[0].no_tech_remaining).toBe(true)
+  })
+
+  it('start + stop: IN_PROGRESS auto-flips to WAITING_TECH when emptied, and back to IN_PROGRESS on tech return (while keeping WAITING_PARTS untouched)', async () => {
+    const pausedParts = { ...job, Status: 'WAITING_PARTS', Technicians: 'ช่าง1' }
+    const dParts = deps({ interruptionJob: pausedParts, interruptionTaskName: 'ไปช่วย', setInterruptionTaskName: vi.fn() })
+    await startInterruption({ ...dParts, taskName: 'ไปช่วย', selectedTechs: ['ช่าง1'] })
+    expect(dParts.saveJob.mock.calls[0][0].Status).toBe('WAITING_PARTS')
+
+    const active = {
+      id: 'INT-WAIT',
+      task_name: 'ไปช่วย',
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      is_active: true,
+    }
+    const dReturn = deps({ interruptionJob: { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] } })
+    await stopInterruption({ ...dReturn, logId: 'INT-WAIT', returnTechsToJob: true })
+    expect(dReturn.saveJob.mock.calls[0][0].Status).toBe('IN_PROGRESS')
+    expect(dReturn.saveJob.mock.calls[0][0].Technicians).toBe('ช่าง1')
   })
 
   it('start: reports save failures without touching state', async () => {

@@ -1,7 +1,7 @@
 import { format } from 'date-fns'
-import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, syncCommentDailyLogs } from './workOrderNormalize.js'
+import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { syncWorkOrderToRepairRequest } from '../../modules/repair'
+import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 // Stateful daily-log handlers moved verbatim out of the WorkOrders
@@ -27,25 +27,35 @@ function buildDailyLogSavePayload({
   const existingLogs = getJobDailyLogs(currentJob)
   const validSelectedTechs = parseAssignedTechList(dailyLogTechs)
   const currentMeta = getWorkOrderStatusMeta(currentJob.Status)
-  const nextMeta = getWorkOrderStatusMeta(dailyLogStatus || currentJob.Status || 'IN_PROGRESS')
+  const requestedMeta = getWorkOrderStatusMeta(dailyLogStatus || currentJob.Status || 'IN_PROGRESS')
+  const effectiveTechs = Array.isArray(dailyLogTechs) ? validSelectedTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  const resolvedStatus = resolveAutoWaitingStatus({
+    currentStatus: requestedMeta.value,
+    technicians: effectiveTechs,
+    wasExplicitWaiting: requestedMeta.value === 'WAITING_TECH' && effectiveTechs.length === 0,
+  })
+  const nextMeta = getWorkOrderStatusMeta(resolvedStatus)
+  const nowIso = new Date().toISOString()
   const newEntry = {
     id: `DLOG-${Date.now()}`,
     date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
-    timestamp: new Date().toISOString(),
-    status: dailyLogStatus,
+    timestamp: nowIso,
+    status: nextMeta.value,
     previousStatus: currentMeta.value,
     details: dailyLogDetails.trim(),
     hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
-    techs: validSelectedTechs,
+    techs: effectiveTechs,
     recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }
   const updatedLogs = [...existingLogs, newEntry]
-  const fallbackTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-  const effectiveTechs = validSelectedTechs.length > 0 ? validSelectedTechs : fallbackTechs
   const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const techStr = effectiveTechs.join(', ')
+  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(currentJob), nextMeta.value, {
+    nowIso,
+    techNames: effectiveTechs,
+  })
 
   return {
     nextMeta,
@@ -56,10 +66,11 @@ function buildDailyLogSavePayload({
       DailyLogs: logsJson,
       daily_logs: logsJson,
       Status: nextMeta.value,
+      StatusHistory: nextHistory,
       Tech: techStr,
       Technicians: techStr,
       UpdatedBy: user?.username || user?.full_name || 'ผู้บันทึกรายวัน',
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     },
   }
 }
@@ -69,7 +80,7 @@ export async function saveDailyLog({
   dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
   allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
   toast, user, cylinders, dailyLogSubmitting,
-  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (dailyLogSubmitting || !dailyLogJob) return
   if (!dailyLogDetails.trim()) {
@@ -99,6 +110,7 @@ export async function saveDailyLog({
     // Auto-sync status change from daily log to linked repair request
     syncWorkOrderToRepairRequest(payload, {
       repairRequests,
+      repairsLoaded,
       repairRequestApi,
       onRepairChanged,
     }).catch((e) => {
@@ -119,7 +131,7 @@ export async function confirmCancelJob({
   dailyLogJob, cancelJobReason, allJobs, user,
   saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
   toast, cylinders = [],
-  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!dailyLogJob) return
   const reason = cancelJobReason.trim()
@@ -133,12 +145,19 @@ export async function confirmCancelJob({
     const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
 
     const userName = user?.full_name || user?.line_display_name || user?.username || user?.Name || 'ช่างผู้ใช้งาน'
-    const payload = buildCancelJobPayload({
+    const basePayload = buildCancelJobPayload({
       job: currentJob,
       cancelDate: format(new Date(), 'yyyy-MM-dd'),
       reason,
       technician: userName,
     })
+    const payload = {
+      ...basePayload,
+      StatusHistory: appendStatusHistoryEntry(parseStatusHistory(currentJob), 'CANCELLED', {
+        nowIso: new Date().toISOString(),
+        techNames: currentJob.Technicians || currentJob.Tech || '',
+      }),
+    }
 
     await saveJob(payload)
 
@@ -156,6 +175,7 @@ export async function confirmCancelJob({
     // Auto-sync cancellation to linked repair request
     syncWorkOrderToRepairRequest(payload, {
       repairRequests,
+      repairsLoaded,
       repairRequestApi,
       onRepairChanged,
     }).catch((e) => {

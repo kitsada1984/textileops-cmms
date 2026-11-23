@@ -184,7 +184,7 @@ describe('workOrderEdit characterization', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
-  it('buildEditJobPayload: preserves user-selected status when technicians are assigned or removed', () => {
+  it('buildEditJobPayload: auto-transitions IN_PROGRESS <-> WAITING_TECH on tech clear/assign while preserving other pause states', () => {
     const waitingJob = {
       Job_ID: 'JOB-WAIT-1',
       Status: 'WAITING_TECH',
@@ -192,7 +192,7 @@ describe('workOrderEdit characterization', () => {
       Technicians: '-',
     }
     const p1 = buildEditJobPayload(waitingJob, ['ช่างหนึ่ง'], user)
-    expect(p1.Status).toBe('WAITING_TECH')
+    expect(p1.Status).toBe('IN_PROGRESS')
     expect(p1.Technicians).toBe('ช่างหนึ่ง')
 
     const inProgressJob = {
@@ -202,8 +202,18 @@ describe('workOrderEdit characterization', () => {
       Technicians: 'ช่างหนึ่ง',
     }
     const p2 = buildEditJobPayload(inProgressJob, [], user)
-    expect(p2.Status).toBe('IN_PROGRESS')
+    expect(p2.Status).toBe('WAITING_TECH')
     expect(p2.Technicians).toBe('')
+
+    const waitingPartsJob = {
+      Job_ID: 'JOB-PARTS-1',
+      Status: 'WAITING_PARTS',
+      Comment: 'รออะไหล่',
+      Technicians: 'ช่างหนึ่ง',
+    }
+    const p3 = buildEditJobPayload(waitingPartsJob, [], user)
+    expect(p3.Status).toBe('WAITING_PARTS')
+    expect(p3.Technicians).toBe('')
   })
 
   it('syncEditedDateFields syncs StartTimestamp when StartTime is an ISO string', () => {

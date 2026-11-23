@@ -143,9 +143,15 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         { skipNotification: true }
       )
 
-      // 4. Callback onUpdated was invoked
+      // 4. Old job transitioned automatically to WAITING_TECH and callback invoked
+      expect(savedJob.Status).toBe('WAITING_TECH')
       expect(onUpdated).toHaveBeenCalled()
     })
+  })
+
+  it('blocks non-privileged user from approving a repair request', () => {
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} currentUser={{ role: 'technician', full_name: 'ช่างทั่วไป' }} />)
+    expect(screen.getByText(/ไม่มีสิทธิ์อนุมัติใบแจ้งซ่อม/)).toBeInTheDocument()
   })
 
   it('clicking standard button for free technician sends standard notification without pulling', async () => {

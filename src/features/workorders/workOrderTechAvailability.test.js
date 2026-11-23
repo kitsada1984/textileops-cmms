@@ -211,13 +211,35 @@ describe('workOrderTechAvailability', () => {
       expect(badge.canSelect).toBe(false)
     })
 
-    it('permits admin to override and select a busy technician with amber badge', () => {
-      expect(isTechnicianSelectable('ช่างสอง', map, { isAdmin: true })).toBe(true)
+    it('blocks admin from selecting a busy technician too (strict 1 tech = 1 machine)', () => {
+      expect(isTechnicianSelectable('ช่างสอง', map, { isAdmin: true })).toBe(false)
 
       const badge = getTechnicianBadgeInfo('ช่างสอง', map, { isAdmin: true })
-      expect(badge.label).toBe('ติดเครื่อง MC-01 (มอบหมายซ้อนได้)')
-      expect(badge.color).toBe('amber')
-      expect(badge.canSelect).toBe(true)
+      expect(badge.label).toBe('ติดเครื่อง MC-01')
+      expect(badge.color).toBe('rose')
+      expect(badge.canSelect).toBe(false)
+    })
+
+    it('treats EASY repairs as non-blocking, and releases tech on WAITING_PARTS / WAITING_DYE_TEST / WAITING_SUMMARY', () => {
+      const mapMixed = buildTechnicianAvailabilityMap({
+        technicians: registeredTechs,
+        allJobs: [
+          { id: 1, Status: 'WAITING_PARTS', MC: 'MC-01', Technicians: 'ช่างหนึ่ง' },
+          { id: 2, Status: 'WAITING_DYE_TEST', MC: 'MC-02', Technicians: 'ช่างสอง' },
+          { id: 3, Status: 'WAITING_SUMMARY', MC: 'MC-03', Technicians: 'ช่างสาม' },
+          { id: 4, Status: 'WAITING_TECH', MC: 'MC-04', Technicians: 'ช่างสี่' },
+          { id: 5, Status: 'IN_PROGRESS', MC: 'MC-05', Technicians: 'ช่างห้า' },
+        ],
+        repairRequests: [
+          { id: 'rr-easy', status: 'APPROVED', repair_type: 'EASY', machine_mc: 'MC-06', technician_name: 'ช่างหก' },
+        ],
+      })
+      expect(mapMixed['ช่างหนึ่ง'].isBusy).toBe(false)
+      expect(mapMixed['ช่างสอง'].isBusy).toBe(false)
+      expect(mapMixed['ช่างสาม'].isBusy).toBe(false)
+      expect(mapMixed['ช่างสี่'].isBusy).toBe(false)
+      expect(mapMixed['ช่างหก'].isBusy).toBe(false)
+      expect(mapMixed['ช่างห้า'].isBusy).toBe(true)
     })
 
     it('allows a technician already assigned to the current editing job to be selected', () => {

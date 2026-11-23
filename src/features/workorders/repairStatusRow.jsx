@@ -1,4 +1,5 @@
 import { REPAIR_STATUS } from '../../api/entities'
+import { isFinishedStatusValue } from '../../modules/repair/statusHistory'
 
 const HIDDEN_SUMMARY_STATUSES = ['COMPLETED']
 const SUMMARY_STATUSES = REPAIR_STATUS.filter((s) => !HIDDEN_SUMMARY_STATUSES.includes(s.value))
@@ -8,14 +9,7 @@ const SUMMARY_STATUSES = REPAIR_STATUS.filter((s) => !HIDDEN_SUMMARY_STATUSES.in
 export const REPAIR_FINISHED_STATUSES = ['COMPLETED', 'CANCELLED', 'REJECTED']
 
 export function isFinishedRepairStatus(status) {
-  const s = String(status || '').trim().toUpperCase()
-  return (
-    REPAIR_FINISHED_STATUSES.includes(s) ||
-    s === 'เสร็จสิ้น' ||
-    s === 'ยกเลิก' ||
-    s === 'ไม่อนุมัติ' ||
-    s === 'ซ่อมเสร็จ'
-  )
+  return isFinishedStatusValue(status)
 }
 
 export function RepairStatusRow({ byStatus, STATUS_CFG }) {

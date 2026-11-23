@@ -1,3 +1,12 @@
+import {
+  isFinishedStatusValue,
+  isCompletedStatusValue,
+  isCancelledStatusValue,
+  canonicalizeTimelineStatus,
+  stripStatusHistTag,
+  parseStatusHistory,
+} from '../../modules/repair/statusHistory'
+
 export const WORK_ORDER_STATUS_OPTIONS = [
   {
     value: 'IN_PROGRESS',
@@ -107,20 +116,40 @@ export function hasAssignedTechnicians(job = {}) {
   return parseAssignedTechList(raw).length > 0
 }
 
+export const isFinishedWorkStatus = isFinishedStatusValue
+
+/**
+ * Resolves automatic transitions between IN_PROGRESS and WAITING_TECH:
+ * - Only jobs currently in IN_PROGRESS flip to WAITING_TECH when remaining techs === 0.
+ * - Jobs in WAITING_TECH flip back to IN_PROGRESS when >= 1 tech is assigned (unless user explicitly holds WAITING_TECH).
+ * - Other pending states (WAITING_PARTS, WAITING_DYE_TEST, WAITING_SUMMARY) and terminal states remain unchanged.
+ */
+export function resolveAutoWaitingStatus({ currentStatus, technicians, wasExplicitWaiting = false } = {}) {
+  const canonical = canonicalizeTimelineStatus(currentStatus)
+  const techList = parseAssignedTechList(technicians)
+  if (canonical === 'IN_PROGRESS' && techList.length === 0) {
+    return 'WAITING_TECH'
+  }
+  if (canonical === 'WAITING_TECH' && techList.length > 0 && !wasExplicitWaiting) {
+    return 'IN_PROGRESS'
+  }
+  return canonical === 'REJECTED' ? 'CANCELLED' : (currentStatus || 'IN_PROGRESS')
+}
+
 export function getWorkOrderStatusMeta(status) {
   const raw = String(status || '').trim()
   const upper = raw.toUpperCase()
 
-  if (upper === 'CANCELLED' || raw === 'ยกเลิก') {
+  if (isCancelledStatusValue(raw)) {
     return { ...WORK_ORDER_STATUS_OPTIONS[6], isCompleted: false, isCancelled: true }
   }
-  if (upper === 'COMPLETED' || raw === 'เสร็จสิ้น') {
+  if (isCompletedStatusValue(raw)) {
     return { ...WORK_ORDER_STATUS_OPTIONS[5], isCompleted: true, isCancelled: false }
   }
   if (upper === 'WAITING_TECH' || raw === 'รอช่าง') {
     return { ...WORK_ORDER_STATUS_OPTIONS[1], isCompleted: false, isCancelled: false }
   }
-  if (upper === 'WAITING_PARTS' || raw === 'รออะไหล่') {
+  if (upper === 'WAITING_PARTS' || upper === 'WAIT_PARTS' || raw === 'รออะไหล่') {
     return { ...WORK_ORDER_STATUS_OPTIONS[2], isCompleted: false, isCancelled: false }
   }
   if (upper === 'WAITING_SUMMARY' || raw === 'รอสรุป') {
@@ -134,12 +163,13 @@ export function getWorkOrderStatusMeta(status) {
 
 export function getWorkOrderDetails(job = {}) {
   if (!job) return '—'
-  const comment = job.Comment || job.comment || ''
+  const rawComment = job.Comment || job.comment || ''
+  const comment = typeof rawComment === 'string' ? stripStatusHistTag(rawComment) : rawComment
   if (comment && typeof comment === 'string') {
     if (comment.trim().startsWith('{') && comment.includes('synced_from_repair')) {
       return job.Problem || job.problem || job.Details || job.details || job.Detail || job.Solution || '—'
     }
-    return comment
+    return comment || job.Details || job.details || job.Problem || job.problem || job.Detail || job.Description || '—'
   }
   return job.Details || job.details || job.Problem || job.problem || job.Detail || job.Description || '—'
 }
@@ -263,7 +293,11 @@ export function extractLocalTime(v) {
 export function normalizeWorkOrderRow(r) {
   const jobId = r.Job_ID || r['Job ID'] || r.WO_ID || (r.id ? `JOB-${String(r.id).slice(0, 8)}` : 'JOB-00000000-0000')
   const technicians = r.Technicians || r['Technicians'] || r.Tech || ''
-  const comment = r.Comment || r['Comment'] || r.Problem || r.Detail || ''
+  const rawComment = r.Comment || r['Comment'] || r.Problem || r.Detail || ''
+  const parsedStatusHistory = parseStatusHistory(r)
+  const comment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+    ? stripStatusHistTag(rawComment)
+    : rawComment
   const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
   const startTimestamp = r.StartTimestamp || r['Start Timestamp'] || r.DateStart || (typeof r.StartTime === 'string' && r.StartTime.includes('T') ? r.StartTime : '') || ''
@@ -308,5 +342,6 @@ export function normalizeWorkOrderRow(r) {
     EndTime: endTime,
     EndTimestamp: endTimestamp,
     WorkingDurationText: workingDurationText,
+    ...(parsedStatusHistory.length > 0 ? { StatusHistory: parsedStatusHistory } : {}),
   }
 }

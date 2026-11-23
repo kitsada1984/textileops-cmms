@@ -1,10 +1,17 @@
 /**
  * Technician Real-Time Availability & Assignment Engine
- * 
- * Computes live busy/available states for registered technicians across
- * Work Orders (IN_PROGRESS) and Repair Requests (IN_PROGRESS).
+ *
+ * Enforces strict 1-Technician = 1-Machine:
+ * - Only active hands-on statuses (`IN_PROGRESS`, plus Complex `APPROVED`) lock a technician as busy.
+ * - Paused wait states (`WAITING_PARTS`, `WAITING_DYE_TEST`, `WAITING_SUMMARY`, `WAITING_TECH`) and
+ *   terminal states (`COMPLETED`, `CANCELLED`, `REJECTED`) leave the technician free.
+ * - `EASY` repair requests do not lock technicians (per shop-floor rule: quick tasks stack cleanly).
+ * - Selection of busy technicians is disallowed across ALL roles (including Admin); pulling a busy
+ *   technician must happen through Interruption / Move Tech so the source machine transitions cleanly.
  * Pure functions: zero side-effects, 100% testable.
  */
+
+import { canonicalizeTimelineStatus, isFinishedStatusValue } from '../../modules/repair/statusHistory'
 
 /**
  * Splits and cleans technician names from a string or array
@@ -97,13 +104,14 @@ export function buildTechnicianAvailabilityMap({
     }
   }
 
-  // 2. Scan active Work Orders (Not COMPLETED and not CANCELLED)
+  // 2. Scan active Work Orders: ONLY IN_PROGRESS locks the technician.
+  // Paused states (WAITING_PARTS, WAITING_DYE_TEST, WAITING_SUMMARY, WAITING_TECH) release the technician.
   ;(allJobs || []).forEach((job) => {
     if (!job || job.IsDeleted || job.is_deleted) return
-    const rawStatus = String(job.Status || job.status || '').trim().toUpperCase()
-    const thaiStatus = String(job.Status || job.status || '').trim()
-    if (rawStatus === 'COMPLETED' || thaiStatus === 'เสร็จสิ้น') return
-    if (rawStatus === 'CANCELLED' || thaiStatus === 'ยกเลิก') return
+    const rawStatus = job.Status || job.status || ''
+    if (isFinishedStatusValue(rawStatus)) return
+    const canonical = canonicalizeTimelineStatus(rawStatus)
+    if (canonical !== 'IN_PROGRESS') return
 
     const jobId = job.id || job.WO_ID || job.wo_id
     if (currentJobId && String(jobId) === String(currentJobId)) {
@@ -128,12 +136,30 @@ export function buildTechnicianAvailabilityMap({
     })
   })
 
-  // 3. Scan active Repair Requests (IN_PROGRESS or APPROVED)
-  ;(repairRequests || []).forEach((req) => {
-    if (!req) return
-    const status = String(req.status || req.Status || '').trim().toUpperCase()
-    if (status === 'COMPLETED' || status === 'REJECTED' || status === 'CANCELLED') return
+  // 3. Scan active Complex Repair Requests (IN_PROGRESS first, then APPROVED awaiting start).
+  // EASY repairs never lock technician availability. Paused/Pending/Finished requests do not lock.
+  const activeRepairs = (repairRequests || [])
+    .filter((req) => {
+      if (!req) return false
+      const isEasy =
+        req.repair_type === 'EASY' ||
+        (!req.repair_type && (req.approved_by?.includes('งานง่าย') || (req.status === 'APPROVED' && req.technician_name && !req.approval_notes?.includes('[งานแทรก]'))))
+      if (isEasy && canonicalizeTimelineStatus(req.status || req.Status) !== 'IN_PROGRESS') {
+        return false
+      }
+      if (req.repair_type === 'EASY') return false
+      const status = req.status || req.Status || ''
+      if (isFinishedStatusValue(status)) return false
+      const canonical = canonicalizeTimelineStatus(status)
+      return canonical === 'IN_PROGRESS' || canonical === 'APPROVED'
+    })
+    .sort((a, b) => {
+      const aIn = canonicalizeTimelineStatus(a.status || a.Status) === 'IN_PROGRESS' ? 0 : 1
+      const bIn = canonicalizeTimelineStatus(b.status || b.Status) === 'IN_PROGRESS' ? 0 : 1
+      return aIn - bIn
+    })
 
+  activeRepairs.forEach((req) => {
     const reqId = req.id || req.request_no
     if (currentRepairId && String(reqId) === String(currentRepairId)) {
       // Exclude current repair being edited
@@ -186,24 +212,19 @@ export function getAvailableTechniciansCount(technicians = [], availabilityMap =
 export function isTechnicianSelectable(
   techName,
   availabilityMap = {},
-  { isAdmin = false, currentAssignedTechs = [] } = {}
+  { currentAssignedTechs = [] } = {}
 ) {
   const name = String(techName || '').trim()
   if (!name) return false
 
-  // If already part of the current job, always allow toggle/keep
+  // If already part of the current job, allow toggle/keep
   if (currentAssignedTechs && currentAssignedTechs.includes(name)) {
     return true
   }
 
   const info = availabilityMap[name]
-  // If not busy, anyone can select
-  if (!info || !info.isBusy) {
-    return true
-  }
-
-  // If busy, only admin can override
-  return Boolean(isAdmin)
+  // Strict 1-Tech-1-Machine: busy technicians must be moved via Interruption, never double-assigned
+  return !info || !info.isBusy
 }
 
 /**
@@ -219,7 +240,7 @@ export function isTechnicianSelectable(
 export function getTechnicianBadgeInfo(
   techName,
   availabilityMap = {},
-  { isAdmin = false, currentAssignedTechs = [] } = {}
+  { currentAssignedTechs = [] } = {}
 ) {
   const name = String(techName || '').trim()
   const isCurrent = currentAssignedTechs && currentAssignedTechs.includes(name)
@@ -245,15 +266,6 @@ export function getTechnicianBadgeInfo(
   }
 
   const mcText = info.machineMc ? `ติดเครื่อง ${info.machineMc}` : 'ติดงาน'
-
-  if (isAdmin) {
-    return {
-      label: `${mcText} (มอบหมายซ้อนได้)`,
-      color: 'amber',
-      isBusy: true,
-      canSelect: true,
-    }
-  }
 
   return {
     label: mcText,

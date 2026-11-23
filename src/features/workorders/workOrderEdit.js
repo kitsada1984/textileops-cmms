@@ -1,9 +1,9 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { isWorkOrderLinkedToRepair, syncWorkOrderToRepairRequest } from '../../modules/repair'
+import { isWorkOrderLinkedToRepair, syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
-import { parseAssignedTechList } from './workOrderNormalize.js'
+import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { computeCompleteDuration } from './workOrderInterruptions.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
@@ -97,14 +97,20 @@ function syncEditedDateFields(editJob) {
 }
 
 export function buildEditJobPayload(editJob, editTechs, user) {
-  const isComp = editJob.Status === 'COMPLETED' || editJob.Status === 'เสร็จสิ้น'
-  const isCancelled = editJob.Status === 'CANCELLED' || editJob.Status === 'ยกเลิก'
-  const isFinished = isComp || isCancelled
   const detailVal = editJob.Comment || editJob.Details || ''
   const validTechs = parseAssignedTechList(editTechs)
-  const hasTech = validTechs.length > 0
-  const nextStatus = editJob.Status || 'IN_PROGRESS'
+  const requestedStatus = editJob.Status || 'IN_PROGRESS'
+  const nextStatus = resolveAutoWaitingStatus({
+    currentStatus: requestedStatus,
+    technicians: validTechs,
+    wasExplicitWaiting: requestedStatus === 'WAITING_TECH' && validTechs.length === 0,
+  })
+  const isComp = nextStatus === 'COMPLETED' || nextStatus === 'เสร็จสิ้น'
   const techStr = validTechs.join(', ')
+  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(editJob), nextStatus, {
+    nowIso: new Date().toISOString(),
+    techNames: validTechs,
+  })
 
   // Preserve original Comment JSON metadata so repair linkage and logs are never destroyed
   let finalComment = detailVal
@@ -114,6 +120,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
       title: editJob.Design ? `ซ่อมเครื่อง ${editJob.MC} (ลาย ${editJob.Design})` : (editJob._rawRepairCommentMeta.title || detailVal),
       solution: detailVal,
       detail: detailVal,
+      ...(nextHistory.length > 0 ? { status_history: nextHistory } : {}),
     })
   }
 
@@ -128,6 +135,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     Problem: detailVal,
     Detail: detailVal,
     Status: nextStatus,
+    StatusHistory: nextHistory,
     Technicians: techStr,
     Tech: techStr,
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
@@ -277,7 +285,7 @@ export async function confirmAndRemoveJob({
 export async function saveEditJob({
   editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
   technicians, systemUsers, notifyFn, cylinders, toast, editSubmitting,
-  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (editSubmitting) return
   if (!editJob) return
@@ -307,6 +315,7 @@ export async function saveEditJob({
     if (isRepairLinkedWorkOrder(payload)) {
       syncWorkOrderToRepairRequest(payload, {
         repairRequests,
+        repairsLoaded,
         repairRequestApi,
         onRepairChanged,
       }).catch((e) => {

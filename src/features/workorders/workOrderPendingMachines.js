@@ -1,3 +1,6 @@
+import { parseAssignedTechList } from './workOrderNormalize'
+import { isFinishedStatusValue } from '../../modules/repair/statusHistory'
+
 /**
  * workOrderPendingMachines.js
  * Helper utilities for extracting, filtering, and normalizing pending tasks across all types
@@ -12,10 +15,7 @@ export function extractSingleWorkOrderPending(wo, excludeJobId = null) {
   const id = String(wo.Job_ID || wo['Job ID'] || wo.id || '').trim()
   if (excludeJobId && id === String(excludeJobId).trim()) return null
 
-  const rawStatus = String(wo.Status || wo.status || '').trim().toUpperCase()
-  const thaiStatus = String(wo.Status || wo.status || '').trim()
-  if (rawStatus === 'COMPLETED' || thaiStatus === 'เสร็จสิ้น') return null
-  if (rawStatus === 'CANCELLED' || thaiStatus === 'ยกเลิก') return null
+  if (isFinishedStatusValue(wo.Status || wo.status)) return null
 
   const mc = String(wo.MC || wo.Machine_MC || wo.mc || '').trim()
   if (!mc) return null
@@ -44,10 +44,7 @@ export function extractSingleWorkOrderPending(wo, excludeJobId = null) {
 export function extractSingleRepairRequestPending(req) {
   if (!req) return null
   const id = String(req.request_no || req.id || '').trim()
-  const rawStatus = String(req.status || '').trim().toUpperCase()
-  const thaiStatus = String(req.status || '').trim()
-  if (rawStatus === 'COMPLETED' || thaiStatus === 'เสร็จสิ้น' || thaiStatus === 'ซ่อมเสร็จ') return null
-  if (rawStatus === 'CANCELLED' || rawStatus === 'REJECTED' || thaiStatus === 'ยกเลิก' || thaiStatus === 'ไม่อนุมัติ') return null
+  if (isFinishedStatusValue(req.status || req.Status)) return null
 
   const mc = String(req.machine_mc || req.MC || '').trim()
   if (!mc) return null
@@ -184,8 +181,6 @@ export function parseInterruptionTargetFromTitle(taskName = '') {
     mc: mcMatch ? mcMatch[1].trim() : null,
   }
 }
-
-import { parseAssignedTechList } from './workOrderNormalize'
 
 /**
  * Parses assigned technicians from a work order record into an array of names.

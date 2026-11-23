@@ -1,8 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { RepairStatusRow } from './repairStatusRow.jsx'
-import { isAdminUser } from './workOrderNormalize.js'
-import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
-import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
+import { isAdminUser, resolveAutoWaitingStatus, WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from './workOrderPermissions.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
 import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
 import {
@@ -37,6 +36,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { getAppBaseUrl } from '../../utils/telegram'
 import {
   createRepairRequest,
+  approveRepairRequest,
   updateRepairRequest,
   deleteRepairRequestCascade,
   syncRepairWorkOrderRecord,
@@ -47,6 +47,10 @@ import {
   REPAIR_PRIORITY_OPTIONS,
   REPAIR_TYPE_OPTIONS,
   sanitizeRepairRequestPayload,
+  appendStatusHistoryEntry,
+  parseStatusHistory,
+  computeStatusDurations,
+  formatStatusDurationsText,
 } from '../../modules/repair'
 import CylinderQRModal from '../../components/CylinderQR'
 import { useT } from '../../contexts/LanguageContext'
@@ -178,8 +182,8 @@ export default function RepairRequests({
         const isBusy = Boolean(info?.isBusy)
         const isSelf = form.technician_name === t.Name
         // งานทั่วไป: เลือกได้ทุกคนไม่ว่าจะว่างหรือไม่ว่าง
-        // งานยาก: เลือกได้เฉพาะช่างที่ว่าง หรือช่างคนเดิม หรือ admin
-        const canSelect = isEasy ? true : (!isBusy || isSelf || isAdminUser(user))
+        // งานยาก: เข้มงวด 1 คน 1 เครื่อง (เลือกได้เฉพาะช่างที่ว่าง หรือช่างเดิมในใบนี้; ถ้าไม่ว่างให้กดแทรกงาน)
+        const canSelect = isEasy ? true : (!isBusy || isSelf)
         const mcText = info?.machineMc ? `(ติดเครื่อง ${info.machineMc})` : '(ติดงาน)'
         return {
           value: t.Name,
@@ -187,7 +191,7 @@ export default function RepairRequests({
           disabled: !canSelect,
         }
       })
-  }, [internalTechs, availabilityMap, form?.technician_name, form?.repair_type, form?.status, user])
+  }, [internalTechs, availabilityMap, form?.technician_name, form?.repair_type, form?.status])
 
   useEffect(() => {
     CylinderAPI.list().then(setCylinders).catch(() => setCylinders([]))
@@ -382,25 +386,47 @@ export default function RepairRequests({
       }
 
       const wasCompleted = existing?.status === 'COMPLETED'
-      if (form.status === 'COMPLETED' && !wasCompleted) {
+      const rawStatus = form.status || 'PENDING'
+      const isApprovalStep = existing?.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'REJECTED'].includes(rawStatus)
+      if (isApprovalStep && !isPrivilegedStaff(user)) {
+        toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
+        setSaving(false)
+        return
+      }
+      const effectiveStatus = rawStatus === 'PENDING' || rawStatus === 'APPROVED' || rawStatus === 'REJECTED' || rawStatus === 'CANCELLED' || rawStatus === 'COMPLETED'
+        ? rawStatus
+        : resolveAutoWaitingStatus({
+            currentStatus: rawStatus,
+            technicians: form.technician_name || '',
+            wasExplicitWaiting: rawStatus === 'WAITING_TECH' && !String(form.technician_name || '').trim(),
+          })
+      if (effectiveStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(existing || form, user)) {
           toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(existing || form, user))
+          setSaving(false)
           return
         }
       }
       let completedAt = form.completed_at
-      if (form.status === 'COMPLETED' && !completedAt) {
+      if (effectiveStatus === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
-      } else if (isEdit && wasCompleted && form.status !== 'COMPLETED' && form.status !== 'CANCELLED') {
+      } else if (isEdit && wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
         completedAt = null
       }
       let completedBy = form.completed_by
-      if (form.status === 'COMPLETED' && !completedBy) {
+      if (effectiveStatus === 'COMPLETED' && !completedBy) {
         completedBy = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
       }
 
+      const prevHistory = existing ? parseStatusHistory(existing) : []
+      const nextHistory = appendStatusHistoryEntry(prevHistory, effectiveStatus, {
+        nowIso: new Date().toISOString(),
+        techNames: form.technician_name || '',
+      })
+
       let payload = sanitizeRepairRequestPayload({
         ...form,
+        status: effectiveStatus,
         ...(requestNo ? { request_no: requestNo } : {}),
         cylinder_serial: serialForSave,
         ...(completedAt !== undefined ? { completed_at: completedAt } : {}),
@@ -410,8 +436,9 @@ export default function RepairRequests({
           KI: form.KI,
           roll_no: form.roll_no || form.RollNo,
           priority: form.priority || 'ปกติ',
-          repair_type: form.repair_type || (form.status === 'APPROVED' ? 'EASY' : 'COMPLEX'),
+          repair_type: form.repair_type || (effectiveStatus === 'APPROVED' ? 'EASY' : 'COMPLEX'),
           problem_cause: form.problem_cause,
+          status_history: nextHistory,
         }),
       })
       let savedRecord = null
@@ -464,6 +491,11 @@ export default function RepairRequests({
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
+      const isPendingDecision = rec.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED'].includes(nextStatus)
+      if (isPendingDecision && !isPrivilegedStaff(user)) {
+        toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
+        return
+      }
       if (nextStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(rec, user)) {
           toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(rec, user))
@@ -476,8 +508,23 @@ export default function RepairRequests({
         if (!rec.completed_by) {
           updateData.completed_by = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
         }
-      } else if (wasCompleted && nextStatus !== 'COMPLETED' && nextStatus !== 'CANCELLED') {
+      } else if (wasCompleted && nextStatus !== 'COMPLETED' && nextStatus !== 'CANCELLED' && nextStatus !== 'REJECTED') {
         updateData.completed_at = null
+      }
+      if (rec.raw_problem_description || rec.problem_description) {
+        const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), nextStatus, {
+          nowIso: new Date().toISOString(),
+          techNames: rec.technician_name || '',
+        })
+        updateData.problem_description = encodeRepairProblemDescription(rec.problem_description || '', {
+          Design: rec.Design,
+          KI: rec.KI,
+          roll_no: rec.roll_no || rec.RollNo,
+          priority: rec.priority || 'ปกติ',
+          repair_type: rec.repair_type || 'COMPLEX',
+          problem_cause: rec.problem_cause,
+          status_history: nextHist,
+        })
       }
       const { data: saved } = await updateRepairRequest(id, updateData)
       const savedRecord = { ...rec, ...(saved || {}), ...updateData }
@@ -639,10 +686,23 @@ export default function RepairRequests({
     }
     if (col.field === 'working_duration' || col.field === 'duration') {
       const daysText = calculateRepairDaysDuration(row)
+      const durText = formatStatusDurationsText(
+        computeStatusDurations(row, {
+          currentStatus: row.status,
+          fallbackStartIso: row.created_at || row.approved_at,
+        })
+      )
       return (
-        <span className="font-mono font-bold text-xs" style={{ color: row.status === 'COMPLETED' ? 'var(--text-900)' : 'var(--text-500)' }}>
-          {daysText}
-        </span>
+        <div>
+          <span className="font-mono font-bold text-xs" style={{ color: row.status === 'COMPLETED' ? 'var(--text-900)' : 'var(--text-500)' }}>
+            {daysText}
+          </span>
+          {durText && (
+            <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate max-w-[200px]" title={durText}>
+              {durText}
+            </div>
+          )}
+        </div>
       )
     }
     if (col.field === 'created_at' || col.field === 'completed_at' || col.type === 'datetime')
@@ -708,6 +768,15 @@ export default function RepairRequests({
         { label: t('rr_field_completed_by'),   value: detailRec.completed_by },
         { label: t('rr_field_completed_at'),   value: fmt(detailRec.completed_at) },
         { label: 'ระยะเวลาทำงาน (Duration)',   value: calculateRepairDaysDuration(detailRec) },
+        {
+          label: 'เวลาแยกตามสถานะ',
+          value: formatStatusDurationsText(
+            computeStatusDurations(detailRec, {
+              currentStatus: detailRec.status,
+              fallbackStartIso: detailRec.created_at || detailRec.approved_at,
+            })
+          ),
+        },
       ].filter(f => f.value),
     },
   ].filter(g => g.fields.length > 0) : []
@@ -1113,6 +1182,31 @@ export default function RepairRequests({
                     >
                       <FileText size={12} />
                     </button>
+                    {canEdit && r.status === 'PENDING' && isPrivilegedStaff(user) && (
+                      <>
+                        <a
+                          href={`${baseUrl}/repair/${r.cylinder_serial}?req=${r._id || r.id}&step=approve`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-outline py-1 px-2 text-xs text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 font-bold"
+                          title="อนุมัติและมอบหมายช่าง"
+                        >
+                          อนุมัติ
+                        </a>
+                        <button
+                          type="button"
+                          className="btn-outline py-1 px-2 text-xs text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border-rose-200 font-bold"
+                          onClick={() => {
+                            if (confirm(`ยืนยันยกเลิก/ไม่อนุมัติใบแจ้งซ่อม ${r.request_no || r.cylinder_serial} หรือไม่?`)) {
+                              quickRepairStatus(r, 'CANCELLED')
+                            }
+                          }}
+                          title="ยกเลิกใบแจ้งซ่อม"
+                        >
+                          ยกเลิก
+                        </button>
+                      </>
+                    )}
                     {canEdit && (
                       <button className="btn-outline py-1 px-2 text-xs" onClick={() => openEdit(r)} title="แก้ไข">
                         <Pencil size={12} />
@@ -1169,6 +1263,31 @@ export default function RepairRequests({
         groups={drawerGroups}
         extraActions={detailRec ? (
           <>
+          {canEdit && detailRec.status === 'PENDING' && isPrivilegedStaff(user) && (
+            <>
+              <button
+                type="button"
+                onClick={() => window.open(`${baseUrl}/repair/${detailRec.cylinder_serial}?req=${detailRec._id || detailRec.id}&step=approve`, '_blank')}
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer transition-colors"
+                title="เปิดหน้าอนุมัติและเลือกช่าง"
+              >
+                ✓ อนุมัติ/มอบหมายช่าง
+              </button>
+              <button
+                type="button"
+                disabled={statusSaving}
+                onClick={() => {
+                  if (confirm(`ยืนยันยกเลิก/ไม่อนุมัติใบแจ้งซ่อม ${detailRec.request_no || detailRec.cylinder_serial} หรือไม่?`)) {
+                    quickRepairStatus(detailRec, 'CANCELLED')
+                  }
+                }}
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 cursor-pointer transition-colors"
+                title="ยกเลิกใบแจ้งซ่อม"
+              >
+                ✕ ยกเลิกงาน
+              </button>
+            </>
+          )}
           <select
             value={detailRec.status || 'PENDING'}
             disabled={statusSaving || !canEdit}

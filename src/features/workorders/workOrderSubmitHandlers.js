@@ -1,8 +1,8 @@
 import { format } from 'date-fns'
-import { getWorkOrderStatusMeta, hasAssignedTechnicians } from './workOrderNormalize.js'
+import { getWorkOrderStatusMeta, hasAssignedTechnicians, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { syncWorkOrderToRepairRequest } from '../../modules/repair'
+import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
@@ -39,6 +39,15 @@ export async function startJob({
 
     const isComp = status === 'COMPLETED'
     const detailText = comment.trim() || 'เปิดใบสั่งงาน'
+    const effectiveStatus = resolveAutoWaitingStatus({
+      currentStatus: status,
+      technicians: selectedTechs,
+      wasExplicitWaiting: waitingTech && selectedTechs.length === 0,
+    })
+    const statusHistory = appendStatusHistoryEntry([], effectiveStatus, {
+      nowIso: startTimestamp,
+      techNames: selectedTechs,
+    })
 
     const payload = {
       // Modern CMMS columns
@@ -57,7 +66,8 @@ export async function startJob({
       Comment: detailText,
       Details: detailText,
       details: detailText,
-      Status: status,
+      Status: effectiveStatus,
+      StatusHistory: statusHistory,
       IsDeleted: false,
       CreatedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
 
@@ -136,7 +146,7 @@ export async function startJob({
 export async function completeJob({
   compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
   saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders,
-  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (compSubmitting) return
   if (!compJob || !compEndDate || !compEndTime) return
@@ -149,6 +159,10 @@ export async function completeJob({
     const endTimestamp = new Date(`${compEndDate}T${compEndTime}:00`).toISOString()
     const durationResult = compCalcDuration
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(compJob), 'COMPLETED', {
+      nowIso: endTimestamp,
+      techNames: compJob.Technicians || compJob.Tech || '',
+    })
 
     const payload = {
       ...compJob,
@@ -168,6 +182,7 @@ export async function completeJob({
       LostDurationHours: durationResult.lostHoursDecimal,
       LostDurationText: durationResult.lostDurationText,
       Status: 'COMPLETED',
+      StatusHistory: nextHistory,
       CompletedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
     }
 
@@ -184,6 +199,7 @@ export async function completeJob({
     // Auto-sync completion to linked repair request
     syncWorkOrderToRepairRequest(payload, {
       repairRequests,
+      repairsLoaded,
       repairRequestApi,
       onRepairChanged,
     }).catch((e) => {
@@ -203,7 +219,7 @@ export async function completeJob({
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
   saveJob, toast, user, cylinders,
-  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!job || !canEdit) return
   const nextMeta = getWorkOrderStatusMeta(nextStatusCode)
@@ -221,10 +237,15 @@ export async function quickStatusChange({
 
   try {
     const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(job), nextMeta.value, {
+      nowIso: new Date().toISOString(),
+      techNames: job.Technicians || job.Tech || '',
+    })
     const payload = {
       ...job,
       ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
       Status: nextMeta.value,
+      StatusHistory: nextHistory,
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     }
     await saveJob(payload)
@@ -240,6 +261,7 @@ export async function quickStatusChange({
     // Auto-sync status change to linked repair request
     syncWorkOrderToRepairRequest(payload, {
       repairRequests,
+      repairsLoaded,
       repairRequestApi,
       onRepairChanged,
     }).catch((e) => {

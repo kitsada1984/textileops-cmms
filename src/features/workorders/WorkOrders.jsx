@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   WORK_ORDER_STATUS_OPTIONS,
   DEFAULT_ACTIVE_STATUS_FILTERS,
@@ -676,6 +676,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       user,
       technicians,
       systemUsers,
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi: RepairRequestAPI,
+      onRepairChanged: handleRepairChanged,
     })
     setInterruptionTargetInfo(null)
   }
@@ -690,6 +694,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       saveJob,
       setInterruptionJob,
       toast,
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi: RepairRequestAPI,
+      onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -984,12 +992,14 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Unified Real-Time Availability Engine across Work Orders and Repair Requests
   const [repairRequests, setRepairRequests] = useState([])
   const [repairsLoaded, setRepairsLoaded] = useState(false)
+  const repairLoadSeqRef = useRef(0)
 
   const loadRepairRequests = async () => {
     if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
+      const seq = ++repairLoadSeqRef.current
       try {
         const res = await RepairRequestAPI.list()
-        if (Array.isArray(res)) {
+        if (seq === repairLoadSeqRef.current && Array.isArray(res)) {
           setRepairRequests(res)
           setRepairsLoaded(true)
         }
@@ -1041,6 +1051,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Keeps WorkOrders, Dashboard, KPIs, and Monthly Progress synced on any repair create/edit/status/delete
   const handleRepairChanged = useCallback((event) => {
     if (!event) return
+    if (event.type === 'sync_error') {
+      toast?.warning?.('ซิงค์ใบแจ้งซ่อมไม่สำเร็จ', event.error?.message || 'กรุณาตรวจสอบการเชื่อมต่อและลองใหม่อีกครั้ง')
+      loadRepairRequests()
+      return
+    }
     if (event.type === 'delete') {
       handleRepairDeleted(event)
       return
@@ -1094,19 +1109,27 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     })
   }, [technicians, allJobs, repairRequests, editJob])
 
-  // Handle Technician checkbox toggle with Admin override feedback
+  // Handle Technician checkbox toggle (strict 1-Tech = 1-Machine across all roles)
   const toggleTechSelection = (techName) => {
     const isAdding = !selectedTechs.includes(techName)
-    if (isAdding && techAvailabilityMap[techName]?.isBusy && isAdminUser(user)) {
-      toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${techAvailabilityMap[techName].machineMc})`)
+    if (isAdding && techAvailabilityMap[techName]?.isBusy) {
+      toast.warning(
+        `ช่าง ${techName} กำลังติดเครื่อง ${techAvailabilityMap[techName].machineMc}`,
+        'กรุณาย้ายช่างผ่านปุ่มแทรกงาน หรือเลือกช่างที่ว่างอยู่'
+      )
+      return
     }
     setSelectedTechs((prev) => toggleMultiFilterValue(prev, techName))
   }
 
   const toggleEditTechSelection = (techName) => {
     const isAdding = !editTechs.includes(techName)
-    if (isAdding && editTechAvailabilityMap[techName]?.isBusy && isAdminUser(user)) {
-      toast.info(`มอบหมาย ${techName} ซ้อน (กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc})`)
+    if (isAdding && editTechAvailabilityMap[techName]?.isBusy) {
+      toast.warning(
+        `ช่าง ${techName} กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc}`,
+        'กรุณาย้ายช่างผ่านปุ่มแทรกงาน หรือเลือกช่างที่ว่างอยู่'
+      )
+      return
     }
     setEditTechs((prev) => toggleMultiFilterValue(prev, techName))
   }
@@ -1134,7 +1157,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
       saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob,
       toast, user, cylinders,
-      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -1151,7 +1174,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await quickStatusChange({
       job, nextStatusCode, canEdit, openCompleteModal,
       saveJob, toast, user, cylinders,
-      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -1173,7 +1196,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
       allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
       toast, user, cylinders, dailyLogSubmitting,
-      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -1189,7 +1212,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       dailyLogJob, cancelJobReason, allJobs, user,
       saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
       toast, cylinders,
-      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -1203,7 +1226,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await saveEditJob({
       editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
       technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting,
-      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
 
@@ -1484,7 +1507,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersReportBridge reportModalOpen={reportModalOpen} setReportModalOpen={setReportModalOpen} filteredJobs={filteredJobs} typeFilters={typeFilters} statusFilters={statusFilters} search={search} showDeleted={showDeleted} kpiTargets={kpiTargets} user={user} />
 
       {/* 6. Daily Progress Update Modal (อัปเดตงานประจำวัน / บันทึกจบวัน) */}
-        <WorkOrdersDailyLogModal dailyLogModalOpen={dailyLogModalOpen} dailyLogJob={dailyLogJob} setDailyLogModalOpen={setDailyLogModalOpen} dailyLogDate={dailyLogDate} setDailyLogDate={setDailyLogDate} dailyLogDetails={dailyLogDetails} setDailyLogDetails={setDailyLogDetails} dailyLogHours={dailyLogHours} setDailyLogHours={setDailyLogHours} dailyLogStatus={dailyLogStatus} setDailyLogStatus={setDailyLogStatus} dailyLogTechs={dailyLogTechs} setDailyLogTechs={setDailyLogTechs} dailyLogSubmitting={dailyLogSubmitting} cancellingJobSubmitting={cancellingJobSubmitting} handleSaveDailyLog={handleSaveDailyLog} handleDeleteDailyLog={handleDeleteDailyLog} openCancelJobConfirm={openCancelJobConfirm} technicians={technicians} allJobs={allJobs} canEdit={canEdit} canDelete={canDelete} canEditDate={isAdminUser(user)} />
+        <WorkOrdersDailyLogModal dailyLogModalOpen={dailyLogModalOpen} dailyLogJob={dailyLogJob} setDailyLogModalOpen={setDailyLogModalOpen} dailyLogDate={dailyLogDate} setDailyLogDate={setDailyLogDate} dailyLogDetails={dailyLogDetails} setDailyLogDetails={setDailyLogDetails} dailyLogHours={dailyLogHours} setDailyLogHours={setDailyLogHours} dailyLogStatus={dailyLogStatus} setDailyLogStatus={setDailyLogStatus} dailyLogTechs={dailyLogTechs} setDailyLogTechs={setDailyLogTechs} dailyLogSubmitting={dailyLogSubmitting} cancellingJobSubmitting={cancellingJobSubmitting} handleSaveDailyLog={handleSaveDailyLog} handleDeleteDailyLog={handleDeleteDailyLog} openCancelJobConfirm={openCancelJobConfirm} technicians={technicians} allJobs={allJobs} repairRequests={repairRequests} canEdit={canEdit} canDelete={canDelete} canEditDate={isAdminUser(user)} />
 
       {/* 2-Step Confirmation Modal for Cancelling Job */}
         <WorkOrdersCancelModal cancelJobModalOpen={cancelJobModalOpen} dailyLogJob={dailyLogJob} cancelJobReason={cancelJobReason} setCancelJobReason={setCancelJobReason} cancellingJobSubmitting={cancellingJobSubmitting} setCancelJobModalOpen={setCancelJobModalOpen} handleConfirmCancelJob={handleConfirmCancelJob} />

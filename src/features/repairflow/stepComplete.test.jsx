@@ -125,4 +125,33 @@ describe('StepComplete characterization', () => {
     const btn = screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ })
     expect(btn).toBeDisabled()
   })
+
+  it('hides quick-approve bypass button on PENDING from regular technicians and shows only to supervisor/admin', () => {
+    const { rerender } = render(
+      <StepComplete request={{ ...base, status: 'PENDING' }} onUpdated={() => {}} currentUser={{ role: 'technician', full_name: 'ช่างเอ' }} />
+    )
+    expect(screen.queryByRole('button', { name: /อนุมัติและบันทึกผลซ่อมทันที/ })).toBeNull()
+
+    rerender(
+      <StepComplete request={{ ...base, status: 'PENDING' }} onUpdated={() => {}} currentUser={{ role: 'supervisor', full_name: 'หัวหน้า' }} />
+    )
+    expect(screen.getByRole('button', { name: /อนุมัติและบันทึกผลซ่อมทันที/ })).toBeInTheDocument()
+  })
+
+  it('passes closingStatus WAITING_DYE_TEST into completeRepairRequest so RR stays pending', async () => {
+    const onUpdated = vi.fn()
+    render(<StepComplete request={{ ...base, status: 'APPROVED', id: 'r-dye', request_no: 'RR-DYE' }} onUpdated={onUpdated} />)
+
+    fireEvent.change(screen.getByPlaceholderText('ชื่อช่างผู้ปฏิบัติงาน'), { target: { value: 'ช่างหนึ่ง' } })
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'ลองเดินเครื่องแล้วรอเทสย้อม' } })
+    fireEvent.change(await screen.findByTitle('สถานะหลังบันทึกปิดงาน'), { target: { value: 'WAITING_DYE_TEST' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(completeRepairRequest).toHaveBeenCalledWith(
+        'r-dye',
+        expect.objectContaining({ status: 'WAITING_DYE_TEST' })
+      )
+    })
+  })
 })

@@ -42,3 +42,20 @@ export {
   REPAIR_REQUEST_COLUMNS,
   sanitizeRepairRequestPayload,
 } from './repairLifecycle'
+
+export {
+  FINISHED_COMPLETED_ALIASES,
+  FINISHED_CANCELLED_ALIASES,
+  isFinishedStatusValue,
+  isCompletedStatusValue,
+  isCancelledStatusValue,
+  canonicalizeTimelineStatus,
+  STATUS_DISPLAY_META,
+  stripStatusHistTag,
+  parseStatusHistory,
+  encodeStatusHistoryIntoWorkOrderComment,
+  appendStatusHistoryEntry,
+  formatShortDurationThai,
+  computeStatusDurations,
+  formatStatusDurationsText,
+} from './statusHistory'

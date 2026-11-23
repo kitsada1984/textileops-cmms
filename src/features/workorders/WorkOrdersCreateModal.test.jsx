@@ -66,7 +66,7 @@ describe('WorkOrdersCreateModal characterization', () => {
     expect(h.toggleTechSelection).not.toHaveBeenCalled()
   })
 
-  it('allows admin to override and select occupied technician with warning badge', () => {
+  it('disables occupied technician even for admin to strictly enforce 1 tech = 1 machine', () => {
     const techs = [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }]
     const techAvailabilityMap = {
       ช่างหนึ่ง: { isBusy: true, machineMc: 'MC-05' },
@@ -78,11 +78,11 @@ describe('WorkOrdersCreateModal characterization', () => {
     })
 
     const techBtn = screen.getByText('ช่างหนึ่ง').closest('button')
-    expect(techBtn).not.toBeDisabled()
-    expect(screen.getByText('⚠️ ติดเครื่อง MC-05 (มอบหมายซ้อนได้)')).toBeInTheDocument()
+    expect(techBtn).toBeDisabled()
+    expect(screen.getByText('🔴 ติดเครื่อง MC-05')).toBeInTheDocument()
 
     fireEvent.click(techBtn)
-    expect(h.toggleTechSelection).toHaveBeenCalledWith('ช่างหนึ่ง')
+    expect(h.toggleTechSelection).not.toHaveBeenCalled()
   })
 
   it('shows warning alert banner when all technicians are occupied', () => {

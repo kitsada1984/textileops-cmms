@@ -1,7 +1,13 @@
 import { getJobInterruptions } from './workOrderInterruptions.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
+import { resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { notifyLineInterruptionAssigned } from '../../utils/line.js'
-import { approveRepairRequest } from '../../modules/repair/repairLifecycle.js'
+import {
+  approveRepairRequest,
+  syncWorkOrderToRepairRequest,
+  appendStatusHistoryEntry,
+  parseStatusHistory,
+} from '../../modules/repair'
 
 // Stateful interruption handlers moved verbatim out of the WorkOrders
 // component to meet the complexity gate. Every free variable of the
@@ -36,6 +42,10 @@ export async function startInterruption({
   user,
   technicians = [],
   systemUsers = [],
+  repairRequests = [],
+  repairsLoaded = null,
+  repairRequestApi = null,
+  onRepairChanged = null,
 }) {
   if (!interruptionJob) return
   const name = (taskName || interruptionTaskName || '').trim()
@@ -88,9 +98,20 @@ export async function startInterruption({
     })(),
   }
 
+  const nowIso = new Date().toISOString()
   const updatedLogs = [...currentLogs, newEntry]
+  const nextSourceStatus = resolveAutoWaitingStatus({
+    currentStatus: interruptionJob.Status || interruptionJob.status || 'IN_PROGRESS',
+    technicians: remainingTechs,
+  })
+  const sourceHistory = appendStatusHistoryEntry(parseStatusHistory(interruptionJob), nextSourceStatus, {
+    nowIso,
+    techNames: remainingTechs,
+  })
   const updatedJob = {
     ...interruptionJob,
+    Status: nextSourceStatus,
+    StatusHistory: sourceHistory,
     Technicians: remainingTechs.join(', '),
     ...(interruptionJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
     Interruption_Logs: updatedLogs,
@@ -101,16 +122,44 @@ export async function startInterruption({
     setInterruptionJob(updatedJob)
     setInterruptionTaskName('')
 
+    // Reverse sync source job status (e.g. IN_PROGRESS -> WAITING_TECH) to linked repair request
+    syncWorkOrderToRepairRequest(updatedJob, {
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((err) => {
+      console.warn('[startInterruption] Reverse sync source job warning:', err)
+    })
+
     // If a target job from pending machines was selected, transfer pulled techs to it
     if (targetJob && techList.length > 0) {
       const existingTargetTechs = parseJobTechnicians(targetJob)
       const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
+      const nextTargetStatus = resolveAutoWaitingStatus({
+        currentStatus: targetJob.Status || targetJob.status || 'IN_PROGRESS',
+        technicians: mergedTargetTechs,
+      })
+      const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetJob), nextTargetStatus, {
+        nowIso,
+        techNames: mergedTargetTechs,
+      })
       const updatedTargetJob = {
         ...targetJob,
+        Status: nextTargetStatus,
+        StatusHistory: targetHistory,
         Technicians: mergedTargetTechs.join(', '),
         ...(targetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
       }
       await saveJob(updatedTargetJob)
+      syncWorkOrderToRepairRequest(updatedTargetJob, {
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((err) => {
+        console.warn('[startInterruption] Reverse sync target job warning:', err)
+      })
     }
 
     // Auto-approve the target repair request if this interruption is for a repair request
@@ -160,6 +209,10 @@ export async function stopInterruption({
   saveJob,
   setInterruptionJob,
   toast,
+  repairRequests = [],
+  repairsLoaded = null,
+  repairRequestApi = null,
+  onRepairChanged = null,
 }) {
   if (!interruptionJob) return
   const currentLogs = getJobInterruptions(interruptionJob)
@@ -189,12 +242,22 @@ export async function stopInterruption({
 
   let updatedJob = { ...interruptionJob, Interruption_Logs: updatedLogs }
 
-  // If returning technicians back to original job
+  // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
   if (returnTechsToJob && stoppedEntry?.pulled_techs?.length) {
     const currentTechs = parseJobTechnicians(interruptionJob)
     const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
+    const nextStatus = resolveAutoWaitingStatus({
+      currentStatus: interruptionJob.Status || interruptionJob.status || 'IN_PROGRESS',
+      technicians: restoredTechs,
+    })
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(interruptionJob), nextStatus, {
+      nowIso,
+      techNames: restoredTechs,
+    })
     updatedJob = {
       ...updatedJob,
+      Status: nextStatus,
+      StatusHistory: nextHistory,
       Technicians: restoredTechs.join(', '),
       ...(interruptionJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
     }
@@ -203,6 +266,14 @@ export async function stopInterruption({
   try {
     await saveJob(updatedJob)
     setInterruptionJob(updatedJob)
+    syncWorkOrderToRepairRequest(updatedJob, {
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((err) => {
+      console.warn('[stopInterruption] Reverse sync warning:', err)
+    })
     const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
     const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
     const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''

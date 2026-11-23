@@ -340,7 +340,7 @@ export function WorkOrdersCreateModal({
                   {!isWaitingTech && getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200 font-semibold">
                       <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
-                      <span>ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้{isAdminUser(user) ? ' (Admin สามารถมอบหมายซ้อนได้)' : ''}</span>
+                      <span>ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้ (เลือกเปิดแบบ "รอช่าง" หรือย้ายช่างจากงานเดิมผ่านปุ่มแทรกงาน)</span>
                     </div>
                   )}
 

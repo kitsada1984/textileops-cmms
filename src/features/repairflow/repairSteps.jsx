@@ -11,9 +11,14 @@ import {
   createRepairRequest,
   completeRepairRequest,
   approveRepairRequest,
+  updateRepairRequest,
+  isWorkOrderLinkedToRepair,
+  syncRepairWorkOrderRecord,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
+  appendStatusHistoryEntry,
+  parseStatusHistory,
 } from '../../modules/repair'
 import {
   TechnicianAPI,
@@ -24,7 +29,7 @@ import {
 } from '../../api/entities'
 import { isItemInText, toggleItemInText } from '../../utils/textToggle'
 import { WORK_ORDER_STATUS_OPTIONS } from '../workorders/workOrderNormalize.js'
-import { canUserCompleteJob, getCompletionPermissionNotice } from '../workorders/workOrderPermissions.js'
+import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
 import { useAuth } from '../../contexts/AuthContext'
 import { buildTechnicianAvailabilityMap } from '../workorders/workOrderTechAvailability.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate } from '../workorders/kiHistoryLookup.js'
@@ -404,12 +409,18 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
     setSaving(true)
     setError('')
     try {
+      const initialStatus = repairType === 'EASY' ? 'APPROVED' : 'PENDING'
+      const initialHistory = appendStatusHistoryEntry([], initialStatus, {
+        nowIso: new Date().toISOString(),
+        techNames: repairType === 'EASY' ? assignedTech.trim() : '',
+      })
       const encodedProblem = encodeRepairProblemDescription(problem.trim(), {
         Design: design.trim(),
         KI: ki.trim(),
         roll_no: rollNo.trim(),
         priority: urgency,
         repair_type: repairType,
+        status_history: initialHistory,
       })
 
       // Monthly running number, same pattern as existing records (RR202609-0056)
@@ -904,8 +915,11 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   }, [])
 
   const [approving, setApproving] = useState(false)
+  const [accepting, setAccepting] = useState(false)
+  const canApproveRepair = activeUser ? isPrivilegedStaff(activeUser) : false
+
   const handleQuickApprove = async () => {
-    if (approving) return
+    if (approving || !canApproveRepair) return
     setApproving(true)
     try {
       const techName = request.technician_name || 'ช่างประจำกะ'
@@ -915,7 +929,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           status: 'APPROVED',
           technician_name: techName,
           approval_notes: '[ปลดล็อคด่วน] อนุมัติงานเพื่อเริ่มบันทึกผลการซ่อม',
-          approved_by: 'หัวหน้างาน (ปลดล็อคด่วน)',
+          approved_by: activeUser?.full_name || activeUser?.username || 'หัวหน้างาน (ปลดล็อคด่วน)',
           approved_at: new Date().toISOString(),
         },
         { skipNotification: true }
@@ -932,7 +946,48 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
     }
   }
 
-  const statusGate = getStepCompleteGate(request, handleQuickApprove, approving)
+  const handleAcceptJob = async () => {
+    if (accepting || saving) return
+    const targetId = request.id || request.request_no
+    if (!targetId) return
+    setAccepting(true)
+    setError('')
+    try {
+      const nowIso = new Date().toISOString()
+      const techName = tech.trim() || request.technician_name || activeUser?.full_name || activeUser?.username || 'ช่างประจำกะ'
+      if (!tech.trim() && techName) setTech(techName)
+      const nextHist = appendStatusHistoryEntry(parseStatusHistory(request), 'IN_PROGRESS', {
+        nowIso,
+        techNames: techName,
+      })
+      const encodedProblem = encodeRepairProblemDescription(request.problem_description || '', {
+        Design: request.Design,
+        KI: request.KI,
+        roll_no: request.roll_no || request.RollNo,
+        priority: request.priority || 'ปกติ',
+        repair_type: request.repair_type || 'COMPLEX',
+        problem_cause: request.problem_cause,
+        status_history: nextHist,
+      })
+      const { data } = await updateRepairRequest(targetId, {
+        status: 'IN_PROGRESS',
+        technician_name: techName,
+        problem_description: encodedProblem,
+        updated_at: nowIso,
+      })
+      const nextRecord = { ...request, ...(data || {}), status: 'IN_PROGRESS', technician_name: techName, status_history: nextHist }
+      await syncRepairWorkOrderRecord(nextRecord, { workOrderApi: WorkOrderAPI, createIfMissing: false }).catch(() => {})
+      if (typeof onRequestChange === 'function') {
+        onRequestChange(nextRecord)
+      }
+    } catch (e) {
+      setError(e.message || 'ไม่สามารถกดรับงานได้')
+    } finally {
+      setAccepting(false)
+    }
+  }
+
+  const statusGate = getStepCompleteGate(request, handleQuickApprove, approving, canApproveRepair)
   if (statusGate) return statusGate
 
   const handleAddCatalogPart = () => {
@@ -1013,8 +1068,25 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
     const lostHours = durationRes.lostHoursDecimal
 
     try {
-      // 3. Update repair_requests in Supabase (with schema-resilient retry loop)
+      // 3. Update repair_requests in Supabase/D1 (honoring closingStatus: non-completed keeps job pending!)
+      const nextHist = appendStatusHistoryEntry(parseStatusHistory(request), closingStatus, {
+        nowIso: now.toISOString(),
+        techNames: tech.trim(),
+      })
+      const encodedProblem = (request.raw_problem_description || request.problem_description)
+        ? encodeRepairProblemDescription(request.problem_description || '', {
+            Design: request.Design,
+            KI: request.KI,
+            roll_no: request.roll_no || request.RollNo,
+            priority: request.priority || 'ปกติ',
+            repair_type: request.repair_type || 'COMPLEX',
+            problem_cause: request.problem_cause,
+            status_history: nextHist,
+          })
+        : undefined
+      const isClosedStatus = closingStatus === 'COMPLETED' || closingStatus === 'CANCELLED'
       const { data } = await completeRepairRequest(request.id, {
+        status: closingStatus,
         repair_details: details.trim(),
         parts_used: partsSummary,
         completed_at: now.toISOString(),
@@ -1026,35 +1098,44 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         net_working_hours: netHours,
         machine_mc: fallbackMc || request.machine_mc,
         cylinder_serial: fallbackSerial || request.cylinder_serial,
+        ...(encodedProblem ? { problem_description: encodedProblem } : {}),
       })
 
-      // 4. Auto-Sync Q1: Create the workorder row (only real DB columns -
-      //    unknown column names are stripped by the schema-retry loop, which
-      //    used to leave work orders without WO_ID / technician / dates).
+      // 4. Bidirectional WorkOrder Sync (create OR update existing linked WO with real closingStatus)
       try {
         const woId = `WO-${request.request_no || request.id}`
         const existingWOs = await WorkOrderAPI.list().catch(() => [])
-        const alreadySynced = (Array.isArray(existingWOs) ? existingWOs : []).some(
-          (w) => String(w.WO_ID || '') === woId
+        const matchedWo = (Array.isArray(existingWOs) ? existingWOs : []).find(
+          (w) => isWorkOrderLinkedToRepair(w, { reqNo: request.request_no, reqId: request.id }) || String(w.WO_ID || '') === woId
         )
-        if (!alreadySynced) {
-          await WorkOrderAPI.create(buildRepairWorkOrderPayload({
-            woId,
-            record: request,
-            techName: tech.trim(),
-            startIso: startTimeStr,
-            endIso: now.toISOString(),
-            durationHours: netHours,
-            detail: details.trim(),
-            woStatus: closingStatus,
-            extraComment: {
-              gross_duration_hours: grossHours,
-              sunday_duration_hours: durationRes.sundayHoursDecimal,
-              lost_duration_hours: lostHours,
-              net_working_hours: netHours,
-              interruption_logs: interruptionLogs,
-            },
-          }))
+        const woPayload = buildRepairWorkOrderPayload({
+          woId: matchedWo?.WO_ID || woId,
+          record: {
+            ...request,
+            ...(data || {}),
+            parts_used: partsSummary,
+            status: closingStatus,
+            machine_mc: fallbackMc || request.machine_mc,
+          },
+          techName: tech.trim(),
+          startIso: startTimeStr,
+          endIso: isClosedStatus ? now.toISOString() : '',
+          durationHours: closingStatus === 'COMPLETED' ? netHours : 0,
+          detail: details.trim(),
+          woStatus: closingStatus,
+          extraComment: {
+            gross_duration_hours: grossHours,
+            sunday_duration_hours: durationRes.sundayHoursDecimal,
+            lost_duration_hours: lostHours,
+            net_working_hours: netHours,
+            interruption_logs: interruptionLogs,
+            status_history: nextHist,
+          },
+        })
+        if (matchedWo && (matchedWo.id || matchedWo._id || matchedWo.WO_ID) && typeof WorkOrderAPI.update === 'function') {
+          await WorkOrderAPI.update(matchedWo.id || matchedWo._id || matchedWo.WO_ID, woPayload)
+        } else if (!matchedWo && typeof WorkOrderAPI.create === 'function') {
+          await WorkOrderAPI.create(woPayload)
         }
       } catch (woErr) {
         console.warn('Work order auto-sync warning (will continue):', woErr)
@@ -1064,7 +1145,13 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       //    deducted by the store requisition flow - deducting here as well
       //    would double-count the same withdrawal.
 
-      onUpdated(data)
+      const mergedResult = {
+        ...(request || {}),
+        ...(data || {}),
+        status: closingStatus === 'WAITING_PARTS' ? 'WAIT_PARTS' : closingStatus,
+        ...(isClosedStatus ? {} : { completed_at: null }),
+      }
+      onUpdated(mergedResult)
     } catch (e) {
       setError(e.message)
     }
@@ -1092,7 +1179,51 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       />
 
       <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        
+        {/* ✋ ปุ่มกดรับงานสำหรับช่าง (เปิดมาดูรายละเอียดและกรอกผลซ่อมได้เลย) */}
+        {['APPROVED', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(String(request.status || '').toUpperCase()) && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              padding: '12px 16px',
+              borderRadius: 16,
+              background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+              border: '1.5px solid #3b82f6',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 900, color: '#1e40af' }}>
+                🛠️ สถานะปัจจุบัน: {request.status === 'APPROVED' ? 'อนุมัติแล้ว (รอดำเนินการ)' : request.status}
+              </div>
+              <div style={{ fontSize: 11.5, color: '#1d4ed8', fontWeight: 600 }}>
+                กด "รับงาน / เริ่มซ่อม" เพื่อเริ่มจับเวลาการทำงานและอัปเดตสถานะเป็นกำลังทำ (หรือกรอกผลซ่อมด้านล่างได้เลย)
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleAcceptJob}
+              disabled={accepting || saving || !canComplete}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: 'none',
+                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                color: '#ffffff',
+                fontSize: 13,
+                fontWeight: 900,
+                cursor: accepting || saving || !canComplete ? 'not-allowed' : 'pointer',
+                opacity: accepting || saving || !canComplete ? 0.6 : 1,
+                boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+              }}
+            >
+              {accepting ? '⏳ กำลังรับงาน...' : '✋ กดรับงาน (เริ่มซ่อม)'}
+            </button>
+          </div>
+        )}
+
         {/* 2-Column Responsive Grid Layout: ซ้าย = เครื่อง/งานผลิต/บันทึกผลงาน, ขวา = รายละเอียดปัญหา & คำสั่งหัวหน้า */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start' }}>
           

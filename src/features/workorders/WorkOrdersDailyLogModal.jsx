@@ -1,9 +1,10 @@
 import { Ban, CalendarClock, Check, Trash2 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
+import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
 
 // Daily-progress modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, canEdit, canDelete, canEditDate = true }) {
+export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], canEdit, canDelete, canEditDate = true }) {
   return (
     <>
       {dailyLogModalOpen && dailyLogJob && (() => {
@@ -182,30 +183,49 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                     <span className="text-[10px] text-slate-400">คลิกเลือกหรือยกเลิก</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    {technicians.map((t, i) => {
-                      const isSel = dailyLogTechs.includes(t.Name)
-                      return (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => {
-                            setDailyLogTechs((prev) =>
-                              prev.includes(t.Name)
-                                ? prev.filter((name) => name !== t.Name)
-                                : [...prev, t.Name]
-                            )
-                          }}
-                          className={`px-2 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 border ${
-                            isSel
-                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                          }`}
-                        >
-                          {isSel && <Check size={11} strokeWidth={3} />}
-                          <span>{t.Name}</span>
-                        </button>
-                      )
-                    })}
+                    {(() => {
+                      const availMap = buildTechnicianAvailabilityMap({
+                        technicians,
+                        allJobs,
+                        repairRequests,
+                        currentJobId: currentJob.id || currentJob.WO_ID || currentJob.wo_id,
+                      })
+                      const originalTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+                      return technicians.filter((t) => t.Status !== 'INACTIVE').map((t, i) => {
+                        const isSel = dailyLogTechs.includes(t.Name)
+                        const badge = getTechnicianBadgeInfo(t.Name, availMap, {
+                          currentAssignedTechs: originalTechs,
+                        })
+                        const disabled = !isSel && !badge.canSelect
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (disabled) return
+                              setDailyLogTechs((prev) =>
+                                prev.includes(t.Name)
+                                  ? prev.filter((name) => name !== t.Name)
+                                  : [...prev, t.Name]
+                              )
+                            }}
+                            title={disabled ? `ช่าง ${t.Name} ${badge.label} (กรุณาย้ายช่างผ่านปุ่มแทรกงาน)` : ''}
+                            className={`px-2 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 border ${
+                              disabled
+                                ? 'opacity-55 bg-slate-100 dark:bg-slate-900 text-slate-400 border-slate-200 dark:border-slate-800 cursor-not-allowed'
+                                : isSel
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs cursor-pointer'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400 cursor-pointer'
+                            }`}
+                          >
+                            {isSel && <Check size={11} strokeWidth={3} />}
+                            <span>{t.Name}</span>
+                            {disabled && <span className="text-[9px] text-rose-500">({badge.label})</span>}
+                          </button>
+                        )
+                      })
+                    })()}
                   </div>
                 </div>
 
