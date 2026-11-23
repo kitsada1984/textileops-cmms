@@ -153,6 +153,7 @@ describe('Machines Views Render Characterization', () => {
         toggleStatusFilter,
         toggleLocationFilter,
         setShowSummary,
+        showSummary: true,
       })
       render(<MachinesMobileView logic={logic} />)
 
@@ -175,9 +176,9 @@ describe('Machines Views Render Characterization', () => {
       fireEvent.click(screen.getByRole('button', { name: /GK1/ }))
       expect(toggleLocationFilter).toHaveBeenCalledWith('GK1')
 
-      // 5. Group Summary Accordion
-      expect(screen.getByText(/สรุปแยกตามประเภท \/ ขนาด/)).toBeInTheDocument()
-      fireEvent.click(screen.getByText(/สรุปแยกตามประเภท \/ ขนาด/))
+      // 5. Group Summary Accordion header toggle
+      expect(screen.getByText(/สรุปภาพรวม & แยกตามประเภท/)).toBeInTheDocument()
+      fireEvent.click(screen.getByText(/สรุปภาพรวม & แยกตามประเภท/))
       expect(setShowSummary).toHaveBeenCalled()
     })
   })

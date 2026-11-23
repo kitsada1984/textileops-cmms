@@ -39,7 +39,7 @@ const createMockLogic = (overrides = {}) => ({
   setPdfItem: vi.fn(),
   setPreviewImageModal: vi.fn(),
   summary: [],
-  showSummary: false,
+  showSummary: true,
   setShowSummary: vi.fn(),
   toggleLocationFilter: vi.fn(),
   activeLocationFilters: [],
