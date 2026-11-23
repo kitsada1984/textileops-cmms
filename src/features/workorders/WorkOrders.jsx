@@ -18,7 +18,7 @@ import { getJobInterruptions, computeCompleteDuration } from './workOrderInterru
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
-import { approveRepairRequest } from '../../modules/repair/repairLifecycle.js'
+import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
 import { saveDailyLog, confirmCancelJob, deleteDailyLog } from './workOrderDailyLogHandlers.js'
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
@@ -26,7 +26,7 @@ import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, delet
 import { startJob, completeJob, quickStatusChange } from './workOrderSubmitHandlers.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
-import { confirmAndRemoveJob, saveEditJob } from './workOrderEdit.js'
+import { confirmAndRemoveJob, saveEditJob, syncEditStatusOnTechToggle } from './workOrderEdit.js'
 import { WorkOrderTechModal } from './WorkOrderTechModal.jsx'
 import { WorkOrdersDashboard } from './WorkOrdersDashboard.jsx'
 import { WorkOrdersHeader } from './WorkOrdersHeader.jsx'
@@ -629,7 +629,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     }
 
     let targetJob = null
-    if (targetTask && allJobs) {
+    if (targetTask && targetTask.source !== 'REPAIR_REQUEST' && allJobs) {
       targetJob = allJobs.find(
         (j) =>
           (j.id && j.id === targetTask.refId) ||
@@ -1101,11 +1101,19 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }, [allJobs, repairRequests])
 
   const editTechAvailabilityMap = useMemo(() => {
+    const meta = editJob?._rawRepairCommentMeta
+    const linkedRepair = editJob
+      ? (repairRequests || []).find((r) =>
+          r && isWorkOrderLinkedToRepair(editJob, { reqNo: r.request_no, reqId: r.id ?? r._id })
+        )
+      : null
+    const linkedRepairId = linkedRepair?.id ?? linkedRepair?.request_no ?? meta?.req_id ?? meta?.request_no ?? null
     return buildTechnicianAvailabilityMap({
       technicians,
       allJobs,
       repairRequests,
       currentJobId: editJob?.id || editJob?.WO_ID || editJob?.wo_id,
+      currentRepairId: linkedRepairId,
     })
   }, [technicians, allJobs, repairRequests, editJob])
 
@@ -1124,14 +1132,27 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   const toggleEditTechSelection = (techName) => {
     const isAdding = !editTechs.includes(techName)
-    if (isAdding && editTechAvailabilityMap[techName]?.isBusy) {
-      toast.warning(
-        `ช่าง ${techName} กำลังติดเครื่อง ${editTechAvailabilityMap[techName].machineMc}`,
-        'กรุณาย้ายช่างผ่านปุ่มแทรกงาน หรือเลือกช่างที่ว่างอยู่'
+    const busyInfo = editTechAvailabilityMap[techName]
+    if (isAdding && busyInfo?.isBusy) {
+      toast.info(
+        `เตรียมย้ายช่าง ${techName} จาก ${busyInfo.machineMc || 'งานอื่น'}`,
+        'เมื่อกดบันทึก ระบบจะถอดช่างออกจากเครื่องเดิมและอัปเดตสถานะให้อัตโนมัติ (1 ช่าง = 1 เครื่อง)'
       )
-      return
     }
-    setEditTechs((prev) => toggleMultiFilterValue(prev, techName))
+    const nextTechs = toggleMultiFilterValue(editTechs, techName)
+    setEditTechs(nextTechs)
+    setEditJob((prev) => {
+      if (!prev) return prev
+      const syncedStatus = syncEditStatusOnTechToggle(prev.Status, nextTechs)
+      return syncedStatus !== prev.Status ? { ...prev, Status: syncedStatus } : prev
+    })
+  }
+
+  const handleEditStatusChange = (nextStatusCode) => {
+    setEditJob((prev) => (prev ? { ...prev, Status: nextStatusCode } : prev))
+    if (nextStatusCode === 'WAITING_TECH') {
+      setEditTechs([])
+    }
   }
 
   // Submit Start New Job
@@ -1227,6 +1248,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
       technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      techAvailabilityMap: editTechAvailabilityMap, allJobs, workOrderApi: WorkOrderAPI,
     })
   }
 
@@ -1489,6 +1511,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         canEditDate={isAdminUser(user)}
         user={user}
         techAvailabilityMap={editTechAvailabilityMap}
+        onEditStatusChange={handleEditStatusChange}
       />
 
       {/* 3. Add / Edit Technician Modal */}

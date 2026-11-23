@@ -132,8 +132,12 @@ export async function startInterruption({
       console.warn('[startInterruption] Reverse sync source job warning:', err)
     })
 
-    // If a target job from pending machines was selected, transfer pulled techs to it
-    if (targetJob && techList.length > 0) {
+    // If a target job (Work Order) from pending machines was selected, transfer pulled techs to it
+    const isWorkOrderTarget = Boolean(
+      targetJob &&
+      (targetJob.Job_ID !== undefined || targetJob['Job ID'] !== undefined || targetJob.WO_ID !== undefined || targetJob.wo_id !== undefined || targetJob.Status !== undefined)
+    )
+    if (isWorkOrderTarget && techList.length > 0) {
       const existingTargetTechs = parseJobTechnicians(targetJob)
       const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
       const nextTargetStatus = resolveAutoWaitingStatus({
@@ -176,9 +180,15 @@ export async function startInterruption({
           approved_at: new Date().toISOString(),
         },
         { skipNotification: true }
-      ).catch((err) => {
-        console.warn('[startInterruption] Auto-approve repair request warning:', err)
-      })
+      )
+        .then((res) => {
+          if (res?.data && typeof onRepairChanged === 'function') {
+            onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
+          }
+        })
+        .catch((err) => {
+          console.warn('[startInterruption] Auto-approve repair request warning:', err)
+        })
     }
 
     // Push LINE notification directly to pulled technicians (Non-blocking)

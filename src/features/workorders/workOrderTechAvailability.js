@@ -212,13 +212,17 @@ export function getAvailableTechniciansCount(technicians = [], availabilityMap =
 export function isTechnicianSelectable(
   techName,
   availabilityMap = {},
-  { currentAssignedTechs = [] } = {}
+  { currentAssignedTechs = [], allowBusyTransfer = false } = {}
 ) {
   const name = String(techName || '').trim()
   if (!name) return false
 
   // If already part of the current job, allow toggle/keep
   if (currentAssignedTechs && currentAssignedTechs.includes(name)) {
+    return true
+  }
+
+  if (allowBusyTransfer) {
     return true
   }
 
@@ -235,24 +239,26 @@ export function isTechnicianSelectable(
  * @param {Object} [options]
  * @param {boolean} [options.isAdmin]
  * @param {string[]} [options.currentAssignedTechs]
- * @returns {{ label: string, color: 'green'|'amber'|'rose'|'blue', isBusy: boolean, canSelect: boolean }}
+ * @param {boolean} [options.allowBusyTransfer]
+ * @returns {{ label: string, color: 'green'|'amber'|'rose'|'blue', isBusy: boolean, canSelect: boolean, isTransferable?: boolean, machineMc?: string|null, source?: string|null }}
  */
 export function getTechnicianBadgeInfo(
   techName,
   availabilityMap = {},
-  { currentAssignedTechs = [] } = {}
+  { currentAssignedTechs = [], allowBusyTransfer = false } = {}
 ) {
   const name = String(techName || '').trim()
   const isCurrent = currentAssignedTechs && currentAssignedTechs.includes(name)
   const info = availabilityMap[name]
   const isBusy = Boolean(info?.isBusy)
 
-  if (isCurrent && isBusy) {
+  if (isCurrent && isBusy && !allowBusyTransfer) {
     return {
       label: 'กำลังปฏิบัติงานเครื่องนี้',
       color: 'blue',
       isBusy: true,
       canSelect: true,
+      isTransferable: false,
     }
   }
 
@@ -262,15 +268,21 @@ export function getTechnicianBadgeInfo(
       color: 'green',
       isBusy: false,
       canSelect: true,
+      isTransferable: false,
     }
   }
 
   const mcText = info.machineMc ? `ติดเครื่อง ${info.machineMc}` : 'ติดงาน'
+  const canTransfer = Boolean(allowBusyTransfer)
 
   return {
     label: mcText,
     color: 'rose',
     isBusy: true,
-    canSelect: false,
+    canSelect: canTransfer,
+    isTransferable: canTransfer,
+    machineMc: info.machineMc || null,
+    source: info.source || null,
+    jobId: info.jobId ?? null,
   }
 }

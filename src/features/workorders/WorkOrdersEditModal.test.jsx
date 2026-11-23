@@ -49,4 +49,35 @@ describe('WorkOrdersEditModal characterization', () => {
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setEditModalOpen).toHaveBeenCalledWith(false)
   })
+
+  it('allows selecting a busy technician for transfer and displays transfer preview notice', () => {
+    const toggleEditTechSelection = vi.fn()
+    renderModal({
+      editTechs: ['ช่างบี'],
+      toggleEditTechSelection,
+      technicians: [{ Name: 'ช่างเอ' }, { Name: 'ช่างบี' }],
+      techAvailabilityMap: {
+        ช่างเอ: { isBusy: false, machineMc: null },
+        ช่างบี: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-1' },
+      },
+    })
+
+    const busyBtn = screen.getByText('ช่างบี').closest('button')
+    expect(busyBtn).not.toBeDisabled()
+    expect(screen.getByTestId('edit-transfer-notice')).toHaveTextContent('ช่างบี (SA-301)')
+
+    fireEvent.click(busyBtn)
+    expect(toggleEditTechSelection).toHaveBeenCalledWith('ช่างบี')
+  })
+
+  it('routes status dropdown changes through onEditStatusChange when provided', () => {
+    const onEditStatusChange = vi.fn()
+    const h = renderModal({ onEditStatusChange })
+    const selects = screen.getAllByRole('combobox')
+    const statusSelect = selects[selects.length - 1]
+
+    fireEvent.change(statusSelect, { target: { value: 'WAITING_TECH' } })
+    expect(onEditStatusChange).toHaveBeenCalledWith('WAITING_TECH')
+    expect(h.setEditJob).not.toHaveBeenCalled()
+  })
 })

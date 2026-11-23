@@ -81,6 +81,22 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(savedTarget.Technicians).toBe('ช่าง4, ช่าง1')
   })
 
+  it('start: does not call saveJob on a standalone RepairRequest targetJob lacking WorkOrder fields', async () => {
+    const d = deps({ interruptionTaskName: 'ไปช่วยใบแจ้งซ่อม', setInterruptionTaskName: vi.fn() })
+    const rawRepair = { id: 90, request_no: 'RR202611-090', machine_mc: 'SA-305', status: 'PENDING', technician_name: '' }
+
+    await startInterruption({
+      ...d,
+      taskName: '[งานแทรก] SA-305: แจ้งซ่อม RR202611-090',
+      selectedTechs: ['ช่าง1'],
+      targetJob: rawRepair,
+    })
+
+    // saveJob called only once (for source job-1), never with the standalone repair row
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('job-1')
+  })
+
   it('start: sets no_tech_remaining when all technicians are pulled', async () => {
     const d = deps({
       interruptionJob: { ...job, Technicians: 'ช่าง1' },

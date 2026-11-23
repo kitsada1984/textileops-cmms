@@ -1,5 +1,13 @@
 import { describe, it, expect, vi } from 'vitest'
-import { buildEditJobPayload, resolveNewlyAddedTechs, notifyAddedTechs, confirmAndRemoveJob, saveEditJob } from './workOrderEdit'
+import {
+  buildEditJobPayload,
+  resolveNewlyAddedTechs,
+  notifyAddedTechs,
+  confirmAndRemoveJob,
+  saveEditJob,
+  syncEditStatusOnTechToggle,
+  buildSourceWorkOrderReleasePayload,
+} from './workOrderEdit'
 
 // Characterization: lock edit-job shaping before extracting it out of
 // the submit handler (behavior-preserving restructure, grill-approved).
@@ -348,5 +356,109 @@ describe('workOrderEdit characterization', () => {
     await saveEditJob({ ...base, user: authorizedAdmin })
     expect(toast.error).not.toHaveBeenCalled()
     expect(saveJob).toHaveBeenCalled()
+  })
+
+  it('syncEditStatusOnTechToggle flips IN_PROGRESS <-> WAITING_TECH live and leaves pause/terminal statuses untouched', () => {
+    expect(syncEditStatusOnTechToggle('IN_PROGRESS', [])).toBe('WAITING_TECH')
+    expect(syncEditStatusOnTechToggle('WAITING_TECH', ['ช่างA'])).toBe('IN_PROGRESS')
+    expect(syncEditStatusOnTechToggle('WAITING_PARTS', [])).toBe('WAITING_PARTS')
+    expect(syncEditStatusOnTechToggle('WAITING_DYE_TEST', [])).toBe('WAITING_DYE_TEST')
+    expect(syncEditStatusOnTechToggle('WAITING_SUMMARY', ['ช่างA'])).toBe('WAITING_SUMMARY')
+    expect(syncEditStatusOnTechToggle('COMPLETED', [])).toBe('COMPLETED')
+    expect(syncEditStatusOnTechToggle('CANCELLED', [])).toBe('CANCELLED')
+  })
+
+  it('buildSourceWorkOrderReleasePayload flips emptied IN_PROGRESS job to WAITING_TECH and preserves remaining techs', () => {
+    const soloJob = { id: 'wo-a', Job_ID: 'JOB-A', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const releasedSolo = buildSourceWorkOrderReleasePayload(soloJob, ['ช่างA'], { nowIso: '2026-11-23T10:00:00.000Z', updatedBy: 'admin' })
+    expect(releasedSolo.Technicians).toBe('')
+    expect(releasedSolo.Status).toBe('WAITING_TECH')
+    expect(releasedSolo.StatusHistory.at(-1).status).toBe('WAITING_TECH')
+
+    const teamJob = { id: 'wo-b', Job_ID: 'JOB-B', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: 'ช่างA, ช่างB' }
+    const releasedTeam = buildSourceWorkOrderReleasePayload(teamJob, ['ช่างA'], { nowIso: '2026-11-23T10:00:00.000Z', updatedBy: 'admin' })
+    expect(releasedTeam.Technicians).toBe('ช่างB')
+    expect(releasedTeam.Status).toBe('IN_PROGRESS')
+  })
+
+  it('saveEditJob releases transferred busy technician from source Work Order and Repair Request safely', async () => {
+    const sourceWo = { id: 'wo-src', Job_ID: 'JOB-SRC', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const targetWo = { id: 'wo-dst', Job_ID: 'JOB-DST', MC: 'SA-302', Status: 'WAITING_TECH', Technicians: '' }
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', machine_mc: 'SA-303', status: 'IN_PROGRESS', technician_name: 'ช่างB' }
+
+    const saveJob = vi.fn().mockResolvedValue({})
+    const updateRepairFn = vi.fn().mockResolvedValue({ data: { ...sourceRepair, status: 'WAITING_TECH', technician_name: '' } })
+    const syncRepairWoFn = vi.fn().mockResolvedValue({ action: 'none' })
+    const onRepairChanged = vi.fn()
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+
+    const techAvailabilityMap = {
+      ช่างA: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src', jobRecord: sourceWo },
+      ช่างB: { isBusy: true, machineMc: 'SA-303', source: 'REPAIR', jobId: 88, jobRecord: sourceRepair },
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Status: 'IN_PROGRESS' },
+      editTechs: ['ช่างA', 'ช่างB'],
+      user: { role: 'admin', username: 'admin', full_name: 'Admin' },
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [],
+      toast,
+      editSubmitting: false,
+      techAvailabilityMap,
+      allJobs: [sourceWo, targetWo],
+      repairRequests: [sourceRepair],
+      updateRepairFn,
+      syncRepairWoFn,
+      onRepairChanged,
+    })
+
+    // Source work order saved first as WAITING_TECH with empty Technicians, then target saved as IN_PROGRESS
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'wo-src', Status: 'WAITING_TECH', Technicians: '' })
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'wo-dst', Status: 'IN_PROGRESS', Technicians: 'ช่างA, ช่างB' })
+
+    // Source repair updated to WAITING_TECH with cleared technician_name
+    expect(updateRepairFn).toHaveBeenCalledWith(88, expect.objectContaining({ status: 'WAITING_TECH', technician_name: '' }))
+    expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'update',
+      record: expect.objectContaining({ id: 88, status: 'WAITING_TECH', technician_name: '' }),
+    }))
+  })
+
+  it('saveEditJob does NOT release source technicians if completion permission check fails', async () => {
+    const sourceWo = { id: 'wo-src', Job_ID: 'JOB-SRC', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const targetWo = { id: 'wo-dst', Job_ID: 'JOB-DST', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: 'ช่างC' }
+    const saveJob = vi.fn()
+    const toast = { success: vi.fn(), error: vi.fn() }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Status: 'COMPLETED' },
+      editTechs: ['ช่างA'],
+      user: { role: 'technician', full_name: 'ช่างไม่เกี่ยว' },
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn(),
+      cylinders: [],
+      toast,
+      editSubmitting: false,
+      techAvailabilityMap: {
+        ช่างA: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+    })
+
+    expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+    expect(saveJob).not.toHaveBeenCalled()
   })
 })

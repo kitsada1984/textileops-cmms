@@ -1,6 +1,14 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { isWorkOrderLinkedToRepair, syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
+import {
+  isWorkOrderLinkedToRepair,
+  syncWorkOrderToRepairRequest,
+  syncRepairWorkOrderRecord,
+  updateRepairRequest,
+  canonicalizeTimelineStatus,
+  appendStatusHistoryEntry,
+  parseStatusHistory,
+} from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
@@ -155,6 +163,216 @@ export function resolveNewlyAddedTechs(editJob, editTechs) {
   return validNewTechs.filter((t) => !prevTechs.includes(t))
 }
 
+/**
+ * Synchronizes Edit Modal status live when technicians are toggled:
+ * - IN_PROGRESS + 0 techs -> WAITING_TECH
+ * - WAITING_TECH + >=1 techs -> IN_PROGRESS
+ * - All other pause/terminal statuses remain untouched.
+ */
+export function syncEditStatusOnTechToggle(currentStatus, nextTechs = []) {
+  const validTechs = parseAssignedTechList(nextTechs)
+  const canonical = canonicalizeTimelineStatus(currentStatus)
+  if (canonical === 'IN_PROGRESS' && validTechs.length === 0) {
+    return 'WAITING_TECH'
+  }
+  if (canonical === 'WAITING_TECH' && validTechs.length > 0) {
+    return 'IN_PROGRESS'
+  }
+  return currentStatus || 'IN_PROGRESS'
+}
+
+function collectJobIdentityKeys(job) {
+  if (!job) return new Set()
+  return new Set(
+    [job.id, job._id, job.WO_ID, job.wo_id, job.Job_ID, job['Job ID']]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+      .map((v) => String(v).trim().toLowerCase())
+  )
+}
+
+function resolveTransferWorkOrder({ info, currentJobKeys, allJobs }) {
+  const candidateId = String(info.jobId ?? '').trim().toLowerCase()
+  const matchedJob =
+    (Array.isArray(allJobs) ? allJobs : []).find((j) => candidateId && collectJobIdentityKeys(j).has(candidateId)) ||
+    info.jobRecord
+  if (!matchedJob) return null
+  for (const k of collectJobIdentityKeys(matchedJob)) {
+    if (currentJobKeys.has(k)) return null
+  }
+  return {
+    key: String(matchedJob.id || matchedJob._id || matchedJob.WO_ID || matchedJob.Job_ID || info.jobId),
+    record: matchedJob,
+  }
+}
+
+function resolveTransferRepair({ info, editJob, repairRequests }) {
+  const candidateId = String(info.jobId ?? '').trim().toLowerCase()
+  const matchedRepair =
+    (Array.isArray(repairRequests) ? repairRequests : []).find((r) => {
+      const rId = r?.id != null ? String(r.id).trim().toLowerCase() : ''
+      const rNo = String(r?.request_no || '').trim().toLowerCase()
+      return candidateId && (rId === candidateId || rNo === candidateId)
+    }) || info.jobRecord
+  if (!matchedRepair) return null
+  if (isWorkOrderLinkedToRepair(editJob, { reqNo: matchedRepair.request_no, reqId: matchedRepair.id ?? matchedRepair._id })) {
+    return null
+  }
+  return {
+    key: String(matchedRepair.id ?? matchedRepair._id ?? matchedRepair.request_no ?? info.jobId),
+    record: matchedRepair,
+  }
+}
+
+function appendGroupedTransfer(groupMap, key, fieldName, record, techName) {
+  if (!groupMap.has(key)) {
+    groupMap.set(key, { [fieldName]: record, pulledTechs: [] })
+  }
+  groupMap.get(key).pulledTechs.push(techName)
+}
+
+/**
+ * Finds busy technicians selected inside Edit Modal that currently belong to other
+ * active Work Orders or Repair Requests, grouped by source record so releasing them
+ * updates each source cleanly without double-saving or touching the job being edited.
+ */
+export function planEditTechnicianTransfers({
+  editJob,
+  nextTechs = [],
+  techAvailabilityMap = {},
+  allJobs = [],
+  repairRequests = [],
+} = {}) {
+  const validTechs = parseAssignedTechList(nextTechs)
+  if (!editJob || validTechs.length === 0 || !techAvailabilityMap) {
+    return { workOrderTransfers: [], repairTransfers: [] }
+  }
+
+  const currentJobKeys = collectJobIdentityKeys(editJob)
+  const woGroupMap = new Map()
+  const repairGroupMap = new Map()
+
+  validTechs.forEach((techName) => {
+    const info = techAvailabilityMap[techName]
+    if (!info?.isBusy) return
+    if (info.source === 'WORK_ORDER') {
+      const resolved = resolveTransferWorkOrder({ info, currentJobKeys, allJobs })
+      if (resolved) appendGroupedTransfer(woGroupMap, resolved.key, 'sourceJob', resolved.record, techName)
+    } else if (info.source === 'REPAIR') {
+      const resolved = resolveTransferRepair({ info, editJob, repairRequests })
+      if (resolved) appendGroupedTransfer(repairGroupMap, resolved.key, 'sourceRepair', resolved.record, techName)
+    }
+  })
+
+  return {
+    workOrderTransfers: Array.from(woGroupMap.values()),
+    repairTransfers: Array.from(repairGroupMap.values()),
+  }
+}
+
+/**
+ * Builds an updated payload for a source Work Order after technicians are reassigned away from it.
+ * Transitions IN_PROGRESS -> WAITING_TECH automatically when 0 technicians remain.
+ */
+export function buildSourceWorkOrderReleasePayload(
+  sourceJob,
+  pulledTechNames = [],
+  { nowIso = new Date().toISOString(), updatedBy = 'ผู้แก้ไข' } = {}
+) {
+  const pulledSet = new Set(parseAssignedTechList(pulledTechNames))
+  const prevTechs = parseJobTechnicians(sourceJob)
+  const remainingTechs = prevTechs.filter((t) => !pulledSet.has(t))
+  const prevStatus = sourceJob.Status || sourceJob.status || 'IN_PROGRESS'
+  const nextStatus = resolveAutoWaitingStatus({
+    currentStatus: prevStatus,
+    technicians: remainingTechs,
+    wasExplicitWaiting: canonicalizeTimelineStatus(prevStatus) === 'IN_PROGRESS' && remainingTechs.length === 0,
+  })
+  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextStatus, {
+    nowIso,
+    techNames: remainingTechs,
+  })
+  const techStr = remainingTechs.join(', ')
+
+  let nextComment = sourceJob.Comment
+  if (typeof sourceJob.Comment === 'string' && sourceJob.Comment.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(sourceJob.Comment.trim())
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && nextHistory.length > 0) {
+        nextComment = JSON.stringify({ ...parsed, status_history: nextHistory })
+      }
+    } catch {
+      // Preserve raw comment string if non-JSON
+    }
+  }
+
+  return {
+    ...sourceJob,
+    ...(nextComment !== sourceJob.Comment ? { Comment: nextComment } : {}),
+    Status: nextStatus,
+    StatusHistory: nextHistory,
+    Technicians: techStr,
+    ...(sourceJob.Tech !== undefined ? { Tech: techStr } : {}),
+    UpdatedBy: updatedBy,
+    updated_at: nowIso,
+  }
+}
+
+async function releaseSourceRepair({
+  sourceRepair,
+  pulledTechs,
+  nowIso,
+  repairRequestApi,
+  workOrderApi,
+  onRepairChanged,
+  updateRepairFn,
+  syncRepairWoFn,
+}) {
+  const targetId = sourceRepair.id ?? sourceRepair._id ?? sourceRepair.request_no
+  if (!targetId) return
+
+  const prevTechs = parseAssignedTechList(sourceRepair.technician_name || sourceRepair.technician || '')
+  const pulledSet = new Set(parseAssignedTechList(pulledTechs))
+  const remainingTechs = prevTechs.filter((t) => !pulledSet.has(t))
+  const remainingStr = remainingTechs.join(', ')
+  const prevCanon = canonicalizeTimelineStatus(sourceRepair.status || sourceRepair.Status)
+  const nextStatus = remainingTechs.length === 0
+    ? 'WAITING_TECH'
+    : (prevCanon === 'APPROVED' ? 'APPROVED' : 'IN_PROGRESS')
+  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceRepair), nextStatus, {
+    nowIso,
+    techNames: remainingTechs,
+  })
+
+  const patch = {
+    status: nextStatus,
+    technician_name: remainingStr,
+    updated_at: nowIso,
+  }
+
+  let updatedRecord = null
+  if (typeof updateRepairFn === 'function') {
+    const res = await updateRepairFn(targetId, patch).catch(() => null)
+    updatedRecord = res?.data || null
+  }
+  if (!updatedRecord && repairRequestApi && typeof repairRequestApi.update === 'function') {
+    updatedRecord = await repairRequestApi.update(targetId, patch)
+  }
+
+  const mergedRecord = {
+    ...sourceRepair,
+    ...(updatedRecord || {}),
+    ...patch,
+    status_history: nextHistory,
+  }
+  onRepairChanged?.({ type: 'update', record: mergedRecord, woSyncAction: 'none' })
+
+  if (workOrderApi && typeof syncRepairWoFn === 'function') {
+    syncRepairWoFn(mergedRecord, { workOrderApi, createIfMissing: false }).catch((e) => {
+      console.warn('[WorkOrders] Failed to sync released source repair to work order:', e)
+    })
+  }
+}
+
 export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, systemUsers, notifyFn, toast }) {  // Notify newly assigned technicians via LINE (Non-blocking async background)
   if (newlyAddedTechs.length > 0) {
     try {
@@ -280,12 +498,69 @@ export async function confirmAndRemoveJob({
   }
 }
 
+async function releaseTransferredSources({
+  workOrderTransfers,
+  repairTransfers,
+  nowIso,
+  updatedBy,
+  saveJob,
+  cylinders,
+  repairRequests,
+  repairsLoaded,
+  repairRequestApi,
+  workOrderApi,
+  onRepairChanged,
+  updateRepairFn,
+  syncRepairWoFn,
+}) {
+  await Promise.all(
+    workOrderTransfers.map(async ({ sourceJob, pulledTechs }) => {
+      const updatedSourceJob = buildSourceWorkOrderReleasePayload(sourceJob, pulledTechs, { nowIso, updatedBy })
+      await saveJob(updatedSourceJob)
+
+      if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
+        syncPMWorkOrderToMonthlySchedule(updatedSourceJob, cylinders).catch((e) => {
+          console.warn('[WorkOrders] Failed to sync released PM source work order to monthly schedule:', e)
+        })
+      }
+
+      if (isRepairLinkedWorkOrder(updatedSourceJob)) {
+        syncWorkOrderToRepairRequest(updatedSourceJob, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        }).catch((e) => {
+          console.warn('[WorkOrders] Failed to reverse sync released source work order to repair request:', e)
+        })
+      }
+    })
+  )
+
+  await Promise.all(
+    repairTransfers.map(({ sourceRepair, pulledTechs }) =>
+      releaseSourceRepair({
+        sourceRepair,
+        pulledTechs,
+        nowIso,
+        repairRequestApi,
+        workOrderApi,
+        onRepairChanged,
+        updateRepairFn,
+        syncRepairWoFn,
+      })
+    )
+  )
+}
+
 // Was `const handleEditJob = async () => {...}` in the WorkOrders component.
 // Stateful submit moved verbatim; every closure variable is a deps field.
 export async function saveEditJob({
   editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
   technicians, systemUsers, notifyFn, cylinders, toast, editSubmitting,
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  techAvailabilityMap = {}, allJobs = [], workOrderApi = null,
+  updateRepairFn = updateRepairRequest, syncRepairWoFn = syncRepairWorkOrderRecord,
 }) {
   if (editSubmitting) return
   if (!editJob) return
@@ -297,6 +572,36 @@ export async function saveEditJob({
     if (isCompleted && !canUserCompleteJob(editJob, user)) {
       toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(editJob, user))
       return
+    }
+
+    const isCancelled = payload.Status === 'CANCELLED' || payload.Status === 'ยกเลิก'
+    const shouldTransferBusyTechs = !isCompleted && !isCancelled && payload.Status !== 'WAITING_TECH'
+    const { workOrderTransfers, repairTransfers } = shouldTransferBusyTechs
+      ? planEditTechnicianTransfers({
+          editJob,
+          nextTechs: editTechs,
+          techAvailabilityMap,
+          allJobs,
+          repairRequests,
+        })
+      : { workOrderTransfers: [], repairTransfers: [] }
+
+    if (workOrderTransfers.length > 0 || repairTransfers.length > 0) {
+      await releaseTransferredSources({
+        workOrderTransfers,
+        repairTransfers,
+        nowIso: new Date().toISOString(),
+        updatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
+        saveJob,
+        cylinders,
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        workOrderApi,
+        onRepairChanged,
+        updateRepairFn,
+        syncRepairWoFn,
+      })
     }
 
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)

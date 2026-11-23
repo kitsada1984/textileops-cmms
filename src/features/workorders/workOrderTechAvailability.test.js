@@ -258,5 +258,17 @@ describe('workOrderTechAvailability', () => {
       expect(badge.color).toBe('blue')
       expect(badge.canSelect).toBe(true)
     })
+
+    it('allows selecting a busy technician only when allowBusyTransfer is true (preserving default block)', () => {
+      expect(isTechnicianSelectable('ช่างสอง', map, { allowBusyTransfer: false })).toBe(false)
+      expect(isTechnicianSelectable('ช่างสอง', map, { allowBusyTransfer: true })).toBe(true)
+
+      const badge = getTechnicianBadgeInfo('ช่างสอง', map, { allowBusyTransfer: true })
+      expect(badge.isBusy).toBe(true)
+      expect(badge.canSelect).toBe(true)
+      expect(badge.isTransferable).toBe(true)
+      expect(badge.machineMc).toBe('MC-01')
+      expect(badge.label).toBe('ติดเครื่อง MC-01')
+    })
   })
 })

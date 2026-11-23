@@ -68,7 +68,7 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
 }
 
 // Edit-job modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {} }) {
+export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {}, onEditStatusChange = null }) {
   const [durationPreview, setDurationPreview] = useState(null)
   const handleRecalc = () => {
     const d = recomputeDurationForEdit(editJob)
@@ -195,7 +195,14 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                 <label className="label">สถานะ (Status)</label>
                 <select
                   value={getWorkOrderStatusMeta(editJob.Status).value}
-                  onChange={(e) => setEditJob({ ...editJob, Status: e.target.value })}
+                  onChange={(e) => {
+                    const nextStatusVal = e.target.value
+                    if (typeof onEditStatusChange === 'function') {
+                      onEditStatusChange(nextStatusVal)
+                    } else {
+                      setEditJob({ ...editJob, Status: nextStatusVal })
+                    }
+                  }}
                   className="select font-semibold"
                 >
                   {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
@@ -258,7 +265,14 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
 
             {/* Technicians Checklist */}
             <div className="space-y-1.5">
-              <label className="label">ช่างปรับผู้ปฏิบัติงาน</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="label mb-0">ช่างปรับผู้ปฏิบัติงาน</label>
+                {editTechs.length === 0 && (
+                  <span className="text-[10.5px] font-semibold text-amber-600 dark:text-amber-400">
+                    🟠 ยังไม่ระบุช่าง (สถานะจะปรับเป็นรอช่างอัตโนมัติ)
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
                 {technicians.map((t, idx) => {
                   const isChecked = editTechs.includes(t.Name)
@@ -266,6 +280,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                   const badge = getTechnicianBadgeInfo(t.Name, techAvailabilityMap, {
                     isAdmin: isAdm,
                     currentAssignedTechs: editTechs,
+                    allowBusyTransfer: true,
                   })
                   const disabled = !badge.canSelect
 
@@ -280,16 +295,28 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                       className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
                         disabled
                           ? 'opacity-60 bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
-                          : isChecked
-                            ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs cursor-pointer'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-300 cursor-pointer'
+                          : isChecked && badge.isTransferable
+                            ? 'bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-300 shadow-xs cursor-pointer'
+                            : isChecked
+                              ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs cursor-pointer'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-300 cursor-pointer'
                       }`}
-                      title={disabled ? `ช่าง ${t.Name} ${badge.label}` : ''}
+                      title={
+                        disabled
+                          ? `ช่าง ${t.Name} ${badge.label}`
+                          : badge.isTransferable
+                            ? `คลิกเพื่อโยกย้ายช่าง ${t.Name} จาก ${badge.machineMc || 'เครื่องอื่น'} มาปฏิบัติงานนี้`
+                            : ''
+                      }
                     >
                       <div className="flex items-center gap-2 w-full">
                         <div
                           className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
-                            isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'
+                            isChecked && badge.isTransferable
+                              ? 'bg-amber-600 border-amber-600 text-white'
+                              : isChecked
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'border-slate-300'
                           }`}
                         >
                           {isChecked && <Check size={10} strokeWidth={3} />}
@@ -301,12 +328,16 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                           className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
                             badge.color === 'blue'
                               ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
-                              : badge.color === 'amber'
-                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                              : isChecked && badge.isTransferable
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                                : badge.color === 'amber'
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                  : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
                           }`}
                         >
-                          {badge.color === 'blue' ? '🛠️ ' : badge.color === 'amber' ? '⚠️ ' : '🔴 '}{badge.label}
+                          {isChecked && badge.isTransferable
+                            ? `🔄 ย้ายจาก ${badge.machineMc || 'งานอื่น'}`
+                            : `${badge.color === 'blue' ? '🛠️ ' : badge.color === 'amber' ? '⚠️ ' : '🔴 '}${badge.label}${badge.isTransferable ? ' (ย้ายได้)' : ''}`}
                         </span>
                       )}
                       {!badge.isBusy && (
@@ -318,6 +349,23 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                   )
                 })}
               </div>
+              {(() => {
+                const selectedTransfers = editTechs
+                  .map((name) => {
+                    const info = techAvailabilityMap[name]
+                    return info?.isBusy ? `${name} (${info.machineMc || 'งานอื่น'})` : null
+                  })
+                  .filter(Boolean)
+                if (selectedTransfers.length === 0) return null
+                return (
+                  <div
+                    data-testid="edit-transfer-notice"
+                    className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+                  >
+                    🔄 เมื่อบันทึก จะโยกย้ายช่าง {selectedTransfers.join(', ')} ออกจากเครื่องเดิมอัตโนมัติ (หากเครื่องเดิมไม่มีช่างเหลือและกำลังทำงานอยู่ สถานะจะเปลี่ยนเป็น "รอช่าง" อัตโนมัติ)
+                  </div>
+                )
+              })()}
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
