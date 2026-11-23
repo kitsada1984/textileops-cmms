@@ -23,6 +23,37 @@ describe('workOrderEdit characterization', () => {
     expect(p.UpdatedBy).toBe('admin')
   })
 
+  it('preserves JSON Comment metadata when _rawRepairCommentMeta exists', () => {
+    const rawMeta = {
+      synced_from_repair: true,
+      request_no: 'RR202611-0001',
+      req_id: 123,
+      roll_no: 'R-99',
+      daily_logs: [{ id: 'D1' }],
+    }
+    const p = buildEditJobPayload(
+      {
+        Job_ID: 'WO-RR202611-0001',
+        Status: 'IN_PROGRESS',
+        Comment: 'แก้ไขใบมีด',
+        MC: 'GK-01',
+        Design: 'Rib 1x1',
+        _rawRepairCommentMeta: rawMeta,
+      },
+      ['ช่างตั้ม'],
+      user
+    )
+
+    const parsed = JSON.parse(p.Comment)
+    expect(parsed.synced_from_repair).toBe(true)
+    expect(parsed.request_no).toBe('RR202611-0001')
+    expect(parsed.req_id).toBe(123)
+    expect(parsed.roll_no).toBe('R-99')
+    expect(parsed.daily_logs).toEqual([{ id: 'D1' }])
+    expect(parsed.solution).toBe('แก้ไขใบมีด')
+    expect(parsed.title).toBe('ซ่อมเครื่อง GK-01 (ลาย Rib 1x1)')
+  })
+
   it('stamps completion dates when a completed job lacks EndDate', () => {
     const p = buildEditJobPayload({ Job_ID: 'J2', Status: 'COMPLETED', Details: 'เสร็จ' }, [], user)
 

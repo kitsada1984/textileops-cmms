@@ -102,13 +102,26 @@ export function calculateRepairDaysDuration(row) {
   return `${days} วัน`
 }
 
-export default function RepairRequests({ passedTechnicians = null, passedJobs = null, passedAvailabilityMap = null, onOpenInterruptionModal = null, onRepairDeleted = null, onRepairChanged = null } = {}) {
+export default function RepairRequests({
+  passedTechnicians = null,
+  passedJobs = null,
+  passedAvailabilityMap = null,
+  passedRepairRequests = null,
+  passedRepairsLoading = null,
+  passedReloadRepairs = null,
+  onOpenInterruptionModal = null,
+  onRepairDeleted = null,
+  onRepairChanged = null,
+} = {}) {
   const { isMobile } = useDeviceView()
   const { t } = useT()
   const { user } = useAuth()
   const { canAdd, canEdit, canDelete } = usePagePerms('workorders')
   const toast = useToast()
-  const { data, loading, load, save, remove } = useEntity(RepairRequestAPI)
+  const { data: entityData, loading: entityLoading, load: entityLoad, save, remove } = useEntity(RepairRequestAPI)
+  const data = passedRepairRequests !== null && passedRepairRequests !== undefined ? passedRepairRequests : entityData
+  const loading = passedRepairsLoading !== null && passedRepairsLoading !== undefined ? passedRepairsLoading : entityLoading
+  const load = typeof passedReloadRepairs === 'function' ? passedReloadRepairs : entityLoad
   const [detailRec, setDetailRec] = useState(null)
   const [pdfItem,   setPdfItem]   = useState(null)
   const [modal,     setModal]     = useState(false)

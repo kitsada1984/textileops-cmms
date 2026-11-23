@@ -12,6 +12,8 @@ import {
   isWorkOrderLinkedToRepair,
   mapRepairStatusToWorkOrderStatus,
   syncRepairWorkOrderRecord,
+  mapWorkOrderStatusToRepairStatus,
+  syncWorkOrderToRepairRequest,
   sanitizeRepairRequestPayload,
   REPAIR_REQUEST_COLUMNS,
 } from './repairLifecycle'
@@ -522,6 +524,51 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       })
       expect(spy).toHaveBeenCalledWith('repair_requests', expect.objectContaining({ eventType: 'DELETE' }))
       spy.mockRestore()
+    })
+
+    it('syncWorkOrderToRepairRequest updates linked repair request and respects loop guard', async () => {
+      const mockSingle = vi.fn().mockResolvedValue({ data: { id: 101, status: 'WAIT_PARTS', technician_name: 'ช่างหนึ่ง' }, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+      const existingRepair = {
+        id: 101,
+        request_no: 'RR202611-0001',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างตั้ม',
+      }
+      const wo = {
+        WO_ID: 'WO-RR202611-0001',
+        Status: 'WAITING_PARTS',
+        Technicians: 'ช่างหนึ่ง',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202611-0001', req_id: 101 }),
+      }
+
+      const onRepairChanged = vi.fn()
+      const res = await syncWorkOrderToRepairRequest(wo, {
+        repairRequests: [existingRepair],
+        onRepairChanged,
+      })
+
+      expect(res.action).toBe('updated')
+      expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'update',
+        record: expect.objectContaining({ status: 'WAIT_PARTS' }),
+      }))
+
+      // Second run with matching status: loop guard activates (noop)
+      const res2 = await syncWorkOrderToRepairRequest(wo, {
+        repairRequests: [{ ...existingRepair, status: 'WAIT_PARTS', technician_name: 'ช่างหนึ่ง' }],
+        onRepairChanged,
+      })
+      expect(res2.action).toBe('noop')
+
+      // Unlinked work order returns none
+      const resUnlinked = await syncWorkOrderToRepairRequest({ WO_ID: 'WO-999', Status: 'IN_PROGRESS' }, {
+        repairRequests: [existingRepair],
+      })
+      expect(resUnlinked.action).toBe('none')
     })
   })
 });

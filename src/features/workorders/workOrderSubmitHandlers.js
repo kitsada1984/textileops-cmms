@@ -2,6 +2,7 @@ import { format } from 'date-fns'
 import { getWorkOrderStatusMeta, hasAssignedTechnicians } from './workOrderNormalize.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
+import { syncWorkOrderToRepairRequest } from '../../modules/repair'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
@@ -135,6 +136,7 @@ export async function startJob({
 export async function completeJob({
   compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
   saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders,
+  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
 }) {
   if (compSubmitting) return
   if (!compJob || !compEndDate || !compEndTime) return
@@ -178,6 +180,16 @@ export async function completeJob({
         console.warn('[WorkOrders] Failed to sync completed PM work order to monthly schedule:', e)
       })
     }
+
+    // Auto-sync completion to linked repair request
+    syncWorkOrderToRepairRequest(payload, {
+      repairRequests,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((e) => {
+      console.warn('[WorkOrders] Failed to reverse sync completed work order to repair request:', e)
+    })
+
     setCompleteModalOpen(false)
     setCompJob(null)
   } catch (err) {
@@ -191,6 +203,7 @@ export async function completeJob({
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
   saveJob, toast, user, cylinders,
+  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!job || !canEdit) return
   const nextMeta = getWorkOrderStatusMeta(nextStatusCode)
@@ -223,6 +236,15 @@ export async function quickStatusChange({
         console.warn('[WorkOrders] Failed to sync status change to monthly schedule:', e)
       })
     }
+
+    // Auto-sync status change to linked repair request
+    syncWorkOrderToRepairRequest(payload, {
+      repairRequests,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((e) => {
+      console.warn('[WorkOrders] Failed to reverse sync quick status change to repair request:', e)
+    })
   } catch (err) {
     toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
   }

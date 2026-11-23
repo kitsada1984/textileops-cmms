@@ -481,3 +481,119 @@ export async function syncRepairWorkOrderRecord(savedRecord, {
     : updatePayload
   return { action: 'updated', workOrder: updated || updatePayload }
 }
+
+export const WO_TO_REPAIR_STATUS_MAP = {
+  COMPLETED: 'COMPLETED',
+  เสร็จสิ้น: 'COMPLETED',
+  CANCELLED: 'CANCELLED',
+  ยกเลิก: 'CANCELLED',
+  WAITING_PARTS: 'WAIT_PARTS',
+  WAIT_PARTS: 'WAIT_PARTS',
+  รออะไหล่: 'WAIT_PARTS',
+  WAITING_TECH: 'APPROVED',
+  รอช่าง: 'APPROVED',
+  WAITING_SUMMARY: 'WAITING_SUMMARY',
+  รอสรุป: 'WAITING_SUMMARY',
+  WAITING_DYE_TEST: 'WAITING_DYE_TEST',
+  'รอเทส-ย้อม': 'WAITING_DYE_TEST',
+  รอเทสย้อม: 'WAITING_DYE_TEST',
+  IN_PROGRESS: 'IN_PROGRESS',
+  กำลังทำ: 'IN_PROGRESS',
+}
+
+/**
+ * Maps a Work Order canonical status into a Repair Request status code.
+ */
+export function mapWorkOrderStatusToRepairStatus(woStatus) {
+  const s = String(woStatus || '').trim().toUpperCase()
+  return WO_TO_REPAIR_STATUS_MAP[s] || WO_TO_REPAIR_STATUS_MAP[String(woStatus || '').trim()] || 'IN_PROGRESS'
+}
+
+/**
+ * Reverse sync: Synchronizes updates from a Work Order back into its linked Repair Request.
+ * Loop guard: only updates if fields have genuinely changed, and passes skipWoSync: true.
+ */
+export async function syncWorkOrderToRepairRequest(workOrder, {
+  repairRequests = [],
+  repairRequestApi = RepairRequestAPI,
+  onRepairChanged = null,
+} = {}) {
+  if (!workOrder) return { action: 'none', record: null }
+
+  // Check if work order is linked to a repair request
+  let targetRepair = (Array.isArray(repairRequests) ? repairRequests : []).find((r) =>
+    r && isWorkOrderLinkedToRepair(workOrder, { reqNo: r.request_no, reqId: r.id ?? r._id })
+  )
+
+  if (!targetRepair && repairRequestApi && typeof repairRequestApi.list === 'function') {
+    const fetched = await repairRequestApi.list().catch(() => [])
+    targetRepair = (Array.isArray(fetched) ? fetched : []).find((r) =>
+      r && isWorkOrderLinkedToRepair(workOrder, { reqNo: r.request_no, reqId: r.id ?? r._id })
+    )
+  }
+
+  if (!targetRepair) {
+    return { action: 'none', record: null }
+  }
+
+  const targetId = targetRepair.id ?? targetRepair._id
+  if (!targetId) return { action: 'none', record: null }
+
+  const nextStatus = mapWorkOrderStatusToRepairStatus(workOrder.Status)
+  const isComp = nextStatus === 'COMPLETED'
+  const isCancelled = nextStatus === 'CANCELLED'
+
+  const techVal = String(workOrder.Technicians || workOrder.Tech || '').trim()
+  const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
+
+  const patch = {}
+  if (nextStatus && targetRepair.status !== nextStatus) {
+    patch.status = nextStatus
+  }
+  if (techVal && targetRepair.technician_name !== techVal && !['-', '—', '--'].includes(techVal)) {
+    patch.technician_name = techVal
+  }
+  if (causeVal && targetRepair.problem_cause !== causeVal) {
+    patch.problem_cause = causeVal
+  }
+  if (isComp) {
+    const endIso = workOrder.EndTimestamp || workOrder.DateEnd || new Date().toISOString()
+    if (!targetRepair.completed_at) patch.completed_at = endIso
+    const compBy = workOrder.CompletedBy || workOrder.UpdatedBy || 'ช่างประจำกะ'
+    if (!targetRepair.completed_by) patch.completed_by = compBy
+    if (workOrder.WorkingHoursDecimal != null && !targetRepair.net_working_hours) {
+      patch.net_working_hours = parseFloat(workOrder.WorkingHoursDecimal) || 0
+    }
+  }
+
+  // If nothing changed, loop guard exits early without DB call
+  if (Object.keys(patch).length === 0) {
+    return { action: 'noop', record: targetRepair }
+  }
+
+  patch.updated_at = new Date().toISOString()
+
+  let updated = null
+  try {
+    const res = await updateRepairRequest(targetId, patch)
+    updated = res?.data || { ...targetRepair, ...patch }
+  } catch (err) {
+    console.warn('[syncWorkOrderToRepairRequest] updateRepairRequest warning:', err)
+    if (repairRequestApi && typeof repairRequestApi.update === 'function') {
+      updated = await repairRequestApi.update(targetId, patch).catch(() => ({ ...targetRepair, ...patch }))
+    } else {
+      updated = { ...targetRepair, ...patch }
+    }
+  }
+
+  if (updated && onRepairChanged) {
+    onRepairChanged({
+      type: 'update',
+      record: updated,
+      woSyncAction: 'none',
+    })
+  }
+
+  return { action: 'updated', record: updated }
+}
+

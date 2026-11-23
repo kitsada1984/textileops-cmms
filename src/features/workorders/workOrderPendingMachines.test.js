@@ -138,4 +138,31 @@ describe('workOrderPendingMachines', () => {
     expect(parseInterruptionTargetFromTitle('')).toEqual({ reqNo: null, mc: null })
     expect(parseInterruptionTargetFromTitle(null)).toEqual({ reqNo: null, mc: null })
   })
+
+  it('deduplicates synced pending work order and repair request to prevent double counting', () => {
+    const syncedWO = {
+      Job_ID: 'WO-RR202611-0099',
+      MC: 'GK-01',
+      Status: 'WAITING_DYE_TEST',
+      Problem: 'รอเทสย้อม',
+      JobType: 'REPAIR',
+      Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202611-0099', req_id: 'RR-99' }),
+    }
+    const syncedRR = {
+      id: 'RR-99',
+      request_no: 'RR202611-0099',
+      machine_mc: 'GK-01',
+      status: 'WAITING_DYE_TEST',
+      problem_description: 'รอเทสย้อม',
+    }
+
+    const pending = extractPendingTasks({
+      workOrders: [syncedWO],
+      repairRequests: [syncedRR],
+    })
+
+    // Must be deduplicated to exactly 1 item
+    expect(pending.length).toBe(1)
+    expect(pending[0].refId).toBe('WO-RR202611-0099')
+  })
 })

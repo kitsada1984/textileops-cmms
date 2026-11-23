@@ -51,6 +51,18 @@ export function buildEditModalState(job) {
   const detailsVal = getWorkOrderDetails(job)
   const statusCode = getWorkOrderStatusMeta(job.Status, job).value
   const fallbackStart = job.StartDate || job.StartTimestamp || ''
+
+  // Preserve original Comment JSON metadata so repair linkage and logs are never destroyed on save
+  const rawCommentStr = typeof job.Comment === 'string' ? job.Comment.trim() : ''
+  let rawCommentMeta = null
+  if (rawCommentStr.startsWith('{')) {
+    try {
+      rawCommentMeta = JSON.parse(rawCommentStr)
+    } catch {
+      rawCommentMeta = null
+    }
+  }
+
   return {
     editJob: {
       ...job,
@@ -59,6 +71,8 @@ export function buildEditModalState(job) {
       Details: detailsVal === '—' ? (job.Details || '') : detailsVal,
       ProblemCause: job.ProblemCause || job.problem_cause || '',
       Status: statusCode,
+      _rawRepairCommentMeta: rawCommentMeta,
+      _originalComment: job.Comment,
     },
     editTechs: parseAssignedTechList(job.Technicians || job.Tech || ''),
   }

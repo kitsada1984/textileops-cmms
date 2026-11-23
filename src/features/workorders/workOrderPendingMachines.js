@@ -81,16 +81,40 @@ export function extractPendingTasks({
   excludeJobId = null,
 } = {}) {
   const pendingItems = []
+  const linkedRepairNoSet = new Set()
+  const linkedRepairIdSet = new Set()
 
   if (Array.isArray(workOrders)) {
     workOrders.forEach((wo) => {
       const item = extractSingleWorkOrderPending(wo, excludeJobId)
-      if (item) pendingItems.push(item)
+      if (item) {
+        pendingItems.push(item)
+        const woIdRaw = String(wo.WO_ID || wo.Job_ID || wo['Job ID'] || '').toUpperCase()
+        if (woIdRaw.startsWith('WO-RR')) {
+          linkedRepairNoSet.add(woIdRaw.slice(3))
+        }
+        const commentStr = typeof wo.Comment === 'string' ? wo.Comment.trim() : ''
+        if (commentStr.startsWith('{')) {
+          try {
+            const meta = JSON.parse(commentStr)
+            if (meta?.request_no) linkedRepairNoSet.add(String(meta.request_no).trim().toUpperCase())
+            if (meta?.req_id != null) linkedRepairIdSet.add(String(meta.req_id).trim())
+          } catch {
+            // Ignore parse errors
+          }
+        }
+      }
     })
   }
 
   if (Array.isArray(repairRequests)) {
     repairRequests.forEach((req) => {
+      const reqNo = String(req.request_no || '').trim().toUpperCase()
+      const reqId = req.id != null ? String(req.id).trim() : ''
+      if ((reqNo && linkedRepairNoSet.has(reqNo)) || (reqId && linkedRepairIdSet.has(reqId))) {
+        // Skip duplicate pending ticket already accounted for by synced work order
+        return
+      }
       const item = extractSingleRepairRequestPending(req)
       if (item) pendingItems.push(item)
     })

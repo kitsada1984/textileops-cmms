@@ -1,6 +1,6 @@
 import { format } from 'date-fns'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle'
+import { isWorkOrderLinkedToRepair, syncWorkOrderToRepairRequest } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { parseAssignedTechList } from './workOrderNormalize.js'
@@ -105,10 +105,24 @@ export function buildEditJobPayload(editJob, editTechs, user) {
   const hasTech = validTechs.length > 0
   const nextStatus = editJob.Status || 'IN_PROGRESS'
   const techStr = validTechs.join(', ')
+
+  // Preserve original Comment JSON metadata so repair linkage and logs are never destroyed
+  let finalComment = detailVal
+  if (editJob._rawRepairCommentMeta && typeof editJob._rawRepairCommentMeta === 'object') {
+    finalComment = JSON.stringify({
+      ...editJob._rawRepairCommentMeta,
+      title: editJob.Design ? `ซ่อมเครื่อง ${editJob.MC} (ลาย ${editJob.Design})` : (editJob._rawRepairCommentMeta.title || detailVal),
+      solution: detailVal,
+      detail: detailVal,
+    })
+  }
+
+  const { _rawRepairCommentMeta, _originalComment, ...cleanJob } = editJob
+
   return {
-    ...editJob,
+    ...cleanJob,
     ...syncEditedDateFields(editJob),
-    Comment: detailVal,
+    Comment: finalComment,
     Details: detailVal,
     details: detailVal,
     Problem: detailVal,
@@ -263,6 +277,7 @@ export async function confirmAndRemoveJob({
 export async function saveEditJob({
   editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
   technicians, systemUsers, notifyFn, cylinders, toast, editSubmitting,
+  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
 }) {
   if (editSubmitting) return
   if (!editJob) return
@@ -285,6 +300,17 @@ export async function saveEditJob({
     if (String(payload.JobType || editJob?.JobType || '').toUpperCase() === 'PM') {
       syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
         console.warn('[WorkOrders] Failed to sync edited PM work order to monthly schedule:', e)
+      })
+    }
+
+    // Auto-sync reverse changes to linked repair request
+    if (isRepairLinkedWorkOrder(payload)) {
+      syncWorkOrderToRepairRequest(payload, {
+        repairRequests,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((e) => {
+        console.warn('[WorkOrders] Failed to reverse sync edited work order to repair request:', e)
       })
     }
 

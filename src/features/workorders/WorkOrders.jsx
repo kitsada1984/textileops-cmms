@@ -1130,7 +1130,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Complete Job
   const handleCompleteJob = async () => {
-    await completeJob({ compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration, saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders })
+    await completeJob({
+      compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
+      saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob,
+      toast, user, cylinders,
+      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Open Edit Modal
@@ -1143,7 +1148,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Inline Quick Status Change from Table Column
   const handleQuickStatusChange = async (job, nextStatusCode) => {
-    await quickStatusChange({ job, nextStatusCode, canEdit, openCompleteModal, saveJob, toast, user, cylinders })
+    await quickStatusChange({
+      job, nextStatusCode, canEdit, openCompleteModal,
+      saveJob, toast, user, cylinders,
+      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Open Daily Work Progress (End of Day Update) Modal
@@ -1160,7 +1169,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Daily Work Progress Update (Saves in existing record, 100% backward compatible)
   const handleSaveDailyLog = async () => {
-    await saveDailyLog({ dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob, toast, user, cylinders, dailyLogSubmitting })
+    await saveDailyLog({
+      dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
+      allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
+      toast, user, cylinders, dailyLogSubmitting,
+      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Open 2-Step Confirmation Modal to Cancel Job from Daily Log
@@ -1171,7 +1185,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Confirm Cancellation of Job
   const handleConfirmCancelJob = async () => {
-    await confirmCancelJob({ dailyLogJob, cancelJobReason, allJobs, user, saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob, toast, cylinders })
+    await confirmCancelJob({
+      dailyLogJob, cancelJobReason, allJobs, user,
+      saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
+      toast, cylinders,
+      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Delete a Daily Log Entry (admin / correction)
@@ -1181,7 +1200,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Edit Job
   const handleEditJob = async () => {
-    await saveEditJob({ editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob, technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting })
+    await saveEditJob({
+      editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
+      technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting,
+      repairRequests, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Cascade cleanup when a repair-linked work order is removed
@@ -1276,6 +1299,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           passedTechnicians={technicians}
           passedJobs={allJobs}
           passedAvailabilityMap={techAvailabilityMap}
+          passedRepairRequests={repairRequests}
+          passedRepairsLoading={!repairsLoaded}
+          passedReloadRepairs={loadRepairRequests}
           onOpenInterruptionModal={openInterruptionModal}
           onRepairDeleted={handleRepairDeleted}
           onRepairChanged={handleRepairChanged}

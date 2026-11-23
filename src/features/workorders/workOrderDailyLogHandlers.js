@@ -1,6 +1,7 @@
 import { format } from 'date-fns'
 import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
+import { syncWorkOrderToRepairRequest } from '../../modules/repair'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 // Stateful daily-log handlers moved verbatim out of the WorkOrders
@@ -68,6 +69,7 @@ export async function saveDailyLog({
   dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
   allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
   toast, user, cylinders, dailyLogSubmitting,
+  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
 }) {
   if (dailyLogSubmitting || !dailyLogJob) return
   if (!dailyLogDetails.trim()) {
@@ -93,6 +95,16 @@ export async function saveDailyLog({
         console.warn('[WorkOrders] Failed to sync daily log to monthly schedule:', e)
       })
     }
+
+    // Auto-sync status change from daily log to linked repair request
+    syncWorkOrderToRepairRequest(payload, {
+      repairRequests,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((e) => {
+      console.warn('[WorkOrders] Failed to reverse sync daily log status change to repair request:', e)
+    })
+
     setDailyLogModalOpen(false)
     setDailyLogJob(null)
   } catch (err) {
@@ -107,6 +119,7 @@ export async function confirmCancelJob({
   dailyLogJob, cancelJobReason, allJobs, user,
   saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
   toast, cylinders = [],
+  repairRequests = [], repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!dailyLogJob) return
   const reason = cancelJobReason.trim()
@@ -139,6 +152,15 @@ export async function confirmCancelJob({
         console.warn('[WorkOrders] Failed to sync cancelled PM work order to monthly schedule:', e)
       })
     }
+
+    // Auto-sync cancellation to linked repair request
+    syncWorkOrderToRepairRequest(payload, {
+      repairRequests,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((e) => {
+      console.warn('[WorkOrders] Failed to reverse sync cancellation to repair request:', e)
+    })
 
     setCancelJobModalOpen(false)
     setDailyLogModalOpen(false)

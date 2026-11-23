@@ -4,12 +4,18 @@ const HIDDEN_SUMMARY_STATUSES = ['COMPLETED']
 const SUMMARY_STATUSES = REPAIR_STATUS.filter((s) => !HIDDEN_SUMMARY_STATUSES.includes(s.value))
 
 // Terminal repair statuses hidden by the default "pending work only" view.
-// 'CANCELLED' is not a known REPAIR_STATUS option but is guarded here so
-// legacy rows with that value are hidden the same way.
-export const REPAIR_FINISHED_STATUSES = ['COMPLETED', 'CANCELLED']
+// Any repair request NOT in this list is strictly treated as active pending work.
+export const REPAIR_FINISHED_STATUSES = ['COMPLETED', 'CANCELLED', 'REJECTED']
 
 export function isFinishedRepairStatus(status) {
-  return REPAIR_FINISHED_STATUSES.includes(String(status || '').toUpperCase())
+  const s = String(status || '').trim().toUpperCase()
+  return (
+    REPAIR_FINISHED_STATUSES.includes(s) ||
+    s === 'เสร็จสิ้น' ||
+    s === 'ยกเลิก' ||
+    s === 'ไม่อนุมัติ' ||
+    s === 'ซ่อมเสร็จ'
+  )
 }
 
 export function RepairStatusRow({ byStatus, STATUS_CFG }) {
