@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { StepComplete } from './repairSteps'
 import { WorkOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { completeRepairRequest } from '../../modules/repair'
+import { completeRepairRequest, updateRepairRequest } from '../../modules/repair'
 
 // Characterization: lock StepComplete status-gate behavior before
 // splitting the gates out (no logic change).
@@ -26,6 +26,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
   return {
     ...mod,
     completeRepairRequest: vi.fn(async () => ({ ok: true, data: { id: 'r1', status: 'COMPLETED' } })),
+    updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
   }
 })
 
@@ -153,5 +154,48 @@ describe('StepComplete characterization', () => {
         expect.objectContaining({ status: 'WAITING_DYE_TEST' })
       )
     })
+  })
+
+  it('auto-accepts APPROVED request into IN_PROGRESS immediately on view without a manual accept button, and skips WAITING_DYE_TEST or unauthorized viewers', async () => {
+    updateRepairRequest.mockClear()
+    const onRequestChange = vi.fn()
+    render(
+      <StepComplete
+        request={{ ...base, id: 'r-auto', request_no: 'RR-AUTO', status: 'APPROVED', technician_name: 'kitsada' }}
+        onUpdated={() => {}}
+        onRequestChange={onRequestChange}
+        currentUser={{ role: 'technician', full_name: 'kitsada' }}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: /กดรับงาน/ })).toBeNull()
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-auto',
+        expect.objectContaining({ status: 'IN_PROGRESS', technician_name: 'kitsada' })
+      )
+      expect(onRequestChange).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'r-auto', status: 'IN_PROGRESS' })
+      )
+    })
+
+    // Non-APPROVED status (WAITING_DYE_TEST) and unauthorized users must NOT auto-accept
+    updateRepairRequest.mockClear()
+    render(
+      <StepComplete
+        request={{ ...base, id: 'r-dye-view', status: 'WAITING_DYE_TEST', technician_name: 'kitsada' }}
+        onUpdated={() => {}}
+        currentUser={{ role: 'technician', full_name: 'kitsada' }}
+      />
+    )
+    render(
+      <StepComplete
+        request={{ ...base, id: 'r-unauth', status: 'APPROVED', technician_name: 'ช่างอื่น' }}
+        onUpdated={() => {}}
+        currentUser={{ role: 'technician', full_name: 'kitsada' }}
+      />
+    )
+    expect(updateRepairRequest).not.toHaveBeenCalled()
   })
 })

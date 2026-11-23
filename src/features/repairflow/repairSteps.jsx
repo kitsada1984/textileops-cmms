@@ -915,8 +915,71 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   }, [])
 
   const [approving, setApproving] = useState(false)
-  const [accepting, setAccepting] = useState(false)
+  const autoAcceptedRef = useRef(null)
   const canApproveRepair = activeUser ? isPrivilegedStaff(activeUser) : false
+
+  // Auto-accept job on viewing notification link (?step=complete / ?step=repair)
+  // so technicians never need an extra manual "รับงาน" click.
+  useEffect(() => {
+    const targetId = request?.id || request?.request_no
+    if (!targetId) return
+    const statusUpper = String(request?.status || '').toUpperCase()
+    if (statusUpper !== 'APPROVED' && statusUpper !== 'WAITING_TECH') return
+    if (!canComplete) return
+    if (autoAcceptedRef.current === targetId) return
+    autoAcceptedRef.current = targetId
+
+    let cancelled = false
+    const autoAccept = async () => {
+      try {
+        const nowIso = new Date().toISOString()
+        const techName =
+          String(request.technician_name || '').trim() ||
+          activeUser?.full_name ||
+          activeUser?.username ||
+          'ช่างประจำกะ'
+        const nextHist = appendStatusHistoryEntry(parseStatusHistory(request), 'IN_PROGRESS', {
+          nowIso,
+          techNames: techName,
+        })
+        const encodedProblem = (request.raw_problem_description || request.problem_description)
+          ? encodeRepairProblemDescription(request.problem_description || '', {
+              Design: request.Design,
+              KI: request.KI,
+              roll_no: request.roll_no || request.RollNo,
+              priority: request.priority || 'ปกติ',
+              repair_type: request.repair_type || 'COMPLEX',
+              problem_cause: request.problem_cause,
+              status_history: nextHist,
+            })
+          : undefined
+        const { data } = await updateRepairRequest(targetId, {
+          status: 'IN_PROGRESS',
+          technician_name: techName,
+          ...(encodedProblem ? { problem_description: encodedProblem } : {}),
+          updated_at: nowIso,
+        })
+        if (cancelled) return
+        const nextRecord = {
+          ...request,
+          ...(data || {}),
+          status: 'IN_PROGRESS',
+          technician_name: techName,
+          status_history: nextHist,
+        }
+        await syncRepairWorkOrderRecord(nextRecord, { workOrderApi: WorkOrderAPI, createIfMissing: false }).catch(() => {})
+        if (!cancelled && typeof onRequestChange === 'function') {
+          onRequestChange(nextRecord)
+        }
+      } catch (err) {
+        console.warn('[StepComplete] Auto-accept warning:', err)
+      }
+    }
+    autoAccept()
+    return () => {
+      cancelled = true
+    }
+  }, [request?.id, request?.request_no, request?.status, canComplete])
 
   const handleQuickApprove = async () => {
     if (approving || !canApproveRepair) return
@@ -943,47 +1006,6 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       console.warn('Quick approve error:', e)
     } finally {
       setApproving(false)
-    }
-  }
-
-  const handleAcceptJob = async () => {
-    if (accepting || saving) return
-    const targetId = request.id || request.request_no
-    if (!targetId) return
-    setAccepting(true)
-    setError('')
-    try {
-      const nowIso = new Date().toISOString()
-      const techName = tech.trim() || request.technician_name || activeUser?.full_name || activeUser?.username || 'ช่างประจำกะ'
-      if (!tech.trim() && techName) setTech(techName)
-      const nextHist = appendStatusHistoryEntry(parseStatusHistory(request), 'IN_PROGRESS', {
-        nowIso,
-        techNames: techName,
-      })
-      const encodedProblem = encodeRepairProblemDescription(request.problem_description || '', {
-        Design: request.Design,
-        KI: request.KI,
-        roll_no: request.roll_no || request.RollNo,
-        priority: request.priority || 'ปกติ',
-        repair_type: request.repair_type || 'COMPLEX',
-        problem_cause: request.problem_cause,
-        status_history: nextHist,
-      })
-      const { data } = await updateRepairRequest(targetId, {
-        status: 'IN_PROGRESS',
-        technician_name: techName,
-        problem_description: encodedProblem,
-        updated_at: nowIso,
-      })
-      const nextRecord = { ...request, ...(data || {}), status: 'IN_PROGRESS', technician_name: techName, status_history: nextHist }
-      await syncRepairWorkOrderRecord(nextRecord, { workOrderApi: WorkOrderAPI, createIfMissing: false }).catch(() => {})
-      if (typeof onRequestChange === 'function') {
-        onRequestChange(nextRecord)
-      }
-    } catch (e) {
-      setError(e.message || 'ไม่สามารถกดรับงานได้')
-    } finally {
-      setAccepting(false)
     }
   }
 
@@ -1179,51 +1201,6 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       />
 
       <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {/* ✋ ปุ่มกดรับงานสำหรับช่าง (เปิดมาดูรายละเอียดและกรอกผลซ่อมได้เลย) */}
-        {['APPROVED', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(String(request.status || '').toUpperCase()) && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 10,
-              padding: '12px 16px',
-              borderRadius: 16,
-              background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-              border: '1.5px solid #3b82f6',
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 900, color: '#1e40af' }}>
-                🛠️ สถานะปัจจุบัน: {request.status === 'APPROVED' ? 'อนุมัติแล้ว (รอดำเนินการ)' : request.status}
-              </div>
-              <div style={{ fontSize: 11.5, color: '#1d4ed8', fontWeight: 600 }}>
-                กด "รับงาน / เริ่มซ่อม" เพื่อเริ่มจับเวลาการทำงานและอัปเดตสถานะเป็นกำลังทำ (หรือกรอกผลซ่อมด้านล่างได้เลย)
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleAcceptJob}
-              disabled={accepting || saving || !canComplete}
-              style={{
-                padding: '10px 18px',
-                borderRadius: 12,
-                border: 'none',
-                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                color: '#ffffff',
-                fontSize: 13,
-                fontWeight: 900,
-                cursor: accepting || saving || !canComplete ? 'not-allowed' : 'pointer',
-                opacity: accepting || saving || !canComplete ? 0.6 : 1,
-                boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
-              }}
-            >
-              {accepting ? '⏳ กำลังรับงาน...' : '✋ กดรับงาน (เริ่มซ่อม)'}
-            </button>
-          </div>
-        )}
-
         {/* 2-Column Responsive Grid Layout: ซ้าย = เครื่อง/งานผลิต/บันทึกผลงาน, ขวา = รายละเอียดปัญหา & คำสั่งหัวหน้า */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start' }}>
           
