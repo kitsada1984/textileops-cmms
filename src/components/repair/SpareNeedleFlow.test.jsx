@@ -163,6 +163,42 @@ describe('SpareNeedleFlow Components', () => {
     expect(screen.getByText('250 ตัว')).toBeInTheDocument()
   })
 
+  it('StepSpareNeedleRequest expands checked Track cards to full grid row width (1 / -1) so sibling tracks never overflow off mobile screen', () => {
+    render(
+      <StepSpareNeedleRequest
+        cylinder={{ Machine: 'DA-308W', Gauge: '28', Serial_NOW: '11304' }}
+        serial="11304"
+        onSubmitted={vi.fn()}
+        onBack={vi.fn()}
+      />
+    )
+
+    const track1Cards = screen.getAllByTestId('track-item-Track 1')
+    const track2Cards = screen.getAllByTestId('track-item-Track 2')
+    const dialTrack1 = track1Cards[0]
+    const dialTrack2 = track2Cards[0]
+
+    // Initially unchecked -> single grid cell ('auto')
+    expect(dialTrack1.style.gridColumn).toBe('auto')
+    expect(dialTrack2.style.gridColumn).toBe('auto')
+
+    // Toggle both Dial Track 1 and Track 2 on (as in the mobile bug report)
+    fireEvent.click(within(dialTrack1).getByText('Track 1'))
+    fireEvent.click(within(dialTrack2).getByText('Track 2'))
+
+    // Both checked cards span full row ('1 / -1') with minWidth: 0 so neither pushes the other off screen
+    expect(dialTrack1.style.gridColumn).toBe('1 / -1')
+    expect(dialTrack2.style.gridColumn).toBe('1 / -1')
+    expect(dialTrack1.style.minWidth).toBe('0')
+    expect(dialTrack2.style.minWidth).toBe('0')
+
+    // Both Track 1 and Track 2 quantity controls remain accessible and interactive
+    fireEvent.click(within(dialTrack1).getByRole('button', { name: '100' }))
+    fireEvent.click(within(dialTrack2).getByRole('button', { name: '150' }))
+    expect(within(dialTrack1).getByText('100 ตัว')).toBeInTheDocument()
+    expect(within(dialTrack2).getByText('150 ตัว')).toBeInTheDocument()
+  })
+
   it('StepPrepareSpareNeedle allows selecting machine before needle set and filters correctly', async () => {
     const mockStock = [
       { id: '1', setId: 'NS-001', machineId: 'DG-341M', needleModel: 'Model DG 1', gauge: '28G', grade: 'A', quantity: 100 },

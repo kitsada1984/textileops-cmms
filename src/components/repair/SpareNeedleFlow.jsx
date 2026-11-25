@@ -292,7 +292,12 @@ function TrackCounterItem({ label, checked, quantity, onToggle, onChangeQty }) {
 
   return (
     <div
+      data-testid={`track-item-${label}`}
       style={{
+        gridColumn: checked ? '1 / -1' : 'auto',
+        minWidth: 0,
+        width: '100%',
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         gap: 10,
@@ -385,6 +390,7 @@ function TrackCounterItem({ label, checked, quantity, onToggle, onChangeQty }) {
           <div
             style={{
               display: 'flex',
+              flexWrap: 'wrap',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 6,
@@ -652,8 +658,8 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
 
       <form onSubmit={handleSubmit}>
         {/* Technician & Shift */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
-          <div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10, marginBottom: 16 }}>
+          <div style={{ minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
               👷 ชื่อช่างผู้ขอเบิก *
             </label>
@@ -714,7 +720,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#3b82f6' }} />
             🔘 Dial (จานบน) — เลือก Track ที่ต้องการ
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
             <TrackCounterItem
               label="Track 1"
               checked={dialTracks.t1.active}
@@ -775,7 +781,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6366f1' }} />
             ⚙️ Cylinder (กระบอกล่าง) — เลือก Track ที่ต้องการ
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
             <TrackCounterItem
               label="Track 1"
               checked={cylTracks.t1.active}
