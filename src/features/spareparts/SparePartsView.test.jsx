@@ -1,6 +1,7 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SpareParts from './SpareParts'
+import { StockTxnAPI } from '../../api/entities'
 
 // Characterization tests: lock SpareParts stats behavior before
 // splitting presentational blocks out of the main component.
@@ -10,6 +11,16 @@ const seedParts = [
   { id: 'p2', Part_Code: 'SP-002', Part_Name_EN: 'Needle D-01', Part_Name: 'เข็ม D-01', Stock_Qty: 0, Min_Qty: 5, Unit_Price: 200 },
   { id: 'p3', Part_Code: 'SP-003', Part_Name_EN: 'Belt X-01', Part_Name: 'สายพาน X-01', Stock_Qty: 3, Min_Qty: 1, Unit_Price: 5500, ImageUrl: 'https://drive.google.com/file/d/abc', Remark: 'ของแท้ เบิกศูนย์\nImageUrl: https://drive.google.com/file/d/abc' },
 ]
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    StockTxnAPI: {
+      create: vi.fn().mockResolvedValue({ id: 'txn-auto' }),
+    },
+  }
+})
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const orig = await importOriginal()
@@ -115,5 +126,32 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getAllByText('Needle S-01')[0])
 
     expect(await screen.findAllByText('dr_general_info')).not.toHaveLength(0)
+  })
+
+  it('writes an ADJUST stock ledger entry when Stock_Qty is modified during edit', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    const editButtons = screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')
+    fireEvent.click(editButtons[0])
+
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    const stockInput = screen.getByLabelText('sp_th_stock')
+    fireEvent.change(stockInput, { target: { value: '15' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ADJUST',
+          Part_Code: 'SP-001',
+          Qty_Before: 10,
+          Qty_Change: 5,
+          Qty_After: 15,
+          Reference_Type: 'MANUAL',
+        })
+      )
+    })
   })
 })

@@ -5,11 +5,16 @@ import SpareParts from './SpareParts'
 
 // Mock sub-features to keep integration test fast and isolated
 vi.mock('../purchasing/Purchasing', () => ({
-  default: ({ initialLocationState }) => (
+  default: ({ initialLocationState, onConsumeInitialState }) => (
     <div data-testid="purchasing-module">
       <span>Purchasing Module View</span>
       {initialLocationState?.partCode && (
         <span data-testid="pr-part-code">{initialLocationState.partCode}</span>
+      )}
+      {initialLocationState?.autoOpen && (
+        <button type="button" onClick={onConsumeInitialState}>
+          consume-pr-state
+        </button>
       )}
     </div>
   ),
@@ -128,5 +133,33 @@ describe('SpareParts Unified Inventory Hub Integration', () => {
 
     expect(screen.getByTestId('stock-module')).toBeInTheDocument()
     expect(screen.queryByText('SP-001')).not.toBeInTheDocument()
+  })
+
+  it('opens Quick Purchase on the main screen first, and routes to full Purchasing tab on request', () => {
+    render(
+      <MemoryRouter initialEntries={['/spareparts']}>
+        <SpareParts defaultTab="parts" />
+      </MemoryRouter>
+    )
+
+    // 4 quick action buttons live right on the first screen
+    expect(screen.getByRole('button', { name: 'เบิกอะไหล่' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'คืนอะไหล่' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /สั่งซื้อ/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'เช็คสต๊อกสิ้นเดือน' })).toBeInTheDocument()
+
+    // Clicking 1-Click PR in Drawer keeps user on screen 1 via QuickSparePartPurchaseModal
+    fireEvent.click(screen.getAllByText('Belt X-01')[0])
+    const prBtn = screen.getByTitle('เปิดใบขอซื้อ (1-Click PR)')
+    fireEvent.click(prBtn)
+
+    expect(screen.getByText(/เปิดใบสั่งซื้อด่วน \(จากหน้าอะไหล่\)/)).toBeInTheDocument()
+    expect(screen.queryByTestId('purchasing-module')).not.toBeInTheDocument()
+
+    // Explicitly jumping to full Purchasing tab passes & clears initialLocationState
+    fireEvent.click(screen.getByRole('button', { name: /ไปแท็บจัดซื้อเต็มรูปแบบ/ }))
+    expect(screen.getByTestId('pr-part-code')).toHaveTextContent('SP-002')
+    fireEvent.click(screen.getByRole('button', { name: 'consume-pr-state' }))
+    expect(screen.queryByTestId('pr-part-code')).not.toBeInTheDocument()
   })
 })

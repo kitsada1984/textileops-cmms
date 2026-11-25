@@ -26,8 +26,8 @@ import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../mod
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import {
+  buildStockTxnRecord,
   generatePartCode,
-  generateStockTxnId,
   getPartStockStatus,
   findDuplicatePartInWarehouse,
   getOtherWarehousesForPart,
@@ -67,6 +67,9 @@ import { SpareDetailDrawer } from './spareDetailDrawer.jsx'
 import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
 import QuickSparePartReturnModal from '../../components/inventory/QuickSparePartReturnModal'
 import QuickSparePartStockModal from '../../components/inventory/QuickSparePartStockModal'
+import QuickSparePartPurchaseModal from '../../components/inventory/QuickSparePartPurchaseModal'
+import MonthEndStockAuditModal from '../../components/inventory/MonthEndStockAuditModal'
+import { SpareQuickActionBar } from './SpareQuickActionBar'
 import { SparePartsTabNav } from './SparePartsTabNav'
 import Purchasing from '../purchasing/Purchasing'
 import StockMovement from '../stock/StockMovement'
@@ -159,6 +162,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [issueModalPart, setIssueModalPart] = useState(null)
   const [returnModalPart, setReturnModalPart] = useState(null)
   const [stockCheckPart, setStockCheckPart] = useState(null)
+  const [quickPurchaseModal, setQuickPurchaseModal] = useState({ open: false, part: null })
+  const [monthEndAuditOpen, setMonthEndAuditOpen] = useState(false)
   const [pdfItem, setPdfItem] = useState(null)
   const [visualSearchOpen, setVisualSearchOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
@@ -312,13 +317,16 @@ export default function SpareParts({ defaultTab = 'parts' }) {
     }
   }
 
-  // 1-Click Purchase Request from Low Stock
-  const handle1ClickPR = (part) => {
-    if (!part) return
+  // Route to full Purchasing tab (only when user explicitly chooses full tab)
+  const openInFullPurchasingTab = (part) => {
+    if (!part) {
+      setActiveTab('purchasing')
+      return
+    }
     const currentStock = Number(part.Stock_Qty || 0)
     const minStock = Number(part.Min_Qty || 0)
     const deficit = Math.max(1, (minStock * 2) - currentStock)
-    const prState = {
+    setPurchasingState({
       autoOpen: true,
       partCode: part.Part_Code || '',
       partName: getSparePartName(part),
@@ -326,9 +334,14 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       price: Number(part.Unit_Price || 0),
       supplier: part.Supplier || '',
       category: part.Category || 'อะไหล่',
-    }
-    setPurchasingState(prState)
+      locationStore: part.Location_Store || '',
+    })
     setActiveTab('purchasing')
+  }
+
+  // 1-Click Purchase Request directly on the main SpareParts screen
+  const handle1ClickPR = (part) => {
+    setQuickPurchaseModal({ open: true, part: part || null })
   }
 
   // Summary statistics
@@ -556,34 +569,40 @@ export default function SpareParts({ defaultTab = 'parts' }) {
     })
     setSaving(true)
     const isEdit = !!(form._id || form.id)
+    const existingBeforeSave = isEdit
+      ? data.find((p) => (p._id || p.id) === (form._id || form.id))
+      : null
     try {
       const removedColumns = await saveWithColumnFallback(payload)
 
-      // Auto-create initial stock transaction if adding a new part with initial stock
-      if (!isEdit && toNumber(payload.Stock_Qty) > 0) {
+      // Record stock ledger transaction for initial stock OR direct Stock_Qty edits
+      const afterQty = toNumber(payload.Stock_Qty)
+      const beforeQty = existingBeforeSave ? toNumber(existingBeforeSave.Stock_Qty) : 0
+      const stockDelta = isEdit ? afterQty - beforeQty : afterQty
+      if ((!isEdit && afterQty > 0) || (isEdit && existingBeforeSave && stockDelta !== 0)) {
         try {
-          const dateObj = new Date()
-          await StockTxnAPI.create({
-            TXN_ID: generateStockTxnId(dateObj),
-            TXN_Type: 'RECEIVE',
-            Part_Code: payload.Part_Code,
-            Part_Name_EN: payload.Part_Name_EN || '',
-            Qty_Before: 0,
-            Qty_Change: toNumber(payload.Stock_Qty),
-            Qty_After: toNumber(payload.Stock_Qty),
-            Unit: payload.Unit || '',
-            Unit_Price: toNumber(payload.Unit_Price),
-            Location_Store: payload.Location_Store || '',
-            Reference: 'ยอดสต็อกเริ่มต้น',
-            Reference_Type: 'MANUAL',
-            Performed_By: user?.name || user?.username || 'ผู้ดูแลระบบ',
-            Category: payload.Category || '',
-            Note: 'บันทึกรับเข้าสต็อกเริ่มต้นจากการเพิ่มอะไหล่ใหม่',
-            ImageUrl: payload.ImageUrl || getSparePartImageUrl(form) || '',
-            created_at: dateObj.toISOString(),
-          })
+          await StockTxnAPI.create(
+            buildStockTxnRecord({
+              txnType: isEdit ? 'ADJUST' : 'RECEIVE',
+              part: payload,
+              partId: form.id || form._id || null,
+              partCode: payload.Part_Code,
+              partName: payload.Part_Name_EN || payload.Part_Name_TH || '',
+              qtyBefore: beforeQty,
+              qtyChange: isEdit ? stockDelta : afterQty,
+              qtyAfter: afterQty,
+              reference: isEdit ? 'ปรับยอดในทะเบียนอะไหล่' : 'ยอดสต็อกเริ่มต้น',
+              referenceType: 'MANUAL',
+              performedBy: user?.name || user?.username || 'ผู้ดูแลระบบ',
+              note: isEdit
+                ? `ปรับปรุงยอดสต๊อกจากหน้าทะเบียนอะไหล่ (${beforeQty} -> ${afterQty})`
+                : 'บันทึกรับเข้าสต็อกเริ่มต้นจากการเพิ่มอะไหล่ใหม่',
+              imageUrl: payload.ImageUrl || getSparePartImageUrl(form) || '',
+              date: new Date(),
+            })
+          )
         } catch (txnErr) {
-          console.warn('Auto initial stock transaction creation notice:', txnErr)
+          console.warn('Auto stock ledger transaction notice:', txnErr)
         }
       }
 
@@ -716,7 +735,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       />
 
       {activeTab === 'purchasing' && (
-        <Purchasing initialLocationState={purchasingState} />
+        <Purchasing
+          initialLocationState={purchasingState}
+          onConsumeInitialState={() => setPurchasingState(null)}
+          onPartsMutated={() => load({ silent: true })}
+        />
       )}
 
       {activeTab === 'stock' && (
@@ -727,6 +750,16 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         <div className="space-y-5">
           {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
           <SparePartsStats stats={stats} />
+
+          {/* ── ONE-SCREEN QUICK WORKFLOW BAR (ISSUE / RETURN / PO / MONTH-END AUDIT) */}
+          <SpareQuickActionBar
+            parts={data}
+            canMutate={canAdd || canEdit}
+            onSelectIssuePart={setIssueModalPart}
+            onSelectReturnPart={setReturnModalPart}
+            onOpenQuickPurchase={(p) => setQuickPurchaseModal({ open: true, part: p || null })}
+            onOpenMonthEndAudit={() => setMonthEndAuditOpen(true)}
+          />
 
 
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
@@ -827,6 +860,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         loading={loading}
         canEdit={canEdit}
         canDelete={canDelete}
+        canMutate={canAdd || canEdit}
         setDetailRec={setDetailRec}
         handle1ClickPR={handle1ClickPR}
         onQuickIssue={setIssueModalPart}
@@ -891,6 +925,25 @@ export default function SpareParts({ defaultTab = 'parts' }) {
             setDetailRec((prev) => prev ? { ...prev, Stock_Qty: nextStock } : prev)
           }
         }}
+      />
+
+      {/* ── QUICK PURCHASE MODAL (ON-SCREEN PO + AUTO-CREATE NEW ITEM) */}
+      <QuickSparePartPurchaseModal
+        open={quickPurchaseModal.open}
+        onClose={() => setQuickPurchaseModal({ open: false, part: null })}
+        initialPart={quickPurchaseModal.part}
+        existingParts={data}
+        categories={allCategories}
+        onSuccess={() => load({ silent: true })}
+        onOpenFullPurchasing={openInFullPurchasingTab}
+      />
+
+      {/* ── MONTH-END PHYSICAL STOCK AUDIT & VARIANCE MODAL ─────── */}
+      <MonthEndStockAuditModal
+        open={monthEndAuditOpen}
+        onClose={() => setMonthEndAuditOpen(false)}
+        parts={data}
+        onSuccess={() => load({ silent: true })}
       />
 
 

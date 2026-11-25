@@ -16,9 +16,10 @@ import {
 import Modal from '../ui/Modal'
 import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 import {
+  buildStockTxnRecord,
   getTotalStockAcrossWarehouses,
+  resolveLatestPartRecord,
   toNumber,
-  generateStockTxnId,
   getPartStockStatus,
 } from '../../utils/inventory'
 import { getSparePartImageUrl } from '../../utils/sparePartImage'
@@ -133,39 +134,41 @@ export default function QuickSparePartStockModal({
 
     setSubmitting(true)
     try {
-      const targetPartId = part.id || part._id
-      const nextStatus = getPartStockStatus(countedStock, part.Min_Qty)
+      const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
+      const targetPartId = latestPart?.id || latestPart?._id || part.id || part._id
+      const latestStock = toNumber(latestPart?.Stock_Qty)
+      const latestDiff = countedStock - latestStock
+      if (latestDiff === 0) {
+        toast.info('ยอดสต็อกถูกต้อง', `${part.Part_Code} ยอดในระบบตรงกับสต็อกจริง (${latestStock} ${part.Unit || ''})`)
+        onClose()
+        return
+      }
+
+      const nextStatus = getPartStockStatus(countedStock, latestPart?.Min_Qty ?? part.Min_Qty)
 
       // 1. Update SparePart stock
       await SparePartAPI.update(targetPartId, {
-        ...part,
+        ...latestPart,
         Stock_Qty: countedStock,
         Status: nextStatus,
       })
 
       // 2. Record StockTxn (ADJUST)
       const dateObj = new Date()
-      const diffFormatted = diff > 0 ? `+${diff}` : `${diff}`
-      const txnPayload = {
-        TXN_ID: generateStockTxnId(dateObj),
-        TXN_Type: 'ADJUST',
-        Part_ID: targetPartId,
-        Part_Code: part.Part_Code,
-        Part_Name_EN: part.Part_Name_EN || part.Part_Name_TH || '',
-        Qty_Before: currentStock,
-        Qty_Change: diff,
-        Qty_After: countedStock,
-        Unit: part.Unit || '',
-        Unit_Price: toNumber(part.Unit_Price),
-        Location_Store: part.Location_Store || '',
-        Reference: 'เช็คสต๊อก',
-        Reference_Type: 'AUDIT',
-        Performed_By: performedBy.trim() || userName || 'ผู้ตรวจนับ',
-        Category: part.Category || '',
-        Note: `เช็คสต๊อกจริง: เดิม ${currentStock} นับได้ ${countedStock} (${diffFormatted} ${part.Unit || ''}) - ${note.trim()}`,
-        created_at: dateObj.toISOString(),
-        created_date: dateObj.toISOString(),
-      }
+      const diffFormatted = latestDiff > 0 ? `+${latestDiff}` : `${latestDiff}`
+      const txnPayload = buildStockTxnRecord({
+        txnType: 'ADJUST',
+        part: latestPart,
+        partId: targetPartId,
+        qtyBefore: latestStock,
+        qtyChange: latestDiff,
+        qtyAfter: countedStock,
+        reference: 'เช็คสต๊อก',
+        referenceType: 'AUDIT',
+        performedBy: performedBy.trim() || userName || 'ผู้ตรวจนับ',
+        note: `เช็คสต๊อกจริง: เดิม ${latestStock} นับได้ ${countedStock} (${diffFormatted} ${part.Unit || ''}) - ${note.trim()}`,
+        date: dateObj,
+      })
 
       await StockTxnAPI.create(txnPayload)
 

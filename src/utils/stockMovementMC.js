@@ -176,6 +176,7 @@ export const NO_MC_VALUE = '__NO_MC__'
 
 export const SM_TXN_TYPE_OPTIONS = [
   { value: 'RECEIVE', label: 'รับเข้า' },
+  { value: 'RETURN', label: 'รับคืน (คืนเข้า)' },
   { value: 'ISSUE', label: 'เบิกจ่าย' },
   { value: 'ADJUST', label: 'ปรับสต๊อก' },
 ]
@@ -225,22 +226,30 @@ const TXN_TYPE_THAI_LABELS = {
   SCRAP: 'ตัดทิ้ง',
 }
 
+const TXN_TYPE_ALIASES = {
+  RECEIVE: ['receive', 'รับเข้า'],
+  ISSUE: ['issue', 'เบิกจ่าย'],
+  ADJUST: ['adjust', 'ปรับสต๊อก'],
+  RETURN: ['return', 'คืนเข้า', 'รับคืน'],
+  SCRAP: ['scrap', 'ตัดทิ้ง'],
+}
+
 export function matchStockMovementType(row = {}, filterValue = '') {
   if (filterValue === undefined || filterValue === null || filterValue === '') return true
   const rawType = String(row?.TXN_Type || '').trim().toUpperCase()
-  const thaiLabel = TXN_TYPE_THAI_LABELS[rawType] || ''
+  const aliases = TXN_TYPE_ALIASES[rawType] || [rawType.toLowerCase(), (TXN_TYPE_THAI_LABELS[rawType] || '').toLowerCase()].filter(Boolean)
 
   if (Array.isArray(filterValue)) {
     if (filterValue.length === 0) return true
     return filterValue.some((v) => {
       const valStr = String(v ?? '').trim().toLowerCase()
-      return rawType.toLowerCase() === valStr || (thaiLabel && thaiLabel.toLowerCase() === valStr)
+      return aliases.includes(valStr)
     })
   }
 
   const query = String(filterValue).trim().toLowerCase()
   if (!query) return true
-  return rawType.toLowerCase().includes(query) || thaiLabel.toLowerCase().includes(query)
+  return aliases.some((alias) => alias.includes(query))
 }
 
 export function buildStockMovementPartCodeOptions(parts = [], transactions = []) {

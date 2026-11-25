@@ -114,4 +114,25 @@ describe('QuickSparePartIssueModal', () => {
     const submitBtn = screen.getByRole('button', { name: /ยืนยันการเบิกอะไหล่/ })
     expect(submitBtn).toBeDisabled()
   })
+
+  it('aborts and avoids overwriting if live server stock was depleted concurrently', async () => {
+    SparePartAPI.get = vi.fn().mockResolvedValueOnce({ ...mockPart, Stock_Qty: 0 })
+
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={mockPart}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByText('ยืนยันการเบิกอะไหล่'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.get).toHaveBeenCalledWith('sp-1')
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
+      expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    })
+  })
 })

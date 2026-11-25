@@ -1,4 +1,5 @@
-import { toNumber } from '../../utils/inventory'
+import { generateNextUniquePartCode, toNumber } from '../../utils/inventory'
+import { appendSparePartImageMeta } from '../../utils/sparePartImage'
 import { DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import { PO_STATUS } from '../../api/entities'
 
@@ -69,6 +70,8 @@ export function createEmptyPOItem(overrides = {}) {
     Part_Code: '',
     Part_Name_EN: '',
     Category: '',
+    Unit: '',
+    Location_Store: '',
     Qty: 1,
     UnitPrice: '',
     Total_Amount: '',
@@ -77,36 +80,33 @@ export function createEmptyPOItem(overrides = {}) {
   }
 }
 
+function normalizeParsedItem(item = {}, fallbackId = 'item-0') {
+  return {
+    id: item.id || fallbackId,
+    Part_Code: item.Part_Code || '',
+    Part_Name_EN: item.Part_Name_EN || item.ItemName || '',
+    Category: item.Category || '',
+    Unit: item.Unit || '',
+    Location_Store: item.Location_Store || '',
+    Qty: Number(item.Qty) || 1,
+    UnitPrice: item.UnitPrice !== undefined && item.UnitPrice !== null ? item.UnitPrice : '',
+    Total_Amount: item.Total_Amount !== undefined && item.Total_Amount !== null ? item.Total_Amount : '',
+    Detail: item.Detail || '',
+  }
+}
+
 export function parsePOItems(row = {}) {
   if (!row) return []
 
   if (Array.isArray(row.Items)) {
-    return row.Items.map((item, idx) => ({
-      id: item.id || `item-${idx}`,
-      Part_Code: item.Part_Code || '',
-      Part_Name_EN: item.Part_Name_EN || item.ItemName || '',
-      Category: item.Category || '',
-      Qty: Number(item.Qty) || 1,
-      UnitPrice: item.UnitPrice !== undefined && item.UnitPrice !== null ? item.UnitPrice : '',
-      Total_Amount: item.Total_Amount !== undefined && item.Total_Amount !== null ? item.Total_Amount : '',
-      Detail: item.Detail || '',
-    }))
+    return row.Items.map((item, idx) => normalizeParsedItem(item, `item-${idx}`))
   }
 
   if (typeof row.Items === 'string' && row.Items.trim()) {
     try {
       const parsed = JSON.parse(row.Items)
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((item, idx) => ({
-          id: item.id || `item-${idx}`,
-          Part_Code: item.Part_Code || '',
-          Part_Name_EN: item.Part_Name_EN || item.ItemName || '',
-          Category: item.Category || '',
-          Qty: Number(item.Qty) || 1,
-          UnitPrice: item.UnitPrice !== undefined && item.UnitPrice !== null ? item.UnitPrice : '',
-          Total_Amount: item.Total_Amount !== undefined && item.Total_Amount !== null ? item.Total_Amount : '',
-          Detail: item.Detail || '',
-        }))
+        return parsed.map((item, idx) => normalizeParsedItem(item, `item-${idx}`))
       }
     } catch {
       // fallback to legacy single item
@@ -123,16 +123,21 @@ export function parsePOItems(row = {}) {
 
   if (partCode || partName || row.PO_Number) {
     return [
-      {
-        id: 'legacy-item-0',
-        Part_Code: partCode,
-        Part_Name_EN: partName,
-        Category: category,
-        Qty: qty,
-        UnitPrice: unitPrice,
-        Total_Amount: totalAmount,
-        Detail: detail,
-      },
+      normalizeParsedItem(
+        {
+          id: 'legacy-item-0',
+          Part_Code: partCode,
+          Part_Name_EN: partName,
+          Category: category,
+          Unit: row.Unit || '',
+          Location_Store: row.Location_Store || '',
+          Qty: qty,
+          UnitPrice: unitPrice,
+          Total_Amount: totalAmount,
+          Detail: detail,
+        },
+        'legacy-item-0'
+      ),
     ]
   }
 
@@ -435,6 +440,91 @@ export function computeReceiveDelta(targetQty, prevQty) {
   const t = typeof targetQty === 'number' ? targetQty : (parseFloat(targetQty) || 0)
   const p = typeof prevQty === 'number' ? prevQty : (parseFloat(prevQty) || 0)
   return t - p
+}
+
+export function shouldRollbackPOInventory({ nextStatus, previousStatus, previousAppliedItems } = {}) {
+  const hasAppliedItems = Object.values(previousAppliedItems || {}).some((qty) => (parseFloat(qty) || 0) > 0)
+  if (!hasAppliedItems) return false
+  if (nextStatus === 'CANCELLED') return true
+  return previousStatus === 'RECEIVED' && nextStatus !== 'RECEIVED'
+}
+
+export function isNewCatalogPOItem(item = {}, existingParts = []) {
+  const code = String(item?.Part_Code || '').trim().toLowerCase()
+  const name = String(item?.Part_Name_EN || '').trim().toLowerCase()
+  if (!code && !name) return false
+
+  const list = Array.isArray(existingParts) ? existingParts : []
+  const loc = String(item?.Location_Store || '').trim().toLowerCase()
+
+  const matchesByCode = Boolean(code) && list.some((p) => {
+    const pCode = String(p?.Part_Code || '').trim().toLowerCase()
+    if (pCode !== code) return false
+    if (!loc) return true
+    return String(p?.Location_Store || '').trim().toLowerCase() === loc
+  })
+  if (matchesByCode) return false
+
+  if (code) return true
+
+  return !list.some((p) => String(p?.Part_Name_EN || p?.Part_Name_TH || '').trim().toLowerCase() === name)
+}
+
+export function buildAutoSparePartFromPOItem(item = {}, po = {}, { imageUrl = '' } = {}) {
+  const code = String(item.Part_Code || '').trim()
+  const rawName = String(item.Part_Name_EN || item.Detail || '').trim()
+  const resolvedImage = imageUrl || getPOImageUrl(po)
+  const poNumber = po.PO_Number || ''
+
+  return {
+    Part_Code: code,
+    Part_Name_TH: '',
+    Part_Name_EN: rawName || code,
+    Category: item.Category || getPOCategory(po) || 'อะไหล่',
+    Unit: item.Unit || '',
+    Stock_Qty: 0,
+    Min_Qty: toNumber(item.Min_Qty, 0),
+    Location_Store: String(item.Location_Store || po.Location_Store || '').trim(),
+    Supplier: po.Supplier || '',
+    Unit_Price: toNumber(item.UnitPrice),
+    Compatible_Machines: [],
+    Status: 'OUT_OF_STOCK',
+    Remark: appendSparePartImageMeta(`สร้างอัตโนมัติจากใบสั่งซื้อ ${poNumber}`.trim(), { imageUrl: resolvedImage }),
+  }
+}
+
+export async function ensureMissingSparePartsForPO({
+  items = [],
+  form = {},
+  sparePartApi,
+  existingParts = [],
+  poImageUrl = '',
+} = {}) {
+  const catalogList = [...(Array.isArray(existingParts) ? existingParts : [])]
+  const resolvedItems = []
+  let createdCount = 0
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    let code = String(item?.Part_Code || '').trim()
+    const name = String(item?.Part_Name_EN || item?.Detail || '').trim()
+
+    if (!code && name) {
+      code = generateNextUniquePartCode(catalogList, resolvedItems)
+    }
+
+    const normalizedItem = { ...item, Part_Code: code, Part_Name_EN: name }
+    if (code && sparePartApi && isNewCatalogPOItem(normalizedItem, catalogList)) {
+      const payload = buildAutoSparePartFromPOItem(normalizedItem, form, { imageUrl: poImageUrl })
+      const created = await sparePartApi.create(payload)
+      catalogList.push(created || payload)
+      createdCount += 1
+    }
+
+    resolvedItems.push(normalizedItem)
+  }
+
+  return { updatedItems: resolvedItems, createdCount, catalogList }
 }
 
 export function buildCancelPOPayload({ po, cancelDate, reason = '' } = {}) {

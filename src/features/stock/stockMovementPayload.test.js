@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { findExistingSparePart, buildSparePartPayloadFromMovement } from './stockMovementPayload'
+import {
+  findExistingSparePart,
+  buildSparePartPayloadFromMovement,
+  resolveStockTxnTargetPart,
+  planStockTxnEditReconciliation,
+} from './stockMovementPayload'
 
 // Characterization: lock spare-part matching + payload shaping before
 // extracting them out of the movement arrow (no logic change).
@@ -41,5 +46,115 @@ describe('stockMovementPayload characterization', () => {
     expect(p.Part_Code).toBe('SP-9')
     expect(p.Stock_Qty).toBe(4)
     expect(p.Remark).toBe('สร้างอัตโนมัติจากเมนูเคลื่อนไหวสต๊อก')
+  })
+
+  it('prevents cross-warehouse fallback when strictLocation is enabled', () => {
+    expect(findExistingSparePart(parts, 'SP-001', 'NoWhere', { strictLocation: true })).toBeUndefined()
+    expect(findExistingSparePart(parts, 'SP-001', '', { strictLocation: true }).id).toBe('a')
+    expect(findExistingSparePart(parts, 'SP-001', 'gmk-1', { strictLocation: true }).id).toBe('b')
+  })
+
+  it('clones base master metadata when opening a new warehouse copy via movement', () => {
+    const baseList = [
+      {
+        id: 'a',
+        Part_Code: 'SP-001',
+        Part_Name_TH: 'ตลับลูกปืน',
+        Part_Name_EN: 'Bearing 6204',
+        Category: 'ลูกปืน',
+        Unit: 'ตลับ',
+        Unit_Price: 250,
+        Min_Qty: 3,
+        Supplier: 'SKF',
+        Location_Store: 'Store',
+        Compatible_Machines: ['DA-301'],
+      },
+    ]
+
+    const p = buildSparePartPayloadFromMovement(
+      undefined,
+      { Part_Code: 'SP-001', Location_Store: 'GMK3' },
+      5,
+      () => 'IN_STOCK',
+      { allParts: baseList }
+    )
+
+    expect(p.Location_Store).toBe('GMK3')
+    expect(p.Part_Name_EN).toBe('Bearing 6204')
+    expect(p.Part_Name_TH).toBe('ตลับลูกปืน')
+    expect(p.Category).toBe('ลูกปืน')
+    expect(p.Unit).toBe('ตลับ')
+    expect(p.Unit_Price).toBe(250)
+    expect(p.Min_Qty).toBe(3)
+    expect(p.Supplier).toBe('SKF')
+  })
+
+  it('reconciles same-part edit delta without double counting and blocks negative stock', () => {
+    const originalTxn = {
+      id: 't1',
+      Part_ID: 'a',
+      Part_Code: 'SP-001',
+      Location_Store: 'Store',
+      TXN_Type: 'RECEIVE',
+      Qty_Change: 3,
+    }
+    const statusFn = (qty) => (qty <= 0 ? 'OUT_OF_STOCK' : 'IN_STOCK')
+
+    // Editing qty from +3 to +5 increases stock (5) by net +2 -> 7, while Qty_Before stays 2
+    const plan = planStockTxnEditReconciliation({
+      originalTxn,
+      nextForm: { ...originalTxn, Qty_Change: 5 },
+      allParts: parts,
+      getStatus: statusFn,
+    })
+    expect(plan.before).toBe(2)
+    expect(plan.after).toBe(7)
+    expect(plan.partUpdates).toHaveLength(1)
+    expect(plan.partUpdates[0].payload.Stock_Qty).toBe(7)
+
+    // Metadata-only edit (netDelta = 0) leaves SparePart untouched
+    const metaOnly = planStockTxnEditReconciliation({
+      originalTxn,
+      nextForm: { ...originalTxn, Note: 'updated text' },
+      allParts: parts,
+      getStatus: statusFn,
+    })
+    expect(metaOnly.partUpdates).toHaveLength(0)
+
+    // Editing to deduct more than current stock throws
+    expect(() =>
+      planStockTxnEditReconciliation({
+        originalTxn,
+        nextForm: { ...originalTxn, TXN_Type: 'ISSUE', Qty_Change: 10 },
+        allParts: parts,
+        getStatus: statusFn,
+      })
+    ).toThrow(/สต๊อกไม่เพียงพอ/)
+  })
+
+  it('reverses old warehouse and applies to new warehouse when Location_Store changes on edit', () => {
+    const originalTxn = {
+      id: 't1',
+      Part_ID: 'a',
+      Part_Code: 'SP-001',
+      Location_Store: 'Store',
+      TXN_Type: 'RECEIVE',
+      Qty_Change: 2,
+    }
+    const statusFn = (qty) => (qty <= 0 ? 'OUT_OF_STOCK' : 'IN_STOCK')
+
+    const plan = planStockTxnEditReconciliation({
+      originalTxn,
+      nextForm: { ...originalTxn, Location_Store: 'GMK-1', Qty_Change: 2 },
+      allParts: parts,
+      getStatus: statusFn,
+    })
+
+    expect(plan.partUpdates).toHaveLength(2)
+    const storeUpd = plan.partUpdates.find((u) => u.id === 'a')
+    const gmkUpd = plan.partUpdates.find((u) => u.id === 'b')
+    expect(storeUpd.payload.Stock_Qty).toBe(3) // 5 - 2
+    expect(gmkUpd.payload.Stock_Qty).toBe(9) // 7 + 2
+    expect(resolveStockTxnTargetPart(parts, { Part_ID: 'b', Part_Code: 'SP-001', Location_Store: 'GMK-1' }, { strictLocation: true }).id).toBe('b')
   })
 })

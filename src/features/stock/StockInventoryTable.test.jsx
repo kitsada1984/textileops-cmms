@@ -61,4 +61,22 @@ describe('StockInventoryTable', () => {
     expect(screen.getByText('SP-076')).toBeInTheDocument()
     expect(screen.queryByText('SP-015')).not.toBeInTheDocument()
   })
+
+  it('disables quick issue button when canMutate is false', () => {
+    const handleIssue = vi.fn()
+    render(
+      <StockInventoryTable
+        parts={mockParts}
+        search=""
+        loading={false}
+        onQuickIssue={handleIssue}
+        canMutate={false}
+      />
+    )
+
+    const issueButtons = screen.getAllByRole('button', { name: /เบิก/i })
+    expect(issueButtons[0]).toBeDisabled()
+    fireEvent.click(issueButtons[0])
+    expect(handleIssue).not.toHaveBeenCalled()
+  })
 })

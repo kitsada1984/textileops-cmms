@@ -2,7 +2,13 @@ import { useState, useEffect, useMemo } from 'react'
 import { Check, PackageMinus, RefreshCw, Cpu, Tag, User, FileText, AlertCircle } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { MachineAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { generateStockTxnId, getPartStockStatus, toNumber } from '../../utils/inventory'
+import {
+  buildStockTxnRecord,
+  computeValidatedStockTransition,
+  getPartStockStatus,
+  resolveLatestPartRecord,
+  toNumber,
+} from '../../utils/inventory'
 import { appendMCMetaToNote } from '../../utils/stockMovementMC'
 import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
@@ -96,38 +102,37 @@ export default function QuickSparePartIssueModal({
 
     setSubmitting(true)
     try {
-      const targetPartId = part.id || part._id
-      const nextStock = currentStock - issueQty
-      const nextStatus = getPartStockStatus(nextStock, part.Min_Qty)
+      const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
+      const targetPartId = latestPart?.id || latestPart?._id || part.id || part._id
+      const { before: latestStock, after: nextStock } = computeValidatedStockTransition({
+        before: latestPart?.Stock_Qty,
+        delta: -issueQty,
+        label: latestPart?.Part_Code || part.Part_Code,
+      })
+      const nextStatus = getPartStockStatus(nextStock, latestPart?.Min_Qty ?? part.Min_Qty)
 
       // 1. Update SparePart stock
       await SparePartAPI.update(targetPartId, {
-        ...part,
+        ...latestPart,
         Stock_Qty: nextStock,
         Status: nextStatus,
       })
 
       // 2. Record Stock Transaction (ISSUE)
       const dateObj = new Date()
-      const txnPayload = {
-        TXN_ID: generateStockTxnId(dateObj),
-        TXN_Type: 'ISSUE',
-        Part_ID: targetPartId,
-        Part_Code: part.Part_Code,
-        Part_Name_EN: part.Part_Name_EN || part.Part_Name_TH || '',
-        Qty_Before: currentStock,
-        Qty_Change: issueQty,
-        Qty_After: nextStock,
-        Unit: part.Unit || '',
-        Unit_Price: toNumber(part.Unit_Price),
-        Location_Store: part.Location_Store || '',
-        Reference: reference.trim(),
-        Reference_Type: 'MANUAL',
-        Performed_By: performedBy.trim() || user?.name || user?.username || 'ผู้เบิก',
-        Category: part.Category || '',
-        Note: appendMCMetaToNote(note.trim(), mc.trim(), dateObj.toISOString().slice(0, 10)),
-        created_at: dateObj.toISOString(),
-      }
+      const txnPayload = buildStockTxnRecord({
+        txnType: 'ISSUE',
+        part: latestPart,
+        partId: targetPartId,
+        qtyBefore: latestStock,
+        qtyChange: issueQty,
+        qtyAfter: nextStock,
+        reference: reference.trim(),
+        referenceType: 'MANUAL',
+        performedBy: performedBy.trim() || user?.name || user?.username || 'ผู้เบิก',
+        note: appendMCMetaToNote(note.trim(), mc.trim(), dateObj.toISOString().slice(0, 10)),
+        date: dateObj,
+      })
 
       await StockTxnAPI.create(txnPayload)
 

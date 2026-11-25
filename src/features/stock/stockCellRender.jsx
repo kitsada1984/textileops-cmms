@@ -34,19 +34,47 @@ export function renderStockMCButton(val, setSelectedMachineForHistory) {
   )
 }
 
+const TXN_BADGE_MAP = {
+  RECEIVE: {
+    label: 'รับเข้า',
+    cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20',
+    icon: ArrowDownLeft,
+  },
+  RETURN: {
+    label: 'รับคืน',
+    cls: 'bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20',
+    icon: ArrowDownLeft,
+  },
+  ADJUST: {
+    label: 'ปรับสต๊อก',
+    cls: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20',
+    icon: RotateCcw,
+  },
+  ISSUE: {
+    label: 'เบิกจ่าย',
+    cls: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20',
+    icon: ArrowUpRight,
+  },
+  SCRAP: {
+    label: 'ตัดทิ้ง',
+    cls: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20',
+    icon: ArrowUpRight,
+  },
+}
+
+export function getStockTxnTypeLabel(val) {
+  const normalized = String(val || '').trim().toUpperCase()
+  return TXN_BADGE_MAP[normalized]?.label || 'ปรับสต๊อก'
+}
+
 export function renderStockTxnTypeCell(val) {
-  const isRec = val === 'RECEIVE'
-  const isAdj = val === 'ADJUST'
+  const normalized = String(val || '').trim().toUpperCase()
+  const cfg = TXN_BADGE_MAP[normalized] || TXN_BADGE_MAP.ADJUST
+  const Icon = cfg.icon
   return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-      isRec
-        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
-        : isAdj
-          ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20'
-          : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20'
-    }`}>
-      {isRec ? <ArrowDownLeft size={11} /> : isAdj ? <RotateCcw size={11} /> : <ArrowUpRight size={11} />}
-      <span>{val === 'RECEIVE' ? 'รับเข้า' : val === 'ISSUE' ? 'เบิกจ่าย' : 'ปรับสต๊อก'}</span>
+    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${cfg.cls}`}>
+      <Icon size={11} />
+      <span>{cfg.label}</span>
     </span>
   )
 }

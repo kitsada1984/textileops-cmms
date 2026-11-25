@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { SparePartsTable } from './sparePartsTable.jsx'
@@ -62,5 +62,36 @@ describe('SparePartsTable Quick Issue Action', () => {
 
     // Second button (Stock_Qty = 0) is disabled
     expect(issueButtons[1]).toBeDisabled()
+  })
+
+  it('disables table quick action buttons when canMutate is false', () => {
+    const handleQuickIssue = vi.fn()
+    render(
+      <MemoryRouter>
+        <SparePartsTable
+          displayRows={mockRows}
+          cols={mockCols}
+          loading={false}
+          canEdit={false}
+          canDelete={false}
+          canMutate={false}
+          setDetailRec={vi.fn()}
+          handle1ClickPR={vi.fn()}
+          onQuickIssue={handleQuickIssue}
+          onQuickReturn={vi.fn()}
+          onQuickStockCheck={vi.fn()}
+          setPdfItem={vi.fn()}
+          openEdit={vi.fn()}
+          del={vi.fn()}
+          renderCellContent={(row, col) => <span>{row[col.field]}</span>}
+          t={(k) => k}
+        />
+      </MemoryRouter>
+    )
+
+    const issueButtons = screen.getAllByLabelText('เบิกอะไหล่นี้ (Quick Issue)')
+    expect(issueButtons[0]).toBeDisabled()
+    fireEvent.click(issueButtons[0])
+    expect(handleQuickIssue).not.toHaveBeenCalled()
   })
 })

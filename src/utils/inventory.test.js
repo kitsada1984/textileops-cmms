@@ -1,10 +1,14 @@
 import {
   generatePartCode,
+  generateNextUniquePartCode,
   getPartStockStatus,
+  getSignedStockDelta,
   findDuplicatePartInWarehouse,
   getOtherWarehousesForPart,
   findBasePartInfo,
   getTotalStockAcrossWarehouses,
+  computeValidatedStockTransition,
+  buildStockTxnRecord,
 } from './inventory'
 
 describe('getPartStockStatus', () => {
@@ -49,6 +53,16 @@ describe('generatePartCode', () => {
 
   it('pads past three digits without truncating', () => {
     expect(generatePartCode([{ Part_Code: 'SP-999' }])).toBe('SP-1000')
+  })
+
+  it('generates sequential collision-free codes across existing parts and draft form items', () => {
+    const existing = [{ Part_Code: 'SP-001' }, { Part_Code: 'SP-002' }]
+    const drafts = [
+      { Part_Code: 'SP-003', Part_Name_EN: 'New Item A' },
+      { Part_Code: '', Part_Name_EN: 'New Item B' },
+    ]
+    expect(generateNextUniquePartCode(existing, drafts, 1)).toBe('SP-004')
+    expect(generateNextUniquePartCode(existing, drafts, 0)).toBe('SP-003')
   })
 })
 
@@ -125,4 +139,64 @@ describe('Multi-Warehouse Spare Parts Support', () => {
     })
   })
 })
+
+describe('Stock safety & ledger helpers', () => {
+  it('computes signed stock deltas consistently including RETURN and ADJUST', () => {
+    expect(getSignedStockDelta('RECEIVE', 5)).toBe(5)
+    expect(getSignedStockDelta('RETURN', 3)).toBe(3)
+    expect(getSignedStockDelta('ISSUE', 4)).toBe(-4)
+    expect(getSignedStockDelta('SCRAP', 2)).toBe(-2)
+    expect(getSignedStockDelta('ADJUST', -7)).toBe(-7)
+    expect(getSignedStockDelta('ADJUST', 7)).toBe(7)
+  })
+
+  it('rejects stock transitions that would drop below zero unless explicitly allowed', () => {
+    expect(computeValidatedStockTransition({ before: 5, delta: -3 })).toEqual({
+      before: 5,
+      delta: -3,
+      after: 2,
+    })
+    expect(() =>
+      computeValidatedStockTransition({ before: 2, delta: -5, label: 'SP-001' })
+    ).toThrow(/SP-001.*สต๊อกไม่เพียงพอ.*คงเหลือ 2.*ต้องการลด 5/)
+
+    expect(
+      computeValidatedStockTransition({ before: 2, delta: -5, allowNegative: true })
+    ).toEqual({ before: 2, delta: -5, after: -3 })
+  })
+
+  it('builds a standardized StockTxn payload with both timestamp fields', () => {
+    const fixedDate = new Date('2026-11-25T03:00:00.000Z')
+    const txn = buildStockTxnRecord({
+      txnType: 'ADJUST',
+      part: {
+        id: 'p-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing',
+        Unit: 'pcs',
+        Unit_Price: 120,
+        Location_Store: 'Store',
+        Category: 'อะไหล่',
+      },
+      qtyBefore: 10,
+      qtyChange: -4,
+      qtyAfter: 6,
+      reference: 'PO-001',
+      referenceType: 'PO',
+      performedBy: 'System (PO)',
+      note: 'Rollback test',
+      date: fixedDate,
+    })
+
+    expect(txn.TXN_ID).toMatch(/^SM-20261125-/)
+    expect(txn.TXN_Type).toBe('ADJUST')
+    expect(txn.Part_ID).toBe('p-1')
+    expect(txn.Qty_Before).toBe(10)
+    expect(txn.Qty_Change).toBe(-4)
+    expect(txn.Qty_After).toBe(6)
+    expect(txn.created_at).toBe('2026-11-25T03:00:00.000Z')
+    expect(txn.created_date).toBe('2026-11-25T03:00:00.000Z')
+  })
+})
+
 

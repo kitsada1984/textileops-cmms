@@ -42,6 +42,17 @@ export function generatePartCode(parts = [], prefix = 'SP-', padSize = 3) {
   return `${prefix}${String(maxNum + 1).padStart(padSize, '0')}`
 }
 
+/**
+ * Generate the next unique sequential part code considering both catalog parts and draft form items.
+ */
+export function generateNextUniquePartCode(existingParts = [], draftItems = [], excludeIndex = -1) {
+  const safeParts = Array.isArray(existingParts) ? existingParts : []
+  const safeDrafts = (Array.isArray(draftItems) ? draftItems : [])
+    .filter((_, idx) => idx !== excludeIndex)
+    .filter((item) => Boolean(item?.Part_Code))
+  return generatePartCode([...safeParts, ...safeDrafts])
+}
+
 export function normalizeWarehouseName(location = '') {
   return String(location || '').trim()
 }
@@ -137,4 +148,102 @@ export function getTotalStockAcrossWarehouses(parts = [], partCode = '') {
     warehouseCount: locations.length,
   }
 }
+
+/**
+ * Compute and validate the next stock quantity without allowing silent negative drift.
+ */
+export function computeValidatedStockTransition({
+  before = 0,
+  delta = 0,
+  allowNegative = false,
+  label = '',
+} = {}) {
+  const beforeQty = toNumber(before)
+  const deltaQty = toNumber(delta)
+  const after = beforeQty + deltaQty
+
+  if (!allowNegative && after < 0) {
+    const prefix = label ? `${label}: ` : ''
+    throw new Error(
+      `${prefix}สต๊อกไม่เพียงพอ (คงเหลือ ${beforeQty}, ต้องการลด ${Math.abs(deltaQty)})`
+    )
+  }
+
+  return { before: beforeQty, delta: deltaQty, after }
+}
+
+function toIsoTimestamp(date) {
+  if (date instanceof Date) {
+    return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString()
+  }
+  const parsed = new Date(date || Date.now())
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString()
+}
+
+/**
+ * Build a standardized StockTxnAPI payload across Purchasing, SpareParts, StockMovement, and Quick Modals.
+ */
+export function buildStockTxnRecord(options = {}) {
+  const {
+    txnType,
+    part = {},
+    qtyBefore = 0,
+    qtyChange = 0,
+    qtyAfter = 0,
+    reference = '',
+    referenceType = 'MANUAL',
+    performedBy = '',
+    mc = '',
+    note = '',
+    imageUrl = '',
+    date = new Date(),
+  } = options
+  const dateObj = date instanceof Date ? date : new Date(date || Date.now())
+  const isoDate = toIsoTimestamp(dateObj)
+
+  return {
+    TXN_ID: generateStockTxnId(dateObj),
+    TXN_Type: txnType,
+    Part_ID: options.partId ?? part?.id ?? part?._id ?? null,
+    Part_Code: String(options.partCode || part?.Part_Code || '').trim(),
+    Part_Name_EN: options.partName || part?.Part_Name_EN || part?.Part_Name_TH || '',
+    Qty_Before: toNumber(qtyBefore),
+    Qty_Change: toNumber(qtyChange),
+    Qty_After: toNumber(qtyAfter),
+    Unit: part?.Unit || '',
+    Unit_Price: toNumber(part?.Unit_Price),
+    Location_Store: part?.Location_Store || '',
+    Reference: reference,
+    Reference_Type: referenceType,
+    Performed_By: performedBy,
+    Category: part?.Category || '',
+    ...(mc ? { MC: mc } : {}),
+    ...(imageUrl ? { ImageUrl: imageUrl } : {}),
+    Note: note,
+    created_at: isoDate,
+    created_date: isoDate,
+  }
+}
+
+/**
+ * Fetch the latest SparePart record before mutating stock to prevent stale-prop overwrites.
+ */
+export async function resolveLatestPartRecord(part, sparePartApi) {
+  const targetId = part?.id || part?._id
+  if (!targetId || !sparePartApi) return part
+  try {
+    if (typeof sparePartApi.get === 'function') {
+      const latest = await sparePartApi.get(targetId)
+      if (latest) return latest
+    } else if (typeof sparePartApi.list === 'function') {
+      const all = await sparePartApi.list()
+      const match = (Array.isArray(all) ? all : []).find((p) => (p.id || p._id) === targetId)
+      if (match) return match
+    }
+  } catch {
+    // Graceful fallback to passed snapshot if endpoint is unavailable
+  }
+  return part
+}
+
 

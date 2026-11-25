@@ -1,15 +1,54 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Purchasing from './Purchasing'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 
 // Characterization tests: lock Purchasing stats behavior before
 // splitting presentational blocks out of the main component.
 
-const seedOrders = [
-  { id: 'po1', PO_No: 'PO-001', Status: 'ORDERED', Total_Amount: 1000 },
-  { id: 'po2', PO_No: 'PO-002', Status: 'RECEIVED', Total_Amount: 2000 },
-]
+const {
+  seedOrders,
+  mockState,
+  mockToast,
+} = vi.hoisted(() => ({
+  seedOrders: [
+    { id: 'po1', PO_No: 'PO-001', Status: 'ORDERED', Total_Amount: 1000 },
+    { id: 'po2', PO_No: 'PO-002', Status: 'RECEIVED', Total_Amount: 2000 },
+  ],
+  mockState: {
+    orders: null,
+    parts: [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+    ],
+    save: vi.fn().mockResolvedValue({}),
+    remove: vi.fn().mockResolvedValue({}),
+    load: vi.fn().mockResolvedValue([]),
+  },
+  mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    SparePartAPI: {
+      list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
+      update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+      create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
+    },
+    StockTxnAPI: {
+      create: vi.fn().mockResolvedValue({ id: 'txn-1' }),
+    },
+  }
+})
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() }),
@@ -20,7 +59,7 @@ vi.mock('../../contexts/LanguageContext', () => ({
 }))
 
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+  useToast: () => mockToast,
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
@@ -28,13 +67,24 @@ vi.mock('../../hooks/usePagePerms', () => ({
 }))
 
 vi.mock('../../hooks/useEntity', () => ({
-  default: () => ({
-    data: seedOrders,
-    loading: false,
-    load: vi.fn(),
-    save: vi.fn(),
-    remove: vi.fn(),
-  }),
+  default: (apiClient) => {
+    if (apiClient === SparePartAPI) {
+      return {
+        data: mockState.parts,
+        loading: false,
+        load: vi.fn().mockResolvedValue(mockState.parts),
+        save: vi.fn(),
+        remove: vi.fn(),
+      }
+    }
+    return {
+      data: mockState.orders ?? seedOrders,
+      loading: false,
+      load: mockState.load,
+      save: mockState.save,
+      remove: mockState.remove,
+    }
+  },
 }))
 
 vi.mock('../../api/realtimeSync', () => ({
@@ -50,7 +100,19 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
 describe('Purchasing characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockState.orders = null
+    mockState.parts = [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+    ]
     window.print = vi.fn()
+    window.confirm = vi.fn().mockReturnValue(true)
   })
 
   it('shows stats summary computed from seeded orders', async () => {
@@ -63,5 +125,150 @@ describe('Purchasing characterization', () => {
 
     expect(screen.getAllByText(/ใบสั่งซื้อ/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/มูลค่า/).length).toBeGreaterThan(0)
+  })
+
+  it('rolls back inventory with signed negative ADJUST delta when deleting a received PO', async () => {
+    mockState.orders = [
+      {
+        id: 'po-rec',
+        PO_Number: 'PO-2026-REC',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Qty: 4,
+        Status: 'RECEIVED',
+        Total_Amount: 400,
+        Note: 'InventoryAppliedItems: {"SP-001":4}',
+      },
+    ]
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    const delBtn = await screen.findByTitle('ลบใบสั่งซื้อ')
+    fireEvent.click(delBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 6, Status: 'IN_STOCK' })
+      )
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ADJUST',
+          Part_Code: 'SP-001',
+          Qty_Before: 10,
+          Qty_Change: -4,
+          Qty_After: 6,
+          Reference_Type: 'PO',
+        })
+      )
+      expect(mockState.remove).toHaveBeenCalledWith('po-rec')
+    })
+  })
+
+  it('blocks PO deletion and preserves stock if remaining stock is insufficient to roll back', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Stock_Qty: 2, Min_Qty: 1 },
+    ]
+    mockState.orders = [
+      {
+        id: 'po-rec',
+        PO_Number: 'PO-2026-REC',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Qty: 5,
+        Status: 'RECEIVED',
+        Note: 'InventoryAppliedItems: {"SP-001":5}',
+      },
+    ]
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    const delBtn = await screen.findByTitle('ลบใบสั่งซื้อ')
+    fireEvent.click(delBtn)
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
+      expect(mockState.remove).not.toHaveBeenCalled()
+    })
+  })
+
+  it('rolls back partially received items when cancelling a PO from quick receive modal', async () => {
+    mockState.orders = [
+      {
+        id: 'po-part',
+        PO_Number: 'PO-2026-PART',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Qty: 10,
+        Status: 'ORDERED',
+        Note: 'InventoryAppliedItems: {"SP-001":4}',
+      },
+    ]
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    const quickReceiveBtn = await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)')
+    fireEvent.click(quickReceiveBtn)
+
+    const cancelStartBtn = await screen.findByText('ยกเลิกใบสั่งซื้อ')
+    fireEvent.click(cancelStartBtn)
+
+    const confirmCancelBtn = await screen.findByText('ยืนยันยกเลิกใบสั่งซื้อนี้')
+    fireEvent.click(confirmCancelBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 6 })
+      )
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ADJUST',
+          Qty_Change: -4,
+          Qty_After: 6,
+        })
+      )
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'po-part',
+          Status: 'CANCELLED',
+        })
+      )
+    })
+  })
+
+  it('opens PR modal from initialLocationState and invokes onConsumeInitialState', async () => {
+    const consumeSpy = vi.fn()
+    render(
+      <MemoryRouter>
+        <Purchasing
+          initialLocationState={{
+            autoOpen: true,
+            partCode: 'SP-001',
+            partName: 'Bearing 6204',
+            qty: 5,
+            price: 120,
+            locationStore: 'Store',
+          }}
+          onConsumeInitialState={consumeSpy}
+        />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText(/สร้างใบสั่งซื้อใหม่/)).toBeInTheDocument()
+    expect(consumeSpy).toHaveBeenCalledTimes(1)
   })
 })

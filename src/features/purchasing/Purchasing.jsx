@@ -42,7 +42,15 @@ import SearchableDropdown from '../../components/ui/SearchableDropdown'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import { uploadMedia } from '../../modules/media'
-import { generateStockTxnId, getPartStockStatus, toNumber, generatePartCode } from '../../utils/inventory'
+import {
+  buildStockTxnRecord,
+  computeValidatedStockTransition,
+  generateNextUniquePartCode,
+  getPartStockStatus,
+  toNumber,
+} from '../../utils/inventory'
+import { WAREHOUSE_OPTIONS } from '../stock/stockMovementHelpers.jsx'
+import { findExistingSparePart } from '../stock/stockMovementPayload.js'
 import { appendSparePartImageMeta, getSparePartImageUrl } from '../../utils/sparePartImage'
 import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import {
@@ -85,11 +93,14 @@ import {
   getPOAppliedPartCode,
   omitKeys,
   getMissingPurchaseOrderColumn,
+  shouldRollbackPOInventory,
+  isNewCatalogPOItem,
+  ensureMissingSparePartsForPO,
   APPLIED_ITEMS_NOTE_PREFIX,
 } from './purchaseOrderUtils.jsx'
 
 
-export default function Purchasing({ initialLocationState } = {}) {
+export default function Purchasing({ initialLocationState, onConsumeInitialState, onPartsMutated } = {}) {
   const { t } = useT()
   const { canAdd, canEdit, canDelete } = usePagePerms('purchasing')
   const toast = useToast()
@@ -229,6 +240,7 @@ export default function Purchasing({ initialLocationState } = {}) {
     const price = searchParams.get('price') || stateSource?.price
     const supplier = searchParams.get('supplier') || stateSource?.supplier
     const category = searchParams.get('category') || stateSource?.category
+    const locationStore = searchParams.get('locationStore') || stateSource?.locationStore || ''
 
     if (autoOpen && (partCode || partName)) {
       const qtyNum = parseFloat(qty) || 1
@@ -254,14 +266,18 @@ export default function Purchasing({ initialLocationState } = {}) {
         Total_Amount: qtyNum * priceNum,
         Supplier: supplier || '',
         Category: category || 'อะไหล่',
+        ...(locationStore ? { Location_Store: locationStore } : {}),
         Items: [initialItem],
       })
       setModal(true)
       if (searchParams.get('autoOpen')) {
         setSearchParams({}, { replace: true })
       }
+      if (initialLocationState?.autoOpen) {
+        onConsumeInitialState?.()
+      }
     }
-  }, [searchParams, location.state])
+  }, [searchParams, location.state, initialLocationState, onConsumeInitialState])
 
   const openNew = () => {
     setForm({
@@ -362,6 +378,8 @@ export default function Purchasing({ initialLocationState } = {}) {
         Part_Code: code,
         Part_Name_EN: part ? (part.Part_Name_EN || part.Part_Name_TH || current.Part_Name_EN) : current.Part_Name_EN,
         Category: part?.Category || current.Category,
+        Unit: part?.Unit || current.Unit || '',
+        Location_Store: part?.Location_Store || current.Location_Store || '',
         UnitPrice: nextUnitPrice,
         Total_Amount: (toNumber(nextUnitPrice) * nextQty) || current.Total_Amount,
         Detail: current.Detail || (part ? (part.Part_Name_EN || part.Part_Name_TH || '') : ''),
@@ -390,7 +408,7 @@ export default function Purchasing({ initialLocationState } = {}) {
       const current = currentItems[index]
       let code = part?.Part_Code || current.Part_Code
       if (!part && !code && name) {
-        code = generatePartCode(parts)
+        code = generateNextUniquePartCode(parts, currentItems, index)
       }
       const nextUnitPrice = part?.Unit_Price !== undefined && part?.Unit_Price !== null ? toNumber(part.Unit_Price) : current.UnitPrice
       const nextQty = toNumber(current.Qty) || 1
@@ -399,6 +417,8 @@ export default function Purchasing({ initialLocationState } = {}) {
         Part_Name_EN: name,
         Part_Code: code,
         Category: part?.Category || current.Category,
+        Unit: part?.Unit || current.Unit || '',
+        Location_Store: part?.Location_Store || current.Location_Store || '',
         UnitPrice: nextUnitPrice,
         Total_Amount: (toNumber(nextUnitPrice) * nextQty) || current.Total_Amount,
         Detail: current.Detail || name,
@@ -418,18 +438,21 @@ export default function Purchasing({ initialLocationState } = {}) {
   }
 
   const handleGenerateItemCode = (index) => {
-    const nextCode = generatePartCode(parts)
+    let generatedCode = ''
     setForm((prev) => {
       const currentItems = Array.isArray(prev.Items) ? [...prev.Items] : []
       if (!currentItems[index]) return prev
-      currentItems[index] = { ...currentItems[index], Part_Code: nextCode }
+      generatedCode = generateNextUniquePartCode(parts, currentItems, index)
+      currentItems[index] = { ...currentItems[index], Part_Code: generatedCode }
       return {
         ...prev,
         Items: currentItems,
         Part_Code: currentItems[0]?.Part_Code || '',
       }
     })
-    toast.success('สร้างรหัสอะไหล่ใหม่', `กำหนดรหัส ${nextCode} สำหรับแถวที่ ${index + 1}`)
+    if (generatedCode) {
+      toast.success('สร้างรหัสอะไหล่ใหม่', `กำหนดรหัส ${generatedCode} สำหรับแถวที่ ${index + 1}`)
+    }
   }
 
   const applyPartToForm = (partCode) => {
@@ -502,13 +525,10 @@ export default function Purchasing({ initialLocationState } = {}) {
 
   const updateSparePartStock = async (partCode, delta, po, itemMeta = {}) => {
     const allParts = await SparePartAPI.list()
-    const targetLoc = String(po?.Location_Store || po?.Warehouse || '').trim().toLowerCase()
-    const existing = allParts.find((part) => {
-      const matchCode = String(part.Part_Code || '').toLowerCase() === String(partCode || '').toLowerCase()
-      if (!matchCode) return false
-      if (!targetLoc) return true
-      return String(part.Location_Store || '').trim().toLowerCase() === targetLoc
-    }) || allParts.find((part) => String(part.Part_Code || '').toLowerCase() === String(partCode || '').toLowerCase())
+    const targetLoc = String(po?.Location_Store || po?.Warehouse || '').trim()
+    const existing = findExistingSparePart(allParts, partCode, targetLoc, {
+      strictLocation: Boolean(targetLoc),
+    })
 
     const partName = itemMeta.Part_Name_EN || itemMeta.Detail || getPOPartName(po)
     const poImageUrl = itemMeta.ImageUrl || getPOImageUrl(po)
@@ -516,9 +536,14 @@ export default function Purchasing({ initialLocationState } = {}) {
     const unitPrice = itemMeta.UnitPrice !== undefined && itemMeta.UnitPrice !== null && itemMeta.UnitPrice !== ''
       ? toNumber(itemMeta.UnitPrice)
       : toNumber(po.UnitPrice)
-    const before = toNumber(existing?.Stock_Qty)
-    const after = before + delta
-    if (!existing && delta < 0) throw new Error(`ไม่พบอะไหล่ ${partCode} ในเมนูอะไหล่`)
+    if (!existing && delta < 0) {
+      throw new Error(`ไม่พบอะไหล่ ${partCode}${targetLoc ? ` ในคลัง "${targetLoc}"` : ''} ในเมนูอะไหล่`)
+    }
+    const { before, after } = computeValidatedStockTransition({
+      before: existing?.Stock_Qty,
+      delta,
+      label: partCode,
+    })
 
     const partPayload = existing
       ? {
@@ -541,7 +566,7 @@ export default function Purchasing({ initialLocationState } = {}) {
           Unit: itemMeta.Unit || '',
           Stock_Qty: after,
           Min_Qty: 0,
-          Location_Store: '',
+          Location_Store: targetLoc || '',
           Supplier: po.Supplier || '',
           Unit_Price: unitPrice,
           Compatible_Machines: [],
@@ -555,25 +580,39 @@ export default function Purchasing({ initialLocationState } = {}) {
       ? await SparePartAPI.update(existing.id || existing._id, partPayload)
       : await SparePartAPI.create(partPayload)
 
-    const now = new Date()
-    await StockTxnAPI.create({
-      TXN_ID: generateStockTxnId(now),
-      TXN_Type: delta >= 0 ? 'RECEIVE' : 'ADJUST',
-      Part_ID: savedPart.id || savedPart._id || existing?.id || null,
-      Part_Code: partCode,
-      Part_Name_EN: savedPart.Part_Name_EN || partName,
-      Qty_Before: before,
-      Qty_Change: Math.abs(delta),
-      Qty_After: after,
-      Unit: savedPart.Unit || '',
-      Unit_Price: savedPart.Unit_Price || unitPrice,
-      Reference: po.PO_Number || po.id || '',
-      Reference_Type: 'PO',
-      Location_Store: savedPart.Location_Store || '',
-      Performed_By: 'System (PO)',
-      Note: `อัปเดตสต๊อกจากใบสั่งซื้อ ${po.PO_Number || ''} (${delta >= 0 ? '+' : ''}${delta})`,
-      created_date: now.toISOString(),
-    })
+    await StockTxnAPI.create(
+      buildStockTxnRecord({
+        txnType: delta >= 0 ? 'RECEIVE' : 'ADJUST',
+        part: {
+          ...savedPart,
+          Unit: savedPart?.Unit || itemMeta.Unit || '',
+          Unit_Price: savedPart?.Unit_Price || unitPrice,
+        },
+        partId: savedPart?.id || savedPart?._id || existing?.id || null,
+        partCode,
+        partName: savedPart?.Part_Name_EN || partName,
+        qtyBefore: before,
+        qtyChange: delta >= 0 ? Math.abs(delta) : delta,
+        qtyAfter: after,
+        reference: po.PO_Number || po.id || '',
+        referenceType: 'PO',
+        performedBy: 'System (PO)',
+        note: `อัปเดตสต๊อกจากใบสั่งซื้อ ${po.PO_Number || ''} (${delta >= 0 ? '+' : ''}${delta})`,
+        date: new Date(),
+      })
+    )
+  }
+
+  const rollbackPOAppliedItems = async (po) => {
+    const appliedItems = getPOAppliedItems(po)
+    const entries = Object.entries(appliedItems).filter(([, qty]) => toNumber(qty) > 0)
+    if (entries.length === 0) return false
+
+    for (const [prevCode, prevQty] of entries) {
+      await updateSparePartStock(prevCode, -toNumber(prevQty), po, { Part_Code: prevCode })
+    }
+    await loadParts()
+    return true
   }
 
   const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null) => {
@@ -624,17 +663,11 @@ export default function Purchasing({ initialLocationState } = {}) {
       }
 
       await loadParts()
-    } else if (previousStatus === 'RECEIVED') {
-      // Changed away from RECEIVED -> rollback all applied items
-      for (const [prevCode, prevQty] of Object.entries(previousAppliedItems)) {
-        if (prevQty > 0) {
-          await updateSparePartStock(prevCode, -prevQty, nextForm, { Part_Code: prevCode })
-        }
-      }
+    } else if (shouldRollbackPOInventory({ nextStatus, previousStatus, previousAppliedItems })) {
+      await rollbackPOAppliedItems({ ...currentRecord, ...nextForm, Note: currentRecord?.Note || nextForm.Note })
       for (const key of Object.keys(nextAppliedItems)) {
         delete nextAppliedItems[key]
       }
-      await loadParts()
     }
 
     const appliedItemsText = Object.keys(nextAppliedItems).length > 0 ? JSON.stringify(nextAppliedItems) : ''
@@ -673,53 +706,13 @@ export default function Purchasing({ initialLocationState } = {}) {
     const currentRecord = isEdit ? data.find((item) => (item.id || item._id) === (form.id || form._id)) : null
     try {
       const allParts = await SparePartAPI.list()
-      const updatedPartsList = [...(allParts || [])]
-
-      // Validate & auto-generate codes for items lacking Part_Code
-      const updatedItems = []
-      for (const item of items) {
-        let code = String(item.Part_Code || '').trim()
-        const name = String(item.Part_Name_EN || item.Detail || '').trim()
-
-        if (!code && name) {
-          code = generatePartCode(updatedPartsList)
-        }
-
-        if (code) {
-          const existing = updatedPartsList.find((p) =>
-            String(p.Part_Code || '').trim().toLowerCase() === code.toLowerCase()
-          )
-
-          if (!existing) {
-            const category = item.Category || getPOCategory(form) || 'อะไหล่'
-            const poImageUrl = getPOImageUrl(form)
-            const created = await SparePartAPI.create({
-              Part_Code: code,
-              Part_Name_TH: '',
-              Part_Name_EN: name || code,
-              Category: category,
-              Unit: '',
-              Stock_Qty: 0,
-              Min_Qty: 0,
-              Location_Store: '',
-              Supplier: form.Supplier || '',
-              Unit_Price: toNumber(item.UnitPrice),
-              Compatible_Machines: [],
-              Status: 'OUT_OF_STOCK',
-              Remark: appendSparePartImageMeta(`สร้างอัตโนมัติจากใบสั่งซื้อ ${form.PO_Number || ''}`, {
-                imageUrl: poImageUrl,
-              }),
-            })
-            if (created) updatedPartsList.push(created)
-          }
-        }
-
-        updatedItems.push({
-          ...item,
-          Part_Code: code,
-          Part_Name_EN: name,
-        })
-      }
+      const { updatedItems, createdCount } = await ensureMissingSparePartsForPO({
+        items,
+        form,
+        sparePartApi: SparePartAPI,
+        existingParts: allParts,
+        poImageUrl: getPOImageUrl(form),
+      })
 
       await loadParts()
 
@@ -737,15 +730,19 @@ export default function Purchasing({ initialLocationState } = {}) {
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
       })
       const { removedColumns } = await saveWithColumnFallback(payload)
+      if (createdCount > 0 || form.Status === 'RECEIVED') {
+        onPartsMutated?.()
+      }
       if (removedColumns.length > 0) {
         toast.warning(
           isEdit ? 'แก้ไขใบสั่งซื้อสำเร็จ (บางคอลัมน์บันทึกลงหมายเหตุ)' : 'เพิ่มใบสั่งซื้อสำเร็จ (บางคอลัมน์บันทึกลงหมายเหตุ)',
           `คอลัมน์ที่ฐานข้อมูลยังไม่มี: ${removedColumns.join(', ')}`
         )
       } else {
+        const createdNote = createdCount > 0 ? ` + เพิ่มอะไหล่ใหม่ ${createdCount} รายการ` : ''
         toast.success(
           isEdit ? 'แก้ไขใบสั่งซื้อสำเร็จ' : 'เพิ่มใบสั่งซื้อสำเร็จ',
-          `PO: ${form.PO_Number} (${updatedItems.length} รายการ)`
+          `PO: ${form.PO_Number} (${updatedItems.length} รายการ${createdNote})`
         )
       }
       setModal(false)
@@ -759,6 +756,10 @@ export default function Purchasing({ initialLocationState } = {}) {
   const del = async (id) => {
     if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return
     try {
+      const targetPO = data.find((item) => (item.id || item._id) === id)
+      if (targetPO) {
+        await rollbackPOAppliedItems(targetPO)
+      }
       await remove(id)
       toast.success('ลบใบสั่งซื้อสำเร็จ')
     } catch (e) {
@@ -847,13 +848,13 @@ export default function Purchasing({ initialLocationState } = {}) {
     setCancellingPO(true)
     try {
       const todayStr = format(new Date(), 'yyyy-MM-dd')
-      const payload = buildPurchasePayload(
-        buildCancelPOPayload({
-          po: cancelPOItem,
-          cancelDate: todayStr,
-          reason: cancelReason,
-        })
-      )
+      const cancelPayloadBase = buildCancelPOPayload({
+        po: cancelPOItem,
+        cancelDate: todayStr,
+        reason: cancelReason,
+      })
+      const syncedCancelForm = await syncInventoryOnStatusChange(cancelPayloadBase, cancelPOItem)
+      const payload = buildPurchasePayload(syncedCancelForm)
 
       await saveWithColumnFallback(payload)
 
@@ -1413,9 +1414,7 @@ export default function Purchasing({ initialLocationState } = {}) {
                   ? Number(item.Total_Amount)
                   : (itemQty * itemPrice)
 
-                const isNewPart = !parts?.some((p) =>
-                  String(p.Part_Name_EN || '').toLowerCase() === String(item.Part_Name_EN || '').trim().toLowerCase()
-                ) && Boolean(item.Part_Name_EN?.trim())
+                const isNewPart = isNewCatalogPOItem(item, parts)
 
                 return (
                   <div
@@ -1557,6 +1556,35 @@ export default function Purchasing({ initialLocationState } = {}) {
                           onChange={(e) => handleItemFieldChange(idx, 'UnitPrice', e.target.value)}
                           placeholder="0.00"
                         />
+                      </div>
+
+                      {/* Unit & Warehouse */}
+                      <div className="lg:col-span-6">
+                        <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block mb-1">
+                          หน่วยนับ
+                        </label>
+                        <input
+                          type="text"
+                          className="input text-xs py-1.5 px-2.5 w-full"
+                          value={item.Unit || ''}
+                          onChange={(e) => handleItemFieldChange(idx, 'Unit', e.target.value)}
+                          placeholder="เช่น ชิ้น, ตัว, เส้น"
+                        />
+                      </div>
+                      <div className="lg:col-span-6">
+                        <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block mb-1">
+                          คลังปลายทาง
+                        </label>
+                        <select
+                          className="select text-xs py-1.5 px-2.5 w-full"
+                          value={item.Location_Store || ''}
+                          onChange={(e) => handleItemFieldChange(idx, 'Location_Store', e.target.value)}
+                        >
+                          <option value="">— คลังหลัก / ไม่ระบุ —</option>
+                          {WAREHOUSE_OPTIONS.map((wh) => (
+                            <option key={wh} value={wh}>{wh}</option>
+                          ))}
+                        </select>
                       </div>
 
                       {/* Row Detail */}

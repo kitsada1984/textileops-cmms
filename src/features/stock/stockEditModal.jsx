@@ -129,7 +129,19 @@ export function StockEditModal({ modal, setModal, form, setForm, saving, submit,
               </div>
 
               <div>
-                <F form={form} setForm={setForm} label="จำนวนที่ทำรายการ *" id="Qty_Change" type="number" placeholder="0" />
+                <F
+                  form={form}
+                  setForm={setForm}
+                  label={form.TXN_Type === 'ADJUST' ? 'จำนวนปรับ (+/-) *' : 'จำนวนที่ทำรายการ *'}
+                  id="Qty_Change"
+                  type="number"
+                  placeholder={form.TXN_Type === 'ADJUST' ? 'เช่น +5 หรือ -3' : '0'}
+                />
+                {form.TXN_Type === 'ADJUST' && (
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    ใส่ค่าบวก (+) เพื่อเพิ่ม หรือค่าลบ (-) เพื่อลดจากยอดเดิม
+                  </p>
+                )}
               </div>
 
               <div>

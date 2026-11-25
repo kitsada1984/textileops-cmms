@@ -7,6 +7,7 @@ export function SparePartsTable({
   loading,
   canEdit,
   canDelete,
+  canMutate = true,
   setDetailRec,
   handle1ClickPR,
   onQuickIssue,
@@ -57,14 +58,14 @@ export function SparePartsTable({
                       {onQuickIssue && (
                         <button
                           type="button"
-                          onClick={() => onQuickIssue(p)}
-                          disabled={Number(p.Stock_Qty) <= 0}
+                          onClick={() => canMutate && onQuickIssue(p)}
+                          disabled={!canMutate || Number(p.Stock_Qty) <= 0}
                           className={`p-1.5 rounded-lg transition-all border ${
-                            Number(p.Stock_Qty) > 0
+                            canMutate && Number(p.Stock_Qty) > 0
                               ? 'text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 dark:text-blue-400 border-blue-200 dark:border-blue-800/60 font-bold cursor-pointer'
                               : 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
                           }`}
-                          title={Number(p.Stock_Qty) > 0 ? '⚡ เบิกอะไหล่นี้ (Quick Issue)' : 'ไม่มีสต็อกคงเหลือสำหรับเบิก'}
+                          title={!canMutate ? 'ไม่มีสิทธิ์ทำรายการ' : Number(p.Stock_Qty) > 0 ? '⚡ เบิกอะไหล่นี้ (Quick Issue)' : 'ไม่มีสต็อกคงเหลือสำหรับเบิก'}
                           aria-label="เบิกอะไหล่นี้ (Quick Issue)"
                         >
                           <PackageMinus size={13} />
@@ -73,9 +74,14 @@ export function SparePartsTable({
                       {onQuickReturn && (
                         <button
                           type="button"
-                          onClick={() => onQuickReturn(p)}
-                          className="p-1.5 rounded-lg transition-all border text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/60 font-bold cursor-pointer"
-                          title="↩️ คืนอะไหล่เข้าสต็อก (Quick Return)"
+                          onClick={() => canMutate && onQuickReturn(p)}
+                          disabled={!canMutate}
+                          className={`p-1.5 rounded-lg transition-all border ${
+                            canMutate
+                              ? 'text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/60 font-bold cursor-pointer'
+                              : 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
+                          }`}
+                          title={canMutate ? '↩️ คืนอะไหล่เข้าสต็อก (Quick Return)' : 'ไม่มีสิทธิ์ทำรายการ'}
                           aria-label="คืนอะไหล่เข้าสต็อก (Quick Return)"
                         >
                           <RotateCcw size={13} />
@@ -84,9 +90,14 @@ export function SparePartsTable({
                       {onQuickStockCheck && (
                         <button
                           type="button"
-                          onClick={() => onQuickStockCheck(p)}
-                          className="p-1.5 rounded-lg transition-all border text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800/60 font-bold cursor-pointer"
-                          title="📦 เช็คสต็อกทุกคลัง (Stock Check)"
+                          onClick={() => canMutate && onQuickStockCheck(p)}
+                          disabled={!canMutate}
+                          className={`p-1.5 rounded-lg transition-all border ${
+                            canMutate
+                              ? 'text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800/60 font-bold cursor-pointer'
+                              : 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
+                          }`}
+                          title={canMutate ? '📦 เช็คสต็อกทุกคลัง (Stock Check)' : 'ไม่มีสิทธิ์ทำรายการ'}
                           aria-label="เช็คสต็อกทุกคลัง (Stock Check)"
                         >
                           <Boxes size={13} />
@@ -94,13 +105,16 @@ export function SparePartsTable({
                       )}
                       <button
                         type="button"
-                        onClick={() => handle1ClickPR(p)}
-                        className={`p-1.5 rounded-lg transition-all border cursor-pointer ${
-                          getSparePartStatus(p) !== 'IN_STOCK'
-                            ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border-amber-300 dark:border-amber-700 font-bold'
-                            : 'text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-slate-200 dark:border-slate-700'
+                        onClick={() => canMutate && handle1ClickPR(p)}
+                        disabled={!canMutate}
+                        className={`p-1.5 rounded-lg transition-all border ${
+                          !canMutate
+                            ? 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
+                            : getSparePartStatus(p) !== 'IN_STOCK'
+                              ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border-amber-300 dark:border-amber-700 font-bold cursor-pointer'
+                              : 'text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-slate-200 dark:border-slate-700 cursor-pointer'
                         }`}
-                        title="เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)"
+                        title={canMutate ? 'เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)' : 'ไม่มีสิทธิ์ทำรายการ'}
                         aria-label="เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)"
                       >
                         <ShoppingCart size={13} />

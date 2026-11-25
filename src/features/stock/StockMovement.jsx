@@ -28,7 +28,13 @@ import { useToast } from '../../components/ui/Toast'
 import F from '../../components/ui/FormField'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
-import { generateStockTxnId, getPartStockStatus, getSignedStockDelta, toNumber } from '../../utils/inventory'
+import {
+  computeValidatedStockTransition,
+  generateStockTxnId,
+  getPartStockStatus,
+  getSignedStockDelta,
+  toNumber,
+} from '../../utils/inventory'
 import { getSparePartImageUrl } from '../../utils/sparePartImage'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
 import ImagePreviewModal from '../../components/ui/ImagePreviewModal'
@@ -73,8 +79,21 @@ import {
   omitKeys,
   getMissingStockColumn,
 } from './stockMovementHelpers.jsx'
-import { findExistingSparePart, buildSparePartPayloadFromMovement } from './stockMovementPayload.js'
-import { resolveStockCellValue, renderStockMCButton, renderStockTxnTypeCell, renderStockQtyChangeCell, renderStockImageUrlCell, renderStockImagePreviewCell } from './stockCellRender.jsx'
+import {
+  findExistingSparePart,
+  buildSparePartPayloadFromMovement,
+  resolveStockTxnTargetPart,
+  planStockTxnEditReconciliation,
+} from './stockMovementPayload.js'
+import {
+  resolveStockCellValue,
+  renderStockMCButton,
+  renderStockTxnTypeCell,
+  renderStockQtyChangeCell,
+  renderStockImageUrlCell,
+  renderStockImagePreviewCell,
+  getStockTxnTypeLabel,
+} from './stockCellRender.jsx'
 import { StockInventoryTable } from './StockInventoryTable.jsx'
 import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
 
@@ -174,7 +193,15 @@ export default function StockMovement() {
         tx.Part_Code,
         tx.Part_Name_EN,
         tx.TXN_Type,
-        tx.TXN_Type === 'RECEIVE' ? 'รับเข้า' : tx.TXN_Type === 'ISSUE' ? 'เบิกจ่าย' : tx.TXN_Type === 'ADJUST' ? 'ปรับสต๊อก' : '',
+        tx.TXN_Type === 'RECEIVE'
+          ? 'รับเข้า'
+          : tx.TXN_Type === 'RETURN'
+            ? 'รับคืน คืนเข้า'
+            : tx.TXN_Type === 'ISSUE'
+              ? 'เบิกจ่าย'
+              : tx.TXN_Type === 'ADJUST'
+                ? 'ปรับสต๊อก'
+                : '',
         getStockCategory(tx),
         getMovementMC(tx),
         formatStockTxnDate(getStockTxnDate(tx)),
@@ -263,15 +290,26 @@ export default function StockMovement() {
     const code = String(form.Part_Code || '').trim()
     const loc = String(form.Location_Store || '').trim()
     const part = code
-      ? (findMatchingSparePart(parts, code, loc) || parts.find((item) => String(item.Part_Code || '').toLowerCase() === code.toLowerCase()))
+      ? findExistingSparePart(parts, code, loc.toLowerCase(), { strictLocation: Boolean(loc) })
       : null
     if (!part) return
-    const before = toNumber(part.Stock_Qty)
+
+    const editId = form.id || form._id
+    const originalTxn = editId ? data.find((tx) => (tx.id || tx._id) === editId) : null
+    const sameTargetAsOriginal =
+      originalTxn &&
+      String(originalTxn.Part_Code || '').trim().toLowerCase() === code.toLowerCase() &&
+      String(originalTxn.Location_Store || '').trim().toLowerCase() === loc.toLowerCase()
+    const prevDelta = sameTargetAsOriginal
+      ? getSignedStockDelta(originalTxn.TXN_Type, originalTxn.Qty_Change)
+      : 0
+
+    const before = toNumber(part.Stock_Qty) - prevDelta
     const after = before + getSignedStockDelta(form.TXN_Type, form.Qty_Change)
     if (toNumber(form.Qty_Before) !== before || toNumber(form.Qty_After) !== after) {
       setForm((prev) => ({ ...prev, Qty_Before: before, Qty_After: after }))
     }
-  }, [form.Part_Code, form.Location_Store, form.Qty_Change, form.TXN_Type, parts])
+  }, [form.id, form._id, form.Part_Code, form.Location_Store, form.Qty_Change, form.TXN_Type, parts, data])
 
   const applyPartToForm = (partCode, targetLocation = '') => {
     const code = String(partCode || '').trim()
@@ -312,17 +350,23 @@ export default function StockMovement() {
 
     const targetLoc = String(payload.Location_Store || '').trim().toLowerCase()
     const allParts = await SparePartAPI.list()
-    // Match by both Part_Code and Location_Store so different warehouses for the same part code remain isolated
-    const existing = findExistingSparePart(allParts, partCode, targetLoc)
+    const existing = findExistingSparePart(allParts, partCode, targetLoc, {
+      strictLocation: Boolean(targetLoc),
+    })
 
     const delta = getSignedStockDelta(payload.TXN_Type, payload.Qty_Change)
     if (!existing && delta < 0) {
       throw new Error(`ไม่พบอะไหล่ ${partCode}${payload.Location_Store ? ` ในคลัง "${payload.Location_Store}"` : ''} ในระบบ`)
     }
 
-    const before = toNumber(existing?.Stock_Qty)
-    const after = before + delta
-    const partPayload = buildSparePartPayloadFromMovement(existing, payload, after, getPartStockStatus)
+    const { before, after } = computeValidatedStockTransition({
+      before: existing?.Stock_Qty,
+      delta,
+      label: partCode,
+    })
+    const partPayload = buildSparePartPayloadFromMovement(existing, payload, after, getPartStockStatus, {
+      allParts,
+    })
 
     const saved = existing
       ? await SparePartAPI.update(existing.id || existing._id, partPayload)
@@ -330,6 +374,59 @@ export default function StockMovement() {
 
     await loadParts()
     return { before, after, partId: saved.id || saved._id || existing?.id || null }
+  }
+
+  const commitStockEditToSpareParts = async (originalTxn, nextForm) => {
+    const allParts = await SparePartAPI.list()
+    const plan = planStockTxnEditReconciliation({
+      originalTxn,
+      nextForm,
+      allParts,
+      getStatus: getPartStockStatus,
+    })
+
+    for (const upd of plan.partUpdates) {
+      await SparePartAPI.update(upd.id, upd.payload)
+    }
+
+    let resolvedPartId = plan.partId
+    if (plan.partCreate) {
+      const created = await SparePartAPI.create(plan.partCreate)
+      resolvedPartId = created?.id || created?._id || resolvedPartId
+    }
+
+    if (plan.partUpdates.length > 0 || plan.partCreate) {
+      await loadParts()
+    }
+
+    return {
+      before: plan.before,
+      after: plan.after,
+      partId: resolvedPartId ?? originalTxn.Part_ID ?? null,
+    }
+  }
+
+  const reverseDeletedStockTxn = async (targetTxn) => {
+    const delta = getSignedStockDelta(targetTxn.TXN_Type, targetTxn.Qty_Change)
+    if (delta === 0) return
+
+    const allParts = await SparePartAPI.list()
+    const hasLoc = Boolean(String(targetTxn.Location_Store || '').trim())
+    const existing = resolveStockTxnTargetPart(allParts, targetTxn, { strictLocation: hasLoc })
+    if (!existing) return
+
+    const { after } = computeValidatedStockTransition({
+      before: existing.Stock_Qty,
+      delta: -delta,
+      label: existing.Part_Code || targetTxn.Part_Code,
+    })
+
+    await SparePartAPI.update(existing.id || existing._id, {
+      ...existing,
+      Stock_Qty: after,
+      Status: getPartStockStatus(after, existing.Min_Qty),
+    })
+    await loadParts()
   }
 
   const saveStockTxnWithFallback = async (payload) => {
@@ -379,6 +476,17 @@ export default function StockMovement() {
           created_date: dateObj.toISOString(),
         }
       } else {
+        const editId = form._id || form.id
+        const originalTxn = data.find((tx) => (tx.id || tx._id) === editId)
+        if (originalTxn) {
+          const { before, after, partId } = await commitStockEditToSpareParts(originalTxn, form)
+          finalPayload = {
+            ...finalPayload,
+            Part_ID: partId,
+            Qty_Before: before,
+            Qty_After: after,
+          }
+        }
         finalPayload = {
           ...finalPayload,
           created_date: dateObj.toISOString(),
@@ -401,6 +509,10 @@ export default function StockMovement() {
   const del = async (id) => {
     if (!confirm('ยืนยันการลบรายการเคลื่อนไหวสต๊อกนี้?')) return
     try {
+      const targetTxn = data.find((tx) => (tx.id || tx._id) === id)
+      if (targetTxn) {
+        await reverseDeletedStockTxn(targetTxn)
+      }
       await remove(id)
       toast.success('ลบรายการสำเร็จ')
     } catch (e) {
@@ -586,6 +698,7 @@ export default function StockMovement() {
           search={search}
           loading={loading}
           onQuickIssue={setQuickIssuePart}
+          canMutate={canAdd || canEdit}
           t={t}
         />
       ) : (
@@ -683,7 +796,7 @@ export default function StockMovement() {
             label: 'ข้อมูลรายการเคลื่อนไหว',
             fields: [
               { label: 'เลขรายการ', value: detailRec.TXN_ID, mono: true },
-              { label: 'ประเภทรายการ', value: detailRec.TXN_Type === 'RECEIVE' ? 'รับเข้า' : detailRec.TXN_Type === 'ISSUE' ? 'เบิกจ่าย' : 'ปรับสต๊อก' },
+              { label: 'ประเภทรายการ', value: getStockTxnTypeLabel(detailRec.TXN_Type) },
               { label: 'วันที่ทำรายการ', value: formatStockTxnDate(getStockTxnDate(detailRec)) || null },
               { label: 'รหัสอะไหล่', value: detailRec.Part_Code, mono: true },
               { label: 'ชื่ออะไหล่', value: detailRec.Part_Name_EN },

@@ -1,0 +1,106 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import MonthEndStockAuditModal from './MonthEndStockAuditModal'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+
+const { mockToast } = vi.hoisted(() => ({
+  mockToast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
+
+vi.mock('../../api/entities', () => ({
+  MachineAPI: {
+    list: vi.fn().mockResolvedValue([{ MC: 'DA-301M' }]),
+  },
+  SparePartAPI: {
+    get: vi.fn(),
+    update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+  },
+  StockTxnAPI: {
+    create: vi.fn().mockResolvedValue({ id: 'txn-audit' }),
+  },
+}))
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { name: 'Auditor A' } }),
+}))
+
+vi.mock('../ui/Toast', () => ({
+  useToast: () => mockToast,
+}))
+
+describe('MonthEndStockAuditModal', () => {
+  const parts = [
+    {
+      id: 'sp-1',
+      Part_Code: 'SP-001',
+      Part_Name_EN: 'Bearing 6204',
+      Unit: 'ตลับ',
+      Unit_Price: 100,
+      Stock_Qty: 10,
+      Min_Qty: 3,
+      Location_Store: 'Store',
+    },
+    {
+      id: 'sp-2',
+      Part_Code: 'SP-002',
+      Part_Name_EN: 'Belt 5M',
+      Unit: 'เส้น',
+      Unit_Price: 200,
+      Stock_Qty: 5,
+      Min_Qty: 2,
+      Location_Store: 'GMK3',
+    },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    SparePartAPI.get.mockImplementation((id) => Promise.resolve(parts.find((p) => p.id === id)))
+  })
+
+  it('tracks counted discrepancies, reveals resolution selector, and reconciles batch changes', async () => {
+    const onSuccess = vi.fn()
+    render(
+      <MonthEndStockAuditModal
+        open={true}
+        onClose={vi.fn()}
+        parts={parts}
+        onSuccess={onSuccess}
+      />
+    )
+
+    // SP-001 counted short (10 -> 7)
+    const countInput1 = screen.getByLabelText('นับจริง SP-001')
+    fireEvent.change(countInput1, { target: { value: '7' } })
+
+    const strategySelect1 = screen.getByLabelText('วิธีจัดการ SP-001')
+    fireEvent.change(strategySelect1, { target: { value: 'UNRECORDED_ISSUE' } })
+    fireEvent.change(screen.getByPlaceholderText('เช่น DA-301M'), { target: { value: 'DA-301M' } })
+
+    // SP-002 matches system (5 -> 5)
+    fireEvent.change(screen.getByLabelText('นับจริง SP-002'), { target: { value: '5' } })
+
+    // Commit shows only 1 discrepant item
+    const commitBtn = screen.getByRole('button', { name: /บันทึกปรับยอดสิ้นเดือน \(1 รายการไม่ตรง\)/ })
+    fireEvent.click(commitBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledTimes(1)
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 7 })
+      )
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ISSUE',
+          Part_Code: 'SP-001',
+          Qty_Before: 10,
+          Qty_Change: 3,
+          Qty_After: 7,
+          MC: 'DA-301M',
+          Reference_Type: 'AUDIT',
+        })
+      )
+      expect(onSuccess).toHaveBeenCalled()
+    })
+  })
+})

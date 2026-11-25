@@ -288,6 +288,15 @@ describe('stockMovementMC utility', () => {
       expect(matchStockMovementType(row, 'รับเข้า')).toBe(false)
       expect(matchStockMovementType(row, 'issue')).toBe(false)
     })
+
+    it('supports RETURN type with both รับคืน and คืนเข้า labels', () => {
+      const returnRow = { TXN_Type: 'RETURN' }
+      expect(SM_TXN_TYPE_OPTIONS.some((opt) => opt.value === 'RETURN')).toBe(true)
+      expect(matchStockMovementType(returnRow, ['RETURN'])).toBe(true)
+      expect(matchStockMovementType(returnRow, ['รับคืน'])).toBe(true)
+      expect(matchStockMovementType(returnRow, ['คืนเข้า'])).toBe(true)
+      expect(matchStockMovementType(returnRow, 'รับคืน')).toBe(true)
+    })
   })
 
   describe('buildStockMovementPartCodeOptions & buildStockMovementPartNameOptions', () => {

@@ -16,6 +16,10 @@ import {
   matchesPOStatusFilter,
   PURCHASING_STATUS_OPTIONS,
   computeReceiveDelta,
+  shouldRollbackPOInventory,
+  isNewCatalogPOItem,
+  buildAutoSparePartFromPOItem,
+  ensureMissingSparePartsForPO,
 } from './Purchasing'
 
 describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
@@ -442,6 +446,105 @@ describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
 
     it('returns negative delta if targetQty is reduced in edit mode', () => {
       expect(computeReceiveDelta(4, 6)).toBe(-2)
+    })
+  })
+
+  describe('shouldRollbackPOInventory', () => {
+    it('rolls back when RECEIVED transitions to non-RECEIVED status', () => {
+      expect(
+        shouldRollbackPOInventory({
+          nextStatus: 'ORDERED',
+          previousStatus: 'RECEIVED',
+          previousAppliedItems: { 'SP-001': 5 },
+        })
+      ).toBe(true)
+    })
+
+    it('rolls back partially received POs when transitioning to CANCELLED', () => {
+      expect(
+        shouldRollbackPOInventory({
+          nextStatus: 'CANCELLED',
+          previousStatus: 'ORDERED',
+          previousAppliedItems: { 'SP-001': 3 },
+        })
+      ).toBe(true)
+    })
+
+    it('does not roll back partially received POs during ordinary ORDERED metadata edits', () => {
+      expect(
+        shouldRollbackPOInventory({
+          nextStatus: 'ORDERED',
+          previousStatus: 'ORDERED',
+          previousAppliedItems: { 'SP-001': 3 },
+        })
+      ).toBe(false)
+    })
+
+    it('does not roll back when nothing has ever been applied to inventory', () => {
+      expect(
+        shouldRollbackPOInventory({
+          nextStatus: 'CANCELLED',
+          previousStatus: 'ORDERED',
+          previousAppliedItems: {},
+        })
+      ).toBe(false)
+    })
+  })
+
+  describe('Auto-creating missing SpareParts from PO items', () => {
+    it('detects new catalog items accurately by both code and name', () => {
+      expect(isNewCatalogPOItem({ Part_Code: 'SP-001', Part_Name_EN: 'Timing Belt 5M' }, mockParts)).toBe(false)
+      expect(isNewCatalogPOItem({ Part_Code: 'SP-099', Part_Name_EN: 'New Guide' }, mockParts)).toBe(true)
+      expect(isNewCatalogPOItem({ Part_Code: '', Part_Name_EN: 'Brand New Sensor' }, mockParts)).toBe(true)
+    })
+
+    it('builds complete spare part payload with Unit and Location_Store preserved', () => {
+      const createdPayload = buildAutoSparePartFromPOItem(
+        {
+          Part_Code: 'SP-050',
+          Part_Name_EN: 'Encoder E6B2',
+          Category: 'เซ็นเซอร์',
+          Unit: 'ตัว',
+          Location_Store: 'GMK3',
+          UnitPrice: 1200,
+        },
+        { PO_Number: 'PO-2026-050', Supplier: 'Omron' }
+      )
+
+      expect(createdPayload.Part_Code).toBe('SP-050')
+      expect(createdPayload.Unit).toBe('ตัว')
+      expect(createdPayload.Location_Store).toBe('GMK3')
+      expect(createdPayload.Stock_Qty).toBe(0)
+      expect(createdPayload.Status).toBe('OUT_OF_STOCK')
+    })
+
+    it('auto-generates non-colliding sequential Part_Codes and creates multiple new parts in one PO', async () => {
+      const createdPayloads = []
+      const fakeApi = {
+        create: (payload) => {
+          const saved = { id: `new-${createdPayloads.length + 1}`, ...payload }
+          createdPayloads.push(saved)
+          return Promise.resolve(saved)
+        },
+      }
+
+      const result = await ensureMissingSparePartsForPO({
+        items: [
+          { Part_Code: '', Part_Name_EN: 'Custom Pin A', Category: 'อะไหล่', Unit: 'ตัว', UnitPrice: 100, Qty: 2 },
+          { Part_Code: '', Part_Name_EN: 'Custom Pin B', Category: 'อะไหล่', Unit: 'ชิ้น', UnitPrice: 200, Qty: 3 },
+          { Part_Code: 'SP-001', Part_Name_EN: 'Timing Belt 5M', Category: 'สายพานส่งด้าย', Qty: 1 },
+        ],
+        form: { PO_Number: 'PO-MULTI-NEW', Supplier: 'Vendor X' },
+        sparePartApi: fakeApi,
+        existingParts: mockParts,
+      })
+
+      expect(result.createdCount).toBe(2)
+      expect(result.updatedItems[0].Part_Code).toBe('SP-003')
+      expect(result.updatedItems[1].Part_Code).toBe('SP-004')
+      expect(result.updatedItems[2].Part_Code).toBe('SP-001')
+      expect(createdPayloads).toHaveLength(2)
+      expect(createdPayloads[1].Unit).toBe('ชิ้น')
     })
   })
 })

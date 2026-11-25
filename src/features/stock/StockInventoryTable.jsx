@@ -10,6 +10,7 @@ export function StockInventoryTable({
   search = '',
   loading = false,
   onQuickIssue,
+  canMutate = true,
   t,
 }) {
   const filteredParts = useMemo(() => {
@@ -131,14 +132,14 @@ export function StockInventoryTable({
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => onQuickIssue?.(p)}
-                          disabled={!hasStock}
+                          onClick={() => canMutate && onQuickIssue?.(p)}
+                          disabled={!hasStock || !canMutate}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs ${
-                            hasStock
+                            hasStock && canMutate
                               ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-500/20 active:scale-95'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border border-slate-200 dark:border-slate-700 cursor-not-allowed opacity-60'
                           }`}
-                          title={hasStock ? `เบิก ${p.Part_Code}` : 'สินค้าหมด'}
+                          title={!canMutate ? 'ไม่มีสิทธิ์เบิกอะไหล่' : hasStock ? `เบิก ${p.Part_Code}` : 'สินค้าหมด'}
                         >
                           <PackageMinus size={13} />
                           <span>{hasStock ? 'เบิกอะไหล่' : 'ของหมด'}</span>
