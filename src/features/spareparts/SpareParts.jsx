@@ -745,36 +745,39 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
       {activeTab === 'parts' && (
         <div className="space-y-4">
-          {/* ── TOP UTILITY ACTION BUTTONS ROW (Single-row slide directly under sub-menu, matching Cylinders) ── */}
-          <SpareActionButtons
-            onOpenVisualSearch={() => setVisualSearchOpen(true)}
-            onOpenReport={() => setReportModalOpen(true)}
-            onOpenCategories={() => setCategoryModalOpen(true)}
-            categoriesCount={allCategories.length}
-            cols={cols}
-            displayRows={displayRows}
-            totalCount={data.length}
-            sheetValueGetters={{
-              Part_Name_EN: getSparePartName,
-              ImageUrl: getSparePartImageUrl,
-              ImagePreview: getSparePartImageUrl,
-              Remark: (row) => stripSparePartImageMeta(row.Remark),
-              Status: getSparePartStatus,
-            }}
-          />
+          {/* ── TOP UTILITY & WORKFLOW ACTION BARS (2 Compact Sliding Rows directly under sub-menu) ── */}
+          <div className="space-y-1.5">
+            {/* แถวที่ 1: ค้นหารูป, อัปเดต Sheet, พิมพ์รายงาน A4, จัดการหมวดหมู่ */}
+            <SpareActionButtons
+              onOpenVisualSearch={() => setVisualSearchOpen(true)}
+              onOpenReport={() => setReportModalOpen(true)}
+              onOpenCategories={() => setCategoryModalOpen(true)}
+              categoriesCount={allCategories.length}
+              cols={cols}
+              displayRows={displayRows}
+              totalCount={data.length}
+              sheetValueGetters={{
+                Part_Name_EN: getSparePartName,
+                ImageUrl: getSparePartImageUrl,
+                ImagePreview: getSparePartImageUrl,
+                Remark: (row) => stripSparePartImageMeta(row.Remark),
+                Status: getSparePartStatus,
+              }}
+            />
+
+            {/* แถวที่ 2: เบิกอะไหล่, คืนอะไหล่, สั่งซื้อ, เช็คสต๊อก */}
+            <SpareQuickActionBar
+              parts={data}
+              canMutate={canAdd || canEdit}
+              onSelectIssuePart={setIssueModalPart}
+              onSelectReturnPart={setReturnModalPart}
+              onOpenQuickPurchase={(p) => setQuickPurchaseModal({ open: true, part: p || null })}
+              onOpenMonthEndAudit={() => setMonthEndAuditOpen(true)}
+            />
+          </div>
 
           {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
           <SparePartsStats stats={stats} />
-
-          {/* ── ONE-SCREEN QUICK WORKFLOW BAR (ISSUE / RETURN / PO / MONTH-END AUDIT) */}
-          <SpareQuickActionBar
-            parts={data}
-            canMutate={canAdd || canEdit}
-            onSelectIssuePart={setIssueModalPart}
-            onSelectReturnPart={setReturnModalPart}
-            onOpenQuickPurchase={(p) => setQuickPurchaseModal({ open: true, part: p || null })}
-            onOpenMonthEndAudit={() => setMonthEndAuditOpen(true)}
-          />
 
 
       {/* ── TOOLBAR ───────────────────────────────────────────── */}

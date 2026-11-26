@@ -175,4 +175,30 @@ describe('SpareParts characterization', () => {
     const position = actionRow.compareDocumentPosition(statsLabel)
     expect(Boolean(position & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
+
+  it('places the 4 workflow action buttons (เบิกอะไหล่, คืนอะไหล่, สั่งซื้อ, เช็คสต๊อก) in row 2 slide strip directly under row 1 and above stats', async () => {
+    render(<SpareParts />)
+    const statsLabel = (await screen.findAllByText('รายการอะไหล่ทั้งหมด'))[0]
+
+    const actionRow = screen.getByTestId('spare-action-buttons-row')
+    const quickActionRow = screen.getByTestId('spare-quick-action-bar-row')
+    expect(quickActionRow).toBeInTheDocument()
+    expect(quickActionRow.className).toContain('flex-nowrap')
+    expect(quickActionRow.className).toContain('overflow-x-auto')
+    expect(quickActionRow.className).toContain('no-scrollbar')
+
+    // All 4 workflow action buttons exist inside the single-row slide strip
+    expect(within(quickActionRow).getByRole('button', { name: 'เบิกอะไหล่' })).toBeInTheDocument()
+    expect(within(quickActionRow).getByRole('button', { name: 'คืนอะไหล่' })).toBeInTheDocument()
+    expect(within(quickActionRow).getByRole('button', { name: /สั่งซื้อ/ })).toBeInTheDocument()
+    expect(within(quickActionRow).getByRole('button', { name: 'เช็คสต๊อกสิ้นเดือน' })).toBeInTheDocument()
+
+    // Row 1 precedes Row 2 in DOM order
+    const rowPosition = actionRow.compareDocumentPosition(quickActionRow)
+    expect(Boolean(rowPosition & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    // Row 2 precedes KPI stats in DOM order
+    const statsPosition = quickActionRow.compareDocumentPosition(statsLabel)
+    expect(Boolean(statsPosition & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
 })

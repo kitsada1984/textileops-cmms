@@ -40,14 +40,18 @@ export function SpareQuickActionBar({
 
   return (
     <>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div
+        data-testid="spare-quick-action-bar-row"
+        className="flex items-center sm:justify-end gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
+      >
         <button
           type="button"
           onClick={() => openPicker('issue')}
           disabled={!canMutate}
-          className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+          className="text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-2xs active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+          title="⚡ เบิกอะไหล่ (Quick Issue)"
         >
-          <PackageMinus size={15} />
+          <PackageMinus size={12} className="shrink-0" />
           <span>เบิกอะไหล่</span>
         </button>
 
@@ -55,9 +59,10 @@ export function SpareQuickActionBar({
           type="button"
           onClick={() => openPicker('return')}
           disabled={!canMutate}
-          className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+          className="text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-2xs active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+          title="↩️ คืนอะไหล่เข้าสต็อก (Quick Return)"
         >
-          <RotateCcw size={15} />
+          <RotateCcw size={12} className="shrink-0" />
           <span>คืนอะไหล่</span>
         </button>
 
@@ -65,9 +70,10 @@ export function SpareQuickActionBar({
           type="button"
           onClick={() => onOpenQuickPurchase?.(null)}
           disabled={!canMutate}
-          className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+          className="text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-2xs active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+          title="🛒 สั่งซื้อ / เพิ่มของใหม่ (Quick PO)"
         >
-          <ShoppingCart size={15} />
+          <ShoppingCart size={12} className="shrink-0" />
           <span>สั่งซื้อ / เพิ่มของใหม่</span>
         </button>
 
@@ -75,9 +81,10 @@ export function SpareQuickActionBar({
           type="button"
           onClick={() => onOpenMonthEndAudit?.()}
           disabled={!canMutate}
-          className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+          className="text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-2xs active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+          title="📋 เช็คสต๊อกสิ้นเดือน (Month-End Stock Audit)"
         >
-          <ClipboardCheck size={15} />
+          <ClipboardCheck size={12} className="shrink-0" />
           <span>เช็คสต๊อกสิ้นเดือน</span>
         </button>
       </div>
