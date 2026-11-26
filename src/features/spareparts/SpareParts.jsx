@@ -7,10 +7,7 @@ import {
   RefreshCw,
   Check,
   X,
-  Layers,
   FileText,
-  Printer,
-  Camera,
 } from 'lucide-react'
 import useEntity from '../../hooks/useEntity'
 import { SparePartAPI, PART_STATUS, StockTxnAPI } from '../../api/entities'
@@ -24,7 +21,7 @@ import { useToast } from '../../components/ui/Toast'
 import F from '../../components/ui/FormField'
 import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
-import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
+import { SpareActionButtons } from './SpareActionButtons'
 import {
   buildStockTxnRecord,
   generatePartCode,
@@ -747,7 +744,25 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       )}
 
       {activeTab === 'parts' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* ── TOP UTILITY ACTION BUTTONS ROW (Single-row slide directly under sub-menu, matching Cylinders) ── */}
+          <SpareActionButtons
+            onOpenVisualSearch={() => setVisualSearchOpen(true)}
+            onOpenReport={() => setReportModalOpen(true)}
+            onOpenCategories={() => setCategoryModalOpen(true)}
+            categoriesCount={allCategories.length}
+            cols={cols}
+            displayRows={displayRows}
+            totalCount={data.length}
+            sheetValueGetters={{
+              Part_Name_EN: getSparePartName,
+              ImageUrl: getSparePartImageUrl,
+              ImagePreview: getSparePartImageUrl,
+              Remark: (row) => stripSparePartImageMeta(row.Remark),
+              Status: getSparePartStatus,
+            }}
+          />
+
           {/* ── SUMMARY STATS CARDS ──────────────────────────────── */}
           <SparePartsStats stats={stats} />
 
@@ -764,7 +779,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
       {/* ── TOOLBAR ───────────────────────────────────────────── */}
       <div className="space-y-2">
-        {/* Tier 1: Search & Primary Desktop Actions */}
+        {/* Search, Filter/Sort & Primary Actions */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex-1">
             <SearchInput
@@ -776,6 +791,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+
             <button
               type="button"
               onClick={load}
@@ -797,59 +814,6 @@ export default function SpareParts({ defaultTab = 'parts' }) {
               </button>
             )}
           </div>
-        </div>
-
-        {/* Tier 2: Horizontal Utility Scroll Strip */}
-        <div className="toolbar-scroll-strip text-xs">
-          <button
-            type="button"
-            onClick={() => setVisualSearchOpen(true)}
-            className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 border-blue-200 dark:border-blue-800 hover:border-blue-400 text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/30 shadow-xs font-semibold rounded-xl transition-all flex-shrink-0"
-            title="ค้นหาอะไหล่ด้วยภาพถ่าย (Visual Reverse Image Search)"
-            aria-label="ค้นหาอะไหล่ด้วยภาพถ่าย"
-          >
-            <Camera size={14} className="text-blue-600 dark:text-blue-400" />
-            <span>ค้นหาด้วยรูป</span>
-          </button>
-
-          <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-
-          <GoogleSheetSyncButton
-            sheetName="อะไหล่"
-            columns={cols}
-            rows={displayRows}
-            totalCount={data.length}
-            valueGetters={{
-              Part_Name_EN: getSparePartName,
-              ImageUrl: getSparePartImageUrl,
-              ImagePreview: getSparePartImageUrl,
-              Remark: (row) => stripSparePartImageMeta(row.Remark),
-              Status: getSparePartStatus,
-            }}
-          />
-
-          <button
-            type="button"
-            onClick={() => setReportModalOpen(true)}
-            className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 border-slate-300 dark:border-slate-700 hover:border-blue-400 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 shadow-xs flex-shrink-0"
-            title="พิมพ์รายงานตารางรายการอะไหล่ (A4 Portrait)"
-          >
-            <Printer size={14} className="text-blue-600 dark:text-blue-400" />
-            <span>พิมพ์รายงาน A4</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCategoryModalOpen(true)}
-            className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold flex-shrink-0"
-            title="จัดการหมวดหมู่อะไหล่ (เพิ่ม ลบ แก้ไข)"
-          >
-            <Layers size={14} className="text-blue-600 dark:text-blue-400" />
-            <span>จัดการหมวดหมู่</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-blue-200 dark:bg-blue-800 text-blue-800 dark:text-blue-200 text-[10px] font-bold">
-              {allCategories.length}
-            </span>
-          </button>
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SpareParts from './SpareParts'
 import { StockTxnAPI } from '../../api/entities'
@@ -153,5 +153,26 @@ describe('SpareParts characterization', () => {
         })
       )
     })
+  })
+
+  it('places the 4 utility buttons (ค้นหาด้วยรูป, อัปเดต Sheet, พิมพ์รายงาน A4, จัดการหมวดหมู่) in a single-row slide strip directly under sub-menu and above stats', async () => {
+    render(<SpareParts />)
+    const statsLabel = (await screen.findAllByText('รายการอะไหล่ทั้งหมด'))[0]
+
+    const actionRow = screen.getByTestId('spare-action-buttons-row')
+    expect(actionRow).toBeInTheDocument()
+    expect(actionRow.className).toContain('flex-nowrap')
+    expect(actionRow.className).toContain('overflow-x-auto')
+    expect(actionRow.className).toContain('no-scrollbar')
+
+    // All 4 utility buttons exist inside the single-row strip
+    expect(within(actionRow).getByRole('button', { name: /ค้นหาอะไหล่ด้วยภาพถ่าย/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /อัปเดต Sheet/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /พิมพ์รายงาน A4/i })).toBeInTheDocument()
+    expect(within(actionRow).getByRole('button', { name: /จัดการหมวดหมู่/i })).toBeInTheDocument()
+
+    // Action row must appear BEFORE KPI stats in DOM order (directly under sub-menu tabs)
+    const position = actionRow.compareDocumentPosition(statsLabel)
+    expect(Boolean(position & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
 })
