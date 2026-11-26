@@ -201,4 +201,40 @@ describe('SpareParts characterization', () => {
     const statsPosition = quickActionRow.compareDocumentPosition(statsLabel)
     expect(Boolean(statsPosition & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
+
+  it('renders unified collapsible filter box and toggles horizontal slide pill filter cards', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    const filterBox = screen.getByTestId('spare-parts-unified-filter-box')
+    expect(filterBox).toBeInTheDocument()
+
+    // Initially open (default)
+    expect(screen.getByTestId('spare-parts-filter-content')).toBeInTheDocument()
+    expect(screen.getByTestId('spare-sort-pill-row')).toBeInTheDocument()
+    expect(screen.getByTestId('spare-status-pill-row')).toBeInTheDocument()
+    expect(screen.getByTestId('spare-category-pill-row')).toBeInTheDocument()
+
+    // Click accordion header to collapse
+    const toggleBtn = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
+    fireEvent.click(toggleBtn)
+    expect(screen.queryByTestId('spare-parts-filter-content')).not.toBeInTheDocument()
+
+    // Click again to re-expand
+    fireEvent.click(toggleBtn)
+    expect(screen.getByTestId('spare-parts-filter-content')).toBeInTheDocument()
+
+    // Filter by clicking 'มีของ' (In Stock) status pill
+    const inStockPill = screen.getByRole('button', { name: /มีของ/ })
+    fireEvent.click(inStockPill)
+
+    // Header badge shows filtering and quick clear button appears
+    expect(screen.getByText(/กำลังกรอง/)).toBeInTheDocument()
+    const clearBtn = screen.getByRole('button', { name: 'ล้างตัวกรองทั้งหมด' })
+    expect(clearBtn).toBeInTheDocument()
+
+    // Click clear button to reset
+    fireEvent.click(clearBtn)
+    expect(screen.queryByRole('button', { name: 'ล้างตัวกรองทั้งหมด' })).not.toBeInTheDocument()
+  })
 })

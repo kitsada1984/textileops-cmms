@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react'
+import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus,
@@ -8,6 +8,9 @@ import {
   Check,
   X,
   FileText,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from 'lucide-react'
 import useEntity from '../../hooks/useEntity'
 import { SparePartAPI, PART_STATUS, StockTxnAPI } from '../../api/entities'
@@ -22,6 +25,7 @@ import F from '../../components/ui/FormField'
 import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { SpareActionButtons } from './SpareActionButtons'
+import SparePartsFilterCards from './SparePartsFilterCards'
 import {
   buildStockTxnRecord,
   generatePartCode,
@@ -155,6 +159,26 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [filterSort, setFilterSort] = useState(SP_INIT_FS)
+  const [isFilterOpen, setIsFilterOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem('spareparts_filter_open')
+      return saved !== null ? JSON.parse(saved) : true
+    } catch {
+      return true
+    }
+  })
+
+  const toggleFilter = useCallback(() => {
+    setIsFilterOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('spareparts_filter_open', JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
   const [detailRec, setDetailRec] = useState(null)
   const [issueModalPart, setIssueModalPart] = useState(null)
   const [returnModalPart, setReturnModalPart] = useState(null)
@@ -402,12 +426,153 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         if (val) {
           const col = FS_COLS.find((c) => c.key === key)
           const label = col?.label || key
-          parts.push(`${label}: ${val}`)
+          const valStr = Array.isArray(val) ? val.join(', ') : String(val)
+          parts.push(`${label}: ${valStr}`)
         }
       })
     }
     return parts.length ? parts.join(' | ') : ''
   }, [search, filterSort, FS_COLS])
+
+  // Stats & options for SparePartsFilterCards
+  const statusStats = useMemo(() => {
+    let inStock = 0
+    let lowStock = 0
+    let outOfStock = 0
+    data.forEach((p) => {
+      const st = getSparePartStatus(p)
+      if (st === 'IN_STOCK') inStock++
+      else if (st === 'LOW_STOCK') lowStock++
+      else if (st === 'OUT_OF_STOCK') outOfStock++
+    })
+    return [
+      { key: 'IN_STOCK', label: 'มีของ', count: inStock },
+      { key: 'LOW_STOCK', label: 'สต็อกต่ำ', count: lowStock },
+      { key: 'OUT_OF_STOCK', label: 'หมดสต็อก', count: outOfStock },
+    ]
+  }, [data])
+
+  const categoryStats = useMemo(() => {
+    const counts = {}
+    data.forEach((p) => {
+      const cat = String(p.Category || '').trim() || 'ไม่ระบุหมวด'
+      counts[cat] = (counts[cat] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category, 'th'))
+  }, [data])
+
+  const locationStats = useMemo(() => {
+    const counts = {}
+    data.forEach((p) => {
+      const loc = String(p.Location_Store || '').trim() || 'คลังหลัก'
+      counts[loc] = (counts[loc] || 0) + 1
+    })
+    return Object.entries(counts)
+      .map(([location, count]) => ({ location, count }))
+      .sort((a, b) => b.count - a.count || a.location.localeCompare(b.location, 'th'))
+  }, [data])
+
+  const sortOptions = useMemo(() => [
+    { key: 'Part_Code', label: 'รหัสอะไหล่' },
+    { key: 'Part_Name_EN', label: 'ชื่ออะไหล่' },
+    { key: 'Stock_Qty', label: 'สต็อกคงเหลือ' },
+    { key: 'Unit_Price', label: 'ราคาต่อหน่วย' },
+    { key: 'Category', label: 'หมวดหมู่' },
+  ], [])
+
+  const activeStatusFilters = useMemo(() => {
+    const raw = filterSort.filters?.Status
+    if (!raw) return []
+    return Array.isArray(raw) ? raw.map((x) => String(x).toLowerCase()) : [String(raw).toLowerCase()]
+  }, [filterSort.filters?.Status])
+
+  const activeCategoryFilters = useMemo(() => {
+    const raw = filterSort.filters?.Category
+    if (!raw) return []
+    return Array.isArray(raw) ? raw.map((x) => String(x).toLowerCase()) : [String(raw).toLowerCase()]
+  }, [filterSort.filters?.Category])
+
+  const activeLocationFilters = useMemo(() => {
+    const raw = filterSort.filters?.Location_Store
+    if (!raw) return []
+    return Array.isArray(raw) ? raw.map((x) => String(x).toLowerCase()) : [String(raw).toLowerCase()]
+  }, [filterSort.filters?.Location_Store])
+
+  const toggleFilterItem = useCallback((field, value) => {
+    setFilterSort((prev) => {
+      const current = prev.filters?.[field]
+      const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
+      const idx = list.findIndex((x) => String(x).toLowerCase() === String(value).toLowerCase())
+      let nextList
+      if (idx >= 0) {
+        nextList = list.filter((_, i) => i !== idx)
+      } else {
+        nextList = [...list, value]
+      }
+      const nextFilters = { ...prev.filters }
+      if (nextList.length === 0) {
+        delete nextFilters[field]
+      } else {
+        nextFilters[field] = nextList
+      }
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleStatusFilter = useCallback((val) => toggleFilterItem('Status', val), [toggleFilterItem])
+  const toggleCategoryFilter = useCallback((val) => toggleFilterItem('Category', val), [toggleFilterItem])
+  const toggleLocationFilter = useCallback((val) => toggleFilterItem('Location_Store', val), [toggleFilterItem])
+
+  const clearCategoryFilter = useCallback((field) => {
+    setFilterSort((prev) => {
+      const nextFilters = { ...prev.filters }
+      delete nextFilters[field]
+      return { ...prev, filters: nextFilters }
+    })
+  }, [])
+
+  const toggleSort = useCallback((key) => {
+    setFilterSort((prev) => {
+      const currentKey = prev.sort?.key
+      const currentDir = prev.sort?.dir || 'asc'
+      if (currentKey === key) {
+        return {
+          ...prev,
+          sort: { key, dir: currentDir === 'asc' ? 'desc' : 'asc' },
+        }
+      }
+      return {
+        ...prev,
+        sort: { key, dir: 'asc' },
+      }
+    })
+  }, [])
+
+  const setSortDir = useCallback((dir) => {
+    setFilterSort((prev) => ({
+      ...prev,
+      sort: { key: prev.sort?.key || 'Part_Code', dir },
+    }))
+  }, [])
+
+  const clearAllFilters = useCallback(() => {
+    setSearch('')
+    setFilterSort((prev) => ({
+      ...prev,
+      filters: {},
+    }))
+  }, [])
+
+  const hasActiveFilters = useMemo(() => {
+    if (search.trim()) return true
+    if (!filterSort?.filters) return false
+    return Object.values(filterSort.filters).some((val) => {
+      if (Array.isArray(val)) return val.length > 0
+      return val !== null && val !== undefined && val !== ''
+    })
+  }, [search, filterSort.filters])
 
   const openNew = () => {
     setForm({ ...EMPTY, Part_Code: generatePartCode(data) })
@@ -780,45 +945,124 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           <SparePartsStats stats={stats} />
 
 
-      {/* ── TOOLBAR ───────────────────────────────────────────── */}
-      <div className="space-y-2">
-        {/* Search, Filter/Sort & Primary Actions */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex-1">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t('sp_search')}
-              className="w-full"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
-
-            <button
-              type="button"
-              onClick={load}
-              className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
-              title={t('refresh')}
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">{t('refresh')}</span>
-            </button>
-
-            {canAdd && (
+          {/* ── UNIFIED COLLAPSIBLE FILTER BOX (ADR-0002 / ADR-0017) ── */}
+          <div
+            data-testid="spare-parts-unified-filter-box"
+            className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all"
+          >
+            {/* Accordion Header */}
+            <div className="flex items-center justify-between px-3.5 py-2.5 select-none bg-slate-50/50 dark:bg-slate-800/40">
               <button
                 type="button"
-                onClick={openNew}
-                className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                onClick={toggleFilter}
+                className="flex items-center gap-2 text-left cursor-pointer group select-none flex-1 min-w-0"
+                title={isFilterOpen ? 'คลิกเพื่อพับเก็บ' : 'คลิกเพื่อขยายตัวกรองและค้นหา'}
+                aria-expanded={isFilterOpen}
               >
-                <Plus size={15} />
-                <span>{t('sp_add')}</span>
+                <SlidersHorizontal size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+                  ค้นหา & ตัวกรอง
+                </span>
+                {displayRows.length < data.length ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
+                    กำลังกรอง ({displayRows.length}/{data.length})
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
+                    {data.length} รายการ
+                  </span>
+                )}
               </button>
+
+              <div className="flex items-center gap-1.5 shrink-0 pl-2">
+                {(hasActiveFilters || displayRows.length < data.length) && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                    title="ล้างตัวกรองทั้งหมด"
+                    aria-label="ล้างตัวกรองทั้งหมด"
+                  >
+                    <X size={11} />
+                    <span>ล้าง</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleFilter}
+                  className="text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors p-1 cursor-pointer"
+                  aria-label={isFilterOpen ? 'พับเก็บตัวกรอง' : 'ขยายตัวกรอง'}
+                >
+                  {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Collapsible Content */}
+            {isFilterOpen && (
+              <div
+                data-testid="spare-parts-filter-content"
+                className="p-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3 animate-fadeIn"
+              >
+                {/* Search, Filter/Sort & Primary Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex-1">
+                    <SearchInput
+                      value={search}
+                      onChange={setSearch}
+                      placeholder={t('sp_search')}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <FilterSortPanel cols={FS_COLS} value={filterSort} onChange={setFilterSort} />
+
+                    <button
+                      type="button"
+                      onClick={load}
+                      className="btn-outline text-xs px-3 py-2 min-h-[44px] flex items-center gap-1.5"
+                      title={t('refresh')}
+                    >
+                      <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                      <span className="hidden sm:inline">{t('refresh')}</span>
+                    </button>
+
+                    {canAdd && (
+                      <button
+                        type="button"
+                        onClick={openNew}
+                        className="btn-primary text-xs px-3.5 sm:px-4 py-2 min-h-[44px] hidden sm:flex items-center gap-1.5 shadow-md shadow-blue-500/20"
+                      >
+                        <Plus size={15} />
+                        <span>{t('sp_add')}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Horizontal Slide Pill Filter Cards */}
+                <SparePartsFilterCards
+                  totalCount={data.length}
+                  sortOptions={sortOptions}
+                  activeSortKey={filterSort.sort?.key || ''}
+                  activeSortDir={filterSort.sort?.dir || 'asc'}
+                  onToggleSort={toggleSort}
+                  onSetSortDir={setSortDir}
+                  statusStats={statusStats}
+                  categoryStats={categoryStats}
+                  locationStats={locationStats}
+                  activeStatusFilters={activeStatusFilters}
+                  activeCategoryFilters={activeCategoryFilters}
+                  activeLocationFilters={activeLocationFilters}
+                  toggleStatusFilter={toggleStatusFilter}
+                  toggleCategoryFilter={toggleCategoryFilter}
+                  toggleLocationFilter={toggleLocationFilter}
+                  clearCategoryFilter={clearCategoryFilter}
+                />
+              </div>
             )}
           </div>
-        </div>
-      </div>
 
       {/* ── DATA TABLE ────────────────────────────────────────── */}
       <SparePartsTable
