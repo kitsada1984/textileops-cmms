@@ -25,6 +25,8 @@ vi.mock('../../hooks/usePagePerms', () => ({
   default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
 }))
 
+const mockSave = vi.fn()
+
 vi.mock('../../hooks/useEntity', () => ({
   default: (api) => ({
     data: [
@@ -57,7 +59,7 @@ vi.mock('../../hooks/useEntity', () => ({
     ],
     loading: false,
     load: vi.fn(),
-    save: vi.fn(),
+    save: mockSave,
     remove: vi.fn(),
   }),
 }))
@@ -118,5 +120,58 @@ describe('Cylinders list tab characterization', () => {
     fireEvent.click(screen.getByText('cyl_add'))
 
     expect(await screen.findAllByText(/เพิ่มข้อมูลกระบอกใหม่/)).not.toHaveLength(0)
+  })
+
+  it('allows editing fields in the edit modal and saves the updated values', async () => {
+    render(<Cylinders />)
+    await screen.findAllByText('CYL-2026-01')
+
+    const editButtons = screen.getAllByRole('button', { name: /แก้ไขข้อมูลกระบอก/i })
+    fireEvent.click(editButtons[0])
+
+    expect(await screen.findByText(/แก้ไขข้อมูลกระบอก/)).toBeInTheDocument()
+
+    const locInput = screen.getByPlaceholderText('ตำแหน่ง')
+    const newMcInput = screen.getByPlaceholderText('เครื่องปัจจุบัน')
+    const itemInput = screen.getByPlaceholderText('ลำดับ')
+    const commentInput = screen.getByPlaceholderText('ข้อสังเกต หรือข้อมูลประกอบกระบอก')
+    const machineRefSelect = document.getElementById('cyl-field-Machine_Ref')
+    const statusSelect = document.getElementById('cyl-field-Status_Now')
+
+    expect(locInput.value).toBe('KNITTING-A')
+    expect(newMcInput.value).toBe('MC-01')
+    expect(commentInput.value).toBe('ตรวจเช็คปกติ')
+    expect(machineRefSelect.value).toBe('In-use-GMK1')
+
+    fireEvent.change(locInput, { target: { value: 'GK3' } })
+    fireEvent.change(newMcInput, { target: { value: 'SA305-W' } })
+    fireEvent.change(itemInput, { target: { value: '88' } })
+    fireEvent.change(machineRefSelect, { target: { value: 'In-use-GMK3' } })
+    fireEvent.change(statusSelect, { target: { value: 'REPAIR' } })
+    fireEvent.change(commentInput, { target: { value: 'แก้ไขหมายเหตุใหม่' } })
+
+    expect(locInput.value).toBe('GK3')
+    expect(newMcInput.value).toBe('SA305-W')
+    expect(itemInput.value).toBe('88')
+    expect(machineRefSelect.value).toBe('In-use-GMK3')
+    expect(statusSelect.value).toBe('REPAIR')
+    expect(commentInput.value).toBe('แก้ไขหมายเหตุใหม่')
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'cyl-1',
+          Serial_NOW: 'CYL-2026-01',
+          ITEM: 88,
+          Location: 'GK3',
+          NewMC: 'SA305-W',
+          Machine_Ref: 'In-use-GMK3',
+          Status_Now: 'REPAIR',
+          Comment: 'แก้ไขหมายเหตุใหม่',
+        })
+      )
+    })
   })
 })

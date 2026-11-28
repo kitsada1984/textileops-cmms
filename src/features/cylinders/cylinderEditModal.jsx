@@ -1,10 +1,9 @@
 import Modal from '../../components/ui/Modal'
-import FormField from '../../components/ui/FormField'
 import SearchableDropdown from '../../components/ui/SearchableDropdown'
 import { Check, Disc, ExternalLink, Image as ImageIcon, Layers, RefreshCw, Upload, Zap } from 'lucide-react'
 import { stripCylinderImageMeta } from '../../utils/cylinderImage'
 import { CYL_STATUS } from '../../api/entities'
-import { MACHINE_REF_OPTIONS } from './cylinderParts.jsx'
+import { FormField, MACHINE_REF_OPTIONS } from './cylinderParts.jsx'
 
 export function CylinderEditModal({ modal, setModal, form, setForm, saving, uploadingImage, submit, handleFieldChange, handleSelectMachineToImport, selectedImportMcKey, setSelectedImportMcKey, machineOptions, unlinkedMachines, onPickImageFile, t }) {
   return (
