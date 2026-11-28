@@ -55,7 +55,9 @@ import {
   getUnlinkedMachines,
   mapMachineToCylinderForm,
   formatMachineOptionLabel,
+  analyzeMachinesForCylinderImport,
 } from '../../utils/cylinderMachineImport'
+import { CylinderMachineImportModal } from './CylinderMachineImportModal'
 
 import {
   CYLINDER_IMAGE_FOLDER,
@@ -104,6 +106,13 @@ export default function Cylinders() {
   const [previewImageModal, setPreviewImageModal] = useState(null)
   const [selectedImportMcKey, setSelectedImportMcKey] = useState('')
   const [historyTarget, setHistoryTarget] = useState(null)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importingBatch, setImportingBatch] = useState(false)
+
+  // Full analysis for batch machine import
+  const importAnalysis = useMemo(() => {
+    return analyzeMachinesForCylinderImport(machines, data)
+  }, [machines, data])
 
   // Machines eligible for cylinder creation (keyed by Serial_OLD)
   const unlinkedMachines = useMemo(() => {
@@ -760,6 +769,59 @@ export default function Cylinders() {
     }
   }
 
+  const handleBatchImportCylinders = async (selectedCandidates = []) => {
+    if (!selectedCandidates.length) return
+    setImportingBatch(true)
+
+    let successCount = 0
+    let errorCount = 0
+    let currentMaxItem = data.reduce((max, c) => {
+      const n = Number(c.ITEM)
+      return Number.isFinite(n) && n > max ? n : max
+    }, 0)
+
+    for (const item of selectedCandidates) {
+      try {
+        if (item.action === 'INSERT') {
+          currentMaxItem += 1
+          const payload = {
+            ...item.payload,
+            ITEM: currentMaxItem,
+          }
+          await saveWithImageFallback(payload)
+          successCount++
+        } else if (item.action === 'UPDATE' && item.existingCylinder) {
+          const editId = item.existingCylinder._id || item.existingCylinder.id
+          const payload = {
+            ...item.payload,
+            id: editId,
+          }
+          await saveWithImageFallback(payload)
+          successCount++
+        }
+      } catch (err) {
+        console.error('Failed to import machine into cylinder:', item, err)
+        errorCount++
+      }
+    }
+
+    await load()
+    setImportingBatch(false)
+    setImportModalOpen(false)
+
+    if (errorCount === 0) {
+      toast.success(
+        'ดึงข้อมูลเครื่องจักรสำเร็จ',
+        `นำเข้า/อัปเดตข้อมูลกระบอกเรียบร้อยแล้ว ${successCount} รายการ`
+      )
+    } else {
+      toast.warning(
+        'นำเข้าข้อมูลบางส่วนสำเร็จ',
+        `สำเร็จ ${successCount} รายการ, ผิดพลาด ${errorCount} รายการ`
+      )
+    }
+  }
+
   const submit = async () => {
     if (!form.Serial_NOW) {
       toast.warning('กรุณากรอกข้อมูล', t('cyl_req'))
@@ -986,6 +1048,8 @@ export default function Cylinders() {
             onOpenSwapCfg={() => setSwapCfgOpen(true)}
             openingSwap={openingSwap}
             loading={loading}
+            onOpenMachineImport={() => setImportModalOpen(true)}
+            unlinkedCount={importAnalysis.totalCandidates}
           />
 
           <div className="rounded-2xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden transition-all">
@@ -1137,6 +1201,8 @@ export default function Cylinders() {
               onOpenSwapCfg={() => setSwapCfgOpen(true)}
               openingSwap={openingSwap}
               loading={loading}
+              onOpenMachineImport={() => setImportModalOpen(true)}
+              unlinkedCount={importAnalysis.totalCandidates}
             />
           </div>
 
@@ -1747,6 +1813,15 @@ export default function Cylinders() {
 
       {/* ── ADD / EDIT MODAL ──────────────────────────────────── */}
       <CylinderEditModal modal={modal} setModal={setModal} form={form} setForm={setForm} saving={saving} uploadingImage={uploadingImage} submit={submit} handleFieldChange={handleFieldChange} handleSelectMachineToImport={handleSelectMachineToImport} selectedImportMcKey={selectedImportMcKey} setSelectedImportMcKey={setSelectedImportMcKey} machineOptions={machineOptions} unlinkedMachines={unlinkedMachines} onPickImageFile={onPickImageFile} t={t} />
+
+      {/* ── MACHINE IMPORT MODAL ─────────────────────────────── */}
+      <CylinderMachineImportModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        analysis={importAnalysis}
+        onConfirmImport={handleBatchImportCylinders}
+        importing={importingBatch}
+      />
 
 
       {/* ── IMAGE PREVIEW MODAL ───────────────────────────────── */}

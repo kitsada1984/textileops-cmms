@@ -1,9 +1,9 @@
 // src/features/cylinders/CylinderActionButtons.jsx
-// Compact Utility Action Buttons for Cylinders (Add Cylinder, Google Sheet Sync, Batch QR, Swap Cylinder)
+// Compact Utility Action Buttons for Cylinders (Add Cylinder, Machine Import, Google Sheet Sync, Batch QR, Swap Cylinder)
 // Sized 40% smaller (~28px height) for clean, single-row mobile ergonomics.
 
 import React from 'react'
-import { Plus, QrCode, ArrowLeftRight, Settings2, RefreshCw } from 'lucide-react'
+import { Plus, Download, QrCode, ArrowLeftRight, Settings2, RefreshCw } from 'lucide-react'
 import { useT } from '../../contexts/LanguageContext'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
 import { getCylinderImageUrl, stripCylinderImageMeta } from '../../utils/cylinderImage'
@@ -20,6 +20,8 @@ export default function CylinderActionButtons({
   onOpenSwapCfg,
   openingSwap,
   loading,
+  onOpenMachineImport,
+  unlinkedCount = 0,
 }) {
   const { t } = useT()
 
@@ -38,6 +40,24 @@ export default function CylinderActionButtons({
         >
           <Plus size={12} />
           <span>{t('cyl_add')}</span>
+        </button>
+      )}
+
+      {/* 0.5 ปุ่มดึงข้อมูลจากเครื่องจักร (ขนาดกะทัดรัด h-7, text-[11px], px-2.5 py-1) */}
+      {canAdd && onOpenMachineImport && (
+        <button
+          type="button"
+          onClick={onOpenMachineImport}
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1.5 rounded-xl shrink-0 font-medium shadow-2xs border-blue-200 dark:border-blue-900/60 bg-blue-50/60 hover:bg-blue-100/70 dark:bg-blue-950/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 active:scale-95 transition-all cursor-pointer"
+          title="ดึงข้อมูลจากเครื่องจักรที่ยังไม่มีในกระบอก"
+        >
+          <Download size={12} className="text-blue-600 dark:text-blue-400" />
+          <span>ดึงจากเครื่องจักร</span>
+          {typeof unlinkedCount === 'number' && unlinkedCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-blue-600 text-white dark:bg-blue-500">
+              {unlinkedCount}
+            </span>
+          )}
         </button>
       )}
 
