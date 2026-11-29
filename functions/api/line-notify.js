@@ -4,6 +4,7 @@
 import {
   dispatchServerRepairNotification,
   dispatchServerPMNotification,
+  dispatchServerSpareNeedleNotification,
 } from './line-dispatch.js'
 
 const CORS_HEADERS = {
@@ -54,6 +55,24 @@ export async function onRequestPost({ request, env }) {
     }
 
     const db = env?.DB || env?.textileops_db
+
+    if (
+      body.type === 'spare_needle_new' ||
+      body.type === 'spare_needle_prepared' ||
+      body.type === 'spare_needle_received'
+    ) {
+      const res = await dispatchServerSpareNeedleNotification(
+        db,
+        env,
+        body.type,
+        body.request || body.record,
+        new URL(request.url).origin
+      )
+      return new Response(JSON.stringify(res), {
+        status: res.ok ? 200 : (res.skipped ? 200 : (res.status || 400)),
+        headers: jsonHeaders,
+      })
+    }
 
     // ── Mode 0: Server-Side Automated Repair Notifications ──
     if (body.type === 'repair_new') {

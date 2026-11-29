@@ -700,6 +700,9 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
 
     if (sentOa) return { ok: true, results: oaResults }
     if (notifyToken) return { ok: true }
+    if (!cfg.channel_access_token) {
+      return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
+    }
     return { ok: false, skipped: true }
   } catch (err) {
     console.warn('[LINE Spare Request Error]', err)
@@ -774,6 +777,9 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
         textMessage,
       })
     }
+    if (!cfg.channel_access_token) {
+      return await sendLineNotification({ type: 'spare_needle_prepared', request: { id: snr.id } })
+    }
   } catch (err) {
     console.warn('[LINE Spare Prepared Error]', err)
     return { ok: false, error: err.message }
@@ -829,6 +835,9 @@ export async function notifyLineSpareNeedleReceived(snr, cylinder) {
         notifyToken: cfg.needle_keeper_notify_token || cfg.notify_token,
         textMessage,
       })
+    }
+    if (!cfg.channel_access_token) {
+      return await sendLineNotification({ type: 'spare_needle_received', request: { id: snr.id } })
     }
   } catch (err) {
     console.warn('[LINE Spare Received Error]', err)

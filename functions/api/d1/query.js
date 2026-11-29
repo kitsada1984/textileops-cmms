@@ -4,7 +4,7 @@
 // identifier sanitization, mandatory filters for update/delete.
 
 import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken } from '../_auth.js'
-import { enforcePublicRepairRateLimit } from './rateLimit.js'
+import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './rateLimit.js'
 import { dispatchServerRepairNotification } from '../line-dispatch.js'
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -193,6 +193,116 @@ export async function generatePublicRequestNo(db) {
   }
 }
 
+// --- Public spare-needle requisition (anon QR flow): spare_needle_requests insert only ---
+// Same narrow exception as the repair insert: one row, a fixed field list, and
+// id/request_no/status/timestamps owned by the server. Anon reads and updates stay 401.
+const PUBLIC_SPARE_TABLE = 'spare_needle_requests'
+const PUBLIC_SPARE_MAX_NAME = 200
+const PUBLIC_SPARE_MAX_SHORT = 50
+const PUBLIC_SPARE_MAX_TEXT = 4000
+const PUBLIC_SPARE_MAX_QTY = 9999
+const PUBLIC_SPARE_TRACK_KEYS = {
+  dial: ['single', 't1', 't2', 'singker', 'sinker'],
+  cylinder: ['t1', 't2', 't3', 't4'],
+}
+
+export function isPublicSpareInsertRequest({ table, action }) {
+  if (String(table) !== PUBLIC_SPARE_TABLE) return false
+  return String(action || 'select').toLowerCase() === 'insert'
+}
+
+export function parsePublicSpareTracks(raw) {
+  let parsed = raw
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return null
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const out = {}
+  let total = 0
+  for (const [group, keys] of Object.entries(PUBLIC_SPARE_TRACK_KEYS)) {
+    const source = parsed[group] && typeof parsed[group] === 'object' ? parsed[group] : {}
+    out[group] = {}
+    for (const key of keys) {
+      const qty = Number(source[key])
+      const safe = Number.isFinite(qty) && qty > 0 ? Math.min(Math.floor(qty), PUBLIC_SPARE_MAX_QTY) : 0
+      out[group][key] = safe
+      total += safe
+    }
+  }
+  return total > 0 ? out : null
+}
+
+function publicSpareFieldError(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'ข้อมูลคำขอเบิกเข็มไม่ถูกต้อง'
+  const technician = cleanText(data.technician_name)
+  const mc = cleanText(data.machine_mc)
+  const serial = cleanText(data.cylinder_serial)
+  if (!technician) return 'กรุณาเลือกชื่อช่างผู้ขอเบิก'
+  if (technician.length > PUBLIC_SPARE_MAX_NAME) return 'ชื่อช่างยาวเกินไป'
+  if (!serial && !mc) return 'ไม่พบซีเรียลกระบอกหรือรหัสเครื่อง'
+  if (mc.length > PUBLIC_SPARE_MAX_NAME || serial.length > PUBLIC_SPARE_MAX_NAME) {
+    return 'ซีเรียลหรือรหัสเครื่องยาวเกินไป'
+  }
+  if (cleanText(data.gauge).length > PUBLIC_SPARE_MAX_SHORT || cleanText(data.shift).length > PUBLIC_SPARE_MAX_SHORT) {
+    return 'ข้อมูลในใบเบิกยาวเกินไป'
+  }
+  if (cleanText(data.request_comment).length > PUBLIC_SPARE_MAX_TEXT) return 'หมายเหตุยาวเกินไป'
+  if (!parsePublicSpareTracks(data.tracks_requested)) {
+    return 'กรุณาติ๊กเลือก Track เข็มที่ต้องการเบิกอย่างน้อย 1 รายการ'
+  }
+  return null
+}
+
+export function validatePublicSpareInsert(data) {
+  if (Array.isArray(data) && data.length > 1) return { ok: false, error: 'ไม่รองรับการส่งหลายรายการ' }
+  const record = Array.isArray(data) ? data[0] : data
+  const error = publicSpareFieldError(record)
+  if (error) return { ok: false, error }
+  return { ok: true, value: { record, tracks: parsePublicSpareTracks(record.tracks_requested) } }
+}
+
+export async function generatePublicSpareRequestNo(db, now = new Date(), random = Math.random) {
+  const bkk = new Date(now.getTime() + 7 * 60 * 60 * 1000) // Asia/Bangkok
+  const datePart = `${String(bkk.getUTCFullYear()).slice(-2)}${String(bkk.getUTCMonth() + 1).padStart(2, '0')}${String(bkk.getUTCDate()).padStart(2, '0')}`
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = `SNR-${datePart}-${Math.floor(1000 + random() * 9000)}`
+    try {
+      const taken = await db.prepare('SELECT id FROM spare_needle_requests WHERE id = ? LIMIT 1').bind(candidate).first()
+      if (!taken) return candidate
+    } catch {
+      return candidate
+    }
+  }
+  return null
+}
+
+function buildPublicSpareInsertPayload({ record, tracks }, requestNo, now = new Date()) {
+  const stamp = now.toISOString()
+  return {
+    id: requestNo,
+    request_no: requestNo,
+    machine_mc: cleanText(record.machine_mc),
+    cylinder_serial: cleanText(record.cylinder_serial),
+    gauge: cleanText(record.gauge),
+    technician_name: cleanText(record.technician_name),
+    shift: cleanText(record.shift) || 'กะเช้า',
+    tracks_requested: tracks,
+    request_comment: cleanText(record.request_comment),
+    status: 'PENDING',
+    issued_items: [],
+    issuer_name: '',
+    issuer_comment: '',
+    prepared_at: null,
+    acknowledged_at: null,
+    created_at: stamp,
+    updated_at: stamp,
+  }
+}
+
 // --- Server-side data guards: never leak credentials to non-admin ---------
 const SECRET_SUBFIELD_RE = /^(.*_)?(token|secret|api_?key|client_secret|password|private(_key)?)$/i
 const SECRET_ROW_KEYS = new Set(['cfg_cloudflare_api_token'])
@@ -358,21 +468,27 @@ export async function onRequestPost(context) {
     return jr({ data: null, error: 'Invalid JSON body: ' + err.message }, 400)
   }
 
-  // Auth: every request must carry a valid token, except narrow public scan reads
-  // and the anon QR repair submission (repair_requests insert only).
+  // Auth: every request must carry a valid token, except narrow public scan reads,
+  // the anon QR repair submission, and the anon QR spare-needle submission (inserts only).
   const auth = await verifyAuthToken(env, getBearerToken(request))
   let publicRead = false
   let publicTechRoster = false
   let publicRepairInsert = false
+  let publicSpareInsert = false
   if (!auth) {
     publicRead = isPublicSerialRead(body)
     publicTechRoster = !publicRead && isPublicAppConfigRead(body)
     publicRepairInsert = !publicRead && !publicTechRoster && isPublicRepairInsertRequest(body)
-    if (!publicRead && !publicTechRoster && !publicRepairInsert) {
+    publicSpareInsert = !publicRead && !publicTechRoster && !publicRepairInsert && isPublicSpareInsertRequest(body)
+    if (!publicRead && !publicTechRoster && !publicRepairInsert && !publicSpareInsert) {
       return jr({ data: null, error: 'Unauthorized: missing or invalid token' }, 401)
     }
     if (publicRepairInsert) {
       const limited = await enforcePublicRepairRateLimit({ context, request, env, db })
+      if (limited) return limited
+    }
+    if (publicSpareInsert) {
+      const limited = await enforcePublicSpareRateLimit({ context, request, env, db })
       if (limited) return limited
     }
   }
@@ -382,6 +498,14 @@ export async function onRequestPost(context) {
     if (!validation.ok) return jr({ data: null, error: validation.error }, 400)
     validation.value.request_no = await generatePublicRequestNo(db)
     body.data = validation.value
+  }
+
+  if (publicSpareInsert) {
+    const validation = validatePublicSpareInsert(body.data)
+    if (!validation.ok) return jr({ data: null, error: validation.error }, 400)
+    const requestNo = await generatePublicSpareRequestNo(db)
+    if (!requestNo) return jr({ data: null, error: 'ระบบสร้างเลขที่ใบเบิกไม่สำเร็จ กรุณาลองใหม่' }, 409)
+    body.data = buildPublicSpareInsertPayload(validation.value, requestNo)
   }
 
   const { table, action = 'select', select = '*', filters = [], order, limit, offset, data, onConflict } = body
@@ -404,8 +528,8 @@ export async function onRequestPost(context) {
     }
 
     // Secret guard: non-admin may not write users table or secret appconfig keys.
-    // Public repair insert was already restricted to repair_requests + insert.
-    if (!publicRepairInsert && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
+    // Public inserts were already restricted to one table + insert (see auth gate above).
+    if (!publicRepairInsert && !publicSpareInsert && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
       if (!canWriteTable(auth?.role, table, action, data, filters)) {
         return jr({
           data: null,
@@ -442,7 +566,7 @@ export async function onRequestPost(context) {
 
       const modInfo = TABLE_MODULE_MAP[table.toLowerCase()] || { code: table.toUpperCase(), label: table }
       const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
-      const actor = auth?.username || auth?.user || auth?.uid || (publicRepairInsert ? 'ผู้แจ้งซ่อม (ไม่ระบุตัวตน)' : 'ผู้ใช้ระบบ')
+      const actor = auth?.username || auth?.user || auth?.uid || (publicRepairInsert ? 'ผู้แจ้งซ่อม (ไม่ระบุตัวตน)' : publicSpareInsert ? 'ผู้ขอเบิกเข็ม (ไม่ระบุตัวตน)' : 'ผู้ใช้ระบบ')
 
       let comment = customComment
       if (!comment) {

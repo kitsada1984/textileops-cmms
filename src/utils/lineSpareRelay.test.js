@@ -1,0 +1,96 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  saveLineSettings,
+  DEFAULT_LINE_SETTINGS,
+  notifyLineSpareNeedleRequested,
+  notifyLineSpareNeedlePrepared,
+  notifyLineSpareNeedleReceived,
+} from './line'
+
+const snr = {
+  id: 'SNR-261129-4321',
+  request_no: 'SNR-261129-4321',
+  machine_mc: 'SA-306W',
+  cylinder_serial: '11574',
+  gauge: '28',
+  technician_name: 'ช่างหนึ่ง',
+  shift: 'กะเช้า',
+  tracks_requested: { dial: { t1: 0, t2: 0, singker: 0 }, cylinder: { t1: 0, t2: 0, t3: 50, t4: 0 } },
+  status: 'PREPARED',
+  issued_items: [],
+  acknowledged_at: '2026-11-29T04:00:00.000Z',
+}
+
+const originalFetch = globalThis.fetch
+
+function mockNetwork() {
+  const fetchMock = vi.fn(async (url) => {
+    if (String(url).includes('/api/d1/query')) {
+      return {
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ error: 'Unauthorized: missing or invalid token' }),
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) }
+  })
+  globalThis.fetch = fetchMock
+  return fetchMock
+}
+
+const relayBodies = (fetchMock) =>
+  fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/api/line-notify'))
+    .map(([, init]) => JSON.parse(init.body))
+
+describe('spare needle LINE relay', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('relays the new requisition by id when the device holds no LINE token', async () => {
+    saveLineSettings({ ...DEFAULT_LINE_SETTINGS, channel_access_token: '', notify_token: '', needle_keeper_notify_token: '' })
+    const fetchMock = mockNetwork()
+
+    await notifyLineSpareNeedleRequested(snr, null)
+
+    expect(relayBodies(fetchMock)).toEqual([{ type: 'spare_needle_new', request: { id: snr.id } }])
+  })
+
+  it('relays the prepared and received events by id when the device holds no LINE token', async () => {
+    saveLineSettings({ ...DEFAULT_LINE_SETTINGS, channel_access_token: '', notify_token: '', needle_keeper_notify_token: '' })
+    const fetchMock = mockNetwork()
+
+    await notifyLineSpareNeedlePrepared(snr, null)
+    await notifyLineSpareNeedleReceived(snr, null)
+
+    expect(relayBodies(fetchMock)).toEqual([
+      { type: 'spare_needle_prepared', request: { id: snr.id } },
+      { type: 'spare_needle_received', request: { id: snr.id } },
+    ])
+  })
+
+  it('keeps the direct LINE push, with no relay, for devices that hold a token', async () => {
+    saveLineSettings({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: 'tok-admin',
+      needle_keeper_user_id: 'U11111111111111111111111111111111',
+      notify_token: '',
+      needle_keeper_notify_token: '',
+    })
+    const fetchMock = mockNetwork()
+
+    await notifyLineSpareNeedleRequested(snr, null)
+
+    const bodies = relayBodies(fetchMock)
+    expect(bodies.some((b) => String(b.type).startsWith('spare_needle_'))).toBe(false)
+    expect(bodies[0].type).toBe('flex')
+    expect(bodies[0].token).toBe('tok-admin')
+    expect(bodies[0].targetId).toBe('U11111111111111111111111111111111')
+  })
+})

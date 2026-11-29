@@ -812,6 +812,641 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
 }
 
 /**
+ * Spare needle (QR requisition) notifications.
+ * Server ports of the client cards (src/utils/lineFlexBuilder.js, src/utils/lineSpareCards.js),
+ * so an anonymous QR submission notifies without a client LINE token. The request is re-read
+ * from D1 by id: card text, recipients and links are built here, never taken from the body.
+ */
+const LINE_NOTIFY_API = 'https://notify-api.line.me/api/notify'
+const LEGACY_APP_HOST_RE = /textileops-cmms\.vercel\.app/i
+const SPARE_NEEDLE_EVENTS = ['spare_needle_new', 'spare_needle_prepared', 'spare_needle_received']
+const SPARE_NEEDLE_REQUIRED_STATUS = { spare_needle_prepared: 'PREPARED', spare_needle_received: 'COMPLETED' }
+
+export function resolveSpareAppBaseUrl(configured = '', origin = '') {
+  const clean = String(configured || '').trim().replace(/\/$/, '')
+  if (!clean || LEGACY_APP_HOST_RE.test(clean)) return String(origin || '').trim().replace(/\/$/, '')
+  return clean
+}
+
+function parseSpareJson(value, fallback) {
+  if (value === null || value === undefined) return fallback
+  if (typeof value !== 'string') return value
+  try {
+    const parsed = JSON.parse(value)
+    return parsed === null || parsed === undefined ? fallback : parsed
+  } catch {
+    return fallback
+  }
+}
+
+function formatSpareTime(value) {
+  try {
+    return new Date(value || Date.now()).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })
+  } catch {
+    return String(value || '')
+  }
+}
+
+function spareInfoRow(label, value, { color = '#0f172a' } = {}) {
+  return {
+    type: 'box',
+    layout: 'baseline',
+    spacing: 'sm',
+    contents: [
+      { type: 'text', text: label, color: '#64748b', size: 'xs', flex: 3 },
+      { type: 'text', text: String(value), wrap: true, color, size: 'xs', weight: 'bold', flex: 7 },
+    ],
+  }
+}
+
+function spareIssuedItems(snr) {
+  const items = parseSpareJson(snr.issued_items, [])
+  return (Array.isArray(items) ? items : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      const isOff = item.isOffSystem || item.sourceType === 'OFF_SYSTEM' || item.setId === 'OFF_SYSTEM'
+      return {
+        name: `${item.needleModel || item.setId || 'เข็ม'}${isOff ? ' [เข็มนอกระบบ]' : ''}`,
+        qty: item.quantity || 0,
+        grade: item.grade || 'เกรด B',
+      }
+    })
+}
+
+function spareTrackItems(tracks) {
+  const dial = tracks?.dial || {}
+  const cyl = tracks?.cylinder || {}
+  const items = []
+  if (dial.single > 0) items.push(`Dial Single: ${dial.single} เล่ม`)
+  if (dial.t1 > 0) items.push(`Dial Track 1: ${dial.t1} เล่ม`)
+  if (dial.t2 > 0) items.push(`Dial Track 2: ${dial.t2} เล่ม`)
+  if (dial.singker > 0 || dial.sinker > 0) items.push(`Dial Singker: ${dial.singker || dial.sinker} เล่ม`)
+  if (cyl.t1 > 0) items.push(`Cylinder Track 1: ${cyl.t1} เล่ม`)
+  if (cyl.t2 > 0) items.push(`Cylinder Track 2: ${cyl.t2} เล่ม`)
+  if (cyl.t3 > 0) items.push(`Cylinder Track 3: ${cyl.t3} เล่ม`)
+  if (cyl.t4 > 0) items.push(`Cylinder Track 4: ${cyl.t4} เล่ม`)
+  return items
+}
+
+function spareTrackTextLines(tracks) {
+  const dial = tracks?.dial || {}
+  const cyl = tracks?.cylinder || {}
+  const lines = []
+  if (dial.single > 0 || dial.t1 > 0 || dial.t2 > 0 || dial.singker > 0 || dial.sinker > 0) {
+    const parts = []
+    if (dial.single > 0) parts.push(`Single: ${dial.single} เล่ม`)
+    if (dial.t1 > 0) parts.push(`T1: ${dial.t1} เล่ม`)
+    if (dial.t2 > 0) parts.push(`T2: ${dial.t2} เล่ม`)
+    if (dial.singker > 0 || dial.sinker > 0) parts.push(`Singker: ${dial.singker || dial.sinker} เล่ม`)
+    lines.push(`• Dial: ${parts.join(', ')}`)
+  }
+  if (cyl.t1 > 0 || cyl.t2 > 0 || cyl.t3 > 0 || cyl.t4 > 0) {
+    const parts = []
+    if (cyl.t1 > 0) parts.push(`T1: ${cyl.t1} เล่ม`)
+    if (cyl.t2 > 0) parts.push(`T2: ${cyl.t2} เล่ม`)
+    if (cyl.t3 > 0) parts.push(`T3: ${cyl.t3} เล่ม`)
+    if (cyl.t4 > 0) parts.push(`T4: ${cyl.t4} เล่ม`)
+    lines.push(`• Cylinder: ${parts.join(', ')}`)
+  }
+  return lines
+}
+
+/**
+ * Builds the Flex card for a new spare needle requisition (sent to needle keepers).
+ */
+export function buildServerSpareNeedleRequestFlexMessage(snr = {}, appBaseUrl = '') {
+  const serial = snr.cylinder_serial || '—'
+  const reqNo = snr.request_no || snr.id || 'SNR-NEW'
+  const machine = snr.machine_mc || '—'
+  const gauge = snr.gauge || '—'
+  const tech = snr.technician_name || 'ช่าง'
+  const shift = snr.shift || 'กะเช้า'
+  const comment = snr.request_comment || ''
+  const trackItems = spareTrackItems(parseSpareJson(snr.tracks_requested, {}))
+  const prepareUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial)}`, {
+    needle_req: snr.id || '',
+    step: 'prepare',
+  })
+  const stockUrl = buildPWALineUrl(appBaseUrl, '/needle-stock')
+
+  return {
+    type: 'flex',
+    altText: `🪡 ขอเบิกเข็ม Spare: เครื่อง ${machine} (${gauge}) โดย ${tech}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#312e81',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              { type: 'text', text: 'TextileOps • สโตร์เข็ม', color: '#a5b4fc', size: 'xs', weight: 'bold' },
+              { type: 'text', text: '⏳ รอจัดเตรียม (รอจ่าย)', color: '#fbbf24', size: 'xs', align: 'end', weight: 'bold' },
+            ],
+          },
+          { type: 'text', text: '🪡 ใบขอเบิกเข็ม Spare ประจำเครื่อง', weight: 'bold', size: 'md', color: '#ffffff', margin: 'sm' },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '16px',
+        backgroundColor: '#ffffff',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'sm',
+            contents: [
+              spareInfoRow('เลขที่ใบเบิก:', reqNo),
+              spareInfoRow('เครื่องจักร (M/C):', `${machine} (กระบอก: ${serial})`),
+              spareInfoRow('เบอร์ Gauge:', gauge, { color: '#4338ca' }),
+              spareInfoRow('ช่างผู้ขอเบิก:', `${tech} (${shift})`, { color: '#047857' }),
+              {
+                type: 'box',
+                layout: 'vertical',
+                margin: 'md',
+                paddingAll: '10px',
+                backgroundColor: '#eef2ff',
+                cornerRadius: '8px',
+                borderColor: '#c7d2fe',
+                borderWidth: '1px',
+                contents: [
+                  { type: 'text', text: '📌 Track ที่ขอเบิก:', color: '#4338ca', size: 'xs', weight: 'bold' },
+                  ...(trackItems.length > 0
+                    ? trackItems.map((item) => ({
+                        type: 'text',
+                        text: `• ${item}`,
+                        color: '#1e1b4b',
+                        size: 'xs',
+                        weight: 'bold',
+                        margin: 'xs',
+                      }))
+                    : [{ type: 'text', text: '• ระบุตามหน้างาน', color: '#64748b', size: 'xs', margin: 'xs' }]),
+                ],
+              },
+              comment
+                ? {
+                    type: 'box',
+                    layout: 'vertical',
+                    margin: 'xs',
+                    paddingAll: '8px',
+                    backgroundColor: '#f8fafc',
+                    cornerRadius: '6px',
+                    contents: [{ type: 'text', text: `💬 หมายเหตุ: ${comment}`, color: '#475569', size: 'xs', wrap: true }],
+                  }
+                : null,
+              {
+                type: 'box',
+                layout: 'baseline',
+                spacing: 'sm',
+                margin: 'sm',
+                contents: [
+                  { type: 'text', text: 'เวลาขอเบิก:', color: '#94a3b8', size: 'xxs', flex: 3 },
+                  { type: 'text', text: formatSpareTime(snr.created_at), color: '#94a3b8', size: 'xxs', flex: 7 },
+                ],
+              },
+            ].filter(Boolean),
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        backgroundColor: '#f8fafc',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#4f46e5',
+            action: { type: 'uri', label: '📦 เปิดจัดเตรียมเข็ม (PWA App)', uri: prepareUrl },
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            height: 'sm',
+            action: { type: 'uri', label: '📊 ดูสต็อกเข็มทั้งหมด', uri: stockUrl },
+          },
+        ],
+      },
+    },
+  }
+}
+
+/**
+ * Builds the Flex card sent when needle stock has been prepared (sent to technician, supervisors, keepers).
+ */
+export function buildServerSpareNeedlePreparedFlexMessage(snr = {}, appBaseUrl = '') {
+  const serial = snr.cylinder_serial || '—'
+  const reqNo = snr.request_no || snr.id || 'SNR-NEW'
+  const machine = snr.machine_mc || '—'
+  const tech = snr.technician_name || 'ช่าง'
+  const issuer = snr.issuer_name || 'สโตร์เข็ม'
+  const comment = snr.issuer_comment || ''
+  const issuedLines = spareIssuedItems(snr).map((line) => `${line.name} × ${line.qty} ตัว (${line.grade})`)
+  const readyUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial)}`, {
+    needle_req: snr.id || '',
+    step: 'ack',
+  })
+  const stockUrl = buildPWALineUrl(appBaseUrl, '/needle-stock')
+
+  return {
+    type: 'flex',
+    altText: `📦 เข็ม Spare จัดเตรียมแล้ว: เครื่อง ${machine} — กรุณากดรับทราบ`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#065f46',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              { type: 'text', text: 'TextileOps • สโตร์เข็ม', color: '#a7f3d0', size: 'xs', weight: 'bold' },
+              { type: 'text', text: '📦 จัดเตรียมแล้ว', color: '#fbbf24', size: 'xs', align: 'end', weight: 'bold' },
+            ],
+          },
+          { type: 'text', text: '🪡 เข็ม Spare จัดเตรียมเรียบร้อย', weight: 'bold', size: 'md', color: '#ffffff', margin: 'sm' },
+          { type: 'text', text: 'กรุณาตรวจสอบรายการและกดรับทราบเพื่อปิดงาน', size: 'xxs', color: '#d1fae5', margin: 'xs', wrap: true },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '16px',
+        backgroundColor: '#ffffff',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'sm',
+            contents: [
+              spareInfoRow('เลขที่ใบเบิก:', reqNo),
+              spareInfoRow('เครื่องจักร (M/C):', `${machine} (กระบอก: ${serial})`),
+              spareInfoRow('ผู้ขอเบิก:', tech, { color: '#047857' }),
+              spareInfoRow('ผู้จ่ายเข็ม:', issuer),
+              {
+                type: 'box',
+                layout: 'vertical',
+                margin: 'md',
+                paddingAll: '10px',
+                backgroundColor: '#ecfdf5',
+                cornerRadius: '8px',
+                borderColor: '#a7f3d0',
+                borderWidth: '1px',
+                contents: [
+                  { type: 'text', text: '📌 รายการเข็มที่จัดเตรียม:', color: '#047857', size: 'xs', weight: 'bold' },
+                  ...(issuedLines.length > 0
+                    ? issuedLines.map((line) => ({
+                        type: 'text',
+                        text: `• ${line}`,
+                        color: '#064e3b',
+                        size: 'xs',
+                        weight: 'bold',
+                        margin: 'xs',
+                        wrap: true,
+                      }))
+                    : [{ type: 'text', text: '• ตามรายการที่ขอ', color: '#64748b', size: 'xs', margin: 'xs' }]),
+                ],
+              },
+              comment
+                ? {
+                    type: 'box',
+                    layout: 'vertical',
+                    margin: 'xs',
+                    paddingAll: '8px',
+                    backgroundColor: '#f8fafc',
+                    cornerRadius: '6px',
+                    contents: [{ type: 'text', text: `💬 หมายเหตุ: ${comment}`, color: '#475569', size: 'xs', wrap: true }],
+                  }
+                : null,
+            ].filter(Boolean),
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        backgroundColor: '#f8fafc',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#059669',
+            action: { type: 'uri', label: '✅ ตรวจสอบและกดรับทราบ (PWA)', uri: readyUrl },
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            height: 'sm',
+            action: { type: 'uri', label: '📊 ดูสต็อกเข็มทั้งหมด', uri: stockUrl },
+          },
+        ],
+      },
+    },
+  }
+}
+
+/**
+ * Builds the Flex card sent when the technician acknowledges receipt (job closed).
+ */
+export function buildServerSpareNeedleReceivedFlexMessage(snr = {}, appBaseUrl = '') {
+  const serial = snr.cylinder_serial || '—'
+  const reqNo = snr.request_no || snr.id || 'SNR-NEW'
+  const machine = snr.machine_mc || '—'
+  const tech = snr.technician_name || 'ช่าง'
+  const detailUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial)}`, {
+    needle_req: snr.id || '',
+    step: 'view',
+  })
+
+  return {
+    type: 'flex',
+    altText: `🎉 รับเข็ม Spare เรียบร้อย — ปิดงาน ${reqNo} (เครื่อง ${machine})`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0f172a',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              { type: 'text', text: 'TextileOps • สโตร์เข็ม', color: '#94a3b8', size: 'xs', weight: 'bold' },
+              { type: 'text', text: '🎉 ปิดงานแล้ว', color: '#4ade80', size: 'xs', align: 'end', weight: 'bold' },
+            ],
+          },
+          {
+            type: 'text',
+            text: '✅ รับเข็ม Spare เรียบร้อย — ปิดงานสมบูรณ์',
+            weight: 'bold',
+            size: 'md',
+            color: '#ffffff',
+            margin: 'sm',
+            wrap: true,
+          },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '16px',
+        backgroundColor: '#ffffff',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'sm',
+            contents: [
+              spareInfoRow('เลขที่ใบเบิก:', reqNo),
+              spareInfoRow('เครื่องจักร (M/C):', `${machine} (กระบอก: ${serial})`),
+              spareInfoRow('ผู้รับเข็ม:', tech, { color: '#047857' }),
+              spareInfoRow('เวลารับเข็ม:', formatSpareTime(snr.acknowledged_at)),
+              {
+                type: 'box',
+                layout: 'horizontal',
+                margin: 'md',
+                paddingAll: '10px',
+                backgroundColor: '#f0fdf4',
+                cornerRadius: '8px',
+                borderColor: '#bbf7d0',
+                borderWidth: '1px',
+                contents: [
+                  {
+                    type: 'text',
+                    text: '✅ สถานะ: ปิดงานเบิกเข็ม Spare สมบูรณ์',
+                    color: '#15803d',
+                    size: 'xs',
+                    weight: 'bold',
+                    wrap: true,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        backgroundColor: '#f8fafc',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#334155',
+            action: { type: 'uri', label: '📋 เปิดดูรายการ (PWA)', uri: detailUrl },
+          },
+        ],
+      },
+    },
+  }
+}
+
+function buildSpareNeedleText(eventType, snr = {}, appBaseUrl = '') {
+  const reqNo = snr.request_no || snr.id
+  const machine = snr.machine_mc || '-'
+  const tech = snr.technician_name || '-'
+  if (eventType === 'spare_needle_received') {
+    return [
+      `\n🎉 [รับเข็ม Spare เรียบร้อย - ปิดงาน]`,
+      `📋 เลขที่: ${reqNo}`,
+      `🏭 เครื่อง: ${machine}`,
+      `👷 ผู้รับเข็ม: ${tech}`,
+      `⏰ เวลารับเข็ม: ${new Date(snr.acknowledged_at || Date.now()).toLocaleString('th-TH')}`,
+      `✅ สถานะ: ปิดงานเบิกเข็ม Spare สมบูรณ์`,
+    ].join('\n')
+  }
+  const serial = snr.cylinder_serial || ''
+  if (eventType === 'spare_needle_prepared') {
+    const issuedList = spareIssuedItems(snr)
+      .map((line) => `• ${line.name}: ${line.qty} ตัว (${line.grade})`)
+      .join('\n')
+    const readyUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial)}`, {
+      needle_req: snr.id || '',
+      step: 'ack',
+    })
+    return [
+      `\n📦 [เข็ม Spare จัดเตรียมเรียบร้อยแล้ว]`,
+      `📋 เลขที่: ${reqNo}`,
+      `🏭 เครื่อง: ${machine}`,
+      `👷 ผู้ขอเบิก: ${tech}`,
+      `👨‍💼 ผู้จ่ายเข็ม: ${snr.issuer_name || 'สโตร์เข็ม'}`,
+      `🎯 รายการเข็มที่จัดเตรียม:`,
+      issuedList || '- ตามรายการที่ขอ -',
+      snr.issuer_comment ? `💬 หมายเหตุ: ${snr.issuer_comment}` : '',
+      `👉 แตะเพื่อตรวจสอบและกดรับทราบ: ${readyUrl}`,
+    ].filter(Boolean).join('\n')
+  }
+  const directUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial)}`, {
+    needle_req: snr.id || '',
+    step: 'prepare',
+  })
+  return [
+    `\n🪡 [ขอเบิกเข็ม Spare ประจำเครื่อง]`,
+    `📋 เลขที่: ${reqNo}`,
+    `🏭 เครื่อง: ${machine} (กระบอก: ${serial})`,
+    `📐 Gauge: ${snr.gauge || '-'}`,
+    `👷 ผู้ขอเบิก: ${tech} (${snr.shift || 'กะเช้า'})`,
+    `📌 รายการ Track ที่ต้องการ:`,
+    spareTrackTextLines(parseSpareJson(snr.tracks_requested, {})).join('\n') || '- ตามระบุ -',
+    snr.request_comment ? `💬 หมายเหตุ: ${snr.request_comment}` : '',
+    `👉 แตะเพื่อจัดเตรียมเข็ม: ${directUrl}`,
+  ].filter(Boolean).join('\n')
+}
+
+function listSpareSupervisorIds(cfg = {}) {
+  if (Array.isArray(cfg.supervisors) && cfg.supervisors.length > 0) {
+    return cfg.supervisors.map((s) => String(s?.user_id || '').trim()).filter((id) => isValidLineTargetId(id))
+  }
+  const group = String(cfg.target_group_id || '').trim()
+  return isValidLineTargetId(group) ? [group] : []
+}
+
+function listSpareNeedleKeeperIds(cfg = {}) {
+  const ids = []
+  const add = (raw) => {
+    const id = String(raw || '').trim()
+    if (isValidLineTargetId(id) && !ids.includes(id)) ids.push(id)
+  }
+  add(cfg.needle_keeper_user_id)
+  if (Array.isArray(cfg.needle_keepers)) cfg.needle_keepers.forEach((keeper) => add(keeper?.user_id))
+  return ids.length > 0 ? ids : listSpareSupervisorIds(cfg)
+}
+
+async function pushSpareCard(token, targetId, flex, text) {
+  const primary = await sendLinePush(token, targetId, flex)
+  if (primary.ok) return { ok: true, targetId }
+  const fallback = await sendLinePush(token, targetId, { type: 'text', text })
+  return fallback.ok
+    ? { ok: true, targetId }
+    : { ok: false, targetId, error: fallback.error || primary.error }
+}
+
+async function sendSpareLineNotify(notifyToken, text) {
+  try {
+    const params = new URLSearchParams()
+    params.append('message', text)
+    const res = await fetch(LINE_NOTIFY_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Bearer ${notifyToken}`,
+      },
+      body: params.toString(),
+    })
+    return res.ok
+      ? { ok: true, targetId: 'notify' }
+      : { ok: false, targetId: 'notify', error: `LINE Notify HTTP ${res.status}` }
+  } catch (err) {
+    return { ok: false, targetId: 'notify', error: err.message || 'LINE Notify network error' }
+  }
+}
+
+/**
+ * Dispatches spare needle requisition notifications for the QR flow.
+ * - spare_needle_new: request card to needle keepers (fallback: supervisors).
+ * - spare_needle_prepared: prepared card to technician, supervisors and keepers (request must be PREPARED).
+ * - spare_needle_received: closed-job card to supervisors and keepers (request must be COMPLETED).
+ */
+export async function dispatchServerSpareNeedleNotification(db, env = {}, eventType, record = null, origin = '') {
+  const requestId = String(record?.id || '').trim()
+  if (!SPARE_NEEDLE_EVENTS.includes(eventType) || !requestId) {
+    return { ok: false, status: 400, error: 'Missing spare needle request' }
+  }
+  if (!db || typeof db.prepare !== 'function') {
+    return { ok: false, status: 500, error: 'D1 database not configured' }
+  }
+
+  let cfg = {}
+  try {
+    const row = await db.prepare("SELECT value FROM appconfigs WHERE key = 'line_settings' LIMIT 1").first()
+    if (row?.value) cfg = JSON.parse(row.value)
+  } catch (err) {
+    console.warn('[LINE Dispatch] Failed to load line_settings from DB:', err?.message)
+  }
+  if (cfg.is_enabled === false) {
+    return { ok: false, skipped: true, reason: 'LINE notification disabled in settings' }
+  }
+
+  let snr = null
+  try {
+    snr = await db.prepare('SELECT * FROM spare_needle_requests WHERE id = ? LIMIT 1').bind(requestId).first()
+  } catch (err) {
+    console.warn('[LINE Dispatch] Spare needle lookup error:', err?.message)
+  }
+  if (!snr) return { ok: false, status: 404, error: 'ไม่พบคำขอเบิกเข็ม Spare' }
+
+  const requiredStatus = SPARE_NEEDLE_REQUIRED_STATUS[eventType]
+  if (requiredStatus && snr.status !== requiredStatus) {
+    return { ok: false, status: 409, error: 'สถานะคำขอเบิกเข็มไม่ตรงกับเหตุการณ์แจ้งเตือน' }
+  }
+
+  const token = String(env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
+  const notifyToken = String(cfg.needle_keeper_notify_token || cfg.notify_token || '').trim()
+  const appBaseUrl = resolveSpareAppBaseUrl(cfg.app_base_url, origin)
+  const text = buildSpareNeedleText(eventType, snr, appBaseUrl)
+  const supervisorIds = listSpareSupervisorIds(cfg)
+  const keeperIds = listSpareNeedleKeeperIds(cfg)
+
+  let flex
+  let targetIds
+  let pushMode = Boolean(token)
+  if (eventType === 'spare_needle_new') {
+    flex = buildServerSpareNeedleRequestFlexMessage(snr, appBaseUrl)
+    targetIds = keeperIds
+  } else if (eventType === 'spare_needle_prepared') {
+    const techId = await resolveTechnicianLineIdServer(db, cfg, snr.technician_name)
+    flex = buildServerSpareNeedlePreparedFlexMessage(snr, appBaseUrl)
+    targetIds = [...new Set([techId, ...supervisorIds, ...keeperIds].filter(Boolean))]
+    pushMode = pushMode && (cfg.provider === 'line_oa' || !cfg.notify_token)
+  } else {
+    flex = buildServerSpareNeedleReceivedFlexMessage(snr, appBaseUrl)
+    targetIds = [...new Set([...supervisorIds, ...keeperIds])]
+    pushMode = pushMode && (cfg.provider === 'line_oa' || (!cfg.notify_token && !cfg.needle_keeper_notify_token))
+  }
+
+  const outcomes = []
+  if (pushMode && targetIds.length > 0) {
+    outcomes.push(...(await Promise.all(targetIds.map((targetId) => pushSpareCard(token, targetId, flex, text)))))
+  }
+  if (notifyToken && (eventType === 'spare_needle_new' || !pushMode)) {
+    outcomes.push(await sendSpareLineNotify(notifyToken, text))
+  }
+
+  if (outcomes.length === 0) {
+    return { ok: false, skipped: true, reason: 'No LINE token or recipients configured' }
+  }
+  const sent = outcomes.filter((o) => o.ok).length
+  const failed = outcomes.length - sent
+  return sent > 0
+    ? { ok: true, sent, failed }
+    : { ok: false, sent, failed, error: 'ส่งการแจ้งเตือน LINE ไม่สำเร็จ' }
+}
+
+/**
  * Builds rich Flex Message for PM or Center Check completion.
  */
 export function buildServerPMFlexMessage(pmRecord = {}, appBaseUrl = '') {

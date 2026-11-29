@@ -8,6 +8,12 @@ export const PUBLIC_REPAIR_INSERT_POLICY = {
   windowSeconds: 600,
 }
 
+export const PUBLIC_SPARE_INSERT_POLICY = {
+  scope: 'public_spare_needle_insert',
+  limit: 30,
+  windowSeconds: 600,
+}
+
 const CLEANUP_MAX_AGE_SECONDS = 24 * 60 * 60
 
 export function getClientIp(request) {
@@ -28,7 +34,7 @@ export async function buildRateLimitKey({ env, scope, ip }) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-export function buildRateLimitResponse({ request, retryAfter, resetAt }) {
+export function buildRateLimitResponse({ request, retryAfter, resetAt, limit = PUBLIC_REPAIR_INSERT_POLICY.limit }) {
   const body = {
     data: null,
     error: `ส่งคำขอถี่เกินไป กรุณารอ ${retryAfter} วินาทีแล้วลองใหม่`,
@@ -40,7 +46,7 @@ export function buildRateLimitResponse({ request, retryAfter, resetAt }) {
       'Content-Type': 'application/json',
       ...corsHeaders(request),
       'Retry-After': String(retryAfter),
-      'X-RateLimit-Limit': String(PUBLIC_REPAIR_INSERT_POLICY.limit),
+      'X-RateLimit-Limit': String(limit),
       'X-RateLimit-Remaining': '0',
       'X-RateLimit-Reset': String(resetAt),
       'Access-Control-Expose-Headers':
@@ -49,8 +55,8 @@ export function buildRateLimitResponse({ request, retryAfter, resetAt }) {
   })
 }
 
-export async function enforcePublicRepairRateLimit({ context, request, env, db, now = Date.now() }) {
-  const { scope, limit, windowSeconds } = PUBLIC_REPAIR_INSERT_POLICY
+export async function enforcePublicRepairRateLimit({ context, request, env, db, now = Date.now(), policy = PUBLIC_REPAIR_INSERT_POLICY }) {
+  const { scope, limit, windowSeconds } = policy
   try {
     const nowSec = Math.floor(now / 1000)
     const windowStart = Math.floor(nowSec / windowSeconds) * windowSeconds
@@ -65,7 +71,7 @@ export async function enforcePublicRepairRateLimit({ context, request, env, db, 
       .first()
 
     if (row && Number(row.window_start) === windowStart && Number(row.count) >= limit) {
-      return buildRateLimitResponse({ request, retryAfter, resetAt })
+      return buildRateLimitResponse({ request, retryAfter, resetAt, limit })
     }
 
     const upserted = await db
@@ -85,7 +91,7 @@ export async function enforcePublicRepairRateLimit({ context, request, env, db, 
       .first()
 
     if (upserted && Number(upserted.count) > limit) {
-      return buildRateLimitResponse({ request, retryAfter, resetAt })
+      return buildRateLimitResponse({ request, retryAfter, resetAt, limit })
     }
 
     try {
@@ -105,4 +111,8 @@ export async function enforcePublicRepairRateLimit({ context, request, env, db, 
     console.warn('[rate-limit] failing open:', err?.message || err)
     return null
   }
+}
+
+export function enforcePublicSpareRateLimit(args) {
+  return enforcePublicRepairRateLimit({ ...args, policy: PUBLIC_SPARE_INSERT_POLICY })
 }
