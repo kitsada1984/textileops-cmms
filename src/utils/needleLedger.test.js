@@ -12,6 +12,10 @@ import {
   needleActionLabel,
   needleActionBadgeClass,
   sumNeedleLedger,
+  isQrSpareLedgerAction,
+  extractSpareRequestNoFromRemarks,
+  matchSpareRequestForLedgerLog,
+  formatSpareTracksList,
 } from './needleLedger'
 
 describe('classifyNeedleAction', () => {
@@ -160,5 +164,70 @@ describe('ledger reversal helpers', () => {
   it('formats signed quantities for the audit remark', () => {
     expect(formatSignedQty(-10)).toBe('-10')
     expect(formatSignedQty(1500)).toBe('+1,500')
+  })
+})
+
+describe('QR spare needle ledger helpers', () => {
+  it('identifies QR spare needle ledger actions and log objects', () => {
+    expect(isQrSpareLedgerAction('ISSUE_SPARE')).toBe(true)
+    expect(isQrSpareLedgerAction('ISSUE_SPARE_OFF_SYSTEM')).toBe(true)
+    expect(isQrSpareLedgerAction('RETURN_SPARE')).toBe(true)
+    expect(isQrSpareLedgerAction('เบิกออก (Stock Out)')).toBe(false)
+    expect(isQrSpareLedgerAction({ actionType: 'เบิกออก (Stock Out)', stockDetail: 'SPARE' })).toBe(true)
+    expect(isQrSpareLedgerAction({ actionType: 'เบิกออก (Stock Out)', remarks: 'เบิกเข็ม (SNR-20261129-001)' })).toBe(true)
+  })
+
+  it('extracts SNR request number from remarks', () => {
+    expect(extractSpareRequestNoFromRemarks('เบิกเข็ม Spare สำหรับ DG-341M (SNR-20261129-005) โดย พี่ตุ๊ก')).toBe('SNR-20261129-005')
+    expect(extractSpareRequestNoFromRemarks('ยกเลิก/ลบใบเบิก snr-20261129-012 คืนเข็ม')).toBe('SNR-20261129-012')
+    expect(extractSpareRequestNoFromRemarks('รับเข้าปกติ')).toBe('')
+  })
+
+  it('matches ledger log to its originating spare needle request', () => {
+    const requests = [
+      {
+        id: 'req-1',
+        request_no: 'SNR-20261129-001',
+        machine_mc: 'DG-341M',
+        technician_name: 'ช่างเอก',
+        shift: 'กะเช้า',
+        tracks_requested: { dial: { t1: 50 }, cylinder: { t2: 100 } },
+      },
+      {
+        id: 'req-2',
+        request_no: 'SNR-20261129-002',
+        machine_mc: 'SA305-W',
+        technician_name: 'ช่างหนึ่ง',
+        shift: 'กะดึก',
+      },
+    ]
+
+    const logByRemark = {
+      actionType: 'ISSUE_SPARE',
+      remarks: 'เบิกเข็ม Spare สำหรับ DG-341M (SNR-20261129-001) โดย พี่ตุ๊ก',
+      targetMachine: 'DG-341M',
+    }
+    expect(matchSpareRequestForLedgerLog(logByRemark, requests)?.id).toBe('req-1')
+
+    const logById = {
+      actionType: 'ISSUE_SPARE',
+      requestId: 'req-2',
+    }
+    expect(matchSpareRequestForLedgerLog(logById, requests)?.request_no).toBe('SNR-20261129-002')
+  })
+
+  it('formats tracks_requested into display items for Dial and Cylinder', () => {
+    const tracks = {
+      dial: { single: 0, t1: 50, t2: 100, singker: 50 },
+      cylinder: { t1: 150, t2: 0, t3: 50, t4: 0 },
+    }
+    const items = formatSpareTracksList(tracks)
+    expect(items.map((i) => i.text)).toEqual([
+      'Dial T1: 50',
+      'Dial T2: 100',
+      'Dial Singker: 50',
+      'Cyl T1: 150',
+      'Cyl T3: 50',
+    ])
   })
 })

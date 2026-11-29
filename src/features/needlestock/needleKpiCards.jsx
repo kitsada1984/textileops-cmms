@@ -1,10 +1,20 @@
 import { AlertOctagon, Box, CheckCircle2, Clock, ShieldCheck } from 'lucide-react'
 
-export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade }) {
+export function NeedleKpiCards({ kpis, filterGrade, onlyReadyGradeB, setActiveTab, setFilterGrade, setOnlyReadyGradeB }) {
   return (
         <section className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           {/* Total Needles */}
-          <div className="col-span-2 sm:col-span-1 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div
+            onClick={() => {
+              setActiveTab('inventory')
+              setFilterGrade('')
+              setOnlyReadyGradeB?.(false)
+            }}
+            className={`col-span-2 sm:col-span-1 bg-white p-4 rounded-2xl border shadow-xs flex items-center justify-between cursor-pointer transition ${
+              !filterGrade && !onlyReadyGradeB ? 'border-slate-400 ring-2 ring-slate-200' : 'border-slate-200 hover:border-slate-400'
+            }`}
+            title="คลิกเพื่อแสดงชุดเข็มทุกเกรดทั้งหมด"
+          >
             <div>
               <p className="text-xs font-medium text-slate-500">เข็มทั้งหมดในระบบ</p>
               <h3 className="text-2xl font-bold text-slate-800 mt-1">{kpis.totalNeedles.toLocaleString()}</h3>
@@ -17,7 +27,11 @@ export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade
 
           {/* Grade A */}
           <div
-            onClick={() => { setActiveTab('inventory'); setFilterGrade(filterGrade === 'เกรด A' ? '' : 'เกรด A') }}
+            onClick={() => {
+              setActiveTab('inventory')
+              setOnlyReadyGradeB?.(false)
+              setFilterGrade(filterGrade === 'เกรด A' ? '' : 'เกรด A')
+            }}
             className={`bg-gradient-to-br from-emerald-50 to-white p-4 rounded-2xl border shadow-xs flex items-center justify-between cursor-pointer transition ${
               filterGrade === 'เกรด A' ? 'border-emerald-500 ring-2 ring-emerald-200' : 'border-emerald-200 hover:border-emerald-400'
             }`}
@@ -35,9 +49,18 @@ export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade
             </div>
           </div>
 
-          {/* Grade B */}
+          {/* Grade B (Ready to Use) */}
           <div
-            onClick={() => { setActiveTab('inventory'); setFilterGrade(filterGrade === 'เกรด B' ? '' : 'เกรด B') }}
+            onClick={() => {
+              setActiveTab('inventory')
+              if (filterGrade === 'เกรด B') {
+                setFilterGrade('')
+                setOnlyReadyGradeB?.(false)
+              } else {
+                setFilterGrade('เกรด B')
+                setOnlyReadyGradeB?.(true)
+              }
+            }}
             className={`bg-gradient-to-br from-blue-50 to-white p-4 rounded-2xl border shadow-xs flex items-center justify-between cursor-pointer transition ${
               filterGrade === 'เกรด B' ? 'border-blue-500 ring-2 ring-blue-200' : 'border-blue-200 hover:border-blue-400'
             }`}
@@ -45,10 +68,10 @@ export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade
             <div>
               <div className="flex items-center space-x-1.5">
                 <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                <p className="text-xs font-medium text-blue-800">เกรด B (คัดแล้ว)</p>
+                <p className="text-xs font-medium text-blue-800">เกรด B (พร้อมใช้งาน)</p>
               </div>
-              <h3 className="text-2xl font-bold text-blue-700 mt-1">{kpis.gradeBQty.toLocaleString()}</h3>
-              <p className="text-[11px] text-blue-600 mt-0.5">{kpis.gradeBSets} ชุด</p>
+              <h3 className="text-2xl font-bold text-blue-700 mt-1">{(kpis.gradeBReadyQty ?? kpis.gradeBQty).toLocaleString()}</h3>
+              <p className="text-[11px] text-blue-600 mt-0.5">{kpis.gradeBReadySets ?? kpis.gradeBSets} ชุด</p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
               <CheckCircle2 className="w-6 h-6" />
@@ -57,7 +80,11 @@ export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade
 
           {/* Pending Sorting */}
           <div
-            onClick={() => { setActiveTab('inventory'); setFilterGrade(filterGrade === 'รอคัดแยก' ? '' : 'รอคัดแยก') }}
+            onClick={() => {
+              setActiveTab('inventory')
+              setOnlyReadyGradeB?.(false)
+              setFilterGrade(filterGrade === 'รอคัดแยก' ? '' : 'รอคัดแยก')
+            }}
             className={`bg-gradient-to-br from-amber-50 to-white p-4 rounded-2xl border shadow-xs flex items-center justify-between cursor-pointer transition ${
               filterGrade === 'รอคัดแยก' ? 'border-amber-500 ring-2 ring-amber-200' : 'border-amber-200 hover:border-amber-400'
             }`}
@@ -77,7 +104,11 @@ export function NeedleKpiCards({ kpis, filterGrade, setActiveTab, setFilterGrade
 
           {/* Scrap */}
           <div
-            onClick={() => { setActiveTab('inventory'); setFilterGrade(filterGrade === 'ปลดระวาง' ? '' : 'ปลดระวาง') }}
+            onClick={() => {
+              setActiveTab('inventory')
+              setOnlyReadyGradeB?.(false)
+              setFilterGrade(filterGrade === 'ปลดระวาง' ? '' : 'ปลดระวาง')
+            }}
             className={`bg-gradient-to-br from-rose-50 to-white p-4 rounded-2xl border shadow-xs flex items-center justify-between cursor-pointer transition ${
               filterGrade === 'ปลดระวาง' ? 'border-rose-500 ring-2 ring-rose-200' : 'border-rose-200 hover:border-rose-400'
             }`}

@@ -10,7 +10,114 @@
  * type filters, so spare issues never showed up as "เบิกออก".
  */
 
-export const NEEDLE_LEDGER_TYPES = ['all', 'in', 'out', 'adjust', 'scrap', 'other']
+export const NEEDLE_LEDGER_TYPES = ['all', 'qr_spare', 'in', 'out', 'adjust', 'scrap', 'other']
+
+/**
+ * Checks whether a ledger log or actionType came from the QR-scanned spare needle requisition flow.
+ */
+export function isQrSpareLedgerAction(logOrAction) {
+  if (!logOrAction) return false
+  const isObj = typeof logOrAction === 'object'
+  const act = String(isObj ? logOrAction.actionType || '' : logOrAction).trim()
+  if (act === 'ISSUE_SPARE' || act === 'ISSUE_SPARE_OFF_SYSTEM' || act === 'RETURN_SPARE') {
+    return true
+  }
+  if (isObj) {
+    const detail = String(logOrAction.stockDetail || '').trim().toUpperCase()
+    if (detail === 'SPARE' || detail === 'OFF_SYSTEM') return true
+    if (logOrAction.requestNo || logOrAction.requestId) return true
+    if (extractSpareRequestNoFromRemarks(logOrAction.remarks)) return true
+  }
+  return false
+}
+
+/**
+ * Extracts a Spare Needle Request number (e.g. SNR-20261129-001) from a ledger remark string.
+ */
+export function extractSpareRequestNoFromRemarks(remarks = '') {
+  const text = String(remarks || '')
+  const match = text.match(/\b(SNR-[A-Za-z0-9-]+)\b/i)
+  return match ? match[1].toUpperCase() : ''
+}
+
+/**
+ * Matches a ledger entry to its originating QR Spare Needle Request record.
+ */
+export function matchSpareRequestForLedgerLog(log, spareRequests = []) {
+  if (!log || !Array.isArray(spareRequests) || spareRequests.length === 0) return null
+
+  const reqId = String(log.requestId || '').trim()
+  if (reqId) {
+    const byId = spareRequests.find((r) => r && String(r.id) === reqId)
+    if (byId) return byId
+  }
+
+  const reqNo = String(log.requestNo || extractSpareRequestNoFromRemarks(log.remarks) || '').trim().toLowerCase()
+  if (reqNo) {
+    const byNo = spareRequests.find(
+      (r) =>
+        r &&
+        (String(r.request_no || '').trim().toLowerCase() === reqNo ||
+          String(r.id || '').trim().toLowerCase() === reqNo)
+    )
+    if (byNo) return byNo
+  }
+
+  if (!isQrSpareLedgerAction(log)) return null
+
+  const targetMc = String(log.targetMachine || '').trim().toLowerCase()
+  const tech = String(log.technician || '').trim().toLowerCase()
+  const logDate = String(log.dateAction || log.createdAt || '').slice(0, 10)
+
+  if (targetMc) {
+    const candidates = spareRequests.filter(
+      (r) => r && String(r.machine_mc || '').trim().toLowerCase() === targetMc
+    )
+    if (candidates.length === 1) return candidates[0]
+    const byTechAndDate = candidates.find((r) => {
+      const rTech = String(r.technician_name || '').trim().toLowerCase()
+      const rDate = String(r.prepared_at || r.created_at || '').slice(0, 10)
+      return (!tech || rTech === tech) && (!logDate || !rDate || rDate === logDate)
+    })
+    if (byTechAndDate) return byTechAndDate
+  }
+
+  return null
+}
+
+/**
+ * Formats tracks_requested ({ dial, cylinder }) into a normalized list of requested track items.
+ */
+export function formatSpareTracksList(tracksRequested) {
+  if (!tracksRequested || typeof tracksRequested !== 'object') return []
+  const dial = tracksRequested.dial || {}
+  const cyl = tracksRequested.cylinder || {}
+  const items = []
+
+  const pushIfPositive = (key, label, rawQty, group) => {
+    const quantity = parseInt(rawQty, 10) || 0
+    if (quantity > 0) {
+      items.push({
+        key,
+        label,
+        quantity,
+        group,
+        text: `${label}: ${quantity}`,
+      })
+    }
+  }
+
+  pushIfPositive('dial_single', 'Dial Single', dial.single, 'dial')
+  pushIfPositive('dial_t1', 'Dial T1', dial.t1, 'dial')
+  pushIfPositive('dial_t2', 'Dial T2', dial.t2, 'dial')
+  pushIfPositive('dial_singker', 'Dial Singker', dial.singker || dial.sinker, 'dial')
+  pushIfPositive('cyl_t1', 'Cyl T1', cyl.t1, 'cylinder')
+  pushIfPositive('cyl_t2', 'Cyl T2', cyl.t2, 'cylinder')
+  pushIfPositive('cyl_t3', 'Cyl T3', cyl.t3, 'cylinder')
+  pushIfPositive('cyl_t4', 'Cyl T4', cyl.t4, 'cylinder')
+
+  return items
+}
 
 /** @returns {'in'|'out'|'adjust'|'scrap'|'other'} */
 export function classifyNeedleAction(actionType) {

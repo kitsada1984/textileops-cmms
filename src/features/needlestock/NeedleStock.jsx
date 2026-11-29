@@ -9,7 +9,7 @@ import {
   ArrowDownLeft, ArrowUpRight, SlidersHorizontal, Trash2,
   Search, ChevronRight, X, RotateCw, RotateCcw, Download, PlusCircle, ArrowLeftRight,
   Edit3, History, Camera, Upload, ZoomIn, ZoomOut, RefreshCw, Check, Sparkles, MapPin,
-  ChevronDown, Image as ImageIcon, Cloud, ExternalLink, CheckCircle
+  ChevronDown, Image as ImageIcon, Cloud, ExternalLink, CheckCircle, QrCode
 } from 'lucide-react'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useToast } from '../../components/ui/Toast'
@@ -26,6 +26,10 @@ import {
   buildVoidLedgerEntry,
   needleStatusForQuantity,
   formatSignedQty,
+  isQrSpareLedgerAction,
+  extractSpareRequestNoFromRemarks,
+  matchSpareRequestForLedgerLog,
+  formatSpareTracksList,
 } from '../../utils/needleLedger'
 import {
   NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleSet, normalizeNeedleLog
@@ -73,16 +77,17 @@ export default function NeedleStock() {
   const [selectedDeleteReq, setSelectedDeleteReq] = useState(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
 
-  // Inventory Filters
+  // Inventory Filters (Default: เกรด B ที่พร้อมใช้งาน คงเหลือ > 0)
   const [searchQuery, setSearchQuery] = useState('')
   const [filterLocation, setFilterLocation] = useState('')
-  const [filterGrade, setFilterGrade] = useState('')
+  const [filterGrade, setFilterGrade] = useState('เกรด B')
+  const [onlyReadyGradeB, setOnlyReadyGradeB] = useState(true)
   const [filterMachineType, setFilterMachineType] = useState('')
   const [filterGauge, setFilterGauge] = useState('')
   const [onlyLowStock, setOnlyLowStock] = useState(false)
 
   // Ledger Filters
-  const [ledgerTypeFilter, setLedgerTypeFilter] = useState('all') // 'all' | 'in' | 'out' | 'adjust' | 'scrap'
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState('all') // 'all' | 'qr_spare' | 'in' | 'out' | 'adjust' | 'scrap'
   const [ledgerSearchQuery, setLedgerSearchQuery] = useState('')
 
   // Modals state
@@ -311,6 +316,10 @@ export default function NeedleStock() {
               qtyChange: `+${returnQty}`,
               balanceAfter: newBal,
               stockDetail: 'SPARE',
+              requestId: req.id,
+              requestNo: req.request_no,
+              shift: req.shift,
+              tracksRequested: req.tracks_requested,
             })
           }
         }
@@ -347,6 +356,8 @@ export default function NeedleStock() {
     let gradeASets = 0
     let gradeBQty = 0
     let gradeBSets = 0
+    let gradeBReadyQty = 0
+    let gradeBReadySets = 0
     let waitQty = 0
     let waitSets = 0
     let scrapQty = 0
@@ -362,6 +373,10 @@ export default function NeedleStock() {
       } else if (s.grade === 'เกรด B') {
         gradeBQty += qty
         gradeBSets++
+        if (qty > 0) {
+          gradeBReadyQty += qty
+          gradeBReadySets++
+        }
       } else if (s.grade === 'รอคัดแยก') {
         waitQty += qty
         waitSets++
@@ -385,6 +400,8 @@ export default function NeedleStock() {
       gradeASets,
       gradeBQty,
       gradeBSets,
+      gradeBReadyQty,
+      gradeBReadySets,
       waitQty,
       waitSets,
       scrapQty,
@@ -401,7 +418,9 @@ export default function NeedleStock() {
   const filteredSets = useMemo(() => {
     const q = searchQuery.toLowerCase().trim()
     return needleSets.filter(item => {
-      if (onlyLowStock && (parseInt(item.quantity, 10) || 0) > 100) return false
+      const qty = parseInt(item.quantity, 10) || 0
+      if (onlyReadyGradeB && (item.grade !== 'เกรด B' || qty <= 0)) return false
+      if (onlyLowStock && qty > 100) return false
       if (filterLocation && item.location !== filterLocation) return false
       if (filterGrade && item.grade !== filterGrade) return false
       if (filterMachineType && item.machineType !== filterMachineType) return false
@@ -413,22 +432,34 @@ export default function NeedleStock() {
       }
       return true
     })
-  }, [needleSets, searchQuery, filterLocation, filterGrade, filterMachineType, filterGauge, onlyLowStock])
+  }, [needleSets, searchQuery, filterLocation, filterGrade, filterMachineType, filterGauge, onlyLowStock, onlyReadyGradeB])
+
+  // Count of QR Spare movements in Ledger
+  const qrSpareLogCount = useMemo(
+    () => historyLogs.filter((l) => isQrSpareLedgerAction(l)).length,
+    [historyLogs]
+  )
 
   // Filtered Ledger
   const filteredLedger = useMemo(() => {
     const q = ledgerSearchQuery.toLowerCase().trim()
     return historyLogs.filter(log => {
       const act = log.actionType || ''
-      if (ledgerTypeFilter !== 'all' && classifyNeedleAction(act) !== ledgerTypeFilter) return false
+      const isQr = isQrSpareLedgerAction(log)
+      if (ledgerTypeFilter === 'qr_spare' && !isQr) return false
+      if (ledgerTypeFilter !== 'all' && ledgerTypeFilter !== 'qr_spare' && classifyNeedleAction(act) !== ledgerTypeFilter) return false
 
       if (q) {
-        const text = `${log.setId} ${log.targetMachine} ${log.technician} ${log.actionType} ${log.remarks} ${log.scrapReason} ${log.sourceFrom}`.toLowerCase()
+        const matchedReq = matchSpareRequestForLedgerLog(log, spareRequests)
+        const tracksText = formatSpareTracksList(log.tracksRequested || matchedReq?.tracks_requested).map((t) => t.text).join(' ')
+        const reqNo = log.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(log.remarks) || ''
+        const issuer = log.issuerName || matchedReq?.issuer_name || ''
+        const text = `${log.setId} ${log.targetMachine} ${log.technician} ${log.actionType} ${log.remarks} ${log.scrapReason} ${log.sourceFrom} ${reqNo} ${tracksText} ${issuer}`.toLowerCase()
         if (!text.includes(q)) return false
       }
       return true
     })
-  }, [historyLogs, ledgerTypeFilter, ledgerSearchQuery])
+  }, [historyLogs, ledgerTypeFilter, ledgerSearchQuery, spareRequests])
 
   // Grade badge helper
   const renderGradeBadge = (grade) => {
@@ -494,24 +525,33 @@ export default function NeedleStock() {
 
   const exportLedgerCSV = () => {
     const headers = [
-      'Log_ID', 'Set_ID', 'Action_Type', 'Date_Action', 'Qty_Change', 'Balance_After',
-      'Target_Machine', 'Source_From', 'Scrap_Reason', 'Stock_Detail', 'Technician', 'Remarks', 'Created_At'
+      'Log_ID', 'Set_ID', 'Action_Type', 'QR_Request_No', 'Tracks_Requested', 'Date_Action', 'Qty_Change', 'Balance_After',
+      'Target_Machine', 'Source_From', 'Scrap_Reason', 'Stock_Detail', 'Technician', 'Issuer', 'Remarks', 'Created_At'
     ]
-    const rows = filteredLedger.map(l => [
-      `"${l.logId || ''}"`,
-      `"${l.setId || ''}"`,
-      `"${l.actionType || ''}"`,
-      `"${l.dateAction || ''}"`,
-      l.qtyChange || 0,
-      l.balanceAfter || 0,
-      `"${l.targetMachine || ''}"`,
-      `"${l.sourceFrom || ''}"`,
-      `"${l.scrapReason || ''}"`,
-      `"${l.stockDetail || ''}"`,
-      `"${l.technician || ''}"`,
-      `"${(l.remarks || '').replace(/"/g, '""')}"`,
-      `"${l.createdAt || ''}"`,
-    ])
+    const rows = filteredLedger.map(l => {
+      const matchedReq = matchSpareRequestForLedgerLog(l, spareRequests)
+      const reqNo = l.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(l.remarks) || ''
+      const tracksText = formatSpareTracksList(l.tracksRequested || matchedReq?.tracks_requested).map((t) => t.text).join(' | ')
+      const issuer = l.issuerName || matchedReq?.issuer_name || ''
+      return [
+        `"${l.logId || ''}"`,
+        `"${l.setId || ''}"`,
+        `"${l.actionType || ''}"`,
+        `"${reqNo}"`,
+        `"${tracksText.replace(/"/g, '""')}"`,
+        `"${l.dateAction || ''}"`,
+        l.qtyChange || 0,
+        l.balanceAfter || 0,
+        `"${l.targetMachine || matchedReq?.machine_mc || ''}"`,
+        `"${l.sourceFrom || ''}"`,
+        `"${l.scrapReason || ''}"`,
+        `"${l.stockDetail || ''}"`,
+        `"${l.technician || ''}"`,
+        `"${issuer.replace(/"/g, '""')}"`,
+        `"${(l.remarks || '').replace(/"/g, '""')}"`,
+        `"${l.createdAt || ''}"`,
+      ]
+    })
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
@@ -662,7 +702,7 @@ export default function NeedleStock() {
         )}
 
         {/* TOP KPI CARDS */}
-      <NeedleKpiCards kpis={kpis} filterGrade={filterGrade} setActiveTab={setActiveTab} setFilterGrade={setFilterGrade} />
+      <NeedleKpiCards kpis={kpis} filterGrade={filterGrade} onlyReadyGradeB={onlyReadyGradeB} setActiveTab={setActiveTab} setFilterGrade={setFilterGrade} setOnlyReadyGradeB={setOnlyReadyGradeB} />
 
 
         {/* STOCK ACTIVITY STRIP */}
@@ -673,7 +713,7 @@ export default function NeedleStock() {
         {activeTab === 'inventory' && (
           <div className="space-y-6">
             {/* SEARCH & FILTERS TOOLBAR */}
-      <NeedleToolbar searchQuery={searchQuery} setSearchQuery={setSearchQuery} filterLocation={filterLocation} setFilterLocation={setFilterLocation} filterGrade={filterGrade} setFilterGrade={setFilterGrade} filterMachineType={filterMachineType} setFilterMachineType={setFilterMachineType} filterGauge={filterGauge} setFilterGauge={setFilterGauge} viewMode={viewMode} setViewMode={setViewMode} filteredSets={filteredSets} onlyLowStock={onlyLowStock} setOnlyLowStock={setOnlyLowStock} />
+      <NeedleToolbar searchQuery={searchQuery} setSearchQuery={setSearchQuery} filterLocation={filterLocation} setFilterLocation={setFilterLocation} filterGrade={filterGrade} setFilterGrade={setFilterGrade} filterMachineType={filterMachineType} setFilterMachineType={setFilterMachineType} filterGauge={filterGauge} setFilterGauge={setFilterGauge} viewMode={viewMode} setViewMode={setViewMode} filteredSets={filteredSets} onlyLowStock={onlyLowStock} setOnlyLowStock={setOnlyLowStock} onlyReadyGradeB={onlyReadyGradeB} setOnlyReadyGradeB={setOnlyReadyGradeB} />
 
 
             {/* CONTENT: LOADING / EMPTY / GRID / TABLE */}
@@ -980,6 +1020,19 @@ export default function NeedleStock() {
           <section className="space-y-4">
             {/* Ledger Toolbar */}
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+              {/* Header Bar: บันทึกการเคลื่อนไหวสต็อกจากการเบิกเข็มที่สแกนผ่าน QR */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span className="text-xs sm:text-sm font-bold text-slate-800">
+                    บันทึกการเคลื่อนไหวสต็อก & การเบิกเข็มที่สแกนผ่าน QR
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    เบิกผ่าน QR {qrSpareLogCount} รายการ
+                  </span>
+                </div>
+              </div>
+
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 {/* Movement Type Filter Pills */}
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -991,6 +1044,23 @@ export default function NeedleStock() {
                     }`}
                   >
                     ทั้งหมด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLedgerTypeFilter('qr_spare')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
+                      ledgerTypeFilter === 'qr_spare'
+                        ? 'bg-indigo-600 text-white font-bold shadow-xs'
+                        : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>เบิกผ่าน QR (Spare)</span>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      ledgerTypeFilter === 'qr_spare' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'
+                    }`}>
+                      {qrSpareLogCount}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1042,7 +1112,7 @@ export default function NeedleStock() {
                       type="text"
                       value={ledgerSearchQuery}
                       onChange={(e) => setLedgerSearchQuery(e.target.value)}
-                      placeholder="ค้นหา: รหัสชุด, เครื่อง, ช่าง, สาเหตุ"
+                      placeholder="ค้นหา: เลขใบเบิก QR, รหัสชุด, เครื่อง, ช่าง"
                       className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 transition"
                     />
                   </div>
@@ -1083,12 +1153,12 @@ export default function NeedleStock() {
                     <tr>
                       <th className="p-3.5">วัน-เวลา</th>
                       <th className="p-3.5">รหัสชุดเข็ม</th>
-                      <th className="p-3.5">ประเภทรายการ</th>
-                      <th className="p-3.5">รายละเอียด</th>
+                      <th className="p-3.5">ประเภทรายการ / ใบเบิก QR</th>
+                      <th className="p-3.5">รายละเอียด / Track ที่เบิก</th>
                       <th className="p-3.5 text-right">จำนวนที่เปลี่ยน</th>
                       <th className="p-3.5 text-right">คงเหลือหลังทำ</th>
-                      <th className="p-3.5">ปลายทาง / ที่มา / สาเหตุ</th>
-                      <th className="p-3.5">ผู้ทำรายการ</th>
+                      <th className="p-3.5">เครื่องจักร / ที่มา / สาเหตุ</th>
+                      <th className="p-3.5">ช่างผู้เบิก / ผู้ทำรายการ</th>
                       <th className="p-3.5 text-center">รูปถ่ายหลักฐาน</th>
                       <th className="p-3.5 text-center">ยกเลิกรายการ</th>
                     </tr>
@@ -1096,7 +1166,7 @@ export default function NeedleStock() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredLedger.length === 0 ? (
                       <tr>
-                        <td colSpan="9" className="py-16 text-center text-slate-400">
+                        <td colSpan="10" className="py-16 text-center text-slate-400">
                           <Package className="w-10 h-10 mx-auto mb-2 opacity-50" />
                           <p className="font-semibold text-slate-600">ไม่พบรายการเคลื่อนไหวสต็อก</p>
                           <p className="text-[11px] text-slate-400 mt-0.5">ลองปรับตัวกรอง หรือทำรายการสต็อกใหม่</p>
@@ -1109,6 +1179,13 @@ export default function NeedleStock() {
                         const isPlus = change > 0
                         const hasImages = log.images && log.images.length > 0
                         const firstImg = hasImages ? extractImageUrl(log.images[0]) : ''
+                        const isQr = isQrSpareLedgerAction(log)
+                        const matchedReq = matchSpareRequestForLedgerLog(log, spareRequests)
+                        const reqNo = log.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(log.remarks) || ''
+                        const tracksList = formatSpareTracksList(log.tracksRequested || matchedReq?.tracks_requested)
+                        const shift = log.shift || matchedReq?.shift || ''
+                        const issuer = log.issuerName || matchedReq?.issuer_name || ''
+                        const targetMc = log.targetMachine || matchedReq?.machine_mc || ''
 
                         const typeBadgeClass = needleActionBadgeClass(act)
 
@@ -1121,12 +1198,55 @@ export default function NeedleStock() {
                               {log.setId}
                             </td>
                             <td className="p-3.5">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs border ${typeBadgeClass}`}>
-                                {needleActionLabel(act)}
-                              </span>
+                              <div className="flex flex-col items-start gap-1">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs border ${typeBadgeClass}`}>
+                                  {needleActionLabel(act)}
+                                </span>
+                                {isQr && (
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                                      <QrCode className="w-3 h-3" />
+                                      <span>สแกน QR</span>
+                                    </span>
+                                    {reqNo && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (matchedReq) {
+                                            setSelectedSpareReq(matchedReq)
+                                            setPrepareModalOpen(true)
+                                          }
+                                        }}
+                                        className={`font-mono text-[11px] font-bold ${
+                                          matchedReq ? 'text-indigo-700 hover:underline cursor-pointer' : 'text-slate-600'
+                                        }`}
+                                        title={matchedReq ? 'คลิกเพื่อดูรายละเอียดใบเบิก QR' : reqNo}
+                                      >
+                                        {reqNo}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3.5">
                               <span className="font-semibold text-slate-700">{log.stockDetail || 'PM'}</span>
+                              {tracksList.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {tracksList.map((tr) => (
+                                    <span
+                                      key={tr.key}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                        tr.group === 'dial'
+                                          ? 'bg-blue-50 text-blue-700 border border-blue-200/70'
+                                          : 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                                      }`}
+                                    >
+                                      {tr.text}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               {log.remarks && <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">{log.remarks}</p>}
                             </td>
                             <td className="p-3.5 text-right font-bold">
@@ -1138,13 +1258,26 @@ export default function NeedleStock() {
                               {log.balanceAfter?.toLocaleString() ?? '-'}
                             </td>
                             <td className="p-3.5 text-xs text-slate-600">
-                              {log.targetMachine && <span>เครื่อง: <strong>{log.targetMachine}</strong></span>}
+                              {targetMc && (
+                                <div>
+                                  <span>เครื่อง: <strong>{targetMc}</strong></span>
+                                  {matchedReq?.gauge && <span className="ml-1 text-sky-600 font-semibold">({matchedReq.gauge})</span>}
+                                </div>
+                              )}
                               {log.sourceFrom && <span>แหล่งที่มา: {log.sourceFrom}</span>}
                               {log.scrapReason && <span className="text-rose-600 font-medium">สาเหตุ: {log.scrapReason}</span>}
-                              {!log.targetMachine && !log.sourceFrom && !log.scrapReason && '-'}
+                              {!targetMc && !log.sourceFrom && !log.scrapReason && '-'}
                             </td>
-                            <td className="p-3.5 text-xs text-slate-700 font-medium">
-                              {log.technician || '-'}
+                            <td className="p-3.5 text-xs text-slate-700">
+                              <div className="font-medium">
+                                {log.technician || '-'}
+                                {shift && <span className="text-[11px] text-slate-500 ml-1">({shift})</span>}
+                              </div>
+                              {issuer && (
+                                <div className="text-[11px] text-slate-500">
+                                  ผู้จ่าย: <span className="font-semibold text-slate-700">{issuer}</span>
+                                </div>
+                              )}
                             </td>
                             <td className="p-3.5 text-center">
                               {hasImages ? (

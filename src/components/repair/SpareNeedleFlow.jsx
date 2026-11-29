@@ -1133,11 +1133,16 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             quantity: deductQty,
             dateAction: new Date().toISOString().slice(0, 10),
             technician: snr.technician_name,
-            remarks: `จ่ายเข็ม Spare นอกระบบ: ${item.needleModel} (${deductQty} ตัว) สำหรับ ${snr.machine_mc} โดย ${issuerName}${item.note ? ` [หมายเหตุ: ${item.note}]` : ''}`,
+            remarks: `จ่ายเข็ม Spare นอกระบบ: ${item.needleModel} (${deductQty} ตัว) สำหรับ ${snr.machine_mc}${snr.request_no ? ` (${snr.request_no})` : ''} โดย ${issuerName}${item.note ? ` [หมายเหตุ: ${item.note}]` : ''}`,
             targetMachine: snr.machine_mc,
             qtyChange: `-${deductQty}`,
             balanceAfter: 0,
             stockDetail: 'OFF_SYSTEM',
+            requestId: snr.id,
+            requestNo: snr.request_no,
+            shift: snr.shift,
+            issuerName: issuerName.trim(),
+            tracksRequested: snr.tracks_requested,
           })
         } else {
           // In-system item: deduct from needle_sets and record history
@@ -1169,6 +1174,11 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
               qtyChange: `-${deductQty}`,
               balanceAfter: newBal,
               stockDetail: 'SPARE',
+              requestId: snr.id,
+              requestNo: snr.request_no,
+              shift: snr.shift,
+              issuerName: issuerName.trim(),
+              tracksRequested: snr.tracks_requested,
             })
           }
         }
