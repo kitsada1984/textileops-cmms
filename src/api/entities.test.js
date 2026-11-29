@@ -328,6 +328,45 @@ describe('SpareNeedleRequest Entities & Normalizer', () => {
     expect(typeof SpareNeedleRequestAPI.getById).toBe('function')
     expect(typeof SpareNeedleRequestAPI.delete).toBe('function')
   })
+
+  it('auto-transitions PREPARED status to COMPLETED after 24 hours have elapsed', () => {
+    const nowMs = new Date('2026-11-29T12:00:00.000Z').getTime()
+
+    // 12 hours old -> remains PREPARED
+    const recentReq = normalizeSpareNeedleRequest(
+      {
+        id: 'SNR-RECENT',
+        status: 'PREPARED',
+        prepared_at: '2026-11-29T00:00:00.000Z',
+      },
+      nowMs
+    )
+    expect(recentReq.status).toBe('PREPARED')
+    expect(recentReq.acknowledged_at).toBeNull()
+
+    // 24 hours old -> transitions to COMPLETED
+    const expired24hReq = normalizeSpareNeedleRequest(
+      {
+        id: 'SNR-EXPIRED-24H',
+        status: 'PREPARED',
+        prepared_at: '2026-11-28T12:00:00.000Z',
+      },
+      nowMs
+    )
+    expect(expired24hReq.status).toBe('COMPLETED')
+    expect(expired24hReq.acknowledged_at).toBe('2026-11-29T12:00:00.000Z')
+
+    // PENDING requests older than 24 hours remain PENDING
+    const oldPendingReq = normalizeSpareNeedleRequest(
+      {
+        id: 'SNR-OLD-PENDING',
+        status: 'PENDING',
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs
+    )
+    expect(oldPendingReq.status).toBe('PENDING')
+  })
 })
 
 describe('normalizeNeedleSet quantity precedence', () => {

@@ -15,8 +15,6 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
 
       {/* 0. NEEDLE KEEPER CONFIG MODAL */}
       <KeeperConfigBridge keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} toast={toast} />
-import { VoidConfirmModal } from './voidConfirmModal.jsx'
-
 
       {/* 0.1 CREATE SPARE NEEDLE REQUEST MODAL */}
       <CreateSpareNeedleModal

@@ -1153,8 +1153,26 @@ export const CenterCheckStandardsAPI = {
 }
 
 /* ── Spare Needle Requests API (เบิกเข็ม Spare ประจำเครื่องจักร) ── */
-export function normalizeSpareNeedleRequest(item = {}) {
+export const SPARE_NEEDLE_AUTO_COMPLETE_MS = 24 * 60 * 60 * 1000 // 24 ชั่วโมง
+
+export function isPreparedSpareRequestExpired24h(item = {}, nowMs = Date.now()) {
+  if (!item || item.status !== 'PREPARED') return false
+  const refDateStr = item.prepared_at || item.updated_at || item.created_at || ''
+  if (!refDateStr) return false
+  const refMs = new Date(refDateStr).getTime()
+  return Number.isFinite(refMs) && nowMs - refMs >= SPARE_NEEDLE_AUTO_COMPLETE_MS
+}
+
+export function normalizeSpareNeedleRequest(item = {}, nowMs = Date.now()) {
   const id = item.id || item.request_no || `SNR-${Date.now()}`
+  const autoCompleted = isPreparedSpareRequestExpired24h(item, nowMs)
+  const refDateStr = item.prepared_at || item.updated_at || item.created_at || ''
+  const refMs = refDateStr ? new Date(refDateStr).getTime() : NaN
+  const autoAckAt =
+    autoCompleted && Number.isFinite(refMs)
+      ? new Date(refMs + SPARE_NEEDLE_AUTO_COMPLETE_MS).toISOString()
+      : new Date(nowMs).toISOString()
+
   return {
     ...item,
     id,
@@ -1174,7 +1192,7 @@ export function normalizeSpareNeedleRequest(item = {}) {
         : { dial: { t1: 0, t2: 0, singker: 0 }, cylinder: { t1: 0, t2: 0, t3: 0, t4: 0 } }
     })(),
     request_comment: item.request_comment || '',
-    status: item.status || 'PENDING', // PENDING | PREPARED | COMPLETED | CANCELLED
+    status: autoCompleted ? 'COMPLETED' : (item.status || 'PENDING'), // PENDING | PREPARED | COMPLETED | CANCELLED
     issued_items: (() => {
       let v = item.issued_items
       if (typeof v === 'string') {
@@ -1185,7 +1203,7 @@ export function normalizeSpareNeedleRequest(item = {}) {
     issuer_name: item.issuer_name || '',
     issuer_comment: item.issuer_comment || '',
     prepared_at: item.prepared_at || null,
-    acknowledged_at: item.acknowledged_at || null,
+    acknowledged_at: item.acknowledged_at || (autoCompleted ? autoAckAt : null),
     created_at: item.created_at || new Date().toISOString(),
     updated_at: item.updated_at || new Date().toISOString(),
   }
@@ -1201,8 +1219,24 @@ export const SpareNeedleRequestAPI = {
         .select('*')
         .order('created_at', { ascending: false })
       if (!error && Array.isArray(data)) {
-        try { localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(data)) } catch {}
-        return data.map(normalizeSpareNeedleRequest)
+        const normalized = data.map((row) => normalizeSpareNeedleRequest(row))
+        // Sync any PREPARED requests that passed 24 hours back to DB as COMPLETED in background
+        data.forEach((rawRow, idx) => {
+          if (rawRow?.status === 'PREPARED' && normalized[idx]?.status === 'COMPLETED') {
+            Promise.resolve(
+              db
+                .from('spare_needle_requests')
+                .update({
+                  status: 'COMPLETED',
+                  acknowledged_at: normalized[idx].acknowledged_at,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', normalized[idx].id)
+            ).catch(() => {})
+          }
+        })
+        try { localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(normalized)) } catch {}
+        return normalized
       }
     } catch (e) {
       console.warn('spare_needle_requests table load error, falling back to sys config:', e)
@@ -1213,7 +1247,15 @@ export const SpareNeedleRequestAPI = {
       localCacheKey: 'txops_tbl_spare_needle_requests',
       defaultValue: [],
     })
-    return (fallbackList || []).map(normalizeSpareNeedleRequest)
+    const rawFallback = Array.isArray(fallbackList) ? fallbackList : []
+    const normalizedFallback = rawFallback.map((row) => normalizeSpareNeedleRequest(row))
+    const hadExpired = rawFallback.some(
+      (rawRow, idx) => rawRow?.status === 'PREPARED' && normalizedFallback[idx]?.status === 'COMPLETED'
+    )
+    if (hadExpired) {
+      SpareNeedleRequestAPI.saveAll(normalizedFallback).catch(() => {})
+    }
+    return normalizedFallback
   },
   saveAll: async (recordsList) => {
     if (!recordsList || recordsList.length === 0) {
