@@ -42,6 +42,7 @@ import { StockTransactionModal, NeedleImage, NEEDLE_IMAGE_FOLDER } from './Stock
 import { NeedleStockTabs } from './needleStockTabs.jsx'
 import { SpareNeedleMonthlySummary } from './SpareNeedleMonthlySummary.jsx'
 import TrackNeedleConfigModal from '../../components/repair/TrackNeedleConfigModal'
+import GrozNeedleReferenceModal from '../../components/repair/GrozNeedleReferenceModal'
 
 
 export default function NeedleStock() {
@@ -67,6 +68,7 @@ export default function NeedleStock() {
   const [selectedSpareReq, setSelectedSpareReq] = useState(null)
   const [keeperConfigModalOpen, setKeeperConfigModalOpen] = useState(false)
   const [trackConfigModalOpen, setTrackConfigModalOpen] = useState(false)
+  const [grozRefModalOpen, setGrozRefModalOpen] = useState(false)
   const [createSpareModalOpen, setCreateSpareModalOpen] = useState(false)
   const [editSpareModalOpen, setEditSpareModalOpen] = useState(false)
   const [selectedEditReq, setSelectedEditReq] = useState(null)
@@ -632,6 +634,15 @@ export default function NeedleStock() {
 
         {/* Header Action Buttons in Scrollable/Responsive Strip */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 flex-nowrap w-full sm:w-auto justify-start sm:justify-end">
+          <button
+            type="button"
+            onClick={() => setGrozRefModalOpen(true)}
+            className="px-3 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
+            title="ดูตารางอ้างอิงรหัสเข็ม & ซิงเกอร์ Groz-Beckert แยกตามผู้ผลิต รุ่น และเครื่องจักร"
+          >
+            <span>📘 ตารางรหัสเข็ม Groz</span>
+          </button>
+
           <button
             type="button"
             onClick={() => loadData(true)}
@@ -1506,6 +1517,11 @@ export default function NeedleStock() {
       <TrackNeedleConfigModal
         isOpen={trackConfigModalOpen}
         onClose={() => setTrackConfigModalOpen(false)}
+      />
+
+      <GrozNeedleReferenceModal
+        isOpen={grozRefModalOpen}
+        onClose={() => setGrozRefModalOpen(false)}
       />
 
       <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />

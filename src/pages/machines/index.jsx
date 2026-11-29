@@ -8,6 +8,7 @@ import MachinesDesktopView from './MachinesDesktopView'
 import MachinesTabletView from './MachinesTabletView'
 import MachinesMobileView from './MachinesMobileView'
 import YarnBeltsView from './YarnBeltsView'
+import GrozNeedlesView from './GrozNeedlesView'
 
 import Modal from '../../components/ui/Modal'
 import DetailDrawer from '../../components/ui/DetailDrawer'
@@ -90,11 +91,25 @@ export default function MachinesPage() {
           <Disc size={16} className="shrink-0" />
           <span className="whitespace-nowrap">สายพานส่งด้าย (เทป 1-5)</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('groz_needles')}
+          className={`tab-pill flex-1 min-w-[190px] sm:min-w-[220px] h-11 justify-center whitespace-nowrap text-center ${
+            activeTab === 'groz_needles' ? 'tab-pill-active' : ''
+          }`}
+          data-testid="tab-groz-needles"
+        >
+          <Layers size={16} className="shrink-0" />
+          <span className="whitespace-nowrap">รหัสเข็ม Groz-Beckert (ผู้ผลิต / รุ่น)</span>
+        </button>
       </div>
 
       {/* ── 1. ACTIVE PRESENTATION VIEW ───────────────────────── */}
       {activeTab === 'yarn_belts' ? (
         <YarnBeltsView logic={logic} />
+      ) : activeTab === 'groz_needles' ? (
+        <GrozNeedlesView logic={logic} />
       ) : (
         <>
           {device === 'mobile' && <MachinesMobileView logic={logic} />}
