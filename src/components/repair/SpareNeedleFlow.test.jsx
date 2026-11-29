@@ -199,165 +199,127 @@ describe('SpareNeedleFlow Components', () => {
     expect(within(dialTrack2).getByText('150 ตัว')).toBeInTheDocument()
   })
 
-  it('StepPrepareSpareNeedle allows selecting machine before needle set and filters correctly', async () => {
-    const mockStock = [
-      { id: '1', setId: 'NS-001', machineId: 'DG-341M', needleModel: 'Model DG 1', gauge: '28G', grade: 'A', quantity: 100 },
-      { id: '2', setId: 'NS-002', machineId: 'DG-341M', needleModel: 'Model DG 2', gauge: '28G', grade: 'B', quantity: 50 },
-      { id: '3', setId: 'NS-003', machineId: 'SA-302M', needleModel: 'Model SA 1', gauge: '28G', grade: 'A', quantity: 80 },
-    ]
-    NeedleSetAPI.list.mockResolvedValue(mockStock)
-
+  it('StepPrepareSpareNeedle renders scanned machine details and auto-resolves needle codes for requested tracks', async () => {
     const snr = {
       id: 'SNR-001',
       request_no: 'SNR-260924-001',
-      machine_mc: 'DG-341M',
-      gauge: '28G',
+      machine_mc: 'DP-348M',
+      gauge: '44G',
       technician_name: 'ช่างหนึ่ง',
       shift: 'กะเช้า',
       created_at: new Date().toISOString(),
-      tracks_requested: { cylinder: { t1: 50 } },
+      tracks_requested: {
+        dial: { t1: 50, t2: 50 },
+        cylinder: { t1: 100, t2: 100 },
+      },
     }
 
     render(
       <StepPrepareSpareNeedle
         snr={snr}
-        cylinder={{ Machine: 'DG-341M' }}
+        cylinder={{ Machine: 'DP-348M', Gauge: '44G', Type: 'D', Manufacturer: 'Mayer', Serial_NOW: '80088' }}
         onPrepared={vi.fn()}
         onClose={vi.fn()}
       />
     )
 
-    // Wait for stock to load
+    // 1) Scanned machine details card
     await waitFor(() => {
-      expect(screen.getByTestId('spare-machine-select')).toBeInTheDocument()
+      expect(screen.getByTestId('scanned-machine-details-card')).toBeInTheDocument()
     })
+    expect(screen.getByText('DP-348M')).toBeInTheDocument()
+    expect(screen.getByText('SNR-260924-001')).toBeInTheDocument()
 
-    // Verify machine select has DG-341M auto-selected
-    const machineSelect = screen.getByTestId('spare-machine-select')
-    expect(machineSelect.value).toBe('DG-341M')
+    // 2) Auto Track -> Needle code list
+    expect(screen.getByTestId('auto-track-needle-section')).toBeInTheDocument()
+    expect(screen.getByTestId('auto-track-row-dial_t1')).toHaveTextContent('VOTA-LC66.26G001')
+    expect(screen.getByTestId('auto-track-row-dial_t2')).toHaveTextContent('VO-LC66.26G001')
+    expect(screen.getByTestId('auto-track-row-cyl_t1')).toHaveTextContent('VO-LC88.26G001')
+    expect(screen.getByTestId('auto-track-row-cyl_t2')).toHaveTextContent('VOTA-LC88.26G001')
 
-    const needleSelect = screen.getByTestId('spare-needle-set-select')
-
-    // Verify needle set select contains only DG-341M sets initially
-    expect(within(needleSelect).getByText(/Model DG 1/)).toBeInTheDocument()
-    expect(within(needleSelect).getByText(/Model DG 2/)).toBeInTheDocument()
-    expect(within(needleSelect).queryByText(/Model SA 1/)).not.toBeInTheDocument()
-
-    // Switch machine to SA-302M
-    fireEvent.change(machineSelect, { target: { value: 'SA-302M' } })
-    expect(machineSelect.value).toBe('SA-302M')
-
-    // Now needle set select should show SA-302M and not DG-341M
-    expect(within(needleSelect).getByText(/Model SA 1/)).toBeInTheDocument()
-    expect(within(needleSelect).queryByText(/Model DG 1/)).not.toBeInTheDocument()
-
-    // Switch machine to ALL
-    fireEvent.change(machineSelect, { target: { value: 'ALL' } })
-    expect(within(needleSelect).getByText(/Model DG 1/)).toBeInTheDocument()
-    expect(within(needleSelect).getByText(/Model SA 1/)).toBeInTheDocument()
+    // 3) One-click confirm button with total 300 needles
+    expect(screen.getByTestId('one-click-confirm-prepare-btn')).toHaveTextContent('ยืนยันจัดเตรียมเข็มสำเร็จ (300 ตัว)')
   })
 
-  it('StepPrepareSpareNeedle supports off-system needle entry and logs without deducting needle_sets', async () => {
+  it('StepPrepareSpareNeedle completes preparation with a single click without typing and without deducting needle_sets stock', async () => {
     NeedleSetAPI.update.mockClear()
     NeedleHistoryAPI.create.mockClear()
     SpareNeedleRequestAPI.update.mockClear()
 
-    const mockStock = [
-      { id: '1', setId: 'NS-001', machineId: 'DG-341M', needleModel: 'Model InSys', gauge: '28G', grade: 'A', quantity: 100 },
-    ]
-    NeedleSetAPI.list.mockResolvedValue(mockStock)
     SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-001', status: 'PREPARED' })
+    const onPrepared = vi.fn()
 
     const snr = {
       id: 'SNR-001',
       request_no: 'SNR-260924-001',
       machine_mc: 'DG-341M',
-      gauge: '28G',
+      gauge: '18G',
       technician_name: 'ช่างหนึ่ง',
       shift: 'กะเช้า',
       created_at: new Date().toISOString(),
-      tracks_requested: { cylinder: { t1: 50 } },
+      tracks_requested: {
+        cylinder: { t1: 50, t2: 100 },
+      },
     }
 
     render(
       <StepPrepareSpareNeedle
         snr={snr}
-        cylinder={{ Machine: 'DG-341M' }}
-        onPrepared={vi.fn()}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={onPrepared}
         onClose={vi.fn()}
       />
     )
 
-    // Wait for in-system tab to be active
     await waitFor(() => {
-      expect(screen.getByTestId('tab-in-system')).toBeInTheDocument()
+      expect(screen.getByTestId('one-click-confirm-prepare-btn')).toBeInTheDocument()
     })
 
-    // 1. Add 1 in-system item
-    const addInSysBtn = screen.getByText('เพิ่มรายการ')
-    fireEvent.click(addInSysBtn)
-
-    // 2. Switch to off-system tab
-    const offSysTab = screen.getByTestId('tab-off-system')
-    fireEvent.click(offSysTab)
-
-    // Check off-system fields are visible
-    expect(screen.getByTestId('off-system-model-input')).toBeInTheDocument()
-    expect(screen.getByTestId('off-system-qty-input')).toBeInTheDocument()
-
-    // Fill off-system details
-    fireEvent.change(screen.getByTestId('off-system-model-input'), {
-      target: { value: 'Vo-LS 105.55 NonStock' },
-    })
-    fireEvent.change(screen.getByTestId('off-system-qty-input'), {
-      target: { value: '25' },
-    })
-    fireEvent.change(screen.getByTestId('off-system-note-input'), {
-      target: { value: 'ยืมจากช่างกะดึก' },
-    })
-
-    // Click add off-system item
-    const addOffSysBtn = screen.getByTestId('add-off-system-btn')
-    fireEvent.click(addOffSysBtn)
-
-    // Verify both items appear in the queued list with badges
-    expect(screen.getByText(/Model InSys/)).toBeInTheDocument()
-    expect(screen.getByText('📦 ในระบบ [DG-341M]')).toBeInTheDocument()
-    expect(screen.getByText(/Vo-LS 105.55 NonStock/)).toBeInTheDocument()
-    expect(screen.getByText('📝 เข็มนอกระบบ')).toBeInTheDocument()
-    expect(screen.getByText('💬 ยืมจากช่างกะดึก')).toBeInTheDocument()
-
-    // Fill issuer name
-    const issuerInput = screen.getByPlaceholderText(/พี่ตุ๊ก/)
-    fireEvent.change(issuerInput, { target: { value: 'พี่ตุ๊ก สโตร์' } })
-
-    // Click confirm prepare
-    const confirmBtn = screen.getByText(/ยืนยันการจัดเตรียมเข็ม/i)
-    fireEvent.click(confirmBtn)
+    // Click the single confirm button immediately without typing anything
+    fireEvent.click(screen.getByTestId('one-click-confirm-prepare-btn'))
 
     await waitFor(() => {
-      expect(SpareNeedleRequestAPI.update).toHaveBeenCalled()
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1)
     })
 
-    // In-system item should update needle sets
-    expect(NeedleSetAPI.update).toHaveBeenCalledTimes(1)
-    expect(NeedleSetAPI.update).toHaveBeenCalledWith('1', expect.objectContaining({
-      quantity: 90, // 100 - 10
-    }))
+    // Must NOT deduct needle_sets inventory
+    expect(NeedleSetAPI.update).not.toHaveBeenCalled()
 
-    // Both items should log to history
+    // SpareNeedleRequestAPI.update called with status PREPARED and auto-resolved issued_items
+    expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+      'SNR-001',
+      expect.objectContaining({
+        status: 'PREPARED',
+        issued_items: expect.arrayContaining([
+          expect.objectContaining({
+            setId: 'TRACK_AUTO',
+            trackKey: 'cyl_t1',
+            needleCode: 'VO-LS105.55G0019',
+            needleModel: 'Cyl T1: VO-LS105.55G0019',
+            quantity: 50,
+          }),
+          expect.objectContaining({
+            setId: 'TRACK_AUTO',
+            trackKey: 'cyl_t2',
+            needleCode: 'VO-LS105.55G0018',
+            needleModel: 'Cyl T2: VO-LS105.55G0018',
+            quantity: 100,
+          }),
+        ]),
+      })
+    )
+
+    // Each track is logged to NeedleHistoryAPI with the auto-resolved needle code
     expect(NeedleHistoryAPI.create).toHaveBeenCalledTimes(2)
-    // One log for in-system
-    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(expect.objectContaining({
-      setId: '1',
-      actionType: 'ISSUE_SPARE',
-    }))
-    // One log for off-system
-    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(expect.objectContaining({
-      setId: 'OFF_SYSTEM',
-      actionType: 'ISSUE_SPARE_OFF_SYSTEM',
-      remarks: expect.stringContaining('นอกระบบ'),
-    }))
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        setId: 'VO-LS105.55G0019',
+        actionType: 'ISSUE_SPARE',
+        targetMachine: 'DG-341M',
+        quantity: 50,
+      })
+    )
+    expect(onPrepared).toHaveBeenCalledTimes(1)
   })
 
   it('StepAcknowledgeSpareNeedle displays off-system badge for off-system needle items', () => {

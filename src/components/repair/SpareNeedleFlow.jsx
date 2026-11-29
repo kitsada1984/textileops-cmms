@@ -26,7 +26,15 @@ import {
   TechnicianAPI,
   NeedleSetAPI,
   NeedleHistoryAPI,
+  MachineAPI,
 } from '../../api/entities'
+import {
+  DEFAULT_TRACK_NEEDLE_RULES,
+  resolveMachineSpecsForRequest,
+  resolveTrackNeedleItems,
+  loadTrackNeedleConfigDB,
+} from '../../utils/trackNeedleConfig'
+import TrackNeedleConfigModal from './TrackNeedleConfigModal'
 import {
   notifySpareNeedleRequested,
   notifySpareNeedlePrepared,
@@ -935,282 +943,128 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
   )
 }
 
-/* ── 4. StepPrepareSpareNeedle (ผู้จ่ายเข็มจัดเตรียมและตัดสต็อก) ─────────────── */
+/* ── 4. StepPrepareSpareNeedle (ผู้จ่ายเข็มจัดเตรียมแบบปุ่มเดียว - ดึงรหัสเข็มอัตโนมัติตาม Track) ─── */
 export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
-  const [stockSets, setStockSets] = useState([])
-  const [loadingSets, setLoadingSets] = useState(true)
-  const [issuerName, setIssuerName] = useState('')
-  const [issuerComment, setIssuerComment] = useState('')
-  const [sourceType, setSourceType] = useState('IN_SYSTEM') // 'IN_SYSTEM' | 'OFF_SYSTEM'
-  const [selectedMachine, setSelectedMachine] = useState('')
-  const [selectedSetId, setSelectedSetId] = useState('')
-  const [issueQty, setIssueQty] = useState(10)
-  const [issuedItems, setIssuedItems] = useState(snr.issued_items || [])
+  const [machines, setMachines] = useState([])
+  const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
+  const [issuerName, setIssuerName] = useState('สโตร์เข็ม')
+  const [configModalOpen, setConfigModalOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
-  // Off-system needle state
-  const [offSystemModel, setOffSystemModel] = useState('')
-  const [offSystemGauge, setOffSystemGauge] = useState(snr.gauge || '28G')
-  const [offSystemGrade, setOffSystemGrade] = useState('เกรด B')
-  const [offSystemQty, setOffSystemQty] = useState(10)
-  const [offSystemNote, setOffSystemNote] = useState('')
-
   useEffect(() => {
-    NeedleSetAPI.list().then((list) => {
-      const available = (list || []).filter((s) => (parseInt(s.quantity, 10) || 0) > 0)
-      setStockSets(available)
-      setLoadingSets(false)
-
-      // Machine from request or cylinder
-      const requestedMc = (snr.machine_mc || cylinder?.Machine || '').trim()
-
-      // Check if any available sets match requestedMc
-      const mcMatches = available.filter(
-        (s) => (s.machineId || s.Machine_ID || '').trim().toLowerCase() === requestedMc.toLowerCase()
-      )
-
-      if (mcMatches.length > 0) {
-        setSelectedMachine(requestedMc)
-        const match = mcMatches.find((s) => s.gauge === snr.gauge) || mcMatches[0]
-        if (match) setSelectedSetId(match.id)
-      } else {
-        setSelectedMachine('ALL')
-        const match = available.find(
-          (s) => s.gauge === snr.gauge || (s.machineId || s.Machine_ID || '').trim().toLowerCase() === requestedMc.toLowerCase()
-        )
-        if (match) {
-          setSelectedSetId(match.id)
-        } else if (available.length > 0) {
-          setSelectedSetId(available[0].id)
-        }
+    let mounted = true
+    Promise.all([
+      MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
+      loadTrackNeedleConfigDB().catch(() => DEFAULT_TRACK_NEEDLE_RULES),
+      loadLineSettingsDB().catch(() => null),
+    ]).then(([mcList, loadedRules, lineCfg]) => {
+      if (!mounted) return
+      const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
+      setMachines(mcs)
+      if (Array.isArray(loadedRules) && loadedRules.length > 0) {
+        setRules(loadedRules)
+      }
+      const lockedKeeper = lineCfg?.needle_keepers?.[0]?.name
+      if (lockedKeeper && String(lockedKeeper).trim()) {
+        setIssuerName(String(lockedKeeper).trim())
       }
     })
-  }, [snr.machine_mc, snr.gauge, cylinder])
-
-  // Extract unique machines from available stock
-  const availableMachines = useMemo(() => {
-    const mcs = new Set()
-    stockSets.forEach((s) => {
-      const mc = (s.machineId || s.Machine_ID || '').trim()
-      if (mc) mcs.add(mc)
-    })
-    return Array.from(mcs).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-  }, [stockSets])
-
-  // Filter sets according to selected machine
-  const filteredSets = useMemo(() => {
-    if (!selectedMachine || selectedMachine === 'ALL') return stockSets
-    return stockSets.filter(
-      (s) => (s.machineId || s.Machine_ID || '').trim().toLowerCase() === selectedMachine.trim().toLowerCase()
-    )
-  }, [stockSets, selectedMachine])
-
-  // Keep selectedSetId synchronized when filteredSets changes
-  useEffect(() => {
-    if (filteredSets.length > 0) {
-      const stillInFiltered = filteredSets.some((s) => s.id === selectedSetId)
-      if (!stillInFiltered) {
-        const match = filteredSets.find((s) => s.gauge === snr.gauge) || filteredSets[0]
-        if (match) setSelectedSetId(match.id)
-      }
-    } else {
-      setSelectedSetId('')
+    return () => {
+      mounted = false
     }
-  }, [filteredSets, selectedSetId, snr.gauge])
+  }, [])
 
-  const handleMachineChange = (newMachine) => {
-    setSelectedMachine(newMachine)
-    const nextFiltered = (!newMachine || newMachine === 'ALL')
-      ? stockSets
-      : stockSets.filter((s) => (s.machineId || s.Machine_ID || '').trim().toLowerCase() === newMachine.trim().toLowerCase())
+  // 1) Resolve Machine Details (MC, Gauge, Type, Manufacturer, Serial)
+  const machineSpecs = useMemo(
+    () => resolveMachineSpecsForRequest(snr, cylinder, machines),
+    [snr, cylinder, machines]
+  )
 
-    const match = nextFiltered.find((s) => s.gauge === snr.gauge) || nextFiltered[0]
-    if (match) {
-      setSelectedSetId(match.id)
-    } else {
-      setSelectedSetId('')
-    }
-  }
+  // 2) Auto-resolve Track Needle Codes by (Gauge, Type, Manufacturer)
+  const autoTrackItems = useMemo(
+    () =>
+      resolveTrackNeedleItems({
+        tracksRequested: snr?.tracks_requested,
+        gauge: machineSpecs.gauge,
+        type: machineSpecs.type,
+        manufacturer: machineSpecs.manufacturer,
+        machine: machineSpecs.machine,
+        rules,
+      }),
+    [snr?.tracks_requested, machineSpecs, rules]
+  )
 
-  const selectedSet = filteredSets.find((s) => s.id === selectedSetId) || (filteredSets.length > 0 ? filteredSets[0] : null)
+  const totalNeedles = useMemo(
+    () => autoTrackItems.reduce((sum, item) => sum + (parseInt(item.quantity, 10) || 0), 0),
+    [autoTrackItems]
+  )
 
-  const handleAddIssuedItem = () => {
-    setErrorMsg('')
-    if (sourceType === 'IN_SYSTEM') {
-      if (!selectedSet) {
-        setErrorMsg('กรุณาเลือกรหัสเข็มในสต็อกที่ต้องการตัดจ่าย')
-        return
-      }
-      const qty = parseInt(issueQty, 10) || 0
-      if (qty <= 0) {
-        setErrorMsg('กรุณาระบุจำนวนที่ต้องการตัดจ่ายมากกว่า 0')
-        return
-      }
-      if (qty > selectedSet.quantity) {
-        setErrorMsg(`จำนวนคงเหลือในสต็อกไม่เพียงพอ (มี ${selectedSet.quantity} ตัว)`)
-        return
-      }
-
-      setIssuedItems((prev) => [
-        ...prev,
-        {
-          setId: selectedSet.id,
-          needleModel: selectedSet.needleModel,
-          gauge: selectedSet.gauge,
-          grade: selectedSet.grade,
-          machineId: selectedSet.machineId || selectedSet.Machine_ID || '',
-          quantity: qty,
-          sourceType: 'IN_SYSTEM',
-          isOffSystem: false,
-        },
-      ])
-    } else {
-      // OFF_SYSTEM
-      if (!offSystemModel.trim()) {
-        setErrorMsg('กรุณาระบุชื่อรุ่น/เบอร์เข็มนอกระบบ')
-        return
-      }
-      const qty = parseInt(offSystemQty, 10) || 0
-      if (qty <= 0) {
-        setErrorMsg('กรุณาระบุจำนวนเข็มที่ต้องการจ่ายมากกว่า 0')
-        return
-      }
-
-      setIssuedItems((prev) => [
-        ...prev,
-        {
-          setId: 'OFF_SYSTEM',
-          needleModel: offSystemModel.trim(),
-          gauge: offSystemGauge.trim() || snr.gauge || '28G',
-          grade: offSystemGrade || 'เกรด B',
-          machineId: snr.machine_mc || cylinder?.Machine || '',
-          quantity: qty,
-          sourceType: 'OFF_SYSTEM',
-          isOffSystem: true,
-          note: offSystemNote.trim(),
-        },
-      ])
-      // Reset text inputs for next addition
-      setOffSystemModel('')
-      setOffSystemNote('')
-    }
-  }
-
-  const handleRemoveIssuedItem = (index) => {
-    setIssuedItems((prev) => prev.filter((_, i) => i !== index))
-  }
-
+  // 3) One-Click Confirm Prepare (No manual typing, no needle_sets stock deduction)
   const handleConfirmPrepare = async () => {
     setErrorMsg('')
-    if (issuedItems.length === 0) {
-      setErrorMsg('กรุณาเลือกรายการเข็มที่จะตัดจ่ายออกจากสต็อกอย่างน้อย 1 รายการ')
-      return
-    }
-    if (!issuerName.trim()) {
-      setErrorMsg('กรุณาระบุชื่อผู้จ่ายเข็ม / สโตร์')
-      return
-    }
-
     setSubmitting(true)
     try {
-      // 1. Process each issued item:
-      // - In-system items: deduct stock from needle_sets and log to needle_history_logs
-      // - Off-system items: do NOT deduct needle_sets, but log to needle_history_logs for audit
-      for (const item of issuedItems) {
-        const isOff = item.isOffSystem || item.sourceType === 'OFF_SYSTEM' || item.setId === 'OFF_SYSTEM'
-        const deductQty = parseInt(item.quantity, 10) || 0
+      const itemsToRecord =
+        autoTrackItems.length > 0
+          ? autoTrackItems
+          : Array.isArray(snr.issued_items) && snr.issued_items.length > 0
+            ? snr.issued_items
+            : []
 
-        if (isOff) {
-          // Log off-system needle issuance for audit trail
-          await NeedleHistoryAPI.create({
-            id: `LOG-OFFSYS-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            setId: 'OFF_SYSTEM',
-            actionType: 'ISSUE_SPARE_OFF_SYSTEM',
-            oldGrade: item.grade || 'เกรด B',
-            newGrade: item.grade || 'เกรด B',
-            conditionDetail: 'เข็มนอกระบบ (ไม่ได้ตัดสต็อก)',
-            quantity: deductQty,
-            dateAction: new Date().toISOString().slice(0, 10),
-            technician: snr.technician_name,
-            remarks: `จ่ายเข็ม Spare นอกระบบ: ${item.needleModel} (${deductQty} ตัว) สำหรับ ${snr.machine_mc}${snr.request_no ? ` (${snr.request_no})` : ''} โดย ${issuerName}${item.note ? ` [หมายเหตุ: ${item.note}]` : ''}`,
-            targetMachine: snr.machine_mc,
-            qtyChange: `-${deductQty}`,
-            balanceAfter: 0,
-            stockDetail: 'OFF_SYSTEM',
-            requestId: snr.id,
-            requestNo: snr.request_no,
-            shift: snr.shift,
-            issuerName: issuerName.trim(),
-            tracksRequested: snr.tracks_requested,
-          })
-        } else {
-          // In-system item: deduct from needle_sets and record history
-          const setRecord = stockSets.find((s) => s.id === item.setId)
-          if (setRecord) {
-            const currentBal = parseInt(setRecord.quantity, 10) || 0
-            const newBal = Math.max(0, currentBal - deductQty)
+      // Log each Track requisition to needle_history_logs for monthly/yearly tracking (without deducting needle_sets)
+      for (const item of itemsToRecord) {
+        const qty = parseInt(item.quantity, 10) || 0
+        if (qty <= 0) continue
 
-            // Update stock balance
-            await NeedleSetAPI.update(item.setId, {
-              ...setRecord,
-              quantity: newBal,
-              Quantity: newBal,
-            })
-
-            // Create history log
-            await NeedleHistoryAPI.create({
-              id: `LOG-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-              setId: item.setId,
-              actionType: 'ISSUE_SPARE',
-              oldGrade: setRecord.grade,
-              newGrade: setRecord.grade,
-              conditionDetail: setRecord.conditionDetail,
-              quantity: deductQty,
-              dateAction: new Date().toISOString().slice(0, 10),
-              technician: snr.technician_name,
-              remarks: `เบิกเข็ม Spare สำหรับ ${snr.machine_mc} (${snr.request_no}) โดย ${issuerName}`,
-              targetMachine: snr.machine_mc,
-              qtyChange: `-${deductQty}`,
-              balanceAfter: newBal,
-              stockDetail: 'SPARE',
-              requestId: snr.id,
-              requestNo: snr.request_no,
-              shift: snr.shift,
-              issuerName: issuerName.trim(),
-              tracksRequested: snr.tracks_requested,
-            })
-          }
-        }
+        await NeedleHistoryAPI.create({
+          id: `LOG-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          setId: item.needleCode || item.setId || 'TRACK_AUTO',
+          actionType: 'ISSUE_SPARE',
+          oldGrade: 'เกรด B',
+          newGrade: 'เกรด B',
+          conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
+          quantity: qty,
+          dateAction: new Date().toISOString().slice(0, 10),
+          technician: snr.technician_name,
+          remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${machineSpecs.mc} (${snr.request_no || snr.id})`,
+          targetMachine: machineSpecs.mc,
+          qtyChange: `-${qty}`,
+          balanceAfter: 0,
+          stockDetail: 'SPARE',
+          requestId: snr.id,
+          requestNo: snr.request_no,
+          shift: snr.shift,
+          issuerName,
+          tracksRequested: snr.tracks_requested,
+        })
       }
 
-      // 2. Update Spare Needle Request status to PREPARED
+      // Update Spare Needle Request status to PREPARED
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
-        issued_items: issuedItems,
-        issuer_name: issuerName.trim(),
-        issuer_comment: issuerComment.trim(),
+        issued_items: itemsToRecord,
+        issuer_name: issuerName,
+        issuer_comment: '',
         prepared_at: new Date().toISOString(),
       })
 
-      // 3. Send Telegram and LINE notifications to technician
+      // Send Telegram and LINE notifications to technician
       notifySpareNeedlePrepared(updated, cylinder).catch(console.warn)
       notifyLineSpareNeedlePrepared(updated, cylinder).catch(console.warn)
 
       if (onPrepared) onPrepared(updated)
     } catch (err) {
       console.error('Prepare spare needle error:', err)
-      setErrorMsg('เกิดข้อผิดพลาดในการตัดสต็อก: ' + (err.message || err))
+      setErrorMsg('เกิดข้อผิดพลาดในการบันทึกการจัดเตรียมเข็ม: ' + (err.message || err))
     } finally {
       setSubmitting(false)
     }
   }
 
-  const dial = snr.tracks_requested?.dial || {}
-  const cyl = snr.tracks_requested?.cylinder || {}
-
   return (
     <div style={{ padding: '20px 18px' }}>
+      {/* Top Bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         {onClose && (
           <button
@@ -1232,523 +1086,262 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           </button>
         )}
         <span style={{ fontSize: 13, fontWeight: 800, color: '#f59e0b' }}>
-          📦 ขั้นตอนผู้จ่ายเข็ม / ตัดสต็อก
+          📦 จัดเตรียมเข็ม Spare ประจำเครื่อง
         </span>
       </div>
 
-      {/* Summary card of what technician requested */}
+      {/* 1) รายละเอียดเครื่องที่สแกน */}
       <div
+        data-testid="scanned-machine-details-card"
+        style={{
+          background: 'linear-gradient(135deg, #0f172a, #1e293b)',
+          borderRadius: 16,
+          padding: '16px 18px',
+          color: '#ffffff',
+          marginBottom: 16,
+          boxShadow: '0 6px 16px rgba(15,23,42,0.15)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700 }}>
+              1) รายละเอียดเครื่องที่สแกน
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 900, color: '#38bdf8', marginTop: 2 }}>
+              {machineSpecs.mc}
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>เลขที่ใบเบิก</div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc', fontFamily: 'monospace' }}>
+              {snr.request_no || snr.id}
+            </div>
+          </div>
+        </div>
+
+        {/* Condition Badges: เกจ | ประเภท | ผู้ผลิต */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+          <span
+            style={{
+              padding: '3px 10px',
+              borderRadius: 8,
+              background: '#2563eb',
+              color: '#ffffff',
+              fontSize: 12,
+              fontWeight: 800,
+            }}
+          >
+            เกจ: {machineSpecs.gauge}
+          </span>
+          <span
+            style={{
+              padding: '3px 10px',
+              borderRadius: 8,
+              background: 'rgba(255,255,255,0.12)',
+              color: '#e2e8f0',
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+          >
+            ประเภท: {machineSpecs.type}
+          </span>
+          <span
+            style={{
+              padding: '3px 10px',
+              borderRadius: 8,
+              background: 'rgba(16,185,129,0.2)',
+              color: '#6ee7b7',
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+          >
+            ผู้ผลิต: {machineSpecs.manufacturer}
+          </span>
+          {machineSpecs.serial && (
+            <span
+              style={{
+                padding: '3px 10px',
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.08)',
+                color: '#cbd5e1',
+                fontSize: 12,
+                fontFamily: 'monospace',
+              }}
+            >
+              SN: {machineSpecs.serial}
+            </span>
+          )}
+        </div>
+
+        <div
+          style={{
+            fontSize: 12,
+            color: '#cbd5e1',
+            borderTop: '1px solid rgba(255,255,255,0.1)',
+            paddingTop: 8,
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 6,
+          }}
+        >
+          <span>
+            ช่างผู้ขอ: <b style={{ color: '#ffffff' }}>{snr.technician_name}</b> ({snr.shift || 'กะเช้า'})
+          </span>
+          {snr.created_at && (
+            <span>
+              เวลา:{' '}
+              {new Date(snr.created_at).toLocaleTimeString('th-TH', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}{' '}
+              น.
+            </span>
+          )}
+        </div>
+
+        {snr.request_comment && (
+          <div
+            style={{
+              marginTop: 8,
+              fontSize: 12,
+              color: '#fde68a',
+              background: 'rgba(245,158,11,0.15)',
+              padding: '6px 10px',
+              borderRadius: 8,
+              border: '1px solid rgba(245,158,11,0.3)',
+            }}
+          >
+            💬 หมายเหตุจากช่าง: {snr.request_comment}
+          </div>
+        )}
+      </div>
+
+      {/* 2) รายการ Track ที่เบิก + รหัสเข็มขึ้นอัตโนมัติ */}
+      <div
+        data-testid="auto-track-needle-section"
         style={{
           background: '#f8fafc',
-          borderRadius: 14,
-          padding: '14px 16px',
-          border: '1px solid #e2e8f0',
+          borderRadius: 16,
+          padding: '16px',
+          border: '1.5px solid #e2e8f0',
           marginBottom: 18,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-          <div>
-            <div style={{ fontSize: 11, color: '#64748b' }}>เลขที่ใบเบิก</div>
-            <div style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>{snr.request_no}</div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 11, color: '#64748b' }}>เครื่องจักร / Gauge</div>
-            <div style={{ fontSize: 14, fontWeight: 800, color: '#2563eb' }}>
-              {snr.machine_mc} ({snr.gauge})
-            </div>
-          </div>
-        </div>
-
-        <div style={{ fontSize: 12, color: '#334155', marginBottom: 8 }}>
-          ช่างผู้ขอ: <b>{snr.technician_name}</b> ({snr.shift}) ·{' '}
-          {new Date(snr.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-        </div>
-
-        {/* Tracks summary badge list */}
-        <div style={{ background: '#ffffff', borderRadius: 10, padding: '10px', border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>
-            รายการ Track ที่ช่างต้องการ:
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {dial.single > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Single: {dial.single} ตัว</span>}
-            {dial.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial T1: {dial.t1} ตัว</span>}
-            {dial.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial T2: {dial.t2} ตัว</span>}
-            {(dial.singker > 0 || dial.sinker > 0) && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Singker: {dial.singker || dial.sinker} ตัว</span>}
-            {cyl.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T1: {cyl.t1} ตัว</span>}
-            {cyl.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T2: {cyl.t2} ตัว</span>}
-            {cyl.t3 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T3: {cyl.t3} ตัว</span>}
-            {cyl.t4 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T4: {cyl.t4} ตัว</span>}
-          </div>
-          {snr.request_comment && (
-            <div style={{ marginTop: 8, fontSize: 12, color: '#b45309', background: '#fffbeb', padding: '6px 8px', borderRadius: 6 }}>
-              💬 หมายเหตุจากช่าง: {snr.request_comment}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Stock Selection & Deduction Section */}
-      <div style={{ marginBottom: 18 }}>
-        <div style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Package size={18} style={{ color: '#2563eb' }} />
-          เลือกการจ่ายเข็ม (ในระบบ หรือ นอกระบบ)
-        </div>
-
-        {/* Segmented Control / Type Selector */}
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 8,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
             marginBottom: 12,
-            background: '#e2e8f0',
-            padding: 4,
-            borderRadius: 12,
+            gap: 8,
           }}
         >
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Layers size={16} style={{ color: '#4f46e5' }} />
+            <span>2) รายการ Track & รหัสเข็มอัตโนมัติ</span>
+          </div>
           <button
             type="button"
-            data-testid="tab-in-system"
-            onClick={() => { setSourceType('IN_SYSTEM'); setErrorMsg(''); }}
+            onClick={() => setConfigModalOpen(true)}
             style={{
-              padding: '10px 8px',
-              borderRadius: 10,
-              border: 'none',
+              padding: '4px 10px',
+              borderRadius: 8,
+              border: '1px solid #c7d2fe',
+              background: '#eef2ff',
+              color: '#4338ca',
+              fontSize: 11,
+              fontWeight: 700,
               cursor: 'pointer',
-              fontWeight: 800,
-              fontSize: 13,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              background: sourceType === 'IN_SYSTEM' ? '#2563eb' : 'transparent',
-              color: sourceType === 'IN_SYSTEM' ? '#ffffff' : '#475569',
-              boxShadow: sourceType === 'IN_SYSTEM' ? '0 2px 6px rgba(37,99,235,0.3)' : 'none',
-              transition: 'all 0.2s',
             }}
+            title="ตั้งค่ารหัสเข็มประจำ Track ตาม (เกจ / ประเภท / ผู้ผลิต)"
           >
-            <Package size={15} /> เข็มในระบบ (ตัดสต็อก)
-          </button>
-          <button
-            type="button"
-            data-testid="tab-off-system"
-            onClick={() => { setSourceType('OFF_SYSTEM'); setErrorMsg(''); }}
-            style={{
-              padding: '10px 8px',
-              borderRadius: 10,
-              border: 'none',
-              cursor: 'pointer',
-              fontWeight: 800,
-              fontSize: 13,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              background: sourceType === 'OFF_SYSTEM' ? '#d97706' : 'transparent',
-              color: sourceType === 'OFF_SYSTEM' ? '#ffffff' : '#475569',
-              boxShadow: sourceType === 'OFF_SYSTEM' ? '0 2px 6px rgba(217,119,6,0.3)' : 'none',
-              transition: 'all 0.2s',
-            }}
-          >
-            <Tag size={15} /> เข็มนอกระบบ (ยังไม่บันทึก)
+            ⚙️ ตั้งค่ารหัสเข็ม
           </button>
         </div>
 
-        {sourceType === 'IN_SYSTEM' ? (
-          loadingSets ? (
-            <div style={{ textAlign: 'center', padding: 20 }}>
-              <Loader size={20} style={{ animation: 'spin 1s linear infinite' }} />
-            </div>
-          ) : (
-            <div style={{ background: '#f8fafc', borderRadius: 14, padding: '14px', border: '1px solid #e2e8f0' }}>
-              {/* 1. Machine MC Selector */}
-              <div style={{ marginBottom: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <label
-                    htmlFor="spare-machine-select"
-                    style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 5 }}
-                  >
-                    <Cpu size={14} style={{ color: '#2563eb' }} />
-                    1. เลือกเบอร์เครื่องจักร (Machine MC) ก่อนเลือกรหัสเข็ม
-                  </label>
-                  {selectedMachine && selectedMachine !== 'ALL' && (
-                    <span style={{ fontSize: 11, color: '#2563eb', fontWeight: 700 }}>
-                      พบ {filteredSets.length} รายการ
-                    </span>
-                  )}
-                </div>
-                <select
-                  id="spare-machine-select"
-                  data-testid="spare-machine-select"
-                  value={selectedMachine}
-                  onChange={(e) => handleMachineChange(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: '1.5px solid #93c5fd',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    background: '#eff6ff',
-                    color: '#1e3a8a',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="ALL">-- แสดงเข็มทุกเครื่อง (All Machines) ({stockSets.length} รายการ) --</option>
-                  {availableMachines.map((mc) => {
-                    const reqMc = (snr.machine_mc || cylinder?.Machine || '').trim()
-                    const isReq = reqMc && mc.toLowerCase() === reqMc.toLowerCase()
-                    const count = stockSets.filter((s) => (s.machineId || s.Machine_ID || '').trim().toLowerCase() === mc.toLowerCase()).length
-                    return (
-                      <option key={mc} value={mc}>
-                        เครื่อง {mc} ({count} รายการ) {isReq ? '★ (เครื่องที่ขอเบิก)' : ''}
-                      </option>
-                    )
-                  })}
-                  {(snr.machine_mc || cylinder?.Machine) &&
-                    !availableMachines.some(
-                      (mc) => mc.toLowerCase() === (snr.machine_mc || cylinder?.Machine || '').trim().toLowerCase()
-                    ) && (
-                      <option value={(snr.machine_mc || cylinder?.Machine).trim()}>
-                        เครื่อง {(snr.machine_mc || cylinder?.Machine).trim()} (ไม่มีเข็มเฉพาะเครื่องในระบบ) ★ (เครื่องที่ขอเบิก)
-                      </option>
-                    )}
-                </select>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>
-                  💡 เลือกรหัสเครื่อง เช่น <b>{snr.machine_mc || 'DG-341M'}</b> เพื่อกรองดูเฉพาะชุดเข็มของเครื่องนั้น หรือเลือก &quot;แสดงเข็มทุกเครื่อง&quot;
-                </div>
-              </div>
-
-              {/* 2. Needle Set Selector */}
-              <div style={{ marginBottom: 10 }}>
-                <label
-                  htmlFor="spare-needle-set-select"
-                  style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#475569', marginBottom: 4 }}
-                >
-                  2. เลือกชุดเข็มในสต็อก ({filteredSets.length} รายการ {selectedMachine && selectedMachine !== 'ALL' ? `ของเครื่อง ${selectedMachine}` : 'พร้อมจ่ายทั้งหมด'})
-                </label>
-                <select
-                  id="spare-needle-set-select"
-                  data-testid="spare-needle-set-select"
-                  value={selectedSet ? selectedSet.id : ''}
-                  onChange={(e) => setSelectedSetId(e.target.value)}
-                  disabled={filteredSets.length === 0}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: '1px solid #cbd5e1',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    background: filteredSets.length === 0 ? '#f1f5f9' : '#ffffff',
-                  }}
-                >
-                  {filteredSets.length === 0 ? (
-                    <option value="">-- ไม่พบรายการเข็มในสต็อกสำหรับเครื่องนี้ (กรุณาเลือกเครื่องอื่นหรือ All) --</option>
-                  ) : (
-                    filteredSets.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        [{s.setId}] {(s.machineId || s.Machine_ID) ? `(${s.machineId || s.Machine_ID}) ` : ''}{s.needleModel} ({s.gauge}) · {s.grade} · คงเหลือ {s.quantity} ตัว
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-
-              {selectedSet && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    marginBottom: 10,
-                    padding: '8px 10px',
-                    background: '#ffffff',
-                    borderRadius: 8,
-                    border: '1px solid #e2e8f0',
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ flex: 1 }}>
-                    รุ่น: <b>{selectedSet.needleModel}</b> · เกรด: <b>{selectedSet.grade}</b>
-                    <div style={{ color: '#64748b' }}>คงเหลือปัจจุบัน: <span style={{ color: '#16a34a', fontWeight: 800 }}>{selectedSet.quantity} ตัว</span></div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="number"
-                      min="1"
-                      max={selectedSet.quantity}
-                      value={issueQty}
-                      onChange={(e) => setIssueQty(parseInt(e.target.value, 10) || 1)}
-                      style={{
-                        width: 60,
-                        padding: '6px',
-                        borderRadius: 8,
-                        border: '1px solid #cbd5e1',
-                        textAlign: 'center',
-                        fontSize: 13,
-                        fontWeight: 700,
-                      }}
-                    />
-                    <Btn onClick={handleAddIssuedItem} variant="primary" style={{ padding: '8px 12px', fontSize: 12 }}>
-                      <Plus size={14} /> เพิ่มรายการ
-                    </Btn>
-                  </div>
-                </div>
-              )}
-            </div>
-          )
-        ) : (
-          /* Off-System Needle Form */
-          <div style={{ background: '#fffbeb', borderRadius: 14, padding: '14px', border: '1.5px solid #fde68a' }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: '#92400e', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Tag size={16} style={{ color: '#d97706' }} />
-              ระบุข้อมูลเข็มนอกระบบ (ไม่ตัดยอดสต็อกในระบบ)
-            </div>
-
-            <div style={{ marginBottom: 10 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#451a03', marginBottom: 4 }}>
-                ชื่อรุ่น / เบอร์เข็มที่จ่ายจริง *
-              </label>
-              <input
-                type="text"
-                data-testid="off-system-model-input"
-                value={offSystemModel}
-                onChange={(e) => setOffSystemModel(e.target.value)}
-                placeholder="เช่น Vo- LS 105.55 G0017 หรือเบอร์เข็ม..."
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {autoTrackItems.map((item) => {
+            const isDial = item.group === 'dial'
+            return (
+              <div
+                key={item.trackKey}
+                data-testid={`auto-track-row-${item.trackKey}`}
                 style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1px solid #fcd34d',
-                  fontSize: 13,
-                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  borderRadius: 12,
                   background: '#ffffff',
-                  boxSizing: 'border-box',
-                }}
-              />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#451a03', marginBottom: 4 }}>
-                  Gauge
-                </label>
-                <input
-                  type="text"
-                  data-testid="off-system-gauge-input"
-                  value={offSystemGauge}
-                  onChange={(e) => setOffSystemGauge(e.target.value)}
-                  placeholder="เช่น 28G, 18G"
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid #fcd34d',
-                    fontSize: 13,
-                    background: '#ffffff',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#451a03', marginBottom: 4 }}>
-                  เกรดเข็ม
-                </label>
-                <select
-                  data-testid="off-system-grade-select"
-                  value={offSystemGrade}
-                  onChange={(e) => setOffSystemGrade(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid #fcd34d',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    background: '#ffffff',
-                    boxSizing: 'border-box',
-                  }}
-                >
-                  <option value="เกรด A">เกรด A</option>
-                  <option value="เกรด B">เกรด B</option>
-                  <option value="เกรด C">เกรด C</option>
-                  <option value="ของใหม่">ของใหม่</option>
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: 10, marginBottom: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#451a03', marginBottom: 4 }}>
-                  จำนวน (ตัว) *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  data-testid="off-system-qty-input"
-                  value={offSystemQty}
-                  onChange={(e) => setOffSystemQty(parseInt(e.target.value, 10) || 1)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid #fcd34d',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    textAlign: 'center',
-                    background: '#ffffff',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#451a03', marginBottom: 4 }}>
-                  หมายเหตุ / แหล่งที่มา
-                </label>
-                <input
-                  type="text"
-                  data-testid="off-system-note-input"
-                  value={offSystemNote}
-                  onChange={(e) => setOffSystemNote(e.target.value)}
-                  placeholder="เช่น สต็อกเก่ารอคัด, ยืมจากแผนกอื่น"
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid #fcd34d',
-                    fontSize: 13,
-                    background: '#ffffff',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-            </div>
-
-            <div style={{ textAlign: 'right' }}>
-              <Btn
-                type="button"
-                onClick={handleAddIssuedItem}
-                data-testid="add-off-system-btn"
-                style={{
-                  padding: '9px 16px',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  background: '#d97706',
-                  color: '#ffffff',
-                  border: 'none',
+                  border: isDial ? '1.5px solid #bfdbfe' : '1.5px solid #ddd6fe',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
+                  gap: 10,
                 }}
               >
-                <Plus size={14} /> เพิ่มรายการเข็มนอกระบบ
-              </Btn>
-            </div>
-          </div>
-        )}
-
-        {/* List of items queued to deduct */}
-        {issuedItems.length > 0 && (
-          <div style={{ marginTop: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-              รายการเข็มที่เตรียมจ่าย ({issuedItems.length} รายการ):
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {issuedItems.map((item, idx) => {
-                const isOff = item.isOffSystem || item.sourceType === 'OFF_SYSTEM' || item.setId === 'OFF_SYSTEM'
-                return (
-                  <div
-                    key={idx}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      background: isOff ? '#fffbeb' : '#ffffff',
-                      border: `1px solid ${isOff ? '#fde68a' : '#cbd5e1'}`,
-                      fontSize: 13,
-                    }}
-                  >
-                    <div>
-                      <b>{item.needleModel}</b> ({item.gauge}) · {item.grade}
-                      {isOff ? (
-                        <span style={{ marginLeft: 6, fontSize: 11, background: '#fef3c7', color: '#b45309', padding: '2px 6px', borderRadius: 4, fontWeight: 700, border: '1px solid #fde68a' }}>
-                          📝 เข็มนอกระบบ
-                        </span>
-                      ) : (
-                        <span style={{ marginLeft: 6, fontSize: 11, background: '#eff6ff', color: '#2563eb', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>
-                          📦 ในระบบ {item.machineId ? `[${item.machineId}]` : ''}
-                        </span>
-                      )}
-                      {item.note && (
-                        <div style={{ fontSize: 11, color: '#78350f', marginTop: 2 }}>
-                          💬 {item.note}
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 800, color: isOff ? '#d97706' : '#2563eb' }}>{item.quantity} ตัว</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveIssuedItem(idx)}
-                        style={{
-                          border: 'none',
-                          background: 'none',
-                          color: '#ef4444',
-                          cursor: 'pointer',
-                          fontSize: 12,
-                          fontWeight: 700,
-                        }}
-                      >
-                        ลบ
-                      </button>
-                    </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: 6,
+                        background: isDial ? '#dbeafe' : '#ede9fe',
+                        color: isDial ? '#1d4ed8' : '#6d28d9',
+                        fontSize: 12,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {item.trackLabel}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: 'monospace',
+                        fontSize: 14,
+                        fontWeight: 900,
+                        color: item.needleCode ? '#0f172a' : '#94a3b8',
+                      }}
+                    >
+                      {item.needleCode || 'ยังไม่ตั้งค่ารหัสเข็ม'}
+                    </span>
                   </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+                </div>
 
-      {/* Issuer name & Comment */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 10, marginBottom: 18 }}>
-        <div>
-          <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-            👨‍💼 ชื่อผู้จ่ายเข็ม / เจ้าหน้าที่สโตร์ *
-          </label>
-          <input
-            type="text"
-            value={issuerName}
-            onChange={(e) => setIssuerName(e.target.value)}
-            placeholder="เช่น พี่ตุ๊ก, ช่างประจำสโตร์..."
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: 10,
-              border: '1px solid #cbd5e1',
-              fontSize: 13,
-              boxSizing: 'border-box',
-            }}
-          />
+                <div
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 10,
+                    background: '#dcfce7',
+                    color: '#15803d',
+                    border: '1px solid #bbf7d0',
+                    fontSize: 14,
+                    fontWeight: 900,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {item.quantity} ตัว
+                </div>
+              </div>
+            )
+          })}
         </div>
-        <div>
-          <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-            💬 หมายเหตุจากผู้จ่ายเข็ม (Comment)
-          </label>
-          <input
-            type="text"
-            value={issuerComment}
-            onChange={(e) => setIssuerComment(e.target.value)}
-            placeholder="เช่น เข็มเบอร์ตรง จัดเตรียมวางไว้ที่โต๊ะช่างสโตร์แล้ว..."
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: 10,
-              border: '1px solid #cbd5e1',
-              fontSize: 13,
-              boxSizing: 'border-box',
-            }}
-          />
+
+        <div
+          style={{
+            marginTop: 12,
+            paddingTop: 10,
+            borderTop: '1px dashed #cbd5e1',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: 13,
+            fontWeight: 800,
+            color: '#1e293b',
+          }}
+        >
+          <span>รวมจำนวนเข็มที่จัดเตรียมทั้งหมด</span>
+          <span style={{ fontSize: 16, color: '#2563eb', fontWeight: 900 }}>
+            {totalNeedles.toLocaleString()} ตัว
+          </span>
         </div>
       </div>
 
@@ -1772,15 +1365,23 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
         </div>
       )}
 
+      {/* 3) ปุ่มยืนยันแค่ปุ่มเดียวจบขั้นตอน */}
       <Btn
+        data-testid="one-click-confirm-prepare-btn"
         onClick={handleConfirmPrepare}
         loading={submitting}
-        disabled={submitting || issuedItems.length === 0}
-        variant="amber"
-        style={{ width: '100%', padding: '14px', fontSize: 15 }}
+        disabled={submitting}
+        variant="success"
+        style={{ width: '100%', padding: '16px', fontSize: 16 }}
       >
-        <CheckCircle2 size={18} /> ยืนยันการจัดเตรียมเข็ม & ตัดสต็อก
+        <CheckCircle2 size={20} /> ยืนยันจัดเตรียมเข็มสำเร็จ ({totalNeedles.toLocaleString()} ตัว)
       </Btn>
+
+      <TrackNeedleConfigModal
+        isOpen={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+        onSaved={(updatedRules) => setRules(updatedRules)}
+      />
     </div>
   )
 }

@@ -158,13 +158,17 @@ describe('NeedleStock characterization', () => {
     expect(screen.getAllByText('ตาราง').length).toBeGreaterThan(0)
   })
 
-  it('switches to the ledger tab and displays QR-scanned spare needle requisition movements with track details', async () => {
+  it('switches to the ledger tab and displays QR-scanned spare needle requisition movements with track details and monthly/yearly machine summary', async () => {
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')
 
     fireEvent.click(screen.getAllByText('สมุดบันทึกการเคลื่อนไหวสต็อก (Ledger)')[0])
 
     expect(await screen.findAllByText('ทั้งหมด')).not.toHaveLength(0)
+    expect(screen.getByTestId('spare-needle-monthly-summary')).toBeInTheDocument()
+    expect(screen.getByText(/สรุปการเบิกเข็มสแปร์แต่ละเครื่อง/)).toBeInTheDocument()
+    expect(screen.getByText(/รวมทั้งปี 150 เล่ม/)).toBeInTheDocument()
+
     expect(screen.getAllByText('SNR-20261129-001').length).toBeGreaterThan(0)
     expect(screen.getAllByText('สแกน QR').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Dial T1: 50').length).toBeGreaterThan(0)

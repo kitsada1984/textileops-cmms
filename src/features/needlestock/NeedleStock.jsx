@@ -40,6 +40,8 @@ import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
 import initialNeedleSetsData from '../../data/initialNeedleSets.json'
 import { StockTransactionModal, NeedleImage, NEEDLE_IMAGE_FOLDER } from './StockTransactionModal'
 import { NeedleStockTabs } from './needleStockTabs.jsx'
+import { SpareNeedleMonthlySummary } from './SpareNeedleMonthlySummary.jsx'
+import TrackNeedleConfigModal from '../../components/repair/TrackNeedleConfigModal'
 
 
 export default function NeedleStock() {
@@ -64,6 +66,7 @@ export default function NeedleStock() {
   const [prepareModalOpen, setPrepareModalOpen] = useState(false)
   const [selectedSpareReq, setSelectedSpareReq] = useState(null)
   const [keeperConfigModalOpen, setKeeperConfigModalOpen] = useState(false)
+  const [trackConfigModalOpen, setTrackConfigModalOpen] = useState(false)
   const [createSpareModalOpen, setCreateSpareModalOpen] = useState(false)
   const [editSpareModalOpen, setEditSpareModalOpen] = useState(false)
   const [selectedEditReq, setSelectedEditReq] = useState(null)
@@ -276,7 +279,17 @@ export default function NeedleStock() {
       // If items were issued/deducted from stock, restore them to store stock
       if (Array.isArray(req.issued_items) && req.issued_items.length > 0) {
         for (const item of req.issued_items) {
-          if (!item.setId || item.setId === 'OFF_SYSTEM' || item.isOffSystem || item.sourceType === 'OFF_SYSTEM') continue
+          if (
+            !item.setId ||
+            item.setId === 'OFF_SYSTEM' ||
+            item.isOffSystem ||
+            item.sourceType === 'OFF_SYSTEM' ||
+            item.setId === 'TRACK_AUTO' ||
+            item.isTrackAuto ||
+            item.sourceType === 'TRACK_AUTO'
+          ) {
+            continue
+          }
           let setRecord = needleSets.find((s) => s.id === item.setId)
           if (!setRecord) {
             try {
@@ -1018,6 +1031,9 @@ export default function NeedleStock() {
         {/* TAB 2: STOCK LEDGER VIEW */}
         {activeTab === 'ledger' && (
           <section className="space-y-4">
+            {/* Monthly & Yearly Machine Spare Needle Requisition Summary */}
+            <SpareNeedleMonthlySummary spareRequests={spareRequests} />
+
             {/* Ledger Toolbar */}
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
               {/* Header Bar: บันทึกการเคลื่อนไหวสต็อกจากการเบิกเข็มที่สแกนผ่าน QR */}
@@ -1403,6 +1419,14 @@ export default function NeedleStock() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setTrackConfigModalOpen(true)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                    title="ตั้งค่ารหัสเข็มอัตโนมัติตามเงื่อนไข (เกจ, ประเภท, ผู้ผลิต) และแต่ละ Track"
+                  >
+                    <span>⚙️ ตั้งค่ารหัสเข็มประจำ Track</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setKeeperConfigModalOpen(true)}
                     className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                     title="ล็อค LINE USER ID คนคัดเข็มที่จะรับแจ้งเตือนเมื่อมีใบเบิกเข็ม Spare"
@@ -1478,6 +1502,11 @@ export default function NeedleStock() {
       </div>
 
       {/* ================= MODALS ================= */}
+
+      <TrackNeedleConfigModal
+        isOpen={trackConfigModalOpen}
+        onClose={() => setTrackConfigModalOpen(false)}
+      />
 
       <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />
 
