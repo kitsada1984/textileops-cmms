@@ -475,8 +475,6 @@ export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editi
 
             {/* Section 4: Signatures */}
             <CenterCheckFormTail formData={formData} setFormData={setFormData} editingId={editingId} saving={saving} setActiveSubTab={setActiveSubTab} />
-import { CenterCheckFormHead } from './centerCheckFormHead.jsx'
-
           </div>
         </form>
       )}

@@ -772,19 +772,39 @@ export function resolveTrackNeedleItems({
 }
 
 /**
- * Merges custom rules saved by user with DEFAULT_TRACK_NEEDLE_RULES.
+ * Builds the canonical normalized key `GAUGE|TYPE|manufacturer` for a Track Needle rule.
  */
-export function mergeTrackNeedleRules(customRules = []) {
+export function buildTrackRuleKey(rule = {}) {
+  const g = normalizeGaugeKey(rule?.gauge)
+  const t = normalizeTypeKey(rule?.type)
+  const m = normalizeManufacturerKey(rule?.manufacturer).toLowerCase()
+  return `${g}|${t}|${m}`
+}
+
+/**
+ * Merges custom rules saved by user with DEFAULT_TRACK_NEEDLE_RULES.
+ * When `options.replaceAll` is true, only the explicitly provided `customRules` are kept
+ * (allowing the user to delete default rules), and earlier items in `customRules` take precedence
+ * over later duplicate keys.
+ */
+export function mergeTrackNeedleRules(customRules = [], { replaceAll = false } = {}) {
   const map = new Map()
-  DEFAULT_TRACK_NEEDLE_RULES.forEach((r) => {
-    const key = `${normalizeGaugeKey(r.gauge)}|${normalizeTypeKey(r.type)}|${normalizeManufacturerKey(r.manufacturer).toLowerCase()}`
-    map.set(key, { ...r, tracks: { ...r.tracks } })
-  })
+  if (!replaceAll) {
+    DEFAULT_TRACK_NEEDLE_RULES.forEach((r) => {
+      const key = buildTrackRuleKey(r)
+      map.set(key, { ...r, tracks: { ...r.tracks } })
+    })
+  }
 
   if (Array.isArray(customRules)) {
+    const seenCustomKeys = new Set()
     customRules.forEach((r) => {
       if (!r || !r.gauge) return
-      const key = `${normalizeGaugeKey(r.gauge)}|${normalizeTypeKey(r.type)}|${normalizeManufacturerKey(r.manufacturer).toLowerCase()}`
+      const key = buildTrackRuleKey(r)
+      // If customRules has duplicate keys, the first (topmost) card in the UI wins
+      if (seenCustomKeys.has(key)) return
+      seenCustomKeys.add(key)
+
       const existing = map.get(key)
       map.set(key, {
         id: r.id || existing?.id || `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -821,7 +841,8 @@ export async function loadTrackNeedleConfigDB() {
       const rawVal = found.config_value ?? found.value
       const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal
       const customList = Array.isArray(parsed?.rules) ? parsed.rules : Array.isArray(parsed) ? parsed : []
-      const merged = mergeTrackNeedleRules(customList)
+      const replaceAll = Boolean(parsed?.replaceAll)
+      const merged = mergeTrackNeedleRules(customList, { replaceAll })
       try {
         localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify(merged))
       } catch {}
@@ -835,14 +856,15 @@ export async function loadTrackNeedleConfigDB() {
 /**
  * Saves Track Needle Config rules to D1 AppConfigAPI and localStorage.
  */
-export async function saveTrackNeedleConfigDB(rules = []) {
-  const merged = mergeTrackNeedleRules(rules)
+export async function saveTrackNeedleConfigDB(rules = [], { replaceAll = false } = {}) {
+  const merged = mergeTrackNeedleRules(rules, { replaceAll })
   try {
     localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify(merged))
   } catch {}
 
   const payloadValue = JSON.stringify({
     rules: merged,
+    replaceAll,
     updated_at: new Date().toISOString(),
   })
 

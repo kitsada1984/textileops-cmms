@@ -130,7 +130,7 @@ describe('CenterCheck characterization', () => {
     expect(screen.getAllByText('CS-S-001')).not.toHaveLength(0)
   })
 
-  it('opens the single form when the entry button is clicked', async () => {
+  it('opens the single form when the entry button is clicked without rendering stray import text', async () => {
     render(<CenterCheck />)
     await screen.findAllByText('CS-S-001')
 
@@ -139,6 +139,7 @@ describe('CenterCheck characterization', () => {
     expect(await screen.findAllByText(/ฟอร์มบันทึกใหม่ \(Single Jersey\)/)).not.toHaveLength(0)
     expect(screen.getAllByText('ยกเลิก').length).toBeGreaterThan(0)
     expect(screen.getAllByText('บันทึกใบบันทึกเช็คศูนย์').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/centerCheckFormHead\.jsx/)).not.toBeInTheDocument()
   })
 
   it('opens the record-details modal from the history row', async () => {

@@ -367,6 +367,39 @@ describe('SpareNeedleRequest Entities & Normalizer', () => {
     )
     expect(oldPendingReq.status).toBe('PENDING')
   })
+
+  it('preserves existing fields when SpareNeedleRequestAPI.update falls back to system config with a partial payload', async () => {
+    const existingRecord = normalizeSpareNeedleRequest({
+      id: 'SNR-MERGE-001',
+      request_no: 'SNR-261129-9999',
+      machine_mc: 'DP-348M',
+      gauge: '44G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PREPARED',
+      tracks_requested: { dial: { t1: 50 }, cylinder: { t1: 100 } },
+      issued_items: [{ setId: 'TRACK_AUTO', needleModel: 'Cyl T1: VO-LC88.26G001', quantity: 100 }],
+      prepared_at: new Date().toISOString(),
+    })
+
+    const listSpy = vi.spyOn(SpareNeedleRequestAPI, 'list').mockResolvedValue([existingRecord])
+    const saveAllSpy = vi.spyOn(SpareNeedleRequestAPI, 'saveAll').mockResolvedValue()
+
+    const updated = await SpareNeedleRequestAPI.update('SNR-MERGE-001', {
+      request_comment: 'อัปเดตหมายเหตุเพิ่มเติม',
+    })
+
+    expect(updated.id).toBe('SNR-MERGE-001')
+    expect(updated.machine_mc).toBe('DP-348M')
+    expect(updated.gauge).toBe('44G')
+    expect(updated.status).toBe('PREPARED')
+    expect(updated.issued_items).toHaveLength(1)
+    expect(updated.tracks_requested.cylinder.t1).toBe(100)
+    expect(updated.request_comment).toBe('อัปเดตหมายเหตุเพิ่มเติม')
+
+    listSpy.mockRestore()
+    saveAllSpy.mockRestore()
+  })
 })
 
 describe('normalizeNeedleSet quantity precedence', () => {

@@ -1389,9 +1389,57 @@ export default function RepairPage() {
       )
     }
 
+    if (needleDone && needleRequest) {
+      const snrReady = needleRequest.status === 'PREPARED' || needleRequest.status === 'COMPLETED'
+      return (
+        <div data-testid="spare-needle-done-screen" style={{ padding: '24px 18px', textAlign: 'center' }}>
+          <CheckCircle2 size={54} style={{ color: '#10b981', margin: '0 auto 12px' }} />
+          <div style={{ fontSize: 20, fontWeight: 900, color: '#0f172a', marginBottom: 4 }}>
+            {needleRequest.status === 'PREPARED'
+              ? 'จัดเตรียมเข็มและตัดสต็อกเรียบร้อยแล้ว'
+              : needleRequest.status === 'COMPLETED'
+              ? 'บันทึกการรับเข็ม Spare ปิดงานเรียบร้อย'
+              : 'ส่งคำขอเบิกเข็ม Spare เข้าสู่ระบบเรียบร้อย'}
+          </div>
+          <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
+            ระบบส่งแจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว
+          </div>
+          {snrReady ? (
+            <>
+              <StepAcknowledgeSpareNeedle
+                snr={needleRequest}
+                cylinder={cylinder}
+                machine={machine}
+                onAcknowledged={(updated) => setNeedleRequest(updated)}
+                onHome={() => navigate('/')}
+              />
+              <div style={{ marginTop: 16 }}>
+                <Btn onClick={() => navigate('/')} variant="outline">
+                  🏠 กลับหน้าหลัก
+                </Btn>
+              </div>
+            </>
+          ) : (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
+                ⏳ รอสโตร์เข็มจัดเตรียม - ระบบจะแจ้งเตือนอีกครั้งเมื่อพร้อมรับ
+              </div>
+              <Btn
+                onClick={() => navigate('/')}
+                variant="success"
+                style={{ width: '100%', padding: '16px', fontSize: 16 }}
+              >
+                <CheckCircle2 size={20} /> ✅ แจ้งเบิกเข็มแล้ว
+              </Btn>
+            </div>
+          )}
+        </div>
+      )
+    }
+
     {/* ── Spare Needle Deep Links (?needle_req=...) ─────────────── */}
     if (needleReqId && needleRequest) {
-      if (step === 'prepare') {
+      if (step === 'prepare' && needleRequest.status === 'PENDING') {
         return (
           <StepPrepareSpareNeedle
             snr={needleRequest}
@@ -1451,54 +1499,6 @@ export default function RepairPage() {
           <div style={{ marginTop: 16 }}>
             <Btn onClick={() => navigate('/')} variant="primary">🏠 กลับหน้าหลัก</Btn>
           </div>
-        </div>
-      )
-    }
-
-    if (needleDone && needleRequest) {
-      const snrReady = needleRequest.status === 'PREPARED' || needleRequest.status === 'COMPLETED'
-      return (
-        <div style={{ padding: '24px 18px', textAlign: 'center' }}>
-          <CheckCircle2 size={54} style={{ color: '#10b981', margin: '0 auto 12px' }} />
-          <div style={{ fontSize: 20, fontWeight: 900, color: '#0f172a', marginBottom: 4 }}>
-            {needleRequest.status === 'PREPARED'
-              ? 'จัดเตรียมเข็มและตัดสต็อกเรียบร้อยแล้ว'
-              : needleRequest.status === 'COMPLETED'
-              ? 'บันทึกการรับเข็ม Spare ปิดงานเรียบร้อย'
-              : 'ส่งคำขอเบิกเข็ม Spare เข้าสู่ระบบเรียบร้อย'}
-          </div>
-          <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
-            ระบบส่งแจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว
-          </div>
-          {snrReady ? (
-            <>
-              <StepAcknowledgeSpareNeedle
-                snr={needleRequest}
-                cylinder={cylinder}
-                machine={machine}
-                onAcknowledged={(updated) => setNeedleRequest(updated)}
-                onHome={() => navigate('/')}
-              />
-              <div style={{ marginTop: 16 }}>
-                <Btn onClick={() => navigate('/')} variant="outline">
-                  🏠 กลับหน้าหลัก
-                </Btn>
-              </div>
-            </>
-          ) : (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
-                ⏳ รอสโตร์เข็มจัดเตรียม - ระบบจะแจ้งเตือนอีกครั้งเมื่อพร้อมรับ
-              </div>
-              <Btn
-                onClick={() => navigate('/')}
-                variant="success"
-                style={{ width: '100%', padding: '16px', fontSize: 16 }}
-              >
-                <CheckCircle2 size={20} /> ✅ แจ้งเบิกเข็มแล้ว
-              </Btn>
-            </div>
-          )}
         </div>
       )
     }

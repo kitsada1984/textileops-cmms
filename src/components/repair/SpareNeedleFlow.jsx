@@ -1002,6 +1002,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 
   // 3) One-Click Confirm Prepare (No manual typing, no needle_sets stock deduction)
   const handleConfirmPrepare = async () => {
+    if (submitting || snr?.status === 'PREPARED' || snr?.status === 'COMPLETED') return
     setErrorMsg('')
     setSubmitting(true)
     try {
@@ -1012,13 +1013,25 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             ? snr.issued_items
             : []
 
-      // Log each Track requisition to needle_history_logs for monthly/yearly tracking (without deducting needle_sets)
-      for (const item of itemsToRecord) {
+      // 1. Update Spare Needle Request status to PREPARED first
+      const updated = await SpareNeedleRequestAPI.update(snr.id, {
+        status: 'PREPARED',
+        issued_items: itemsToRecord,
+        issuer_name: issuerName,
+        issuer_comment: '',
+        prepared_at: new Date().toISOString(),
+      })
+
+      // 2. Log each Track requisition to needle_history_logs with a deterministic idempotent ID per (request, track)
+      const reqIdKey = snr.id || snr.request_no || 'REQ'
+      for (let idx = 0; idx < itemsToRecord.length; idx++) {
+        const item = itemsToRecord[idx]
         const qty = parseInt(item.quantity, 10) || 0
         if (qty <= 0) continue
 
+        const trackSlug = item.trackKey || `track_${idx}`
         await NeedleHistoryAPI.create({
-          id: `LOG-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          id: `LOG-SPARE-${reqIdKey}-${trackSlug}`,
           setId: item.needleCode || item.setId || 'TRACK_AUTO',
           actionType: 'ISSUE_SPARE',
           oldGrade: 'เกรด B',
@@ -1039,15 +1052,6 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           tracksRequested: snr.tracks_requested,
         })
       }
-
-      // Update Spare Needle Request status to PREPARED
-      const updated = await SpareNeedleRequestAPI.update(snr.id, {
-        status: 'PREPARED',
-        issued_items: itemsToRecord,
-        issuer_name: issuerName,
-        issuer_comment: '',
-        prepared_at: new Date().toISOString(),
-      })
 
       // Send Telegram and LINE notifications to technician
       notifySpareNeedlePrepared(updated, cylinder).catch(console.warn)

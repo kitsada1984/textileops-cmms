@@ -30,6 +30,9 @@ import {
   extractSpareRequestNoFromRemarks,
   matchSpareRequestForLedgerLog,
   formatSpareTracksList,
+  isInSystemIssuedItem,
+  getInSystemIssuedItems,
+  doesLedgerLogBelongToSpareRequest,
 } from '../../utils/needleLedger'
 import {
   NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleSet, normalizeNeedleLog
@@ -264,11 +267,12 @@ export default function NeedleStock() {
     if (!selectedDeleteReq) return
     const req = selectedDeleteReq
     const issuedItems = Array.isArray(req.issued_items) ? req.issued_items : []
+    const inSystemItems = getInSystemIssuedItems(issuedItems)
 
     // A request the technician already received (COMPLETED) means the needles are
     // physically on the machine — refunding them without a real return would
     // overstate the store stock, so the keeper has to confirm the return first.
-    if (req.status === 'COMPLETED' && issuedItems.length > 0 && !deleteAckReturned) {
+    if (req.status === 'COMPLETED' && inSystemItems.length > 0 && !deleteAckReturned) {
       toast.warning('ต้องยืนยันการรับคืนก่อน', 'ใบเบิกนี้ช่างรับเข็มไปแล้ว — ต้องติ๊กยืนยันว่ารับเข็มคืนจากช่างแล้วก่อนจึงจะคืนสต็อกได้')
       return
     }
@@ -279,19 +283,9 @@ export default function NeedleStock() {
       const missingSets = []
 
       // If items were issued/deducted from stock, restore them to store stock
-      if (Array.isArray(req.issued_items) && req.issued_items.length > 0) {
-        for (const item of req.issued_items) {
-          if (
-            !item.setId ||
-            item.setId === 'OFF_SYSTEM' ||
-            item.isOffSystem ||
-            item.sourceType === 'OFF_SYSTEM' ||
-            item.setId === 'TRACK_AUTO' ||
-            item.isTrackAuto ||
-            item.sourceType === 'TRACK_AUTO'
-          ) {
-            continue
-          }
+      if (inSystemItems.length > 0) {
+        for (const item of inSystemItems) {
+          if (!isInSystemIssuedItem(item)) continue
           let setRecord = needleSets.find((s) => s.id === item.setId)
           if (!setRecord) {
             try {
@@ -340,7 +334,18 @@ export default function NeedleStock() {
         }
       }
 
-      // 3. Delete the request
+      // 3. Remove any non-stock (TRACK_AUTO / OFF_SYSTEM) history logs linked to this deleted request
+      const inSystemSetIds = new Set(inSystemItems.map((i) => i.setId))
+      const nonStockLogIds = historyLogs
+        .filter((log) => doesLedgerLogBelongToSpareRequest(log, req) && !inSystemSetIds.has(log.setId))
+        .map((log) => log.id || log.logId)
+        .filter(Boolean)
+      if (nonStockLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+        await NeedleHistoryAPI.deleteManyByIds(nonStockLogIds)
+        setHistoryLogs((prev) => prev.filter((l) => !nonStockLogIds.includes(l.id) && !nonStockLogIds.includes(l.logId)))
+      }
+
+      // 4. Delete the request
       await SpareNeedleRequestAPI.delete(req.id)
 
       setSpareRequests((prev) => prev.filter((r) => r.id !== req.id))

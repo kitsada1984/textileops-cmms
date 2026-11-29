@@ -16,6 +16,9 @@ import {
   extractSpareRequestNoFromRemarks,
   matchSpareRequestForLedgerLog,
   formatSpareTracksList,
+  isInSystemIssuedItem,
+  getInSystemIssuedItems,
+  doesLedgerLogBelongToSpareRequest,
 } from './needleLedger'
 
 describe('classifyNeedleAction', () => {
@@ -229,5 +232,39 @@ describe('QR spare needle ledger helpers', () => {
       'Cyl T1: 150',
       'Cyl T3: 50',
     ])
+  })
+
+  it('filters out TRACK_AUTO and OFF_SYSTEM items when determining in-system stock items for refund', () => {
+    const items = [
+      { setId: 'TRACK_AUTO', isTrackAuto: true, sourceType: 'TRACK_AUTO', quantity: 50 },
+      { setId: 'OFF_SYSTEM', isOffSystem: true, sourceType: 'OFF_SYSTEM', quantity: 20 },
+      { setId: 'NS-0001', needleModel: 'WO146.41G0028', quantity: 100 },
+    ]
+    expect(isInSystemIssuedItem(items[0])).toBe(false)
+    expect(isInSystemIssuedItem(items[1])).toBe(false)
+    expect(isInSystemIssuedItem(items[2])).toBe(true)
+
+    const inSystem = getInSystemIssuedItems(items)
+    expect(inSystem).toHaveLength(1)
+    expect(inSystem[0].setId).toBe('NS-0001')
+  })
+
+  it('matches ledger logs belonging to a deleted spare needle request by requestId, requestNo, or remarks', () => {
+    const req = { id: 'req-123', request_no: 'SNR-261129-0099' }
+
+    expect(doesLedgerLogBelongToSpareRequest({ id: 'l1', requestId: 'req-123' }, req)).toBe(true)
+    expect(doesLedgerLogBelongToSpareRequest({ id: 'l2', requestNo: 'SNR-261129-0099' }, req)).toBe(true)
+    expect(
+      doesLedgerLogBelongToSpareRequest(
+        { id: 'l3', remarks: 'เบิกเข็ม Spare สำหรับ DP-348M (SNR-261129-0099)' },
+        req
+      )
+    ).toBe(true)
+    expect(
+      doesLedgerLogBelongToSpareRequest(
+        { id: 'l4', remarks: 'เบิกเข็ม Spare สำหรับ DP-348M (SNR-261129-0001)' },
+        req
+      )
+    ).toBe(false)
   })
 })

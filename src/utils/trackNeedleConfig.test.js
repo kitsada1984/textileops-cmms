@@ -8,6 +8,7 @@ import {
   resolveMachineSpecsForRequest,
   findMatchingTrackNeedleRule,
   resolveTrackNeedleItems,
+  mergeTrackNeedleRules,
   summarizeSpareNeedlesByMonthAndYear,
 } from './trackNeedleConfig'
 
@@ -143,5 +144,33 @@ describe('trackNeedleConfig pure functions', () => {
     expect(summary.machineRows[0].monthlyTotals[0]).toBe(200) // Jan
     expect(summary.machineRows[0].monthlyTotals[10]).toBe(150) // Nov
     expect(summary.machineRows[0].yearlyTotal).toBe(350)
+  })
+
+  it('preserves topmost duplicate-key rule edits and supports replaceAll rule deletion', () => {
+    const customListWithDup = [
+      {
+        id: 'rule-new-top',
+        gauge: '28G',
+        type: 'S',
+        manufacturer: 'Mayer',
+        tracks: { cyl_t1: 'CUSTOM-TOP-CODE-01' },
+      },
+      {
+        id: 'rule-old-bottom',
+        gauge: '28G',
+        type: 'S',
+        manufacturer: 'Mayer',
+        tracks: { cyl_t1: 'OLD-BOTTOM-CODE' },
+      },
+    ]
+
+    const merged = mergeTrackNeedleRules(customListWithDup)
+    const mayer28S = merged.find((r) => r.gauge === '28G' && r.type === 'S' && r.manufacturer === 'Mayer')
+    expect(mayer28S.tracks.cyl_t1).toBe('CUSTOM-TOP-CODE-01')
+
+    // With replaceAll: true, only the explicitly provided rules remain
+    const replaced = mergeTrackNeedleRules([customListWithDup[0]], { replaceAll: true })
+    expect(replaced).toHaveLength(1)
+    expect(replaced[0].tracks.cyl_t1).toBe('CUSTOM-TOP-CODE-01')
   })
 })

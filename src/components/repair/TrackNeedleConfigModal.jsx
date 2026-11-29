@@ -14,6 +14,7 @@ import {
 import {
   TRACK_FIELD_DEFINITIONS,
   DEFAULT_TRACK_NEEDLE_RULES,
+  buildTrackRuleKey,
   loadTrackNeedleConfigDB,
   saveTrackNeedleConfigDB,
 } from '../../utils/trackNeedleConfig'
@@ -76,6 +77,25 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
       setMsg({ text: 'กรุณาระบุ เกจ, ประเภท และผู้ผลิต ให้ครบถ้วน', type: 'error' })
       return
     }
+    const candidate = {
+      gauge: newGauge.trim().toUpperCase(),
+      type: newType.trim(),
+      manufacturer: newManufacturer.trim(),
+    }
+    const targetKey = buildTrackRuleKey(candidate)
+    const existingRule = rules.find((r) => buildTrackRuleKey(r) === targetKey)
+
+    if (existingRule) {
+      setRules((prev) => [existingRule, ...prev.filter((r) => r.id !== existingRule.id)])
+      setSearchQuery('')
+      setShowAddForm(false)
+      setMsg({
+        text: `เงื่อนไข (${existingRule.gauge} / ${existingRule.type} / ${existingRule.manufacturer}) มีอยู่แล้ว นำขึ้นมาด้านบนสุดเพื่อให้แก้ไขรหัสเข็มและกดบันทึกได้ทันที`,
+        type: 'success',
+      })
+      return
+    }
+
     const newId = `rule-${Date.now()}`
     const emptyTracks = {}
     TRACK_FIELD_DEFINITIONS.forEach((f) => {
@@ -84,13 +104,12 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     setRules((prev) => [
       {
         id: newId,
-        gauge: newGauge.trim().toUpperCase(),
-        type: newType.trim(),
-        manufacturer: newManufacturer.trim(),
+        ...candidate,
         tracks: emptyTracks,
       },
       ...prev,
     ])
+    setSearchQuery('')
     setShowAddForm(false)
     setMsg({
       text: `เพิ่มเงื่อนไข (${newGauge} / ${newType} / ${newManufacturer}) แล้ว กรุณากรอกรหัสเข็มและกดบันทึก`,
@@ -106,7 +125,7 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     setSaving(true)
     setMsg({ text: '', type: '' })
     try {
-      const saved = await saveTrackNeedleConfigDB(rules)
+      const saved = await saveTrackNeedleConfigDB(rules, { replaceAll: true })
       setRules(saved)
       setMsg({ text: 'บันทึกตารางรหัสเข็มประจำ Track เรียบร้อยแล้ว!', type: 'success' })
       if (onSaved) onSaved(saved)

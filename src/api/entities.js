@@ -188,9 +188,16 @@ export const CenterCheckAPI = {
     } catch {}
 
     const list = await CenterCheckAPI.list()
-    const updated = list.map((c) => (c.id === id || c.doc_no === id ? { ...c, ...item, id } : c))
+    let mergedRecord = null
+    const updated = list.map((c) => {
+      if (c.id === id || c.doc_no === id) {
+        mergedRecord = { ...c, ...item, id: c.id || id }
+        return mergedRecord
+      }
+      return c
+    })
     await CenterCheckAPI.saveAll(updated)
-    return { ...item, id }
+    return mergedRecord || { ...item, id }
   },
   delete: async (id) => {
     try {
@@ -306,9 +313,16 @@ export const NeedleConditionAPI = {
       }
     }
     const list = await NeedleConditionAPI.list()
-    const updated = list.map((r) => (r.id === id ? { ...r, ...payload } : r))
+    let mergedRecord = null
+    const updated = list.map((r) => {
+      if (r.id === id) {
+        mergedRecord = { ...r, ...payload }
+        return mergedRecord
+      }
+      return r
+    })
     await NeedleConditionAPI.saveAll(updated)
-    return { ...item, id }
+    return mergedRecord || { ...payload, id }
   },
   delete: async (id) => {
     if (await needleConditionTableReady()) {
@@ -605,13 +619,32 @@ export const NeedleHistoryAPI = {
     }
 
     const currentLogs = await NeedleHistoryAPI.list()
-    const updated = [norm, ...currentLogs]
+    const updated = [norm, ...currentLogs.filter((l) => l.id !== norm.id && l.logId !== norm.id)]
     try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
     await saveSystemConfig('needle_history_logs', updated, {
       legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
       localCacheKey: 'textileops_tbl_needle_history_logs',
     })
     return norm
+  },
+  deleteManyByIds: async (ids = []) => {
+    const idSet = new Set((Array.isArray(ids) ? ids : []).filter(Boolean))
+    if (idSet.size === 0) return true
+
+    for (const id of idSet) {
+      try {
+        await db.from('needle_history_logs').delete().eq('id', id)
+      } catch {}
+    }
+
+    const currentLogs = await NeedleHistoryAPI.list()
+    const updated = currentLogs.filter((l) => !idSet.has(l.id) && !idSet.has(l.logId))
+    try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
+    await saveSystemConfig('needle_history_logs', updated, {
+      legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
+      localCacheKey: 'textileops_tbl_needle_history_logs',
+    })
+    return true
   },
 }
 
@@ -1310,9 +1343,16 @@ export const SpareNeedleRequestAPI = {
     }
 
     const list = await SpareNeedleRequestAPI.list()
-    const updated = list.map((r) => (r.id === id ? normalizeSpareNeedleRequest({ ...r, ...updatedFields }) : r))
+    let mergedRecord = null
+    const updated = list.map((r) => {
+      if (r.id === id) {
+        mergedRecord = normalizeSpareNeedleRequest({ ...r, ...updatedFields })
+        return mergedRecord
+      }
+      return r
+    })
     await SpareNeedleRequestAPI.saveAll(updated)
-    return normalizeSpareNeedleRequest({ ...item, id })
+    return mergedRecord || normalizeSpareNeedleRequest({ ...item, id })
   },
   getById: async (id) => {
     try {

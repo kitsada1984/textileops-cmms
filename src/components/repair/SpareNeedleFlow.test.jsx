@@ -309,14 +309,24 @@ describe('SpareNeedleFlow Components', () => {
       })
     )
 
-    // Each track is logged to NeedleHistoryAPI with the auto-resolved needle code
+    // Each track is logged to NeedleHistoryAPI with the auto-resolved needle code and deterministic idempotent ID
     expect(NeedleHistoryAPI.create).toHaveBeenCalledTimes(2)
     expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
       expect.objectContaining({
+        id: 'LOG-SPARE-SNR-001-cyl_t1',
         setId: 'VO-LS105.55G0019',
         actionType: 'ISSUE_SPARE',
         targetMachine: 'DG-341M',
         quantity: 50,
+      })
+    )
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'LOG-SPARE-SNR-001-cyl_t2',
+        setId: 'VO-LS105.55G0018',
+        actionType: 'ISSUE_SPARE',
+        targetMachine: 'DG-341M',
+        quantity: 100,
       })
     )
     expect(onPrepared).toHaveBeenCalledTimes(1)

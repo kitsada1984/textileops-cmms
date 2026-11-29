@@ -6,8 +6,10 @@ import { AlertTriangle, RotateCcw, RotateCw, Trash2 } from 'lucide-react'
 import NeedleKeeperConfigModal from '../../components/repair/NeedleKeeperConfigModal'
 import CreateSpareNeedleModal from '../../components/repair/CreateSpareNeedleModal'
 import EditSpareNeedleModal from '../../components/repair/EditSpareNeedleModal'
+import { getInSystemIssuedItems } from '../../utils/needleLedger'
 
 export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, keeperConfigModalOpen, setKeeperConfigModalOpen, createSpareModalOpen, setCreateSpareModalOpen, editSpareModalOpen, setEditSpareModalOpen, selectedDeleteReq, deleteConfirmModalOpen, setDeleteConfirmModalOpen, handleConfirmDeleteSpareRequest, voidTarget, setVoidTarget, voidReason, setVoidReason, voidSaving, handleConfirmVoidLedger, needleActionLabel, formatSignedQty, deleteAckReturned, setDeleteAckReturned, deleteLoading, selectedEditReq, setSelectedEditReq, user, toast, needleSets, setSpareRequests, loadData }) {
+  const inSystemIssuedItems = getInSystemIssuedItems(selectedDeleteReq?.issued_items)
   return (
     <>
       <SparePrepareModal prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} setSpareRequests={setSpareRequests} loadData={loadData} toast={toast} />
@@ -87,7 +89,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
             </div>
 
             {/* Auto Stock Return Alert */}
-            {selectedDeleteReq.issued_items && selectedDeleteReq.issued_items.length > 0 ? (
+            {inSystemIssuedItems.length > 0 ? (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-2 mb-5">
                 <div className="flex items-center gap-1.5 font-bold text-amber-800">
                   <RotateCw className="w-4 h-4 text-amber-600 shrink-0" />
@@ -97,7 +99,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
                   ใบเบิกนี้ได้ตัดจ่ายเข็มออกจากคลังสต็อกไปแล้ว ระบบจะทำการ <strong>คืนยอดเข็มกลับเข้าคลังสต็อก</strong> และบันทึกประวัติการรับคืน (RETURN_SPARE) ให้ทันที:
                 </p>
                 <div className="bg-white/80 rounded-lg p-2 border border-amber-200/60 space-y-1">
-                  {selectedDeleteReq.issued_items.map((item, idx) => (
+                  {inSystemIssuedItems.map((item, idx) => (
                     <div key={idx} className="flex justify-between items-center text-[11px]">
                       <span className="font-medium text-slate-800">{item.needleModel || item.setId} ({item.grade})</span>
                       <span className="font-bold text-emerald-600">+{item.quantity} ตัว</span>
@@ -107,11 +109,11 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
               </div>
             ) : (
               <p className="text-xs text-slate-500 mb-5">
-                ใบเบิกนี้ยังไม่ได้ตัดจ่ายสต็อกเข็ม การลบจะยกเลิกคำขอนี้โดยไม่มีผลกระทบต่อยอดสต็อก
+                ใบเบิกนี้ไม่ได้ตัดสต็อกจากชุดเข็มในคลัง การลบจะยกเลิกใบเบิกและลบบันทึกการเคลื่อนไหวของใบเบิกนี้ออกจากสมุดบัญชีสต็อก
               </p>
             )}
 
-            {selectedDeleteReq.status === 'COMPLETED' && selectedDeleteReq.issued_items?.length > 0 && (
+            {selectedDeleteReq.status === 'COMPLETED' && inSystemIssuedItems.length > 0 && (
               <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-xs text-rose-900 space-y-2 mb-5">
                 <div className="flex items-center gap-1.5 font-bold text-rose-700">
                   <AlertTriangle className="w-4 h-4" />
@@ -148,11 +150,11 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition cursor-pointer flex items-center gap-1.5"
               >
                 {deleteLoading ? (
-                  <span>กำลังลบ & คืนสต็อก...</span>
+                  <span>{inSystemIssuedItems.length > 0 ? 'กำลังลบ & คืนสต็อก...' : 'กำลังลบ...'}</span>
                 ) : (
                   <>
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>ยืนยันลบ {selectedDeleteReq.issued_items?.length > 0 ? '& คืนสต็อก' : ''}</span>
+                    <span>ยืนยันลบ {inSystemIssuedItems.length > 0 ? '& คืนสต็อก' : ''}</span>
                   </>
                 )}
               </button>

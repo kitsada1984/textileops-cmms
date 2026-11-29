@@ -86,6 +86,48 @@ export function matchSpareRequestForLedgerLog(log, spareRequests = []) {
 }
 
 /**
+ * Returns true only when an issued spare needle item actually deducted balance
+ * from an in-system `needle_sets` inventory record (excluding OFF_SYSTEM and TRACK_AUTO).
+ */
+export function isInSystemIssuedItem(item) {
+  if (!item || !item.setId) return false
+  if (
+    item.setId === 'OFF_SYSTEM' ||
+    item.isOffSystem ||
+    item.sourceType === 'OFF_SYSTEM' ||
+    item.setId === 'TRACK_AUTO' ||
+    item.isTrackAuto ||
+    item.sourceType === 'TRACK_AUTO'
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Filters a spare needle request's `issued_items` down to only in-system stock items.
+ */
+export function getInSystemIssuedItems(issuedItems = []) {
+  return (Array.isArray(issuedItems) ? issuedItems : []).filter(isInSystemIssuedItem)
+}
+
+/**
+ * Checks whether a needle_history_logs entry belongs to a specific Spare Needle Request.
+ */
+export function doesLedgerLogBelongToSpareRequest(log = {}, req = {}) {
+  if (!log || !req) return false
+  const reqId = String(req.id || '').trim().toLowerCase()
+  const reqNo = String(req.request_no || '').trim().toLowerCase()
+
+  if (log.requestId && reqId && String(log.requestId).trim().toLowerCase() === reqId) return true
+  if (log.requestNo && reqNo && String(log.requestNo).trim().toLowerCase() === reqNo) return true
+
+  const extracted = extractSpareRequestNoFromRemarks(log.remarks || '').toLowerCase()
+  if (extracted && (extracted === reqNo || extracted === reqId)) return true
+  return false
+}
+
+/**
  * Formats tracks_requested ({ dial, cylinder }) into a normalized list of requested track items.
  */
 export function formatSpareTracksList(tracksRequested) {
