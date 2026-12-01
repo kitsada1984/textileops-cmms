@@ -74,7 +74,7 @@ describe('Cylinders Sub-tab "พิมพ์ Tack Spare" Integration', () => {
   it('renders sub-tab buttons: [รายการกระบอก] and [พิมพ์ Tack Spare]', () => {
     render(<Cylinders />)
 
-    expect(screen.getByRole('button', { name: /รายการกระบอก/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^กระบอก/i }).length).toBeGreaterThan(0)
     const allTagBtns = screen.getAllByRole('button', { name: /พิมพ์ Tack Spare/i })
     expect(allTagBtns.length).toBeGreaterThanOrEqual(1)
   })

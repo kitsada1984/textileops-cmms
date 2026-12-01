@@ -44,7 +44,7 @@ export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicia
           className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${currentTab === 'dashboard' ? 'tab-pill-active' : ''}`}
         >
           <Target size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">แดชบอร์ด & สรุป KPI</span>
+          <span className="whitespace-nowrap">สรุป KPI</span>
         </button>
 
         <button
@@ -69,7 +69,7 @@ export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicia
           className={`tab-pill flex-1 min-w-[145px] sm:min-w-[175px] h-11 justify-center whitespace-nowrap text-center ${currentTab === 'settings' ? 'tab-pill-active' : ''}`}
         >
           <SettingsIcon size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">ตั้งค่าเป้าหมาย KPI</span>
+          <span className="whitespace-nowrap">ตั้งค่า KPI</span>
         </button>
       </div>
     </>

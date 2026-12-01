@@ -96,9 +96,9 @@ describe('NeedleStock characterization', () => {
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')
 
-    expect(screen.getAllByText('รายการชุดเข็ม & สต็อก').length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/สมุดบันทึกการเคลื่อนไหวสต็อก/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('รายการขอเบิกเข็ม Spare').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('สต็อกเข็ม').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('บันทึกสต็อก').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('ขอเบิกเข็ม').length).toBeGreaterThan(0)
   })
 
   it('defaults the inventory tab to ready-to-use Grade B needle sets (quantity > 0) and allows viewing all grades', async () => {
@@ -162,7 +162,7 @@ describe('NeedleStock characterization', () => {
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')
 
-    fireEvent.click(screen.getAllByText('สมุดบันทึกการเคลื่อนไหวสต็อก (Ledger)')[0])
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
 
     expect(await screen.findAllByText('ทั้งหมด')).not.toHaveLength(0)
     expect(screen.getByTestId('spare-needle-monthly-summary')).toBeInTheDocument()

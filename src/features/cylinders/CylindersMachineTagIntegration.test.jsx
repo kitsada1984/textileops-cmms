@@ -74,21 +74,21 @@ describe('Cylinders Sub-tab "พิมพ์ Tack" (20cm x 7cm Machine Tag) Inte
   it('renders all 3 sub-tab buttons: [รายการกระบอก], [พิมพ์ Tack], and [พิมพ์ Tack Spare]', () => {
     render(<Cylinders />)
 
-    expect(screen.getByRole('button', { name: /รายการกระบอก/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /พิมพ์ Tack \(20x7cm/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /พิมพ์ Tack Spare \(A4/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^กระบอก/i }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: /^พิมพ์ Tack$/i }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: /^พิมพ์ Tack Spare$/i }).length).toBeGreaterThan(0)
   })
 
   it('switches to "พิมพ์ Tack" tab when clicking the sub-tab header', () => {
     render(<Cylinders />)
 
-    const tagSubTabBtn = screen.getByRole('button', { name: /พิมพ์ Tack \(20x7cm/i })
+    const tagSubTabBtn = screen.getAllByRole('button', { name: /^พิมพ์ Tack$/i })[0]
     fireEvent.click(tagSubTabBtn)
 
     // Tag preview controls, settings button, and print button should now be visible
     expect(screen.getByRole('button', { name: /ตั้งค่าป้าย/i })).toBeInTheDocument()
     expect(screen.getByText(/เครื่อง In-use:/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^พิมพ์ Tack$/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^พิมพ์ Tack$/i }).length).toBeGreaterThan(0)
 
     // The tag container must display the current machine
     const printableTag = document.getElementById('printable-machine-tag')

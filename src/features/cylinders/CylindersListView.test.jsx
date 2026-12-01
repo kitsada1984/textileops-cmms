@@ -85,7 +85,7 @@ describe('Cylinders list tab characterization', () => {
   it('shows all three sub-tab buttons', () => {
     render(<Cylinders />)
 
-    expect(screen.getAllByRole('button', { name: /รายการกระบอก/i }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: /^กระบอก/i }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: /พิมพ์ Tack$/i }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: /พิมพ์ Tack Spare/i }).length).toBeGreaterThan(0)
   })

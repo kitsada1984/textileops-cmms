@@ -75,7 +75,7 @@ export default function MachinesPage() {
           }`}
         >
           <Cpu size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">ข้อมูลเครื่องจักร</span>
+          <span className="whitespace-nowrap">เครื่องจักร</span>
           <span className={`tab-pill-badge shrink-0 ${activeTab === 'machines' ? 'bg-white/20 text-white' : ''}`}>
             {logic.data?.length || 0}
           </span>
@@ -89,7 +89,7 @@ export default function MachinesPage() {
           }`}
         >
           <Disc size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">สายพานส่งด้าย (เทป 1-5)</span>
+          <span className="whitespace-nowrap">สายพานส่งด้าย</span>
         </button>
 
         <button
@@ -101,7 +101,7 @@ export default function MachinesPage() {
           data-testid="tab-groz-needles"
         >
           <Layers size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">รหัสเข็ม Groz-Beckert (ผู้ผลิต / รุ่น)</span>
+          <span className="whitespace-nowrap">รหัสเข็ม Groz</span>
         </button>
       </div>
 

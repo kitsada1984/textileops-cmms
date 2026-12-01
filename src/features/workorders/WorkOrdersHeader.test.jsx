@@ -20,9 +20,9 @@ describe('WorkOrdersHeader characterization', () => {
 
     expect(screen.getByText('ใบสั่งงาน')).toBeInTheDocument()
     expect(screen.getByText('แจ้งซ่อม')).toBeInTheDocument()
-    expect(screen.getByText('แดชบอร์ด & สรุป KPI')).toBeInTheDocument()
+    expect(screen.getByText('สรุป KPI')).toBeInTheDocument()
     expect(screen.getByText('ทะเบียนช่าง')).toBeInTheDocument()
-    expect(screen.getByText('ตั้งค่าเป้าหมาย KPI')).toBeInTheDocument()
+    expect(screen.getByText('ตั้งค่า KPI')).toBeInTheDocument()
   })
 
   it('routes tab switches', () => {

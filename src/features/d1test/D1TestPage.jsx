@@ -404,7 +404,7 @@ export default function D1TestPage({ initialTab }) {
           )}
         >
           <Activity size={16} className="shrink-0" />
-          <span>สถานะโควต้าฟรี (Cloudflare Quota)</span>
+          <span>โควต้า Cloudflare</span>
         </button>
 
         <button
@@ -416,7 +416,7 @@ export default function D1TestPage({ initialTab }) {
           )}
         >
           <MessageCircle size={16} className="shrink-0" />
-          <span>lineโควต้า</span>
+          <span>โควต้า LINE</span>
         </button>
 
         <button
@@ -428,7 +428,7 @@ export default function D1TestPage({ initialTab }) {
           )}
         >
           <Database size={16} className="shrink-0" />
-          <span>D1 Sandbox ทดสอบ</span>
+          <span>D1 Sandbox</span>
         </button>
       </div>
 

@@ -209,9 +209,9 @@ describe('D1TestPage - Pilot Page for TanStack Table Integration & Cloudflare Qu
   it('renders slide menu tabs and switches between Quota, LINE Quota, and Sandbox views', async () => {
     render(<D1TestPage />)
 
-    const quotaTab = screen.getByRole('button', { name: /สถานะโควต้าฟรี/i })
-    const lineQuotaTab = screen.getByRole('button', { name: /lineโควต้า/i })
-    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox ทดสอบ/i })
+    const quotaTab = screen.getByRole('button', { name: /โควต้า Cloudflare/i })
+    const lineQuotaTab = screen.getByRole('button', { name: /โควต้า LINE/i })
+    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox/i })
 
     expect(quotaTab).toBeInTheDocument()
     expect(lineQuotaTab).toBeInTheDocument()
@@ -242,7 +242,7 @@ describe('D1TestPage - Pilot Page for TanStack Table Integration & Cloudflare Qu
   it('supports initialTab prop for direct deep-linking to line_quota', async () => {
     render(<D1TestPage initialTab="line_quota" />)
 
-    const lineQuotaTab = screen.getByRole('button', { name: /lineโควต้า/i })
+    const lineQuotaTab = screen.getByRole('button', { name: /โควต้า LINE/i })
     expect(lineQuotaTab.className).toContain('tab-pill-active')
     expect(await screen.findByText('สถานะโควต้า LINE Messaging API')).toBeInTheDocument()
   })
@@ -250,7 +250,7 @@ describe('D1TestPage - Pilot Page for TanStack Table Integration & Cloudflare Qu
   it('supports initialTab prop for direct deep-linking to sandbox', () => {
     render(<D1TestPage initialTab="sandbox" />)
 
-    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox ทดสอบ/i })
+    const sandboxTab = screen.getByRole('button', { name: /D1 Sandbox/i })
     expect(sandboxTab.className).toContain('tab-pill-active')
   })
 })

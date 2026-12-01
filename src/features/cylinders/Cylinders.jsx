@@ -982,7 +982,7 @@ export default function Cylinders() {
           className={`tab-pill flex-1 min-w-[170px] sm:min-w-[200px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'list' ? 'tab-pill-active' : ''}`}
         >
           <Disc size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">รายการกระบอก</span>
+          <span className="whitespace-nowrap">กระบอก</span>
           <span className={`tab-pill-badge shrink-0 ${activeTab === 'list' ? 'bg-white/20 text-white' : ''}`}>
             {data.length}
           </span>
@@ -999,7 +999,6 @@ export default function Cylinders() {
         >
           <Tag size={16} className="shrink-0" />
           <span className="whitespace-nowrap">พิมพ์ Tack</span>
-          <span className="text-[10px] opacity-80 font-mono whitespace-nowrap shrink-0">(20x7cm เครื่องปัจจุบัน)</span>
         </button>
 
         <button
@@ -1013,7 +1012,6 @@ export default function Cylinders() {
         >
           <Tag size={16} className="shrink-0" />
           <span className="whitespace-nowrap">พิมพ์ Tack Spare</span>
-          <span className="text-[10px] opacity-80 font-mono whitespace-nowrap shrink-0">(A4 แนวนอน)</span>
         </button>
       </div>
 

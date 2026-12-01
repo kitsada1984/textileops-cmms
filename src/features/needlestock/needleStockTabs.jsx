@@ -16,7 +16,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
         }`}
       >
         <Package size={16} className="shrink-0 text-sky-600" />
-        <span className="whitespace-nowrap">รายการชุดเข็ม & สต็อก</span>
+        <span className="whitespace-nowrap">สต็อกเข็ม</span>
         <span className={`tab-pill-badge shrink-0 ${activeTab === 'inventory' ? 'bg-white/20 text-white' : ''}`}>
           {needleSets.length}
         </span>
@@ -30,7 +30,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
         }`}
       >
         <ScrollText size={16} className="shrink-0 text-slate-500" />
-        <span className="whitespace-nowrap">สมุดบันทึกการเคลื่อนไหวสต็อก (Ledger)</span>
+        <span className="whitespace-nowrap">บันทึกสต็อก</span>
         <span className={`tab-pill-badge shrink-0 ${activeTab === 'ledger' ? 'bg-white/20 text-white' : ''}`}>
           {historyLogs.length}
         </span>
@@ -44,7 +44,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
         }`}
       >
         <Layers size={16} className="shrink-0 text-indigo-600" />
-        <span className="whitespace-nowrap">รายการขอเบิกเข็ม Spare</span>
+        <span className="whitespace-nowrap">ขอเบิกเข็ม</span>
         {pendingCount > 0 ? (
           <span className="tab-pill-badge shrink-0 bg-amber-500 text-white font-bold animate-pulse">
             รอจ่าย {pendingCount}

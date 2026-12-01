@@ -604,7 +604,7 @@ export default function StockMovement() {
           }`}
         >
           <ArrowLeftRight size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">ประวัติเคลื่อนไหว (Ledger)</span>
+          <span className="whitespace-nowrap">ประวัติเคลื่อนไหว</span>
           <span className={`tab-pill-badge shrink-0 ${activeTab === 'transactions' ? 'bg-white/20 text-white' : ''}`}>
             {data.length}
           </span>
@@ -621,7 +621,7 @@ export default function StockMovement() {
           }`}
         >
           <Package size={16} className="shrink-0" />
-          <span className="whitespace-nowrap">สต๊อกพร้อมเบิก (Stock Inventory)</span>
+          <span className="whitespace-nowrap">สต๊อกพร้อมเบิก</span>
           <span className={`tab-pill-badge shrink-0 ${activeTab === 'inventory' ? 'bg-white/20 text-white' : ''}`}>
             {parts.length}
           </span>
