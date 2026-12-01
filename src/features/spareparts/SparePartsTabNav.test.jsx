@@ -16,7 +16,7 @@ describe('SparePartsTabNav', () => {
       />
     )
 
-    expect(screen.getByText(/รายการอะไหล่/)).toBeInTheDocument()
+    expect(screen.getByText('อะไหล่')).toBeInTheDocument()
     expect(screen.getByText('69')).toBeInTheDocument()
     expect(screen.getAllByText(/จัดซื้อ/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/เคลื่อนไหวสต๊อก/).length).toBeGreaterThan(0)
@@ -44,7 +44,7 @@ describe('SparePartsTabNav', () => {
       />
     )
 
-    expect(screen.getByText(/รายการอะไหล่/)).toBeInTheDocument()
+    expect(screen.getByText('อะไหล่')).toBeInTheDocument()
     expect(screen.queryByText(/จัดซื้อ/)).not.toBeInTheDocument()
     expect(screen.queryByText(/เคลื่อนไหวสต๊อก/)).not.toBeInTheDocument()
   })

@@ -19,8 +19,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
           className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'parts' ? 'tab-pill-active' : ''}`}
         >
           <Package size={16} className="shrink-0" />
-          <span className="sm:hidden whitespace-nowrap">อะไหล่</span>
-          <span className="hidden sm:inline whitespace-nowrap">รายการอะไหล่ (Spare Parts)</span>
+          <span className="whitespace-nowrap">อะไหล่</span>
           {partsCount != null && (
             <span
               className={`tab-pill-badge shrink-0 ${
@@ -40,8 +39,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
           className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'purchasing' ? 'tab-pill-active' : ''}`}
         >
           <ShoppingCart size={16} className="shrink-0" />
-          <span className="sm:hidden whitespace-nowrap">จัดซื้อ</span>
-          <span className="hidden sm:inline whitespace-nowrap">จัดซื้อ (Purchasing & PO)</span>
+          <span className="whitespace-nowrap">จัดซื้อ</span>
         </button>
       )}
 
@@ -52,8 +50,7 @@ export function SparePartsTabNav({ activeTab, setActiveTab, partsCount, user }) 
           className={`tab-pill flex-1 min-w-[160px] sm:min-w-[190px] h-11 justify-center whitespace-nowrap text-center ${activeTab === 'stock' ? 'tab-pill-active' : ''}`}
         >
           <ArrowLeftRight size={16} className="shrink-0" />
-          <span className="sm:hidden whitespace-nowrap">เคลื่อนไหวสต๊อก</span>
-          <span className="hidden sm:inline whitespace-nowrap">เคลื่อนไหวสต๊อก (Stock Movement)</span>
+          <span className="whitespace-nowrap">เคลื่อนไหวสต๊อก</span>
         </button>
       )}
     </div>
