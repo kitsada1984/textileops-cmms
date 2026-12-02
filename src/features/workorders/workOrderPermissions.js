@@ -49,6 +49,30 @@ export function extractUserIdentifiers(user) {
     .filter(Boolean)
 }
 
+function expandTechIdentityTokens(rawValue = '') {
+  const clean = String(rawValue || '').toLowerCase().trim()
+  if (!clean) return []
+  const tokens = new Set([clean])
+  const stripTechPrefix = (val) => val.replace(/^(?:ช่าง|ช\.)\s*/u, '').trim()
+  const addWithPrefixStrip = (val) => {
+    if (!val) return
+    tokens.add(val)
+    const stripped = stripTechPrefix(val)
+    if (stripped) tokens.add(stripped)
+  }
+  addWithPrefixStrip(clean)
+  // Support "สมชาย (somchai)" or "somchai / ช่างสมชาย" without unsafe arbitrary substring matching
+  const parenMatch = clean.match(/^(.+?)\s*\(([^)]+)\)\s*$/)
+  if (parenMatch) {
+    addWithPrefixStrip(parenMatch[1].trim())
+    addWithPrefixStrip(parenMatch[2].trim())
+  }
+  clean.split(/[/|]/).forEach((part) => {
+    addWithPrefixStrip(part.trim())
+  })
+  return Array.from(tokens)
+}
+
 /**
  * Determines whether the user is one of the assigned technicians for a job or repair request.
  */
@@ -66,14 +90,12 @@ export function isUserAssignedTechnician(jobOrRepair, user) {
   const assignedList = parseAssignedTechList(rawTech)
   if (assignedList.length === 0) return false
 
-  const userTokens = extractUserIdentifiers(user)
-  if (userTokens.length === 0) return false
+  const userTokens = new Set(extractUserIdentifiers(user))
+  if (userTokens.size === 0) return false
 
   return assignedList.some((tech) => {
-    const cleanTech = String(tech || '').toLowerCase().trim()
-    return userTokens.some(
-      (tok) => cleanTech === tok || cleanTech.includes(tok) || tok.includes(cleanTech)
-    )
+    const techTokens = expandTechIdentityTokens(tech)
+    return techTokens.some((tok) => userTokens.has(tok))
   })
 }
 
@@ -83,10 +105,11 @@ export function isUserAssignedTechnician(jobOrRepair, user) {
  * Allowed:
  * - Admin
  * - Supervisor (หัวหน้าช่าง)
- * - Assigned Technician
+ * - Assigned Technician (viewers excluded)
  */
 export function canUserCompleteJob(jobOrRepair, user) {
   if (!user) return false
+  if (String(user.role || '').toLowerCase().trim() === 'viewer') return false
 
   // 1. Admin & Supervisor
   if (isPrivilegedStaff(user)) return true

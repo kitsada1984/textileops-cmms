@@ -59,6 +59,17 @@ export default function Login() {
           if (typeof loginWithToken === 'function') {
             loginWithToken(data.token, data.user)
           }
+          try {
+            const rawReturnTo = data.returnTo || sessionStorage.getItem('textileops_return_to')
+            sessionStorage.removeItem('textileops_return_to')
+            if (rawReturnTo && rawReturnTo !== '/') {
+              const target = new URL(rawReturnTo, window.location.origin)
+              if (target.origin === window.location.origin && `${target.pathname}${target.search}${target.hash}` !== window.location.pathname) {
+                window.location.replace(target.toString())
+                return
+              }
+            }
+          } catch {}
         }
       } catch {}
     }, 2000)
@@ -73,7 +84,14 @@ export default function Login() {
     setQrLoading(true)
     setQrError('')
     try {
-      const res = await fetch('/api/auth/line/login?format=json')
+      let loginApiUrl = '/api/auth/line/login?format=json'
+      try {
+        const returnTo = sessionStorage.getItem('textileops_return_to')
+        if (returnTo) {
+          loginApiUrl += `&return_to=${encodeURIComponent(returnTo)}`
+        }
+      } catch {}
+      const res = await fetch(loginApiUrl)
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data.ok || !data.url) {
         throw new Error(data.error || 'ไม่สามารถสร้างลิงก์สำหรับสแกน LINE QR ได้')

@@ -478,6 +478,94 @@ export function buildServerTechnicianAssignedFlexMessage(request = {}, appBaseUr
 }
 
 /**
+ * Builds LINE Flex Message for Step 3 (Repair Completed Alert to Supervisors/Group).
+ */
+export function buildServerRepairCompletedFlexMessage(request = {}, appBaseUrl = '') {
+  const meta = extractRepairMetadata(request.problem_description)
+  const serial = request.cylinder_serial || '-'
+  const machine = request.machine_mc || '-'
+  const details = request.repair_details || 'ซ่อมบำรุงเรียบร้อย'
+  const parts = request.parts_used || '-'
+  const tech = request.completed_by || request.technician_name || 'ช่างเทคนิค'
+  const viewUrl = buildPWALineUrl(appBaseUrl, `/repair/${encodeURIComponent(serial || machine || 'unknown')}`, {
+    req: request.id || '',
+    step: 'view',
+  })
+
+  const rows = [
+    { label: 'เครื่องจักร (M/C):', value: machine, bold: true },
+    { label: 'ซีเรียลกระบอก:', value: serial, bold: true, color: '#2563eb' },
+    { label: 'ช่างผู้ซ่อม:', value: tech, bold: true, color: '#059669' },
+    { label: 'วิธีแก้ไข:', value: details, wrap: true },
+  ]
+  if (parts && parts !== '-') rows.push({ label: 'อะไหล่ที่ใช้:', value: parts, wrap: true })
+  if (meta.design) rows.push({ label: 'Design:', value: meta.design })
+  if (meta.ki) rows.push({ label: 'KI:', value: meta.ki })
+
+  return {
+    type: 'flex',
+    altText: `🎉 ซ่อมเสร็จเรียบร้อย: ${machine} (${serial})`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#065f46',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              { type: 'text', text: 'TextileOps', color: '#a7f3d0', size: 'xs', weight: 'bold' },
+              { type: 'text', text: '✅ ซ่อมเสร็จเรียบร้อย', color: '#ecfdf5', size: 'xs', align: 'end', weight: 'bold' },
+            ],
+          },
+          { type: 'text', text: '🎉 บันทึกปิดงานซ่อมเรียบร้อย', weight: 'bold', size: 'lg', color: '#ffffff', margin: 'sm' },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '18px',
+        backgroundColor: '#ffffff',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'sm',
+            contents: rows.map((r) => ({
+              type: 'box',
+              layout: 'baseline',
+              spacing: 'sm',
+              contents: [
+                { type: 'text', text: r.label, color: '#64748b', size: 'xs', flex: 3 },
+                { type: 'text', text: r.value, wrap: true, color: r.color || '#0f172a', size: 'xs', weight: r.bold ? 'bold' : 'regular', flex: 7 },
+              ],
+            })),
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#059669',
+            action: { type: 'uri', label: '👀 ดูประวัติงานซ่อม PWA', uri: viewUrl },
+          },
+        ],
+      },
+    },
+  }
+}
+
+/**
  * Sends a push message via LINE Messaging API.
  */
 export async function sendLinePush(token, targetId, messages) {
@@ -773,13 +861,50 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
           console.warn(`[LINE Dispatch] Technician LINE ID not found for: ${record.technician_name}`)
         }
       }
+    } else if (eventType === 'complete') {
+      if (cfg.notify_on_complete !== false) {
+        const supIds = resolveSupervisorLineIdsServer(cfg)
+        const completeFlex = buildServerRepairCompletedFlexMessage(record, appBaseUrl)
+        for (const supId of supIds) {
+          const pushRes = await sendLinePush(token, supId, completeFlex)
+          if (pushRes.ok) {
+            results.sent.supervisors++
+          } else {
+            results.errors.push({ target: 'supervisor', targetId: supId, error: pushRes.error })
+          }
+        }
+      }
     }
     return results
   }
 
   // Mode 2: LINE Notify Fallback
   if (notifyToken) {
-    if (cfg.notify_on_new_request !== false && eventType === 'new_repair') {
+    if (cfg.notify_on_complete !== false && eventType === 'complete') {
+      const serial = record.cylinder_serial || '-'
+      const mc = record.machine_mc || '-'
+      const details = record.repair_details || 'ซ่อมบำรุงเรียบร้อย'
+      const parts = record.parts_used ? ` (อะไหล่: ${record.parts_used})` : ''
+      const tech = record.completed_by || record.technician_name || 'ช่างเทคนิค'
+      const link = `${appBaseUrl}/repair/${encodeURIComponent(serial || mc || 'unknown')}?req=${encodeURIComponent(record.id || '')}&openExternalBrowser=1`
+      const msg = `\n🎉 [ซ่อมเสร็จเรียบร้อย]\nเครื่อง: ${mc}\nกระบอก: ${serial}\nวิธีแก้ไข: ${details}${parts}\nช่างผู้ซ่อม: ${tech}\n👉 ดูประวัติงานซ่อม: ${link}`
+
+      try {
+        const params = new URLSearchParams()
+        params.append('message', msg)
+        const res = await fetch('https://notify-api.line.me/api/notify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: `Bearer ${notifyToken}`,
+          },
+          body: params.toString(),
+        })
+        if (res.ok) results.sent.supervisors++
+      } catch (err) {
+        results.errors.push({ target: 'notify', error: err.message })
+      }
+    } else if (cfg.notify_on_new_request !== false && eventType === 'new_repair') {
       const serial = record.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '-'
       const mc = record.machine_mc || cylinder?.NewMC || '-'
       const prob = record.problem_description || 'ไม่มีรายละเอียด'

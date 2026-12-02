@@ -298,7 +298,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
                 />
                 <datalist id="machines-edit-list">
                   {machines.map((m, idx) => {
-                    const mcName = m.MC || m.machine_mc || m.id || ''
+                    const mcName = m.Mc || m.MC || m.machine_mc || m.id || ''
                     return mcName ? <option key={idx} value={mcName} /> : null
                   })}
                 </datalist>

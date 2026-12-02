@@ -236,17 +236,19 @@ export default function NeedleStock() {
         reason: voidReason.trim(),
       })
 
+      const nextStatus = needleStatusForQuantity(entry.balanceAfter)
       await NeedleSetAPI.update(setRecord.id || setRecord.setId, {
         ...setRecord,
         quantity: entry.balanceAfter,
         Quantity: entry.balanceAfter,
-        status: needleStatusForQuantity(entry.balanceAfter),
+        status: nextStatus,
+        Status: nextStatus,
       })
       await NeedleHistoryAPI.create(entry)
 
       setNeedleSets((prev) => prev.map((x) => (
         (x.id === setRecord.id || x.setId === setRecord.setId)
-          ? { ...x, quantity: entry.balanceAfter, Quantity: entry.balanceAfter, status: needleStatusForQuantity(entry.balanceAfter) }
+          ? { ...x, quantity: entry.balanceAfter, Quantity: entry.balanceAfter, status: nextStatus, Status: nextStatus }
           : x
       )))
       setHistoryLogs((prev) => [entry, ...prev])
@@ -282,55 +284,62 @@ export default function NeedleStock() {
       let returnedCount = 0
       const missingSets = []
 
-      // If items were issued/deducted from stock, restore them to store stock
+      // 1. Delete the request first so network/DB failure cannot cause duplicate refunds on retry
+      await SpareNeedleRequestAPI.delete(req.id)
+
+      // 2. If items were issued/deducted from stock, accumulate refunds per setId cleanly
       if (inSystemItems.length > 0) {
+        const groupedBySetId = new Map()
         for (const item of inSystemItems) {
-          if (!isInSystemIssuedItem(item)) continue
-          let setRecord = needleSets.find((s) => s.id === item.setId)
+          if (!isInSystemIssuedItem(item) || !item.setId) continue
+          const qty = parseInt(item.quantity, 10) || 0
+          if (qty <= 0) continue
+          groupedBySetId.set(item.setId, (groupedBySetId.get(item.setId) || 0) + qty)
+        }
+
+        for (const [targetSetId, totalReturnQty] of groupedBySetId.entries()) {
+          let setRecord = null
+          try { setRecord = await NeedleSetAPI.getById(targetSetId) } catch {}
           if (!setRecord) {
-            try {
-              setRecord = await NeedleSetAPI.getById(item.setId)
-            } catch {}
+            setRecord = needleSets.find((s) => s.id === targetSetId || s.setId === targetSetId) || null
           }
           if (!setRecord) {
-            missingSets.push(item.setId)
+            missingSets.push(targetSetId)
             continue
           }
-          if (setRecord) {
-            const currentBal = parseInt(setRecord.quantity, 10) || 0
-            const returnQty = parseInt(item.quantity, 10) || 0
-            const newBal = currentBal + returnQty
-            returnedCount += returnQty
+          const currentBal = parseInt(setRecord.quantity, 10) || 0
+          const newBal = currentBal + totalReturnQty
+          const nextStatus = needleStatusForQuantity(newBal)
+          returnedCount += totalReturnQty
 
-            // 1. Restore stock balance in store
-            await NeedleSetAPI.update(item.setId, {
-              ...setRecord,
-              quantity: newBal,
-              Quantity: newBal,
-            })
+          await NeedleSetAPI.update(setRecord.id || targetSetId, {
+            ...setRecord,
+            quantity: newBal,
+            Quantity: newBal,
+            status: nextStatus,
+            Status: nextStatus,
+          })
 
-            // 2. Create ledger history record (RETURN_SPARE)
-            await NeedleHistoryAPI.create({
-              id: `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-              setId: item.setId,
-              actionType: 'RETURN_SPARE',
-              oldGrade: setRecord.grade,
-              newGrade: setRecord.grade,
-              conditionDetail: setRecord.conditionDetail,
-              quantity: returnQty,
-              dateAction: new Date().toISOString().slice(0, 10),
-              technician: user?.name || user?.username || 'ผู้ดูแลระบบ',
-              remarks: `ยกเลิก/ลบใบเบิก ${req.request_no || req.id} คืนเข็ม Spare เข้าคลังสต็อกอัตโนมัติ${req.status === 'COMPLETED' ? ' (ยืนยันรับคืนจากช่างแล้ว)' : ''}`,
-              targetMachine: req.machine_mc,
-              qtyChange: `+${returnQty}`,
-              balanceAfter: newBal,
-              stockDetail: 'SPARE',
-              requestId: req.id,
-              requestNo: req.request_no,
-              shift: req.shift,
-              tracksRequested: req.tracks_requested,
-            })
-          }
+          await NeedleHistoryAPI.create({
+            id: `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            setId: targetSetId,
+            actionType: 'RETURN_SPARE',
+            oldGrade: setRecord.grade,
+            newGrade: setRecord.grade,
+            conditionDetail: setRecord.conditionDetail,
+            quantity: totalReturnQty,
+            dateAction: new Date().toISOString().slice(0, 10),
+            technician: user?.name || user?.username || 'ผู้ดูแลระบบ',
+            remarks: `ยกเลิก/ลบใบเบิก ${req.request_no || req.id} คืนเข็ม Spare เข้าคลังสต็อกอัตโนมัติ${req.status === 'COMPLETED' ? ' (ยืนยันรับคืนจากช่างแล้ว)' : ''}`,
+            targetMachine: req.machine_mc,
+            qtyChange: `+${totalReturnQty}`,
+            balanceAfter: newBal,
+            stockDetail: 'SPARE',
+            requestId: req.id,
+            requestNo: req.request_no,
+            shift: req.shift,
+            tracksRequested: req.tracks_requested,
+          })
         }
       }
 
@@ -344,9 +353,6 @@ export default function NeedleStock() {
         await NeedleHistoryAPI.deleteManyByIds(nonStockLogIds)
         setHistoryLogs((prev) => prev.filter((l) => !nonStockLogIds.includes(l.id) && !nonStockLogIds.includes(l.logId)))
       }
-
-      // 4. Delete the request
-      await SpareNeedleRequestAPI.delete(req.id)
 
       setSpareRequests((prev) => prev.filter((r) => r.id !== req.id))
       setDeleteConfirmModalOpen(false)
@@ -718,7 +724,14 @@ export default function NeedleStock() {
               type="button"
               onClick={() => {
                 setActiveTab('inventory')
-                setOnlyLowStock(prev => !prev)
+                setOnlyLowStock((prev) => {
+                  const next = !prev
+                  if (next) {
+                    setFilterGrade('')
+                    setOnlyReadyGradeB(false)
+                  }
+                  return next
+                })
               }}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 shadow-xs transition flex items-center space-x-1 cursor-pointer ${
                 onlyLowStock ? 'bg-amber-800 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'
@@ -735,7 +748,20 @@ export default function NeedleStock() {
 
 
         {/* STOCK ACTIVITY STRIP */}
-      <NeedleActivityStrip kpis={kpis} setActiveTab={setActiveTab} setOnlyLowStock={setOnlyLowStock} />
+      <NeedleActivityStrip
+        kpis={kpis}
+        setActiveTab={setActiveTab}
+        setOnlyLowStock={(updater) => {
+          setOnlyLowStock((prev) => {
+            const next = typeof updater === 'function' ? updater(prev) : Boolean(updater)
+            if (next) {
+              setFilterGrade('')
+              setOnlyReadyGradeB(false)
+            }
+            return next
+          })
+        }}
+      />
 
 
         {/* TAB 1: INVENTORY VIEW */}
@@ -899,23 +925,27 @@ export default function NeedleStock() {
                         </button>
 
                         <div className="flex items-center space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openStockModal(item)}
-                            className="px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 rounded-lg font-semibold shadow-xs transition flex items-center space-x-1 cursor-pointer"
-                            title="ทำรายการสต็อก (เบิกออก / รับเข้า / ตัดยอด / ตัดทิ้ง)"
-                          >
-                            <ArrowLeftRight className="w-3.5 h-3.5" />
-                            <span>สต็อก</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openUpdate(item)}
-                            className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-sky-500 text-slate-700 dark:text-slate-200 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg font-medium shadow-xs transition flex items-center space-x-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>ตรวจ/เกรด</span>
-                          </button>
+                          {(canAdd || canEdit) && (
+                            <button
+                              type="button"
+                              onClick={() => openStockModal(item)}
+                              className="px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 rounded-lg font-semibold shadow-xs transition flex items-center space-x-1 cursor-pointer"
+                              title="ทำรายการสต็อก (เบิกออก / รับเข้า / ตัดยอด / ตัดทิ้ง)"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                              <span>สต็อก</span>
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openUpdate(item)}
+                              className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-sky-500 text-slate-700 dark:text-slate-200 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg font-medium shadow-xs transition flex items-center space-x-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>ตรวจ/เกรด</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1010,15 +1040,17 @@ export default function NeedleStock() {
                             </td>
                             <td className="p-3.5 text-center">
                               <div className="inline-flex items-center space-x-1">
-                                <button
-                                  type="button"
-                                  onClick={() => openStockModal(item)}
-                                  className="px-2 py-1 text-xs bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 rounded-lg font-semibold flex items-center space-x-1 cursor-pointer"
-                                  title="ทำรายการสต็อก"
-                                >
-                                  <ArrowLeftRight className="w-3.5 h-3.5" />
-                                  <span>สต็อก</span>
-                                </button>
+                                {(canAdd || canEdit) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openStockModal(item)}
+                                    className="px-2 py-1 text-xs bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 rounded-lg font-semibold flex items-center space-x-1 cursor-pointer"
+                                    title="ทำรายการสต็อก"
+                                  >
+                                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                                    <span>สต็อก</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => openTimeline(item)}
@@ -1027,14 +1059,16 @@ export default function NeedleStock() {
                                 >
                                   <History className="w-4 h-4" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openUpdate(item)}
-                                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                  title="อัปเดตเกรด"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openUpdate(item)}
+                                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    title="อัปเดตเกรด"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1355,6 +1389,9 @@ export default function NeedleStock() {
                                     </span>
                                   )
                                 }
+                                if (!canEdit) {
+                                  return <span className="text-slate-300 dark:text-slate-600 text-xs">-</span>
+                                }
                                 return (
                                   <button
                                     type="button"
@@ -1429,30 +1466,36 @@ export default function NeedleStock() {
                       </button>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setCreateSpareModalOpen(true)}
-                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-xs whitespace-nowrap"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    <span>+ ขอเบิกเข็ม Spare</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTrackConfigModalOpen(true)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
-                    title="ตั้งค่ารหัสเข็มอัตโนมัติตามเงื่อนไข (เกจ, ประเภท, ผู้ผลิต) และแต่ละ Track"
-                  >
-                    <span>⚙️ ตั้งค่ารหัสเข็มประจำ Track</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKeeperConfigModalOpen(true)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
-                    title="ล็อค LINE USER ID คนคัดเข็มที่จะรับแจ้งเตือนเมื่อมีใบเบิกเข็ม Spare"
-                  >
-                    <span>🎯 ล็อคคนคัดเข็ม (LINE / TG)</span>
-                  </button>
+                  {canAdd && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateSpareModalOpen(true)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>+ ขอเบิกเข็ม Spare</span>
+                    </button>
+                  )}
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setTrackConfigModalOpen(true)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                        title="ตั้งค่ารหัสเข็มอัตโนมัติตามเงื่อนไข (เกจ, ประเภท, ผู้ผลิต) และแต่ละ Track"
+                      >
+                        <span>⚙️ ตั้งค่ารหัสเข็มประจำ Track</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKeeperConfigModalOpen(true)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                        title="ล็อค LINE USER ID คนคัดเข็มที่จะรับแจ้งเตือนเมื่อมีใบเบิกเข็ม Spare"
+                      >
+                        <span>🎯 ล็อคคนคัดเข็ม (LINE / TG)</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1510,7 +1553,7 @@ export default function NeedleStock() {
                           return true
                         })
                         .map((req) => (
-                          <SpareRequestRow req={req} setSelectedSpareReq={setSelectedSpareReq} setPrepareModalOpen={setPrepareModalOpen} setSelectedEditReq={setSelectedEditReq} setEditSpareModalOpen={setEditSpareModalOpen} setSelectedDeleteReq={setSelectedDeleteReq} setDeleteAckReturned={setDeleteAckReturned} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} />
+                          <SpareRequestRow key={req.id} req={req} canEdit={canEdit} canDelete={canDelete} setSelectedSpareReq={setSelectedSpareReq} setPrepareModalOpen={setPrepareModalOpen} setSelectedEditReq={setSelectedEditReq} setEditSpareModalOpen={setEditSpareModalOpen} setSelectedDeleteReq={setSelectedDeleteReq} setDeleteAckReturned={setDeleteAckReturned} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} />
                         ))
                     )}
                   </tbody>

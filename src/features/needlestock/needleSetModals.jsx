@@ -107,7 +107,12 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
     }
   }
 
-  const nextNum = String(needleSets.length + 1).padStart(4, '0')
+  const maxSetNum = (needleSets || []).reduce((max, s) => {
+    const raw = String(s?.setId || s?.Set_ID || s?.id || '')
+    const m = raw.match(/(\d+)$/)
+    return m ? Math.max(max, parseInt(m[1], 10)) : max
+  }, 0)
+  const nextNum = String(maxSetNum + 1).padStart(4, '0')
   const newSetId = `NS-${nextNum}`
 
   const handleFileUpload = async (e) => {
@@ -608,15 +613,26 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
 
       const mergedImages = [...(currentSet.images || []), ...uploadedImages]
 
+      const nextRemarks = remarks.trim() || currentSet.remarks
+      const nextStatus = qtyNum === 0 ? 'หมดสต็อก' : qtyNum <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
+      const nextCond = conditionDetail.trim()
+
       const updatedSet = {
         ...currentSet,
         grade,
-        conditionDetail: conditionDetail.trim(),
+        Grade: grade,
+        conditionDetail: nextCond,
+        Condition_Detail: nextCond,
         quantity: qtyNum,
+        Quantity: qtyNum,
         location,
-        remarks: remarks.trim() || currentSet.remarks,
+        Location: location,
+        remarks: nextRemarks,
+        Remarks: nextRemarks,
         images: mergedImages,
-        status: qtyNum === 0 ? 'หมดสต็อก' : qtyNum <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน',
+        Image_URLs: mergedImages,
+        status: nextStatus,
+        Status: nextStatus,
       }
 
       const newLog = {

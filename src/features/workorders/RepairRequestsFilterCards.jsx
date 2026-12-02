@@ -29,7 +29,11 @@ export const RR_STATUS_OPTIONS = [
   { value: 'IN_PROGRESS', label: 'กำลังแก้ไข', icon: '🔵', activeClass: 'bg-blue-600 text-white border-blue-600 shadow-xs' },
   { value: 'WAIT_PARTS', label: 'รออะไหล่', icon: '🟣', activeClass: 'bg-purple-600 text-white border-purple-600 shadow-xs' },
   { value: 'APPROVED', label: 'อนุมัติแล้ว', icon: '🟣', activeClass: 'bg-indigo-600 text-white border-indigo-600 shadow-xs' },
+  { value: 'WAITING_TECH', label: 'รอช่าง', icon: '🟠', activeClass: 'bg-orange-500 text-white border-orange-500 shadow-xs' },
+  { value: 'WAITING_SUMMARY', label: 'รอสรุป', icon: '🔷', activeClass: 'bg-sky-600 text-white border-sky-600 shadow-xs' },
+  { value: 'WAITING_DYE_TEST', label: 'รอเทส-ย้อม', icon: '🧪', activeClass: 'bg-teal-600 text-white border-teal-600 shadow-xs' },
   { value: 'COMPLETED', label: 'แก้ไขสำเร็จ', icon: '🟢', activeClass: 'bg-emerald-600 text-white border-emerald-600 shadow-xs' },
+  { value: 'REJECTED', label: 'ไม่อนุมัติ', icon: '🔴', activeClass: 'bg-rose-600 text-white border-rose-600 shadow-xs' },
   { value: 'CANCELLED', label: 'ยกเลิก', icon: '⚪', activeClass: 'bg-slate-600 text-white border-slate-600 shadow-xs' },
 ]
 

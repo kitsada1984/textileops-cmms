@@ -1,7 +1,7 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RepairRequests, { calculateRepairDaysDuration } from './RepairRequests'
-import { updateRepairRequest } from '../../modules/repair'
+import { updateRepairRequest, createRepairRequest, dispatchTechnicianAssignedNotification } from '../../modules/repair'
 import { useAuth } from '../../contexts/AuthContext'
 
 // Characterization tests: lock RepairRequests stats behavior before
@@ -53,6 +53,8 @@ vi.mock('../../modules/repair', async (importOriginal) => {
   return {
     ...mod,
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
+    createRepairRequest: vi.fn(async (payload) => ({ ok: true, data: { id: 'new-1', ...payload } })),
+    dispatchTechnicianAssignedNotification: vi.fn(async () => {}),
   }
 })
 
@@ -253,5 +255,78 @@ describe('RepairRequests characterization', () => {
 
     fireEvent.click(accordionToggle)
     expect(screen.queryByTestId('repair-requests-filter-box-content')).not.toBeInTheDocument()
+  })
+
+  it('counts WAITING_PARTS under WAIT_PARTS summary pill and syncs drawer dropdown value', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          { id: 'r-wp', request_no: 'REQ-WP', status: 'WAITING_PARTS', cylinder_serial: 'CYL-1', created_at: '2026-06-01T10:00:00Z' },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+      />
+    )
+    expect(screen.getAllByText('รออะไหล่').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getAllByText('REQ-WP')[0])
+    const select = await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม')
+    expect(select.value).toBe('WAITING_PARTS')
+  })
+
+  it('updates _id-only records on submit without creating duplicates, clears completed_by on reopen, and dispatches technician notify on pending assignment', async () => {
+    const mockReload = vi.fn()
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            _id: 'mongo-only-1',
+            request_no: 'REQ-M1',
+            status: 'PENDING',
+            cylinder_serial: 'CYL-M1',
+            technician_name: 'ช่างทดสอบ',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+          {
+            id: 'r-done-1',
+            request_no: 'REQ-DONE1',
+            status: 'COMPLETED',
+            cylinder_serial: 'CYL-D1',
+            technician_name: 'ช่างทดสอบ',
+            completed_by: 'ช่างทดสอบ',
+            completed_at: '2026-06-01T12:00:00Z',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={mockReload}
+      />
+    )
+
+    // 1. Edit _id-only record
+    const editButtons = await screen.findAllByTitle('แก้ไข')
+    fireEvent.click(editButtons[0])
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith('mongo-only-1', expect.objectContaining({ status: 'IN_PROGRESS' }))
+      expect(createRepairRequest).not.toHaveBeenCalled()
+      expect(dispatchTechnicianAssignedNotification).toHaveBeenCalled()
+    })
+
+    // 2. Quick status reopen clears completed_by
+    updateRepairRequest.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+    const doneRows = await screen.findAllByText('REQ-DONE1')
+    fireEvent.click(doneRows[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-done-1',
+        expect.objectContaining({ status: 'IN_PROGRESS', completed_by: null, completed_at: null })
+      )
+    })
   })
 })

@@ -1,7 +1,7 @@
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import { Sparkles } from 'lucide-react'
 import { computeCounterDiff } from '../../utils/counterDiff'
 import { normalizeCylinderType } from '../../utils/needleConditionSync'
@@ -40,7 +40,7 @@ export function NeedleDetailDrawer({ detailItem, setDetailItem, canEdit, canDele
                 { label: 'Counter ล่าสุด', value: detailItem.counter ? `${Number(detailItem.counter).toLocaleString()} รอบ` : '—', mono: true },
                 { label: 'Counter ครั้งก่อน', value: (detailItem.counter_prev ?? detailItem.counter_total) ? `${Number(detailItem.counter_prev ?? 0).toLocaleString()} รอบ` : '—', mono: true },
                 { label: 'ผลต่างรอบ', value: computeCounterDiff(detailItem.counter, detailItem.counter_prev ?? detailItem.counter_total) > 0 ? `+${computeCounterDiff(detailItem.counter, detailItem.counter_prev ?? detailItem.counter_total).toLocaleString()} รอบ` : '—', mono: true },
-                { label: 'วันที่ตรวจล่าสุด', value: detailItem.doc_date ? format(new Date(detailItem.doc_date), 'dd/MM/yyyy') : '—', mono: true },
+                { label: 'วันที่ตรวจล่าสุด', value: formatSafeDate(detailItem.doc_date, 'dd/MM/yyyy'), mono: true },
                 { label: 'ช่างผู้ตรวจ', value: detailItem.inspector },
                 { label: 'สถานะสภาพเข็ม', value: detailItem.status },
                 ...((Array.isArray(detailItem.images) && detailItem.images.length > 0) ? [{

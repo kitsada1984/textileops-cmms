@@ -1,4 +1,5 @@
 import { CalendarClock, CheckCircle2, Clock, Pause, Pencil, Printer, Trash2 } from 'lucide-react'
+import { getWorkOrderStatusMeta } from './workOrderNormalize.js'
 
 export function WorkOrderCardActions({
   job,
@@ -14,6 +15,7 @@ export function WorkOrderCardActions({
   onDelete,
   onDailyLog,
 }) {
+  const isCancelled = getWorkOrderStatusMeta(job?.Status).isCancelled
   return (
     <div
       className="pt-2.5 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-2"
@@ -35,7 +37,7 @@ export function WorkOrderCardActions({
       {/* ── Bottom Row: Dedicated Uniform Action Bar (Height 40px) ── */}
       <div className="flex items-center gap-1.5 w-full">
         {/* Primary Action Button: Complete Job (Uniform 40px height to match sibling tool buttons) */}
-        {!isCompleted && !job.IsDeleted && canEdit && (
+        {!isCompleted && !isCancelled && !job.IsDeleted && canEdit && (
           <button
             type="button"
             onClick={() => onComplete(job)}
@@ -60,13 +62,13 @@ export function WorkOrderCardActions({
           </div>
         )}
 
-        {/* Fallback spacer if not canEdit or deleted */}
-        {(!canEdit || job.IsDeleted) && !isCompleted && <div className="flex-1" />}
+        {/* Fallback spacer if not canEdit, cancelled, or deleted */}
+        {(!canEdit || isCancelled || job.IsDeleted) && !isCompleted && <div className="flex-1" />}
 
         {/* Uniform 40x40 px Tool Buttons */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Interruption / Lost Time */}
-          {!job.IsDeleted && (
+          {!job.IsDeleted && !isCancelled && canEdit && (
             <button
               type="button"
               onClick={() => onInterruption(job)}
@@ -84,7 +86,7 @@ export function WorkOrderCardActions({
           )}
 
           {/* Daily Work Progress Update Button */}
-          {!job.IsDeleted && canEdit && (
+          {!job.IsDeleted && !isCancelled && canEdit && (
             <button
               type="button"
               onClick={() => onDailyLog?.(job)}

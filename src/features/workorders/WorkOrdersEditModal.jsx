@@ -20,7 +20,17 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
           type="date"
           aria-label="วันเริ่มงาน"
           value={toDateInputValue(editJob.DateStart)}
-          onChange={(e) => setEditJob({ ...editJob, DateStart: e.target.value })}
+          onChange={(e) => {
+            const nextDate = e.target.value
+            const nextTime = toTimeInputValue(editJob.StartTime) || '08:00'
+            const iso = combineDateTimeInput(nextDate, nextTime)
+            setEditJob({
+              ...editJob,
+              DateStart: nextDate,
+              StartDate: nextDate,
+              ...(iso ? { StartTimestamp: iso } : {}),
+            })
+          }}
           className="input font-mono"
           disabled={!canEditDate}
         />
@@ -34,7 +44,13 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
           onChange={(e) => {
             const dateVal = toDateInputValue(editJob.DateStart) || format(new Date(), 'yyyy-MM-dd')
             const iso = combineDateTimeInput(dateVal, e.target.value)
-            setEditJob({ ...editJob, DateStart: dateVal, StartTime: iso })
+            setEditJob({
+              ...editJob,
+              DateStart: dateVal,
+              StartDate: dateVal,
+              StartTime: iso,
+              ...(iso ? { StartTimestamp: iso } : {}),
+            })
           }}
           className="input font-mono"
           disabled={!canEditDate}

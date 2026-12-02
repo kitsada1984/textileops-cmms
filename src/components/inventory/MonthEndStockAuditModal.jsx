@@ -216,11 +216,11 @@ export default function MonthEndStockAuditModal({ open, onClose, parts = [], onS
       const now = new Date()
       const auditorName = performedBy.trim() || userName || 'ผู้ตรวจนับ'
       const results = await Promise.all(
-        toAdjust.map((row) =>
+        toAdjust.map((row, idx) =>
           commitSingleAuditRow(row, {
             performedBy: auditorName,
             periodLabel,
-            date: now,
+            date: new Date(now.getTime() + idx),
           })
         )
       )

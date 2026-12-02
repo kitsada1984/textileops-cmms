@@ -30,7 +30,7 @@ function quoteIdent(name, label) {
 // suffix LIKE) reads on cylinders/machines are allowed; everything else 401s.
 // Rows are capped (PUBLIC_READ_LIMIT) so the endpoint cannot dump tables.
 const PUBLIC_SERIAL_TABLES = new Set(['cylinders', 'machines'])
-const PUBLIC_SERIAL_COLUMNS = new Set(['Serial_NOW', 'Serial_OLD', 'Serial_NEW', 'Mc'])
+const PUBLIC_SERIAL_COLUMNS = new Set(['Serial_NOW', 'Serial_OLD', 'Serial_NEW', 'Mc', 'NewMC'])
 const PUBLIC_READ_LIMIT = 5
 
 export function isPublicSerialRead({ table, action, filters }) {
@@ -178,18 +178,23 @@ export function validatePublicRepairInsert(data) {
   return { ok: true, value: buildPublicRepairPayload(data) }
 }
 
-export async function generatePublicRequestNo(db) {
-  const now = new Date(Date.now() + 7 * 60 * 60 * 1000) // Asia/Bangkok
-  const prefix = `RR${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}-`
+export async function generatePublicRequestNo(db, now = new Date(), random = Math.random) {
+  const bkk = new Date(now.getTime() + 7 * 60 * 60 * 1000) // Asia/Bangkok
+  const prefix = `RR${bkk.getUTCFullYear()}${String(bkk.getUTCMonth() + 1).padStart(2, '0')}-`
   try {
     const row = await db
       .prepare('SELECT request_no FROM repair_requests WHERE request_no LIKE ? ORDER BY request_no DESC LIMIT 1')
       .bind(`${prefix}%`)
       .first()
     const seq = parseInt(String(row?.request_no || '').slice(prefix.length), 10) || 0
-    return `${prefix}${String(seq + 1).padStart(4, '0')}`
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = `${prefix}${String(seq + 1 + attempt).padStart(4, '0')}`
+      const taken = await db.prepare('SELECT id FROM repair_requests WHERE request_no = ? LIMIT 1').bind(candidate).first()
+      if (!taken) return candidate
+    }
+    return `${prefix}${String(seq + 1).padStart(4, '0')}-${Math.floor(10 + random() * 90)}`
   } catch {
-    return `${prefix}0001`
+    return `${prefix}${String(Math.floor(1000 + random() * 9000))}`
   }
 }
 

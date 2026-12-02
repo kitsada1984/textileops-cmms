@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import useWebBuilderMenu, { useWebBuilderColumn } from '../../hooks/useWebBuilderMenu'
 import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { AuditLogAPI, CylinderAPI, MachineAPI, CYL_STATUS } from '../../api/entities'
 import StatusBadge from '../../components/ui/StatusBadge'
@@ -1774,9 +1775,7 @@ export default function Cylinders() {
             fields: [
               {
                 label: t('field_updated_at'),
-                value: detailRec.updated_at
-                  ? format(new Date(detailRec.updated_at), 'dd/MM/yyyy HH:mm')
-                  : null,
+                value: formatSafeDate(detailRec.updated_at, 'dd/MM/yyyy HH:mm', null),
               },
             ].filter((f) => f.value),
           },

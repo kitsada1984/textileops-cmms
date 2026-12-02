@@ -84,8 +84,12 @@ export function buildRepairWorkOrderPayload({
   return payload
 }
 
-/** Hours between two ISO timestamps, rounded to 2 decimals (min 0.25). */
+/** Hours between two ISO timestamps, rounded to 2 decimals (min 0.25), or 0 for missing/invalid input. */
 export function durationHoursBetween(startIso, endIso) {
-  const diffMs = Math.max(0, new Date(endIso) - new Date(startIso))
+  if (!startIso || !endIso) return 0
+  const startMs = new Date(startIso).getTime()
+  const endMs = new Date(endIso).getTime()
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 0
+  const diffMs = Math.max(0, endMs - startMs)
   return Math.max(0.25, Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100)
 }

@@ -165,7 +165,10 @@ export function getHiddenStockCategory(row = {}) {
 }
 
 export function buildStockPayload(form = {}) {
-  const dateInput = form.created_date || toInputDateValue(new Date())
+  const rawDate = form.Date || form.created_date
+  const dateInput = /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate || '').trim())
+    ? String(rawDate).trim()
+    : toInputDateValue(rawDate || new Date())
   const dateObj = parseStockDateInput(dateInput)
   return {
     ...omitKeys(form, ['ImageUrl', 'Category']),

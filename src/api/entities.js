@@ -5,7 +5,16 @@ import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
 import { resolveNeedleImageSource, resolveNeedleSetMachine, resolveNeedleSetGrade, resolveNeedleSetDates, resolveNeedleSetPlace, resolveNeedleLogHead, resolveNeedleLogMeta, resolveNeedleLogStock } from './needleNormalize'
 import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, isJobWaitingTech } from './slaPerformance'
-import { encodeStatusHistoryIntoWorkOrderComment, parseStatusHistory, stripStatusHistTag } from '../modules/repair/statusHistory'
+import {
+  encodeStatusHistoryIntoWorkOrderComment,
+  encodeInterruptionLogsIntoWorkOrderComment,
+  parseStatusHistory,
+  parseInterruptionLogs,
+  stripStatusHistTag,
+  stripInterruptionLogsTag,
+  isCompletedStatusValue,
+  isCancelledStatusValue,
+} from '../modules/repair/statusHistory'
 
 export const DEFAULT_TECHS = []
 
@@ -35,10 +44,24 @@ const rawWorkOrderClient = createEntityClient('workorders')
 
 function encodeWorkOrderForDb(item = {}) {
   if (!item || typeof item !== 'object') return item
-  const { StatusHistory, status_history, ...rest } = item
+  const { StatusHistory, status_history, Interruption_Logs, interruption_logs, ...rest } = item
   const history = Array.isArray(StatusHistory) ? StatusHistory : (Array.isArray(status_history) ? status_history : null)
-  if (!history || history.length === 0) return rest
-  const encodedComment = encodeStatusHistoryIntoWorkOrderComment(rest.Comment ?? rest.Detail ?? '', history)
+  const rawLogs = Array.isArray(Interruption_Logs)
+    ? Interruption_Logs
+    : (Array.isArray(interruption_logs) ? interruption_logs : null)
+
+  let encodedComment = rest.Comment ?? rest.Detail ?? ''
+  let commentModified = false
+  if (history && history.length > 0) {
+    encodedComment = encodeStatusHistoryIntoWorkOrderComment(encodedComment, history)
+    commentModified = true
+  }
+  if (rawLogs !== null) {
+    encodedComment = encodeInterruptionLogsIntoWorkOrderComment(encodedComment, rawLogs)
+    commentModified = true
+  }
+
+  if (!commentModified) return rest
   return {
     ...rest,
     ...(encodedComment !== undefined ? { Comment: encodedComment } : {}),
@@ -48,14 +71,16 @@ function encodeWorkOrderForDb(item = {}) {
 function decodeWorkOrderFromDb(row = {}) {
   if (!row || typeof row !== 'object') return row
   const history = parseStatusHistory(row)
+  const interruptionLogs = parseInterruptionLogs(row)
   const rawComment = row.Comment
   const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripStatusHistTag(rawComment)
+    ? stripInterruptionLogsTag(stripStatusHistTag(rawComment))
     : rawComment
   return {
     ...row,
     ...(cleanComment !== rawComment ? { Comment: cleanComment } : {}),
     ...(history.length > 0 ? { StatusHistory: history } : {}),
+    ...(interruptionLogs.length > 0 ? { Interruption_Logs: interruptionLogs } : {}),
   }
 }
 
@@ -129,17 +154,32 @@ export const CenterCheckAPI = {
   ...rawCenterCheckClient,
   list: async () => {
     // Primary: dedicated center_checks table (migrated from legacy appconfigs blob)
+    let tableOk = false
     try {
       const data = await rawCenterCheckClient.list()
-      if (Array.isArray(data) && data.length > 0) return data
+      if (Array.isArray(data)) {
+        tableOk = true
+        if (data.length > 0) {
+          try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
+          return data
+        }
+      }
     } catch {}
 
-    // Fallback: legacy appconfigs blob
-    return getSystemConfig('center_checks', {
+    const alreadyInitialized = (() => {
+      try { return localStorage.getItem('txops_cc_initialized') === '1' } catch { return false }
+    })()
+
+    // Fallback: legacy appconfigs blob (do not resurrect sample data once emptied)
+    const fallback = await getSystemConfig('center_checks', {
       legacyWorkOrderId: 'SYS_CENTER_CHECKS',
       localCacheKey: 'txops_tbl_center_checks',
-      defaultValue: initialCenterChecks,
+      defaultValue: alreadyInitialized ? [] : initialCenterChecks,
     })
+    if (tableOk && alreadyInitialized && Array.isArray(fallback) && fallback.length === 0) {
+      return []
+    }
+    return fallback
   },
   saveAll: async (checksList) => {
     // Replace all rows in the dedicated table
@@ -202,12 +242,18 @@ export const CenterCheckAPI = {
   delete: async (id) => {
     try {
       await rawCenterCheckClient.delete(id)
+      try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
+      const remaining = await rawCenterCheckClient.list().catch(() => null)
+      if (Array.isArray(remaining) && remaining.length === 0) {
+        await deleteSystemConfig('center_checks', {
+          legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+          localCacheKey: 'txops_tbl_center_checks',
+        }).catch(() => {})
+      }
       return true
     } catch {}
-
     const list = await CenterCheckAPI.list()
-    const updated = list.filter((c) => c.id !== id && c.doc_no !== id)
-    await CenterCheckAPI.saveAll(updated)
+    await CenterCheckAPI.saveAll(list.filter((c) => c.id !== id && c.doc_no !== id))
     return true
   },
 }
@@ -328,6 +374,13 @@ export const NeedleConditionAPI = {
     if (await needleConditionTableReady()) {
       try {
         await rawNeedleConditionClient.delete(id)
+        const remaining = await rawNeedleConditionClient.list().catch(() => null)
+        if (Array.isArray(remaining) && remaining.length === 0) {
+          await deleteSystemConfig('needle_conditions', {
+            legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
+            localCacheKey: 'txops_tbl_needle_conditions',
+          }).catch(() => {})
+        }
         return true
       } catch (e) {
         console.warn('NeedleCondition row delete failed, falling back to sys config:', e)
@@ -453,7 +506,7 @@ export const NeedleSetAPI = {
       defaultValue: null,
     })
 
-    if (Array.isArray(cloudSets) && cloudSets.length > 0) {
+    if (Array.isArray(cloudSets)) {
       return cloudSets.map(normalizeNeedleSet)
     }
 
@@ -535,7 +588,9 @@ export const NeedleSetAPI = {
       if (!res?.data || (Array.isArray(res?.data) && res.data.length === 0)) {
         const res2 = await db.from('needle_sets').update(payload).eq('Set_ID', id)
         if (!res2?.data || (Array.isArray(res2?.data) && res2.data.length === 0)) {
-          await db.from('needle_sets').upsert([payload], { onConflict: 'id' }).catch(() => {})
+          try {
+            await db.from('needle_sets').upsert([payload], { onConflict: 'id' })
+          } catch {}
         }
       }
     } catch (e) {
@@ -813,19 +868,29 @@ export function calculateInterruptionTotal(interruptionLogs = []) {
   logs.forEach((log) => {
     if (!log) return
     const start = log.start_time || log.StartTime || log.created_at
-    const end = log.end_time || log.EndTime || (log.is_active ? new Date().toISOString() : null)
+    const explicitEnd = log.end_time || log.EndTime
+    const isActiveOpen = log.is_active === true && !explicitEnd
+    const end = explicitEnd || (isActiveOpen ? new Date().toISOString() : null)
+    const hasExplicitDuration = Number(log.duration_minutes) > 0 || Number(log.duration_hours) > 0
+    if (isActiveOpen && start) {
+      activeLog = log
+    }
     if (start && end) {
       const diffMs = new Date(end).getTime() - new Date(start).getTime()
       if (diffMs > 0) {
         totalMinutes += Math.floor(diffMs / (1000 * 60))
       }
+    } else if (log.is_active === false && !end && hasExplicitDuration) {
+      totalMinutes += Number(log.duration_minutes) || (Number(log.duration_hours) * 60) || 0
+    } else if (!end && hasExplicitDuration && !log.start_time && !log.StartTime && log.is_active !== true) {
+      totalMinutes += Number(log.duration_minutes) || (Number(log.duration_hours) * 60) || 0
     } else if (start && !end) {
       activeLog = log
       const diffMs = Date.now() - new Date(start).getTime()
       if (diffMs > 0) {
         totalMinutes += Math.floor(diffMs / (1000 * 60))
       }
-    } else if (log.duration_minutes || log.duration_hours) {
+    } else if (hasExplicitDuration) {
       totalMinutes += Number(log.duration_minutes) || (Number(log.duration_hours) * 60) || 0
     }
   })
@@ -1055,7 +1120,21 @@ export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESI
   const targetDays = targetDaysMap[type] || 1.0
   const targetHours = targetDays * hoursPerDay
 
-  const isCompleted = job.Status === 'COMPLETED' || job.Status === 'เสร็จสิ้น'
+  const isCompleted = isCompletedStatusValue(job.Status)
+  const isCancelled = isCancelledStatusValue(job.Status)
+  if (isCancelled) {
+    return {
+      ...buildEmptySla(targetDays, targetHours),
+      hoursDecimal: 0,
+      netHoursDecimal: 0,
+      grossHoursDecimal: 0,
+      daysCount: 0,
+      daysText: '0 วัน',
+      durationText: 'ยกเลิก',
+      isCancelled: true,
+      label: 'ยกเลิก',
+    }
+  }
   const isWaitingTech = isJobWaitingTech(job)
 
   const startTimestamp = resolveSlaStart(job)
@@ -1071,7 +1150,7 @@ export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESI
   }
 
   const endTimestamp = job.EndTimestamp || job['End Timestamp'] || (job.EndDate && job.EndTime ? `${job.EndDate}T${job.EndTime}` : null) || (isCompleted ? (job.completed_at || job.updated_at) : new Date().toISOString())
-  const interruptions = job.Interruption_Logs || job.interruption_logs || job.Lost_Time_Logs || []
+  const interruptions = parseInterruptionLogs(job)
   const durationResult = calculateDuration(startTimestamp, endTimestamp, interruptions, excludeSunday)
 
   if (isWaitingTech) {
@@ -1361,8 +1440,19 @@ export const SpareNeedleRequestAPI = {
         .select('*')
         .eq('id', id)
         .maybeSingle()
+      if (error) {
+        const msg = String(error.message || '')
+        if (error.status === 401 || error.status === 403 || /unauthor|401|403/i.test(msg)) {
+          throw error
+        }
+      }
       if (!error && data) return normalizeSpareNeedleRequest(data)
-    } catch {}
+    } catch (e) {
+      const msg = String(e?.message || '')
+      if (e?.status === 401 || e?.status === 403 || /unauthor|401|403/i.test(msg)) {
+        throw e
+      }
+    }
 
     const list = await SpareNeedleRequestAPI.list()
     return list.find((r) => r.id === id) || null

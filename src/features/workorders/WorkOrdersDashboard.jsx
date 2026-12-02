@@ -184,7 +184,7 @@ function DashboardStatusPipeline({ statusCounts, statusFilter, onToggleStatus })
             <button
               key={opt.value}
               type="button"
-              onClick={() => onToggleStatus(isSelected ? '' : opt.value)}
+              onClick={() => onToggleStatus(opt.value)}
               className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-1.5 ${
                 isSelected
                   ? 'border-blue-500 ring-2 ring-blue-500/20 bg-blue-500/10'
@@ -555,7 +555,8 @@ export function WorkOrdersDashboard({
         selectedMonth={selectedMonth || (new Date().getMonth() + 1)}
         availableYears={availableYears}
         onSelectYear={(newYear) => {
-          setSelectedMonth(null)
+          setDateFrom('')
+          setDateTo('')
           setSelectedYears([String(newYear)])
         }}
         onSelectMonth={setSelectedMonth}
@@ -745,7 +746,7 @@ export function WorkOrdersDashboard({
 
       <WorkOrdersTrackingTable
         tasks={filteredTasks}
-        displayYear={preset === 'ALL_TIME' ? null : displayYear}
+        displayYear={selectedMonth ? displayYear : (preset === 'ALL_TIME' ? null : displayYear)}
         selectedMonth={selectedMonth}
         selectedMonthLabel={selectedMonthLabel}
         statusFilter={statusFilters.length === 1 ? statusFilters[0] : ''}

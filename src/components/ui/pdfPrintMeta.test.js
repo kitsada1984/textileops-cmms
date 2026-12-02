@@ -12,8 +12,12 @@ describe('pdfPrintMeta characterization', () => {
 
   it('maps approved and breakdown statuses to badge styles', () => {
     expect(getStatusStyle('COMPLETED').text).toBe('#15803d')
+    expect(getStatusStyle('APPROVED').text).toBe('#15803d')
+    expect(getStatusStyle('REJECTED').text).toBe('#b91c1c')
+    expect(getStatusStyle('ไม่อนุมัติ').text).toBe('#b91c1c')
     expect(getStatusStyle('BREAKDOWN').text).toBe('#b91c1c')
     expect(getStatusStyle('รออะไหล่').text).toBe('#7e22ce')
+    expect(getStatusStyle('WAITING_PARTS').text).toBe('#7e22ce')
     expect(getStatusStyle('whatever').text).toBe('#b45309')
   })
 

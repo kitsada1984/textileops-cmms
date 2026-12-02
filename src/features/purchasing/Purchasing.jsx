@@ -125,6 +125,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const [cancelReason, setCancelReason] = useState('')
   const [cancellingPO, setCancellingPO] = useState(false)
 
+  const [deletingId, setDeletingId] = useState(null)
+
   // Status Multi-Select Filter State
   const [statusFilters, setStatusFilters] = useState([]) // [] = ALL
 
@@ -292,8 +294,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const openEdit = (p) => {
     const items = parsePOItems(p)
     const { totalQty, totalAmount } = calculatePOTotals(items)
+    const appliedItems = getPOAppliedItems(p)
     setForm({
       ...p,
+      Note: stripHiddenNoteMeta(p.Note),
+      _appliedItemsMeta: Object.keys(appliedItems).length > 0 ? JSON.stringify(appliedItems) : '',
       ImageUrl: getPOImageUrl(p),
       Category: getPOCategory(p),
       Part_Code: getPOPartCode(p),
@@ -525,7 +530,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const updateSparePartStock = async (partCode, delta, po, itemMeta = {}) => {
     const allParts = await SparePartAPI.list()
-    const targetLoc = String(po?.Location_Store || po?.Warehouse || '').trim()
+    const targetLoc = String(
+      itemMeta?.Location_Store || itemMeta?.Warehouse || po?.Location_Store || po?.Warehouse || ''
+    ).trim()
     const existing = findExistingSparePart(allParts, partCode, targetLoc, {
       strictLocation: Boolean(targetLoc),
     })
@@ -622,37 +629,42 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (!items || items.length === 0) return nextForm
 
     const previousAppliedItems = getPOAppliedItems(currentRecord)
-    const nextAppliedItems = { ...previousAppliedItems }
+    let nextAppliedItems = {}
 
     if (Array.isArray(selectedCodes)) {
-      // Partial or specific selected items receive
+      nextAppliedItems = { ...previousAppliedItems }
+      const consumedPrev = new Set()
       for (const item of items) {
         const code = String(item.Part_Code || '').trim()
         if (!code || !selectedCodes.includes(code)) continue
 
-        const targetQty = toNumber(item.Qty)
-        const prevQty = toNumber(previousAppliedItems[code])
-        const delta = computeReceiveDelta(targetQty, prevQty)
+        const itemQty = toNumber(item.Qty)
+        const prevQty = consumedPrev.has(code) ? 0 : toNumber(previousAppliedItems[code])
+        const delta = computeReceiveDelta(itemQty, prevQty)
+        const baseApplied = consumedPrev.has(code) ? (nextAppliedItems[code] || 0) : 0
+        consumedPrev.add(code)
 
         if (delta !== 0) {
           await updateSparePartStock(code, delta, nextForm, item)
         }
-        nextAppliedItems[code] = targetQty
+        nextAppliedItems[code] = baseApplied + itemQty
       }
       await loadParts()
     } else if (nextStatus === 'RECEIVED') {
+      const consumedPrev = new Set()
       for (const item of items) {
         const code = String(item.Part_Code || '').trim()
         if (!code) continue
 
-        const targetQty = toNumber(item.Qty)
-        const prevQty = toNumber(previousAppliedItems[code])
-        const delta = computeReceiveDelta(targetQty, prevQty)
+        const itemQty = toNumber(item.Qty)
+        const prevQty = consumedPrev.has(code) ? 0 : toNumber(previousAppliedItems[code])
+        const delta = computeReceiveDelta(itemQty, prevQty)
+        consumedPrev.add(code)
 
         if (delta !== 0) {
           await updateSparePartStock(code, delta, nextForm, item)
         }
-        nextAppliedItems[code] = targetQty
+        nextAppliedItems[code] = (nextAppliedItems[code] || 0) + itemQty
       }
 
       // Rollback any items removed from the PO
@@ -665,9 +677,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       await loadParts()
     } else if (shouldRollbackPOInventory({ nextStatus, previousStatus, previousAppliedItems })) {
       await rollbackPOAppliedItems({ ...currentRecord, ...nextForm, Note: currentRecord?.Note || nextForm.Note })
-      for (const key of Object.keys(nextAppliedItems)) {
-        delete nextAppliedItems[key]
-      }
+      nextAppliedItems = {}
+    } else {
+      nextAppliedItems = { ...previousAppliedItems }
     }
 
     const appliedItemsText = Object.keys(nextAppliedItems).length > 0 ? JSON.stringify(nextAppliedItems) : ''
@@ -754,7 +766,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   }
 
   const del = async (id) => {
+    if (deletingId) return
     if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return
+    setDeletingId(id)
     try {
       const targetPO = data.find((item) => (item.id || item._id) === id)
       if (targetPO) {
@@ -764,11 +778,17 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       toast.success('ลบใบสั่งซื้อสำเร็จ')
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
+    } finally {
+      setDeletingId(null)
     }
   }
 
   const openQuickReceive = (po) => {
     if (!po) return
+    const st = String(po.Status || '').toUpperCase().trim()
+    if (st === 'CANCELLED' || st === 'ยกเลิก' || st === 'RECEIVED' || st === 'รับของแล้ว' || st === 'ได้รับของแล้ว') {
+      return
+    }
     const items = parsePOItems(po)
     const appliedItems = getPOAppliedItems(po)
     const unappliedCodes = items
@@ -783,6 +803,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const confirmQuickReceive = async () => {
     if (!receiveItem) return
+    const currentStatusNorm = String(receiveItem.Status || '').toUpperCase().trim()
+    if (currentStatusNorm === 'CANCELLED' || currentStatusNorm === 'ยกเลิก') {
+      toast.warning('ไม่สามารถรับสินค้าได้', 'ใบสั่งซื้อนี้ถูกยกเลิกแล้ว')
+      return
+    }
     if (!receiveDate) {
       toast.warning('กรุณากรอกข้อมูล', 'กรุณาระบุวันที่รับสินค้า')
       return
@@ -1162,7 +1187,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                       >
                         <FileText size={13} />
                       </button>
-                      {p.Status !== 'RECEIVED' && canEdit && (
+                      {!['RECEIVED', 'รับของแล้ว', 'ได้รับของแล้ว', 'CANCELLED', 'ยกเลิก'].includes(String(p.Status || '').toUpperCase().trim()) && canEdit && (
                         <button
                           type="button"
                           onClick={() => openQuickReceive(p)}
@@ -1185,8 +1210,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                       {canDelete && (
                         <button
                           type="button"
+                          disabled={!!deletingId}
                           onClick={() => del(p._id || p.id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors disabled:opacity-40"
                           title="ลบใบสั่งซื้อ"
                         >
                           <Trash2 size={13} />
@@ -1226,7 +1252,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         canEdit={canEdit}
         canDelete={canDelete}
         extraActions={
-          detailRec && detailRec.Status !== 'RECEIVED' && canEdit && (
+          detailRec && !['RECEIVED', 'รับของแล้ว', 'ได้รับของแล้ว', 'CANCELLED', 'ยกเลิก'].includes(String(detailRec.Status || '').toUpperCase().trim()) && canEdit && (
             <button
               type="button"
               onClick={() => openQuickReceive(detailRec)}
@@ -1722,6 +1748,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                       partName: getPOPartName(p),
                       appliedQty: getPOAppliedQty(p),
                       appliedPartCode: getPOAppliedPartCode(p),
+                      appliedItems: p._appliedItemsMeta || extractHiddenNoteValue(p.Note, APPLIED_ITEMS_NOTE_PREFIX),
                     }),
                   }))}
                 />
@@ -2055,7 +2082,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               <div>
                 <p className="font-bold text-sm">ต้องการยกเลิกใบสั่งซื้อ {cancelPOItem.PO_Number}?</p>
                 <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1 leading-relaxed">
-                  เมื่อยืนยัน สถานะของใบสั่งซื้อนี้จะเปลี่ยนเป็น <strong>"ยกเลิก" (CANCELLED)</strong> และปุ่มรับของจะปิดการทำงาน (รายการที่เคยรับเข้าคลังไปแล้วจะยังคงอยู่ในสต็อกตามเดิม)
+                  เมื่อยืนยัน สถานะของใบสั่งซื้อนี้จะเปลี่ยนเป็น <strong>"ยกเลิก" (CANCELLED)</strong> ปุ่มรับของจะปิดการทำงาน และหากเคยรับของเข้าสต็อกแล้วระบบจะคืนยอดออกจากคลังอัตโนมัติ
                 </p>
               </div>
             </div>

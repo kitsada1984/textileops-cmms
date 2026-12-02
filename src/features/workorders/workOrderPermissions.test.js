@@ -122,11 +122,11 @@ describe('workOrderPermissions', () => {
 
     it('blocks viewer and standard user from completing the job', () => {
       const viewer = { role: 'viewer', full_name: 'สมชาย' }
-      // Even if name happens to match, viewers cannot complete
-      // Wait: in our rule, is a viewer permitted if assigned?
-      // Notice: viewers are read-only observers, but let's test viewer
       const plainUser = { role: 'user', full_name: 'คนทั่วไป' }
+      const partialTech = { role: 'technician', full_name: 'สม' }
+      expect(canUserCompleteJob(assignedJob, viewer)).toBe(false)
       expect(canUserCompleteJob(assignedJob, plainUser)).toBe(false)
+      expect(canUserCompleteJob(assignedJob, partialTech)).toBe(false)
     })
 
     it('returns false for null or undefined user', () => {

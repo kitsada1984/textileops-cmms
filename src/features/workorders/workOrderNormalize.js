@@ -4,7 +4,9 @@ import {
   isCancelledStatusValue,
   canonicalizeTimelineStatus,
   stripStatusHistTag,
+  stripInterruptionLogsTag,
   parseStatusHistory,
+  parseInterruptionLogs,
 } from '../../modules/repair/statusHistory'
 
 export const WORK_ORDER_STATUS_OPTIONS = [
@@ -295,8 +297,9 @@ export function normalizeWorkOrderRow(r) {
   const technicians = r.Technicians || r['Technicians'] || r.Tech || ''
   const rawComment = r.Comment || r['Comment'] || r.Problem || r.Detail || ''
   const parsedStatusHistory = parseStatusHistory(r)
+  const parsedInterruptions = parseInterruptionLogs(r)
   const comment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripStatusHistTag(rawComment)
+    ? stripInterruptionLogsTag(stripStatusHistTag(rawComment))
     : rawComment
   const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
@@ -343,5 +346,6 @@ export function normalizeWorkOrderRow(r) {
     EndTimestamp: endTimestamp,
     WorkingDurationText: workingDurationText,
     ...(parsedStatusHistory.length > 0 ? { StatusHistory: parsedStatusHistory } : {}),
+    ...(parsedInterruptions.length > 0 ? { Interruption_Logs: parsedInterruptions } : {}),
   }
 }

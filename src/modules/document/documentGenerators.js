@@ -8,6 +8,7 @@
  */
 
 import { format } from 'date-fns'
+import { normalizeRepairRecord, stripStatusHistTag } from '../repair'
 import {
   resolveCylinders,
   resolveMachines,
@@ -431,9 +432,25 @@ export function generateWorkOrderPdfProps(wo, context = {}) {
 }
 
 /* ── 4. REPAIR REQUEST ────────────────────────────────────────────────────── */
-export function generateRepairRequestPdfProps(req, context = {}) {
-  if (!req) return null
-  const reqImages = req.images || req.Images || req.image_url || req.ImageUrl || (req.problem_description ? extractImageUrl(req.problem_description) : '')
+const RR_PDF_STATUS_TH = {
+  PENDING: 'รอดำเนินการ',
+  APPROVED: 'อนุมัติแล้ว',
+  REJECTED: 'ไม่อนุมัติ',
+  CANCELLED: 'ยกเลิก',
+  IN_PROGRESS: 'กำลังดำเนินการ',
+  WAITING_TECH: 'รอช่าง',
+  WAIT_PARTS: 'รออะไหล่',
+  WAITING_PARTS: 'รออะไหล่',
+  WAITING_SUMMARY: 'รอสรุป',
+  WAITING_DYE_TEST: 'รอเทส-ย้อม',
+  COMPLETED: 'ซ่อมเสร็จแล้ว',
+}
+
+export function generateRepairRequestPdfProps(rawReq, context = {}) {
+  if (!rawReq) return null
+  const req = normalizeRepairRecord(rawReq)
+  const rawProb = req.raw_problem_description || req.problem_description || ''
+  const reqImages = req.images || req.Images || req.image_url || req.ImageUrl || (rawProb ? extractImageUrl(rawProb) : '')
   const images = normalizeImagesList(reqImages, `รูปถ่ายจุดชำรุด / อาการเสีย ${req.request_no || ''}`.trim())
 
   // Cross-reference cylinders and machines for missing specs
@@ -451,8 +468,10 @@ export function generateRepairRequestPdfProps(req, context = {}) {
   const stdVal = req.cylinder_standard || matchedCyl?.Standard || 'Standard'
 
   // Clean problem description of hidden tags for clean PDF rendering
-  const cleanProblem = req.problem_description
-    ? req.problem_description
+  const strippedProb = stripStatusHistTag(req.problem_description || '')
+  const cleanProblem = strippedProb
+    ? strippedProb
+        .replace(/<!--[\s\S]*?-->/g, '')
         .replace(/ImageUrl:[^\n]+/g, '')
         .replace(/Design:[^\n]+/g, '')
         .replace(/KI:[^\n]+/g, '')
@@ -460,14 +479,16 @@ export function generateRepairRequestPdfProps(req, context = {}) {
         .trim()
     : (req.description || req.symptom || '—')
 
+  const statusLabel = RR_PDF_STATUS_TH[String(req.status || '').toUpperCase()] || req.status || 'รอดำเนินการ'
+
   return {
     docType: 'repair_request',
     title: 'ใบแจ้งซ่อมเครื่องจักร / MACHINE REPAIR REQUEST',
     docNo: req.request_no || req.RequestNo || req.code || `REQ-${req.id || req._id}`,
     docDate: req.created_at || new Date(),
-    status: req.status || 'รอดำเนินการ',
+    status: statusLabel,
     priority: req.urgency || req.priority || 'ปกติ',
-    remarks: cleanProblem,
+    remarks: cleanProblem || '—',
     sections: [
       {
         title: 'ข้อมูลการแจ้งซ่อม (Repair Request Details)',
@@ -478,7 +499,7 @@ export function generateRepairRequestPdfProps(req, context = {}) {
           { label: 'เครื่องจักรที่แจ้งซ่อม (Machine)', value: req.machine_mc || req.machine_id || req.mc || '—', mono: true },
           { label: 'ซีเรียลกระบอก (Cylinder Serial)', value: serialVal, mono: true },
           { label: '🎨 Design (ลายผ้า)', value: req.Design || req.design || '—' },
-          { label: '🧾 KI', value: req.KI ? String(req.KI) : '—', mono: true },
+          { label: '🧾 KI', value: (req.KI !== undefined && req.KI !== null && req.KI !== '') ? String(req.KI) : '—', mono: true },
           { label: '📦 เลขม้วน (Roll No.)', value: (req.roll_no || req.RollNo || req.roll_number) ? String(req.roll_no || req.RollNo || req.roll_number) : '—', mono: true },
           { label: 'สถานที่ติดตั้ง (Location)', value: locationVal },
           { label: 'มาตรฐานการผลิต (Standard)', value: stdVal },
@@ -488,7 +509,7 @@ export function generateRepairRequestPdfProps(req, context = {}) {
         title: 'อาการขัดข้องและปัญหาที่พบ (Issue Description & Actions)',
         fields: [
           { label: '🔍 สาเหตุปัญหา (Root Cause)', value: req.problem_cause || req.ProblemCause || '—' },
-          { label: '⚠️ รายละเอียดปัญหา / อาการเสียที่พบ (Problem Description)', value: cleanProblem, full: true },
+          { label: '⚠️ รายละเอียดปัญหา / อาการเสียที่พบ (Problem Description)', value: cleanProblem || '—', full: true },
           req.approval_notes ? { label: '📝 คำสั่งการ / หมายเหตุหัวหน้าช่าง (Supervisor Notes)', value: req.approval_notes, full: true } : null,
           req.repair_details ? { label: '🛠️ รายละเอียดการซ่อม / วิธีแก้ไข (Repair Details)', value: req.repair_details, full: true } : null,
           req.parts_used ? { label: '📦 อะไหล่ที่เบิกใช้ (Parts Used)', value: req.parts_used, full: true } : null,

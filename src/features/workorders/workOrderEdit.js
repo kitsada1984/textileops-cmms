@@ -11,8 +11,8 @@ import {
 } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
-import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
-import { computeCompleteDuration } from './workOrderInterruptions.js'
+import { getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt } from './workOrderInterruptions.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
@@ -63,10 +63,11 @@ export function toTimeInputValue(v) {
 // Returns null when dates are incomplete. Pure: reads editJob only.
 export function recomputeDurationForEdit(editJob) {
   if (!editJob) return null
-  const endDate = toDateInputValue(editJob.EndDate)
-  const endTime = toTimeInputValue(editJob.EndTime)
+  const syncedJob = { ...editJob, ...syncEditedDateFields(editJob) }
+  const endDate = toDateInputValue(syncedJob.EndDate)
+  const endTime = toTimeInputValue(syncedJob.EndTime)
   if (!endDate || !endTime) return null
-  return computeCompleteDuration(editJob, endDate, endTime)
+  return computeCompleteDuration(syncedJob, endDate, endTime)
 }
 
 // Syncs edited DateStart/EndDate back onto StartDate/StartTimestamp/EndDate/EndTimestamp
@@ -133,20 +134,34 @@ export function buildEditJobPayload(editJob, editTechs, user) {
   }
 
   const { _rawRepairCommentMeta, _originalComment, ...cleanJob } = editJob
+  const syncedDates = syncEditedDateFields(editJob)
+  const syncedJob = { ...cleanJob, ...syncedDates }
 
   let autoCompPatch = {}
-  if (isComp && !editJob.EndDate) {
+  if (isComp) {
     const now = new Date()
-    const autoEndDate = format(now, 'yyyy-MM-dd')
-    const autoEndTime = format(now, 'HH:mm:ss')
-    const nowIso = now.toISOString()
-    const d = computeCompleteDuration(editJob, autoEndDate, autoEndTime.slice(0, 5))
+    const effectiveEndDate = toDateInputValue(syncedJob.EndDate) || format(now, 'yyyy-MM-dd')
+    const effectiveEndTime = toTimeInputValue(syncedJob.EndTime) || format(now, 'HH:mm')
+    const effectiveEndIso = syncedJob.EndTimestamp || combineDateTimeInput(effectiveEndDate, effectiveEndTime) || now.toISOString()
+    const existingInterruptions = getJobInterruptions(syncedJob)
+    const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, effectiveEndIso)
+    const jobForDuration = closedInterruptions !== existingInterruptions
+      ? { ...syncedJob, Interruption_Logs: closedInterruptions }
+      : syncedJob
+    const needsEndStamp = !editJob.EndDate
+    const needsDurationCalc = needsEndStamp || !editJob.WorkingHoursDecimal
+    const d = needsDurationCalc
+      ? computeCompleteDuration(jobForDuration, effectiveEndDate, effectiveEndTime.slice(0, 5))
+      : null
     autoCompPatch = {
-      EndDate: autoEndDate,
-      EndTime: autoEndTime,
-      EndTimestamp: nowIso,
-      DateEnd: nowIso,
-      CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
+      ...(closedInterruptions.length > 0 ? { Interruption_Logs: closedInterruptions } : {}),
+      ...(needsEndStamp ? {
+        EndDate: effectiveEndDate,
+        EndTime: effectiveEndTime.length === 5 ? `${effectiveEndTime}:00` : effectiveEndTime,
+        EndTimestamp: effectiveEndIso,
+        DateEnd: effectiveEndIso,
+        CompletedBy: editJob.CompletedBy || user?.username || user?.full_name || 'ผู้แก้ไข',
+      } : {}),
       ...(d ? {
         Duration: d.netHoursDecimal,
         WorkingHoursDecimal: d.netHoursDecimal,
@@ -161,11 +176,18 @@ export function buildEditJobPayload(editJob, editTechs, user) {
         LostDurationText: d.lostDurationText,
       } : {}),
     }
+  } else if (editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd) {
+    // Reopening from COMPLETED back to active clears stale completion timestamps
+    const prevMeta = getWorkOrderStatusMeta(editJob._prevStatus || (editJob.EndTimestamp ? 'COMPLETED' : ''))
+    const nextMeta = getWorkOrderStatusMeta(nextStatus)
+    if (prevMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled) {
+      autoCompPatch = { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' }
+    }
   }
 
   return {
     ...cleanJob,
-    ...syncEditedDateFields(editJob),
+    ...syncedDates,
     Comment: finalComment,
     Details: detailVal,
     details: detailVal,
@@ -588,6 +610,9 @@ export async function saveEditJob({
   if (editSubmitting) return
   if (!editJob) return
   setEditSubmitting(true)
+  let transfersReleased = false
+  let releasedWoTransfers = []
+  let releasedRepairTransfers = []
   try {
     const payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
@@ -610,6 +635,8 @@ export async function saveEditJob({
       : { workOrderTransfers: [], repairTransfers: [] }
 
     if (workOrderTransfers.length > 0 || repairTransfers.length > 0) {
+      releasedWoTransfers = workOrderTransfers
+      releasedRepairTransfers = repairTransfers
       await releaseTransferredSources({
         workOrderTransfers,
         repairTransfers,
@@ -625,6 +652,7 @@ export async function saveEditJob({
         updateRepairFn,
         syncRepairWoFn,
       })
+      transfersReleased = true
     }
 
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)
@@ -656,6 +684,24 @@ export async function saveEditJob({
     setEditModalOpen(false)
     setEditJob(null)
   } catch (err) {
+    if (transfersReleased) {
+      // Roll back released source jobs/repairs if target job save failed
+      for (const tr of releasedWoTransfers) {
+        if (tr?.sourceJob) {
+          await saveJob(tr.sourceJob).catch(() => {})
+        }
+      }
+      for (const tr of releasedRepairTransfers) {
+        if (tr?.sourceRepair) {
+          const origPatch = {
+            status: tr.sourceRepair.status,
+            technician_name: tr.sourceRepair.technician_name || '',
+            approval_notes: tr.sourceRepair.approval_notes || '',
+          }
+          await (updateRepairFn || updateRepairRequest)(tr.sourceRepair.id, origPatch, { skipNotification: true }).catch(() => {})
+        }
+      }
+    }
     toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err.message)
   } finally {
     setEditSubmitting(false)

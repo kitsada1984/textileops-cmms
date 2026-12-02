@@ -204,6 +204,7 @@ export default function App() {
                 <WebBuilderConfigProvider>
                   <Suspense fallback={<RouteLoadingFallback />}>
                     <Routes>
+                      <Route path="/repair" element={<RepairPage />} />
                       <Route path="/repair/:serial" element={<RepairPage />} />
                       <Route path="/presentation" element={<PresentationPage />} />
           <Route path="/executive-presentation" element={<PresentationPage />} />

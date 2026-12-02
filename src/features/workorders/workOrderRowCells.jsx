@@ -1,5 +1,5 @@
 import { CalendarClock, CheckCircle2, Clock, Pause, Pencil, Printer, Trash2 } from 'lucide-react'
-import { WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta } from './workOrderNormalize.js'
 import { computeStatusDurations, formatStatusDurationsText } from '../../modules/repair/statusHistory'
 import { getProblemCauseMeta } from '../../constants/problemCause'
 
@@ -193,11 +193,12 @@ export function WorkOrderDurationCell({ job, sla, isCompleted }) {
 }
 
 export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete, dailyLogs, openInterruptionModal, openCompleteModal, openDailyLogModal, openPrintModal, openEditModal, handleDeleteJob }) {
+  const isCancelled = getWorkOrderStatusMeta(job?.Status).isCancelled
   return (
                         <td className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Interruption / Lost Time Button */}
-                            {!job.IsDeleted && (
+                            {!job.IsDeleted && !isCancelled && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openInterruptionModal(job)}
@@ -225,7 +226,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             )}
 
                             {/* Complete Job Button (if in progress) */}
-                            {!isCompleted && !job.IsDeleted && canEdit && (
+                            {!isCompleted && !isCancelled && !job.IsDeleted && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openCompleteModal(job)}
@@ -238,7 +239,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             )}
 
                             {/* Daily Work Progress Update Button */}
-                            {!job.IsDeleted && canEdit && (
+                            {!job.IsDeleted && !isCancelled && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openDailyLogModal(job)}

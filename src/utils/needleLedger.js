@@ -281,9 +281,10 @@ export function formatSignedQty(n) {
 /** Has this ledger entry already been reversed? */
 export function findVoidEntry(logs = [], logId) {
   if (!logId) return null
-  const needle = String(logId)
+  const escaped = String(logId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const exactRefRe = new RegExp(`(?:\\[อ้างอิง\\s+${escaped}\\]|(?:^|[^A-Za-z0-9_-])${escaped}(?:$|[^A-Za-z0-9_-]))`)
   return (Array.isArray(logs) ? logs : []).find(
-    (l) => l?.actionType === VOID_ACTION_LABEL && String(l?.remarks || '').includes(needle)
+    (l) => l?.actionType === VOID_ACTION_LABEL && exactRefRe.test(String(l?.remarks || ''))
   ) || null
 }
 

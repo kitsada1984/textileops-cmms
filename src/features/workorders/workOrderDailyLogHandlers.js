@@ -1,8 +1,12 @@
 import { format } from 'date-fns'
 import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
+import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt } from './workOrderInterruptions.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
+
+const inFlightDailyLogDeletes = new Set()
 
 // Stateful daily-log handlers moved verbatim out of the WorkOrders
 // component. Every free variable of the original closure is an explicit
@@ -49,6 +53,31 @@ function buildDailyLogSavePayload({
   }
   const updatedLogs = [...existingLogs, newEntry]
   const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+  let completionPatch = {}
+  if (nextMeta.isCompleted && (!currentMeta.isCompleted || !currentJob.EndDate)) {
+    const now = new Date()
+    const endDate = dailyLogDate || format(now, 'yyyy-MM-dd')
+    const endTime = format(now, 'HH:mm:ss')
+    const existingInterruptions = getJobInterruptions(currentJob)
+    const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, nowIso)
+    const jobForDuration = closedInterruptions !== existingInterruptions
+      ? { ...currentJob, Interruption_Logs: closedInterruptions }
+      : currentJob
+    const d = computeCompleteDuration(jobForDuration, endDate, endTime)
+    completionPatch = {
+      ...(closedInterruptions.length > 0 ? { Interruption_Logs: closedInterruptions } : {}),
+      EndDate: endDate,
+      EndTime: endTime,
+      EndTimestamp: nowIso,
+      DateEnd: nowIso,
+      CompletedBy: currentJob.CompletedBy || user?.username || user?.full_name || 'ผู้บันทึกรายวัน',
+      ...(d ? {
+        Duration: d.netHoursDecimal,
+        WorkingHoursDecimal: d.netHoursDecimal,
+        WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
+      } : {}),
+    }
+  }
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const techStr = effectiveTechs.join(', ')
@@ -58,10 +87,12 @@ function buildDailyLogSavePayload({
   })
 
   return {
+    currentMeta,
     nextMeta,
     payload: {
       ...currentJob,
       ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
+      ...completionPatch,
       ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
       DailyLogs: logsJson,
       daily_logs: logsJson,
@@ -80,19 +111,24 @@ export async function saveDailyLog({
   dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
   allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
   toast, user, cylinders, dailyLogSubmitting,
+  canEdit = true,
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
-  if (dailyLogSubmitting || !dailyLogJob) return
+  if (!canEdit || dailyLogSubmitting || !dailyLogJob) return
   if (!dailyLogDetails.trim()) {
     toast.warning('กรุณาระบุรายละเอียดงานประจำวัน / สิ่งที่ทำได้ในวันนี้')
     return
   }
+  const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
+    currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
+  })
+  if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(currentJob, user)) {
+    toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(currentJob, user))
+    return
+  }
   setDailyLogSubmitting(true)
   try {
-    const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
-    const { payload, nextMeta } = buildDailyLogSavePayload({
-      currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
-    })
 
     await saveJob(payload)
     toast.success(
@@ -217,10 +253,21 @@ export async function deleteDailyLog({
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!dailyLogJob || !canDelete) return
+  if (logId === undefined || logId === null || logId === '') return
   const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  const lockKey = `${currentJob.id || currentJob.Job_ID || currentJob.WO_ID || 'job'}:${logId}`
+  if (inFlightDailyLogDeletes.has(lockKey)) return
+  inFlightDailyLogDeletes.add(lockKey)
   const existingLogs = getJobDailyLogs(currentJob)
-  const deletedEntry = existingLogs.find((l) => l && (l.id === logId || (logId && l.timestamp === logId))) || null
-  const updatedLogs = existingLogs.filter((l) => !(l && (l.id === logId || (logId && l.timestamp === logId))))
+  const matchesEntry = (l, idx) => {
+    if (!l) return false
+    if (String(logId).startsWith('idx:')) {
+      return `idx:${idx}` === String(logId)
+    }
+    return (l.id && l.id === logId) || (l.timestamp && l.timestamp === logId)
+  }
+  const deletedEntry = existingLogs.find((l, idx) => matchesEntry(l, idx)) || null
+  const updatedLogs = existingLogs.filter((l, idx) => !matchesEntry(l, idx))
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const statusPatch = reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry })
@@ -266,5 +313,7 @@ export async function deleteDailyLog({
     toast.success('ลบรายการบันทึกรายวันเรียบร้อย')
   } catch (err) {
     toast.error('ลบรายการไม่สำเร็จ', err.message)
+  } finally {
+    inFlightDailyLogDeletes.delete(lockKey)
   }
 }

@@ -44,6 +44,7 @@ import {
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
   dispatchRepairCompletedNotification,
+  dispatchTechnicianAssignedNotification,
   REPAIR_PRIORITY_OPTIONS,
   REPAIR_TYPE_OPTIONS,
   sanitizeRepairRequestPayload,
@@ -60,6 +61,7 @@ import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/prob
 import useDeviceView from '../../hooks/useDeviceView'
 import RepairRequestsFilterCards from './RepairRequestsFilterCards.jsx'
 import { useRepairRequestFilters } from './useRepairRequestFilters.js'
+import { sortRepairRequests } from './repairRequestFilters.js'
 
 const EMPTY = {
   request_no: '', status: 'PENDING',
@@ -74,8 +76,10 @@ const EMPTY = {
 // which exists in live data (approval flow) but has no summary card.
 // Dropping APPROVED would leave approved rows with a blank select.
 const REPAIR_STATUS_OPTIONS = [
-  ...WORK_ORDER_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+  { value: 'PENDING', label: 'รออนุมัติ' },
   { value: 'APPROVED', label: 'อนุมัติแล้ว' },
+  ...WORK_ORDER_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+  { value: 'REJECTED', label: 'ไม่อนุมัติ' },
 ]
 
 const STATUS_CFG = {
@@ -88,12 +92,24 @@ const STATUS_CFG = {
   WAITING_PARTS:   { bg:'rgba(168,85,247,0.12)',  border:'rgba(168,85,247,0.35)',  color:'#a855f7', dot:'#a855f7'  },
   WAITING_SUMMARY: { bg:'rgba(59,130,246,0.12)',  border:'rgba(59,130,246,0.35)',  color:'#3b82f6', dot:'#3b82f6'  },
   WAITING_DYE_TEST:{ bg:'rgba(20,184,166,0.12)',  border:'rgba(20,184,166,0.35)',  color:'#14b8a6', dot:'#14b8a6'  },
+  REJECTED:    { bg:'rgba(239,68,68,0.12)',   border:'rgba(239,68,68,0.35)',   color:'#ef4444', dot:'#ef4444'  },
   CANCELLED:   { bg:'rgba(100,116,139,0.12)', border:'rgba(100,116,139,0.35)', color:'#64748b', dot:'#64748b'  },
 }
 
 function fmt(dt) {
   if (!dt) return '-'
   try { return format(new Date(dt), 'dd/MM/yy HH:mm') } catch { return dt }
+}
+
+function toDateTimeLocalInput(dt) {
+  if (!dt) return ''
+  try {
+    const parsed = new Date(dt)
+    if (Number.isNaN(parsed.getTime())) return ''
+    return format(parsed, "yyyy-MM-dd'T'HH:mm")
+  } catch {
+    return ''
+  }
 }
 
 export function calculateRepairDaysDuration(row) {
@@ -240,53 +256,52 @@ export default function RepairRequests({
       setForm(p => ({ ...p, KI: nextVal }))
       return
     }
-    setForm(p => {
-      const res = resolveKiAutofillUpdate({
-        index: kiHistoryIndex,
-        nextKi: nextVal,
-        currentMc: p.machine_mc,
-        currentDesign: p.Design,
-        lastAutoMc: lastAutoRef.current.mc,
-        lastAutoDesign: lastAutoRef.current.design,
-      })
-
-      let nextSerial = p.cylinder_serial || ''
-      let nextLocation = p.cylinder_location || ''
-      let nextStandard = p.cylinder_standard || ''
-      let nextLastSerial = lastAutoRef.current.serial
-
-      const serialWasAuto = Boolean(lastAutoRef.current.serial) && nextSerial === lastAutoRef.current.serial
-      if (!nextSerial || serialWasAuto) {
-        const matchedCyl = res.nextMc ? findCylinderByMachine(cylinders, res.nextMc) : null
-        if (matchedCyl) {
-          nextSerial = matchedCyl.Serial_NOW || ''
-          nextLocation = matchedCyl.Location || ''
-          nextStandard = matchedCyl.Standard || ''
-          nextLastSerial = nextSerial
-        } else if (serialWasAuto && !res.nextMc) {
-          nextSerial = ''
-          nextLocation = ''
-          nextStandard = ''
-          nextLastSerial = ''
-        }
-      }
-
-      lastAutoRef.current = {
-        mc: res.nextLastAutoMc,
-        design: res.nextLastAutoDesign,
-        serial: nextLastSerial,
-      }
-
-      return {
-        ...p,
-        KI: nextVal,
-        machine_mc: res.nextMc,
-        Design: res.nextDesign,
-        cylinder_serial: nextSerial,
-        cylinder_location: nextLocation,
-        cylinder_standard: nextStandard,
-      }
+    const res = resolveKiAutofillUpdate({
+      index: kiHistoryIndex,
+      nextKi: nextVal,
+      currentMc: form.machine_mc,
+      currentDesign: form.Design,
+      lastAutoMc: lastAutoRef.current.mc,
+      lastAutoDesign: lastAutoRef.current.design,
     })
+
+    let nextSerial = form.cylinder_serial || ''
+    let nextLocation = form.cylinder_location || ''
+    let nextStandard = form.cylinder_standard || ''
+    let nextLastSerial = lastAutoRef.current.serial
+
+    const serialWasAuto = Boolean(lastAutoRef.current.serial) && nextSerial === lastAutoRef.current.serial
+    const mcChanged = res.nextMc !== (form.machine_mc || '')
+    if (!nextSerial || serialWasAuto) {
+      const matchedCyl = res.nextMc ? findCylinderByMachine(cylinders, res.nextMc) : null
+      if (matchedCyl) {
+        nextSerial = matchedCyl.Serial_NOW || ''
+        nextLocation = matchedCyl.Location || ''
+        nextStandard = matchedCyl.Standard || ''
+        nextLastSerial = nextSerial
+      } else if (serialWasAuto && (!res.nextMc || mcChanged)) {
+        nextSerial = ''
+        nextLocation = ''
+        nextStandard = ''
+        nextLastSerial = ''
+      }
+    }
+
+    lastAutoRef.current = {
+      mc: res.nextLastAutoMc,
+      design: res.nextLastAutoDesign,
+      serial: nextLastSerial,
+    }
+
+    setForm((p) => ({
+      ...p,
+      KI: nextVal,
+      machine_mc: res.nextMc,
+      Design: res.nextDesign,
+      cylinder_serial: nextSerial,
+      cylinder_location: nextLocation,
+      cylinder_standard: nextStandard,
+    }))
   }
 
   const handleSelectKiPair = ({ mc, design }) => {
@@ -327,11 +342,14 @@ export default function RepairRequests({
     setForm({
       ...EMPTY,
       ...r,
+      status:          r.status === 'WAIT_PARTS' ? 'WAITING_PARTS' : (r.status || 'PENDING'),
       Design:          r.Design || r.design || '',
       KI:              r.KI !== undefined && r.KI !== null ? r.KI : (r.ki !== undefined && r.ki !== null ? r.ki : ''),
       roll_no:         r.roll_no || r.RollNo || r.roll_number || '',
       technician_name: r.technician_name || '',
       approved_by:     r.approved_by     || '',
+      approved_at:     toDateTimeLocalInput(r.approved_at),
+      completed_at:    toDateTimeLocalInput(r.completed_at),
     })
     setModal(true)
     setDetailRec(null)
@@ -387,18 +405,21 @@ export default function RepairRequests({
 
       const wasCompleted = existing?.status === 'COMPLETED'
       const rawStatus = form.status || 'PENDING'
-      const isApprovalStep = existing?.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'REJECTED'].includes(rawStatus)
+      const isPendingExit = (existing ? ['PENDING', 'REJECTED', 'CANCELLED'].includes(existing.status) : true) && rawStatus !== (existing?.status || 'PENDING')
+      const isEasyCreate = !isEdit && form.repair_type === 'EASY'
+      const isApprovalStep = isPendingExit && !isEasyCreate && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED', 'COMPLETED', 'WAIT_PARTS', 'WAITING_TECH', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(rawStatus)
       if (isApprovalStep && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
         setSaving(false)
         return
       }
-      const effectiveStatus = rawStatus === 'PENDING' || rawStatus === 'APPROVED' || rawStatus === 'REJECTED' || rawStatus === 'CANCELLED' || rawStatus === 'COMPLETED'
-        ? rawStatus
+      const statusBeforeHistory = isEasyCreate && rawStatus === 'PENDING' ? 'APPROVED' : rawStatus
+      const effectiveStatus = statusBeforeHistory === 'PENDING' || statusBeforeHistory === 'APPROVED' || statusBeforeHistory === 'REJECTED' || statusBeforeHistory === 'CANCELLED' || statusBeforeHistory === 'COMPLETED'
+        ? statusBeforeHistory
         : resolveAutoWaitingStatus({
-            currentStatus: rawStatus,
+            currentStatus: statusBeforeHistory,
             technicians: form.technician_name || '',
-            wasExplicitWaiting: rawStatus === 'WAITING_TECH' && !String(form.technician_name || '').trim(),
+            wasExplicitWaiting: statusBeforeHistory === 'WAITING_TECH' && !String(form.technician_name || '').trim(),
           })
       if (effectiveStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(existing || form, user)) {
@@ -408,12 +429,13 @@ export default function RepairRequests({
         }
       }
       let completedAt = form.completed_at
+      let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
       } else if (isEdit && wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
         completedAt = null
+        completedBy = null
       }
-      let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedBy) {
         completedBy = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
       }
@@ -424,13 +446,25 @@ export default function RepairRequests({
         techNames: form.technician_name || '',
       })
 
+      const isApprovingFromPending =
+        isEdit &&
+        existing?.status === 'PENDING' &&
+        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus) &&
+        Boolean(String(form.technician_name || '').trim())
+      const resolvedApprovedBy =
+        form.approved_by || (isApprovingFromPending ? (user?.full_name || user?.username || 'Supervisor') : undefined)
+      const resolvedApprovedAt =
+        form.approved_at || (isApprovingFromPending ? new Date().toISOString() : undefined)
+
       let payload = sanitizeRepairRequestPayload({
         ...form,
         status: effectiveStatus,
         ...(requestNo ? { request_no: requestNo } : {}),
         cylinder_serial: serialForSave,
+        ...(resolvedApprovedBy !== undefined ? { approved_by: resolvedApprovedBy } : {}),
+        ...(resolvedApprovedAt !== undefined ? { approved_at: resolvedApprovedAt } : {}),
         ...(completedAt !== undefined ? { completed_at: completedAt } : {}),
-        ...(completedBy ? { completed_by: completedBy } : {}),
+        ...(completedBy !== undefined ? { completed_by: completedBy } : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           Design: form.Design,
           KI: form.KI,
@@ -442,10 +476,16 @@ export default function RepairRequests({
         }),
       })
       let savedRecord = null
-      if (isEdit && payload.id) {
-        const res = await updateRepairRequest(payload.id, payload)
+      const editTargetId = payload.id || form._id || form.id
+      if (isEdit && editTargetId) {
+        const res = await updateRepairRequest(editTargetId, payload)
         savedRecord = res.data
         await load()
+        if (isApprovingFromPending && savedRecord?.technician_name) {
+          dispatchTechnicianAssignedNotification(savedRecord).catch((err) => {
+            console.warn('[RepairRequests] Technician notify warning:', err)
+          })
+        }
       } else {
         const matchingCyl = cylMap[serialForSave] || cylinders.find((c) => c.Serial_NOW === serialForSave || c.Serial_OLD === serialForSave)
         const res = await createRepairRequest(payload, { cylinder: matchingCyl })
@@ -456,7 +496,7 @@ export default function RepairRequests({
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, form)
       onRepairChanged?.({ type: isEdit ? 'update' : 'create', record: savedRecord, woSyncAction: woSyncRes?.action })
 
-      toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `${form.request_no || serialForSave}`)
+      toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `${savedRecord?.request_no || form.request_no || serialForSave}`)
       setModal(false)
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
     setSaving(false)
@@ -471,8 +511,11 @@ export default function RepairRequests({
         workOrderApi: WorkOrderAPI,
         repairRequestApi: { ...RepairRequestAPI, delete: remove },
       })
-      onRepairDeleted?.(result)
-      onRepairChanged?.({ type: 'delete', ...result })
+      if (typeof onRepairChanged === 'function') {
+        onRepairChanged({ type: 'delete', ...result })
+      } else {
+        onRepairDeleted?.(result)
+      }
       toast.success('ลบข้อมูลสำเร็จ')
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
   }
@@ -491,7 +534,7 @@ export default function RepairRequests({
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
-      const isPendingDecision = rec.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED'].includes(nextStatus)
+      const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && nextStatus !== rec.status
       if (isPendingDecision && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
         return
@@ -510,6 +553,7 @@ export default function RepairRequests({
         }
       } else if (wasCompleted && nextStatus !== 'COMPLETED' && nextStatus !== 'CANCELLED' && nextStatus !== 'REJECTED') {
         updateData.completed_at = null
+        updateData.completed_by = null
       }
       if (rec.raw_problem_description || rec.problem_description) {
         const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), nextStatus, {
@@ -527,7 +571,16 @@ export default function RepairRequests({
         })
       }
       const { data: saved } = await updateRepairRequest(id, updateData)
-      const savedRecord = { ...rec, ...(saved || {}), ...updateData }
+      const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
+      if (
+        rec.status === 'PENDING' &&
+        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(nextStatus) &&
+        savedRecord?.technician_name
+      ) {
+        dispatchTechnicianAssignedNotification(savedRecord).catch((err) => {
+          console.warn('[RepairRequests] Quick status technician notify warning:', err)
+        })
+      }
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, rec)
       setDetailRec(savedRecord)
       await load()
@@ -565,19 +618,24 @@ export default function RepairRequests({
   ]
 
   const normalizedData = useMemo(() => (Array.isArray(data) ? data.map(normalizeRepairRecord) : []), [data])
-  const byStatus = REPAIR_STATUS.reduce((acc, s) => { acc[s.value] = normalizedData.filter(r => r.status === s.value).length; return acc }, {})
+  const byStatus = REPAIR_STATUS.reduce((acc, s) => {
+    acc[s.value] = normalizedData.filter(
+      r => r.status === s.value || (s.value === 'WAIT_PARTS' && r.status === 'WAITING_PARTS')
+    ).length
+    return acc
+  }, {})
 
   const wbCols = useWebBuilderMenu('/repair-requests')
   const sourceCols = (wbCols && wbCols.length > 0) ? wbCols : getRRFallbackCols()
   const cols = (() => {
     const list = [...sourceCols]
-    const machineIdx = list.findIndex(c => c.field === 'machine_mc')
     const hasRepairType = list.some(c => c.field === 'repair_type')
     const hasDesign = list.some(c => c.field === 'Design' || c.field === 'design')
     const hasKI = list.some(c => c.field === 'KI' || c.field === 'ki')
     const hasRollNo = list.some(c => c.field === 'roll_no' || c.field === 'RollNo')
-    const insertAt = machineIdx >= 0 ? machineIdx + 1 : 0
     if (!hasRepairType) list.splice(1, 0, { field: 'repair_type', label: 'ประเภทงาน', type: 'select' })
+    const machineIdx = list.findIndex(c => c.field === 'machine_mc')
+    const insertAt = machineIdx >= 0 ? machineIdx + 1 : 0
     if (!hasDesign) list.splice(insertAt, 0, { field: 'Design', label: 'Design', type: 'text' })
     const kiInsertAt = list.findIndex(c => c.field === 'Design' || c.field === 'design') + 1
     if (!hasKI) list.splice(kiInsertAt, 0, { field: 'KI', label: 'KI', type: 'number' })
@@ -808,8 +866,19 @@ export default function RepairRequests({
         <GoogleSheetSyncButton
           sheetName="แจ้งซ่อม"
           columns={cols}
-          rows={displayRows}
-          totalCount={data.length}
+          rows={hasActiveFilters ? displayRows : sortRepairRequests(normalizedData, sort)}
+          totalCount={normalizedData.length}
+          valueGetters={{
+            working_duration: (r) => calculateRepairDaysDuration(r),
+            duration: (r) => calculateRepairDaysDuration(r),
+            repair_type: (r) =>
+              (r.repair_type === 'EASY' || (!r.repair_type && (r.approved_by?.includes('งานง่าย') || (r.status === 'APPROVED' && r.technician_name))))
+                ? 'งานง่าย'
+                : 'งานยาก',
+            status: (r) => STATUS_TH[r.status] || r.status || '',
+            created_at: (r) => (r.created_at ? fmt(r.created_at) : ''),
+            completed_at: (r) => (r.completed_at ? fmt(r.completed_at) : ''),
+          }}
           className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
         />
       </div>
@@ -1007,7 +1076,7 @@ export default function RepairRequests({
                   )}
                   {r.created_at && (
                     <span className="text-[11px] text-slate-400">
-                      {format(new Date(r.created_at), 'dd/MM/yy HH:mm')}
+                      {fmt(r.created_at)}
                     </span>
                   )}
                 </div>
@@ -1083,7 +1152,7 @@ export default function RepairRequests({
                 <div className="flex items-center gap-1.5 w-full">
                   {/* Primary Action Button: Open Repair Flow */}
                   <a
-                    href={`${baseUrl}/repair/${r.cylinder_serial}?req=${r.id}&step=view`}
+                    href={`${baseUrl}/repair/${encodeURIComponent(r.cylinder_serial || r.machine_mc || 'unknown')}?req=${encodeURIComponent(r._id || r.id || r.request_no || '')}&step=view`}
                     target="_blank"
                     rel="noopener noreferrer"
                     title="เปิดหน้าระบบแจ้งซ่อม / ตรวจรับงาน"
@@ -1185,7 +1254,7 @@ export default function RepairRequests({
                     {canEdit && r.status === 'PENDING' && isPrivilegedStaff(user) && (
                       <>
                         <a
-                          href={`${baseUrl}/repair/${r.cylinder_serial}?req=${r._id || r.id}&step=approve`}
+                          href={`${baseUrl}/repair/${encodeURIComponent(r.cylinder_serial || r.machine_mc || 'unknown')}?req=${encodeURIComponent(r._id || r.id || r.request_no || '')}&step=approve`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn-outline py-1 px-2 text-xs text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 font-bold"
@@ -1218,7 +1287,7 @@ export default function RepairRequests({
                       </button>
                     )}
                     <a
-                      href={`${baseUrl}/repair/${r.cylinder_serial}?req=${r._id || r.id}&step=view`}
+                      href={`${baseUrl}/repair/${encodeURIComponent(r.cylinder_serial || r.machine_mc || 'unknown')}?req=${encodeURIComponent(r._id || r.id || r.request_no || '')}&step=view`}
                       target="_blank" rel="noopener noreferrer"
                       title="เปิดหน้าแจ้งซ่อม"
                       style={{
@@ -1267,7 +1336,7 @@ export default function RepairRequests({
             <>
               <button
                 type="button"
-                onClick={() => window.open(`${baseUrl}/repair/${detailRec.cylinder_serial}?req=${detailRec._id || detailRec.id}&step=approve`, '_blank')}
+                onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(detailRec.cylinder_serial || detailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(detailRec._id || detailRec.id || detailRec.request_no || '')}&step=approve`, '_blank')}
                 className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer transition-colors"
                 title="เปิดหน้าอนุมัติและเลือกช่าง"
               >
@@ -1289,7 +1358,7 @@ export default function RepairRequests({
             </>
           )}
           <select
-            value={detailRec.status || 'PENDING'}
+            value={detailRec.status === 'WAIT_PARTS' ? 'WAITING_PARTS' : (detailRec.status || 'PENDING')}
             disabled={statusSaving || !canEdit}
             onChange={(e) => quickRepairStatus(detailRec, e.target.value)}
             title="เปลี่ยนสถานะใบแจ้งซ่อมด่วน"
@@ -1305,7 +1374,7 @@ export default function RepairRequests({
             ))}
           </select>
           <button
-            onClick={() => window.open(`${baseUrl}/repair/${detailRec.cylinder_serial}?req=${detailRec._id || detailRec.id}&step=view`, '_blank')}
+            onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(detailRec.cylinder_serial || detailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(detailRec._id || detailRec.id || detailRec.request_no || '')}&step=view`, '_blank')}
             style={{
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '9px 14px', borderRadius: 11, fontSize: 12, fontWeight: 700,
@@ -1388,7 +1457,12 @@ export default function RepairRequests({
                   <button
                     type="button"
                     onClick={() => {
-                      const busyTech = internalTechs.find((t) => availabilityMap[t.Name]?.isBusy)
+                      const busyTech = internalTechs.find(
+                        (t) =>
+                          availabilityMap[t.Name]?.isBusy &&
+                          (!availabilityMap[t.Name]?.source || availabilityMap[t.Name]?.source === 'WORK_ORDER') &&
+                          availabilityMap[t.Name]?.jobRecord
+                      )
                       const busyJob = busyTech ? availabilityMap[busyTech.Name]?.jobRecord : null
                       if (busyJob) {
                         onOpenInterruptionModal(busyJob)

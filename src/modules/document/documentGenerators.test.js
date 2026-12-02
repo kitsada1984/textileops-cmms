@@ -247,6 +247,21 @@ describe('Document Generation Deep Module', () => {
       expect(issueSection.fields.find((f) => f.label.includes('สาเหตุปัญหา')).value).toBe('คน')
     })
 
+    it('generateRepairRequestPdfProps preserves KI=0, translates REJECTED status to Thai, and strips embedded metadata tags', () => {
+      const result = generateRepairRequestPdfProps({
+        id: 'req-zero',
+        request_no: 'REQ-2026-099',
+        status: 'REJECTED',
+        KI: 0,
+        problem_description: '<!--PROD:{"Design":"Rib","KI":0,"repair_type":"COMPLEX"}-->\n\n[ข้อมูลผลิต | Design: Rib | KI: 0 | เลขม้วน: —]\n\nมอเตอร์ไหม้<!--STATUS_HIST:[{"s":"PENDING"}]-->',
+      })
+      expect(result.status).toBe('ไม่อนุมัติ')
+      expect(result.remarks).toBe('มอเตอร์ไหม้')
+      const detailsSection = result.sections.find((s) => s.title.includes('Repair Request Details'))
+      expect(detailsSection.fields.find((f) => f.label.includes('KI')).value).toBe('0')
+      expect(detailsSection.fields.find((f) => f.label.includes('Design')).value).toBe('Rib')
+    })
+
     it('generateCenterCheckPdfProps renders checklist items and tableData correctly', () => {
       const mockCheck = {
         id: 'cc-1',

@@ -146,4 +146,35 @@ describe('repairRequestFilters helpers', () => {
     expect(nextMultiFilter(['EASY', 'COMPLEX'], 'EASY')).toEqual(['COMPLEX'])
     expect(nextMultiFilter(['EASY'], 'ALL')).toEqual([])
   })
+
+  it('excludes records with missing dates when date range filters are active', () => {
+    const withMissing = [...mockItems, { id: 'r-no-date', request_no: 'REQ-NODATE', status: 'PENDING' }]
+    const res = filterRepairRequests(withMissing, { dateFrom: '2026-01-01', showFinished: true })
+    expect(res.map((r) => r.id)).not.toContain('r-no-date')
+  })
+
+  it('sorts same-day repair requests chronologically by created_at timestamp and matches numeric KI=0', () => {
+    const sameDayItems = [
+      { id: 'early', created_at: '2026-05-01T08:00:00Z', KI: 0, status: 'PENDING' },
+      { id: 'late', created_at: '2026-05-01T15:30:00Z', KI: 12, status: 'PENDING' },
+    ]
+    const sorted = sortRepairRequests(sameDayItems, { key: 'created_at', dir: 'desc' })
+    expect(sorted.map((r) => r.id)).toEqual(['late', 'early'])
+
+    const searchZero = filterRepairRequests(sameDayItems, { search: '0' })
+    expect(searchZero.map((r) => r.id)).toEqual(['early'])
+  })
+
+  it('counts WAITING_TECH, WAITING_SUMMARY, WAITING_DYE_TEST, and REJECTED statuses', () => {
+    const counts = computeRepairFilterCounts([
+      { status: 'WAITING_TECH' },
+      { status: 'WAITING_SUMMARY' },
+      { status: 'WAITING_DYE_TEST' },
+      { status: 'REJECTED' },
+    ])
+    expect(counts.statuses.WAITING_TECH).toBe(1)
+    expect(counts.statuses.WAITING_SUMMARY).toBe(1)
+    expect(counts.statuses.WAITING_DYE_TEST).toBe(1)
+    expect(counts.statuses.REJECTED).toBe(1)
+  })
 })

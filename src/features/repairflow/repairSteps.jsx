@@ -30,6 +30,7 @@ import {
 import { isItemInText, toggleItemInText } from '../../utils/textToggle'
 import { WORK_ORDER_STATUS_OPTIONS } from '../workorders/workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
+import { closeActiveInterruptionsAt, getJobInterruptions } from '../workorders/workOrderInterruptions.js'
 import { useAuth } from '../../contexts/AuthContext'
 import { buildTechnicianAvailabilityMap } from '../workorders/workOrderTechAvailability.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate } from '../workorders/kiHistoryLookup.js'
@@ -287,6 +288,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
   const [historyRepairs, setHistoryRepairs] = useState([])
   const [overrideMc, setOverrideMc] = useState('')
   const [pendingKiConfirm, setPendingKiConfirm] = useState(false)
+  const submitReportLockRef = useRef(false)
   const lastAutoRef = useRef({ mc: '', design: '' })
 
   const baseQrMc = String(cylinder?.NewMC || machine?.Mc || '').trim()
@@ -398,13 +400,14 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
   }, [cooldown])
 
   const submit = async ({ bypassKiConfirm = false } = {}) => {
-    if (saving || cooldown > 0) return
+    if (saving || submitReportLockRef.current || cooldown > 0) return
     const validationError = validateStepReportInput({ problem, reporter, repairType, assignedTech })
     if (validationError) return setError(validationError)
     if (!bypassKiConfirm && kiIntegrity.hasAlert && !pendingKiConfirm) {
       setPendingKiConfirm(true)
       return
     }
+    submitReportLockRef.current = true
     setPendingKiConfirm(false)
     setSaving(true)
     setError('')
@@ -463,8 +466,10 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
       if (e.status === 429 && Number(e.retryAfter) > 0) {
         setCooldown(Number(e.retryAfter))
       }
+    } finally {
+      submitReportLockRef.current = false
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const inputStyle = {
@@ -854,9 +859,13 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 
 /* ── Step 3: Complete (บันทึกผลงานช่าง & ปิดงาน) ──────────────────────────── */
 export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange, currentUser = null }) {
-  const auth = (typeof useAuth === 'function' ? useAuth() : null) || {}
-  const activeUser = currentUser || auth.user || null
-  const canComplete = activeUser ? canUserCompleteJob(request, activeUser) : true
+  const auth = typeof useAuth === 'function' ? useAuth() : null
+  const activeUser = currentUser || auth?.user || null
+  const canComplete = currentUser
+    ? canUserCompleteJob(request, currentUser)
+    : auth
+      ? (auth.user ? canUserCompleteJob(request, auth.user) : false)
+      : true
   const permissionNotice = activeUser ? getCompletionPermissionNotice(request, activeUser) : ''
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
   const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
@@ -865,7 +874,9 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   const [details, setDetails] = useState(request.repair_details || '')
   const [tech, setTech] = useState(request.technician_name || '')
   const [saving, setSaving] = useState(false)
+  const submitLockRef = useRef(false)
   const [error, setError] = useState('')
+  const [approveError, setApproveError] = useState('')
   // Closing outcome chosen by the tech before confirming: a machine that
   // still needs a test run stays pending as WAITING_DYE_TEST instead of
   // vanishing into COMPLETED.
@@ -918,13 +929,40 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   const autoAcceptedRef = useRef(null)
   const canApproveRepair = activeUser ? isPrivilegedStaff(activeUser) : false
 
+  useEffect(() => {
+    const reqId = request?.id
+    const reqNo = request?.request_no
+    if (!reqId && !reqNo) return
+    let active = true
+    const loadWoInterruptions = async () => {
+      try {
+        if (typeof WorkOrderAPI.list !== 'function') return
+        const wos = await WorkOrderAPI.list()
+        const linked = (Array.isArray(wos) ? wos : []).find(
+          (w) => isWorkOrderLinkedToRepair(w, { reqNo, reqId })
+        )
+        if (!active || !linked) return
+        const woLogs = getJobInterruptions(linked)
+        if (woLogs.length > 0) {
+          setInterruptionLogs((prev) => {
+            if (!Array.isArray(prev) || prev.length === 0) return woLogs
+            const seen = new Set(prev.map((i) => i?.id).filter(Boolean))
+            return [...prev, ...woLogs.filter((i) => i && (!i.id || !seen.has(i.id)))]
+          })
+        }
+      } catch {}
+    }
+    loadWoInterruptions()
+    return () => { active = false }
+  }, [request?.id, request?.request_no])
+
   // Auto-accept job on viewing notification link (?step=complete / ?step=repair)
   // so technicians never need an extra manual "รับงาน" click.
   useEffect(() => {
     const targetId = request?.id || request?.request_no
     if (!targetId) return
     const statusUpper = String(request?.status || '').toUpperCase()
-    if (statusUpper !== 'APPROVED' && statusUpper !== 'WAITING_TECH') return
+    if (statusUpper !== 'APPROVED') return
     if (!canComplete) return
     if (autoAcceptedRef.current === targetId) return
     autoAcceptedRef.current = targetId
@@ -960,6 +998,9 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           updated_at: nowIso,
         })
         if (cancelled) return
+        if (!String(tech || '').trim() && techName) {
+          setTech(techName)
+        }
         const nextRecord = {
           ...request,
           ...(data || {}),
@@ -972,18 +1013,25 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           onRequestChange(nextRecord)
         }
       } catch (err) {
+        if (!cancelled) {
+          autoAcceptedRef.current = null
+        }
         console.warn('[StepComplete] Auto-accept warning:', err)
       }
     }
     autoAccept()
     return () => {
       cancelled = true
+      if (autoAcceptedRef.current === targetId) {
+        autoAcceptedRef.current = null
+      }
     }
   }, [request?.id, request?.request_no, request?.status, canComplete])
 
   const handleQuickApprove = async () => {
     if (approving || !canApproveRepair) return
     setApproving(true)
+    setApproveError('')
     try {
       const techName = request.technician_name || 'ช่างประจำกะ'
       const { data } = await approveRepairRequest(
@@ -997,29 +1045,34 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         },
         { skipNotification: true }
       )
+      if (!String(tech || '').trim() && data?.technician_name) {
+        setTech(data.technician_name)
+      }
       if (typeof onRequestChange === 'function') {
         onRequestChange(data)
       } else if (onUpdated) {
         onUpdated(data)
       }
     } catch (e) {
+      setApproveError(e?.message || 'อนุมัติงานไม่สำเร็จ กรุณาลองใหม่')
       console.warn('Quick approve error:', e)
     } finally {
       setApproving(false)
     }
   }
 
-  const statusGate = getStepCompleteGate(request, handleQuickApprove, approving, canApproveRepair)
+  const statusGate = getStepCompleteGate(request, handleQuickApprove, approving, canApproveRepair, approveError)
   if (statusGate) return statusGate
 
   const handleAddCatalogPart = () => {
     if (!selectedPartId) return
-    const p = catalogParts.find((item) => item.id === selectedPartId || item._id === selectedPartId)
+    const p = catalogParts.find((item) => String(item.id ?? item._id ?? '') === String(selectedPartId))
     if (!p) return
+    const pKey = String(p.id ?? p._id ?? '')
     const qty = Math.max(1, Number(partQty) || 1)
 
     setSelectedPartsList((prev) => {
-      const existsIdx = prev.findIndex((item) => item.id === p.id)
+      const existsIdx = prev.findIndex((item) => String(item.id ?? item._id ?? '') === pKey)
       if (existsIdx >= 0) {
         const next = [...prev]
         next[existsIdx] = { ...next[existsIdx], qty: next[existsIdx].qty + qty }
@@ -1053,12 +1106,18 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
     if (!name) return alert('กรุณาระบุชื่องานแทรก เช่น ไปขึ้นด้าย เครื่อง 12334')
     if (!mins || mins <= 0) return alert('กรุณาระบุจำนวนนาทีที่สูญเสียไป')
 
+    const nowMs = Date.now()
+    const endIso = new Date(nowMs).toISOString()
+    const startIso = new Date(nowMs - mins * 60_000).toISOString()
     const newLog = {
-      id: `INT-${Date.now()}`,
+      id: `INT-${nowMs}`,
       task_name: name,
       duration_minutes: mins,
       duration_hours: Math.round((mins / 60) * 100) / 100,
-      created_at: new Date().toISOString(),
+      start_time: startIso,
+      end_time: endIso,
+      is_active: false,
+      created_at: endIso,
     }
     setInterruptionLogs((prev) => [...prev, newLog])
     setIntTaskName('')
@@ -1070,10 +1129,11 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   }
 
   const submit = async () => {
-    if (saving) return
+    if (saving || submitLockRef.current) return
     if (!canComplete) return setError(permissionNotice || 'เฉพาะช่างที่ได้รับมอบหมาย, หัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์กดปิดงานซ่อมนี้')
     if (!details.trim()) return setError('กรุณาระบุรายละเอียดการซ่อม / วิธีแก้ไข')
     if (!tech.trim()) return setError('กรุณาระบุชื่อช่างผู้ปฏิบัติงาน')
+    submitLockRef.current = true
     setSaving(true)
     setError('')
 
@@ -1083,16 +1143,19 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       .join(', ')
     const partsSummary = [catalogSummary, customPartsText.trim()].filter(Boolean).join(', ')
 
-    // 2. Duration with Interruption subtraction
+    // 2. Duration at submit-time with active interruption auto-closure
     const now = new Date()
-    const netHours = durationRes.netHoursDecimal
-    const grossHours = durationRes.grossHoursDecimal
-    const lostHours = durationRes.lostHoursDecimal
+    const nowIso = now.toISOString()
+    const closedInterruptions = closeActiveInterruptionsAt(interruptionLogs, nowIso)
+    const submitDuration = calculateDuration(startTimeStr, nowIso, closedInterruptions)
+    const netHours = submitDuration.netHoursDecimal
+    const grossHours = submitDuration.grossHoursDecimal
+    const lostHours = submitDuration.lostHoursDecimal
 
     try {
       // 3. Update repair_requests in Supabase/D1 (honoring closingStatus: non-completed keeps job pending!)
       const nextHist = appendStatusHistoryEntry(parseStatusHistory(request), closingStatus, {
-        nowIso: now.toISOString(),
+        nowIso,
         techNames: tech.trim(),
       })
       const encodedProblem = (request.raw_problem_description || request.problem_description)
@@ -1107,15 +1170,16 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           })
         : undefined
       const isClosedStatus = closingStatus === 'COMPLETED' || closingStatus === 'CANCELLED'
-      const { data } = await completeRepairRequest(request.id, {
+      const targetReqId = request.id || request._id || request.request_no
+      const { data } = await completeRepairRequest(targetReqId, {
         status: closingStatus,
         repair_details: details.trim(),
         parts_used: partsSummary,
-        completed_at: now.toISOString(),
+        completed_at: nowIso,
         completed_by: tech.trim(),
-        interruption_logs: interruptionLogs,
+        interruption_logs: closedInterruptions,
         gross_duration_hours: grossHours,
-        sunday_duration_hours: durationRes.sundayHoursDecimal,
+        sunday_duration_hours: submitDuration.sundayHoursDecimal,
         lost_duration_hours: lostHours,
         net_working_hours: netHours,
         machine_mc: fallbackMc || request.machine_mc,
@@ -1123,13 +1187,22 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         ...(encodedProblem ? { problem_description: encodedProblem } : {}),
       })
 
-      // 4. Bidirectional WorkOrder Sync (create OR update existing linked WO with real closingStatus)
+      // 4. Bidirectional WorkOrder Sync (merge Comment meta instead of wiping daily_logs, avoid create on list() error)
       try {
-        const woId = `WO-${request.request_no || request.id}`
-        const existingWOs = await WorkOrderAPI.list().catch(() => [])
+        const fallbackCode = request.request_no || (request.id ? `REQ-${String(request.id).slice(0, 6)}` : Date.now())
+        const woId = `WO-${fallbackCode}`
+        const existingWOs = typeof WorkOrderAPI.list === 'function' ? await WorkOrderAPI.list() : []
         const matchedWo = (Array.isArray(existingWOs) ? existingWOs : []).find(
           (w) => isWorkOrderLinkedToRepair(w, { reqNo: request.request_no, reqId: request.id }) || String(w.WO_ID || '') === woId
         )
+        let existingCommentMeta = {}
+        if (matchedWo && typeof matchedWo.Comment === 'string' && matchedWo.Comment.trim().startsWith('{')) {
+          try { existingCommentMeta = JSON.parse(matchedWo.Comment) || {} } catch {}
+        }
+        const mergedInterruptions =
+          closedInterruptions.length > 0
+            ? closedInterruptions
+            : (Array.isArray(existingCommentMeta.interruption_logs) ? existingCommentMeta.interruption_logs : [])
         const woPayload = buildRepairWorkOrderPayload({
           woId: matchedWo?.WO_ID || woId,
           record: {
@@ -1141,16 +1214,17 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           },
           techName: tech.trim(),
           startIso: startTimeStr,
-          endIso: isClosedStatus ? now.toISOString() : '',
+          endIso: isClosedStatus ? nowIso : '',
           durationHours: closingStatus === 'COMPLETED' ? netHours : 0,
           detail: details.trim(),
           woStatus: closingStatus,
           extraComment: {
+            ...existingCommentMeta,
             gross_duration_hours: grossHours,
-            sunday_duration_hours: durationRes.sundayHoursDecimal,
+            sunday_duration_hours: submitDuration.sundayHoursDecimal,
             lost_duration_hours: lostHours,
             net_working_hours: netHours,
-            interruption_logs: interruptionLogs,
+            interruption_logs: mergedInterruptions,
             status_history: nextHist,
           },
         })
@@ -1178,6 +1252,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       setError(e.message)
     }
     setSaving(false)
+    submitLockRef.current = false
   }
 
   const inputStyle = {

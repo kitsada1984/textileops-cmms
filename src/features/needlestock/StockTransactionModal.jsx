@@ -148,9 +148,14 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
     return needleSets.find(s => s.setId === selectedSetId) || currentSet
   }, [needleSets, selectedSetId, currentSet])
 
+  const prevSetIdRef = useRef('')
   useEffect(() => {
     if (activeSet) {
-      if (!targetMachine) setTargetMachine(activeSet.machineId || '')
+      const activeKey = activeSet.setId || activeSet.id || ''
+      if (prevSetIdRef.current !== activeKey || !targetMachine) {
+        prevSetIdRef.current = activeKey
+        setTargetMachine(activeSet.machineId || '')
+      }
     }
   }, [activeSet])
 
@@ -279,11 +284,16 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       // Merge newly uploaded images into activeSet.images so the card and gallery show them immediately!
       const mergedImages = [...(activeSet.images || []), ...uploadedImages]
 
+      const nextQty = Math.max(0, newBalance)
+      const nextStatus = newBalance === 0 ? 'หมดสต็อก' : newBalance <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
       const updatedSetData = {
         ...activeSet,
-        quantity: Math.max(0, newBalance),
-        status: newBalance === 0 ? 'หมดสต็อก' : newBalance <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน',
+        quantity: nextQty,
+        Quantity: nextQty,
+        status: nextStatus,
+        Status: nextStatus,
         images: mergedImages,
+        Image_URLs: mergedImages,
       }
 
       const newLogData = {

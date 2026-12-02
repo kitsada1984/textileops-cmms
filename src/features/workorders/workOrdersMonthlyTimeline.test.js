@@ -248,5 +248,15 @@ describe('workOrdersMonthlyTimeline helpers', () => {
       expect(stats.completionRate).toBe(50) // 2 / 4 = 50%
       expect(stats.onTimeRate).toBe(50) // 1 on-time out of 2 completed = 50%
     })
+
+    it('keeps cancelled tasks without endDate scoped to their start month instead of spanning future months', () => {
+      const cancelledTask = { startDate: '2026-01-05', endDate: '', isCompleted: false, isCancelled: true }
+      expect(getTaskDayRange(cancelledTask, 2026, 1, 31, new Date('2026-12-01'))).toEqual({
+        startDay: 5,
+        endDay: 5,
+        span: 1,
+      })
+      expect(getTaskDayRange(cancelledTask, 2026, 12, 31, new Date('2026-12-01'))).toBeNull()
+    })
   })
 })

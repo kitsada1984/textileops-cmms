@@ -1,5 +1,5 @@
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import { FileText, History, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { normalizeSerial, normalizeMachine } from './needleConditionParts.jsx'
 import { normalizeCylinderType } from '../../utils/needleConditionSync'
@@ -121,7 +121,7 @@ export function NeedleConditionTable({ displayRows, loading, canEdit, canDelete,
 
                     {/* Last Inspection Date */}
                     <td className="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                      {row.doc_date ? format(new Date(row.doc_date), 'dd/MM/yyyy') : '—'}
+                      {formatSafeDate(row.doc_date, 'dd/MM/yyyy')}
                     </td>
 
                     {/* Inspector */}

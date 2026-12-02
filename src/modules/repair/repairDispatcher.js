@@ -20,8 +20,10 @@ export async function dispatchNewRepairNotification(record, cylinder = null, isE
   const easy = Boolean(
     isEasy ||
     record.repair_type === 'EASY' ||
-    record.status === 'APPROVED' ||
-    (record.approved_by && String(record.approved_by).includes('งานง่าย'))
+    (record.repair_type !== 'COMPLEX' && (
+      record.status === 'APPROVED' ||
+      (record.approved_by && String(record.approved_by).includes('งานง่าย'))
+    ))
   )
 
   if (easy) {
@@ -46,8 +48,26 @@ export async function dispatchNewRepairNotification(record, cylinder = null, isE
           }
         })()
       )
+      await Promise.allSettled(tasks)
+      return
     }
-    await Promise.allSettled(tasks)
+    // Fallback: EASY request created without an assigned technician -> notify supervisor instead of silent drop
+    await Promise.allSettled([
+      (async () => {
+        try {
+          await notifySupervisor(record, cylinder, true)
+        } catch (err) {
+          console.warn('[RepairDispatcher] Telegram notifySupervisor (easy fallback) error:', err)
+        }
+      })(),
+      (async () => {
+        try {
+          await notifyLineNewRepair(record, cylinder, true)
+        } catch (err) {
+          console.warn('[RepairDispatcher] LINE notifyLineNewRepair (easy fallback) error:', err)
+        }
+      })(),
+    ])
     return
   }
 

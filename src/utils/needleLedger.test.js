@@ -158,6 +158,15 @@ describe('ledger reversal helpers', () => {
     expect(findVoidEntry([voidEntry], '')).toBeFalsy()
   })
 
+  it('does not false-match prefix-similar IDs such as LOG-10 when LOG-100 was voided', () => {
+    const void100 = buildVoidLedgerEntry({
+      log: { id: 'LOG-100', logId: 'LOG-100', actionType: 'เบิกออก (Stock Out)', qtyChange: '-20' },
+      set: { quantity: 100 },
+    })
+    expect(findVoidEntry([void100], 'LOG-100')).toBe(void100)
+    expect(findVoidEntry([void100], 'LOG-10')).toBeNull()
+  })
+
   it('keeps the stock status thresholds consistent after a reversal', () => {
     expect(needleStatusForQuantity(0)).toBe('หมดสต็อก')
     expect(needleStatusForQuantity(100)).toBe('สต็อกเหลือน้อย')

@@ -1,6 +1,6 @@
 import Modal from '../../components/ui/Modal'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import { FileText } from 'lucide-react'
 import { computeCounterDiff } from '../../utils/counterDiff'
 
@@ -28,7 +28,7 @@ export function NeedleHistoryDrawer({ historyDrawerItem, setHistoryDrawerItem, r
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-blue-600">
-                        {hRec.doc_date ? format(new Date(hRec.doc_date), 'dd/MM/yyyy') : '—'}
+                        {formatSafeDate(hRec.doc_date, 'dd/MM/yyyy')}
                       </span>
                       <span className="text-slate-400">·</span>
                       <span className="font-semibold text-slate-700 dark:text-slate-300">
@@ -89,7 +89,7 @@ export function NeedleHistoryDrawer({ historyDrawerItem, setHistoryDrawerItem, r
                           onClick={() =>
                             setPreviewImageModal({
                               url: img,
-                              title: `ประวัติสภาพเข็ม: ${historyDrawerItem.serial} (${format(new Date(hRec.doc_date || Date.now()), 'dd/MM/yyyy')})`,
+                              title: `ประวัติสภาพเข็ม: ${historyDrawerItem.serial} (${formatSafeDate(hRec.doc_date || Date.now(), 'dd/MM/yyyy', '—')})`,
                             })
                           }
                         />

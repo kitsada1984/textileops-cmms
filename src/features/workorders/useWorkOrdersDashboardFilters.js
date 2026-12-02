@@ -185,6 +185,18 @@ export function useWorkOrdersDashboardFilters(tasks = [], defaultYear = new Date
     })
   }, [])
 
+  const handleSetDateFrom = useCallback((val) => {
+    setDateFrom(val)
+    setSelectedYears([])
+    setPreset(val || dateTo ? 'CUSTOM' : 'ALL_TIME')
+  }, [dateTo])
+
+  const handleSetDateTo = useCallback((val) => {
+    setDateTo(val)
+    setSelectedYears([])
+    setPreset(dateFrom || val ? 'CUSTOM' : 'ALL_TIME')
+  }, [dateFrom])
+
   return {
     // States
     search,
@@ -192,9 +204,9 @@ export function useWorkOrdersDashboardFilters(tasks = [], defaultYear = new Date
     selectedYears,
     setSelectedYears,
     dateFrom,
-    setDateFrom,
+    setDateFrom: handleSetDateFrom,
     dateTo,
-    setDateTo,
+    setDateTo: handleSetDateTo,
     preset,
     setPreset,
     sort,

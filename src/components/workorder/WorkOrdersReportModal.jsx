@@ -90,14 +90,16 @@ export default function WorkOrdersReportModal({
         completed++
       } else if (meta.value === 'IN_PROGRESS') {
         inProgress++
-      } else {
+      } else if (meta.value !== 'CANCELLED') {
         waiting++
       }
 
-      const sla = calculateSlaPerformance(job, kpiTargets)
-      if (sla) {
-        evaluatedSlaCount++
-        if (sla.isOnTime) onTimeCount++
+      if (meta.value !== 'CANCELLED') {
+        const sla = calculateSlaPerformance(job, kpiTargets)
+        if (sla) {
+          evaluatedSlaCount++
+          if (sla.isOnTime) onTimeCount++
+        }
       }
     })
 
@@ -112,8 +114,6 @@ export default function WorkOrdersReportModal({
       slaComplianceRate,
     }
   }, [items, kpiTargets])
-
-  if (!open) return null
 
   const handlePrint = () => {
     const prevTitle = document.title
@@ -281,11 +281,21 @@ export default function WorkOrdersReportModal({
       const statusMeta = getWorkOrderStatusMeta(job.Status)
       const details = getWorkOrderDetails(job)
       const latestLog = getLatestDailyLog(job)
-      const sla = calculateSlaPerformance(job, kpiTargets)
-      const targetHours = kpiTargets[job.JobType] || 0
+      const sla = statusMeta.isCancelled ? null : calculateSlaPerformance(job, kpiTargets)
+      const targetDays = kpiTargets[job.JobType] || 0
+      const targetHours = sla?.targetHours || (targetDays ? Math.round(targetDays * 12 * 100) / 100 : 0)
       const startTimeStr = `${job.StartDate || ''} ${job.StartTime || ''}`.trim() || '—'
-      const durationStr = job.WorkingDurationText || (job.TotalDowntimeMinutes ? formatMinutesToThai(job.TotalDowntimeMinutes) : '—')
-      const slaStr = sla ? (sla.isOnTime ? `ทันกำหนด (${sla.actualHours} ชม.)` : `เกินกำหนด (+${sla.overdueHours} ชม.)`) : '—'
+      const durationStr = statusMeta.isCancelled
+        ? 'ยกเลิก'
+        : (job.WorkingDurationText || (job.TotalDowntimeMinutes ? formatMinutesToThai(job.TotalDowntimeMinutes) : '—'))
+      const actualHours = sla ? (sla.hoursDecimal ?? 0) : 0
+      const overdueHours = sla ? Math.max(0, Math.round((actualHours - (sla.targetHours || 0)) * 100) / 100) : 0
+      const slaStr = statusMeta.isCancelled
+        ? 'ยกเลิก'
+        : (sla ? (sla.isOnTime ? `ทันกำหนด (${actualHours} ชม.)` : `เกินกำหนด (+${overdueHours} ชม.)`) : '—')
+      const latestLogText = latestLog?.details
+        ? (latestLog.date ? `${latestLog.date}: ${latestLog.details}` : latestLog.details)
+        : '—'
 
       return [
         idx + 1,
@@ -294,7 +304,7 @@ export default function WorkOrdersReportModal({
         escapeCsv(job.KI ? `${job.KI} ${job.Design ? `(${job.Design})` : ''}` : job.Design || '—'),
         escapeCsv(typeOpt ? typeOpt.label : job.JobType || '—'),
         escapeCsv(details || '—'),
-        escapeCsv(latestLog?.progress_note || '—'),
+        escapeCsv(latestLogText),
         escapeCsv(statusMeta.label),
         escapeCsv(job.Technicians || '—'),
         escapeCsv(startTimeStr),
@@ -432,6 +442,8 @@ ${origin}`
       setSendingLine(false)
     }
   }
+
+  if (!open) return null
 
   return createPortal(
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex flex-col items-center">
@@ -801,19 +813,23 @@ ${origin}`
 
                       {/* Duration */}
                       <td className="py-1.5 px-2 text-center font-mono font-bold text-slate-800 whitespace-nowrap">
-                        {job.WorkingDurationText || (statusMeta.isCompleted ? `${job.WorkingHoursDecimal || 0}ชม.` : 'กำลังทำ')}
+                        {statusMeta.isCancelled
+                          ? 'ยกเลิก'
+                          : (job.WorkingDurationText || (statusMeta.isCompleted ? `${job.WorkingHoursDecimal || 0}ชม.` : 'กำลังทำ'))}
                       </td>
 
                       {/* SLA Performance */}
                       <td className="py-1.5 px-2 text-center whitespace-nowrap">
                         <span
                           className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${
-                            sla?.isOnTime
+                            statusMeta.isCancelled
+                              ? 'bg-slate-100 text-slate-600 border-slate-300'
+                              : sla?.isOnTime
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                               : 'bg-rose-50 text-rose-800 border-rose-300'
                           }`}
                         >
-                          {sla?.label || '—'}
+                          {statusMeta.isCancelled ? '—' : (sla?.label || '—')}
                         </span>
                       </td>
 
@@ -827,7 +843,7 @@ ${origin}`
 
                 {items.length === 0 && (
                   <tr>
-                    <td colSpan={12} className="py-8 text-center text-slate-400 font-semibold">
+                    <td colSpan={13} className="py-8 text-center text-slate-400 font-semibold">
                       ไม่พบข้อมูลใบสั่งงานตามเงื่อนไขที่เลือก
                     </td>
                   </tr>

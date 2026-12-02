@@ -403,6 +403,12 @@ class D1RealtimeChannel {
         })
         if (res.ok) {
           const json = await res.json()
+          if (typeof json.last_id === 'number' || (json.last_id !== undefined && json.last_id !== null)) {
+            const parsedLastId = Number(json.last_id)
+            if (Number.isFinite(parsedLastId)) {
+              this.lastEventId = Math.max(this.lastEventId, parsedLastId)
+            }
+          }
           if (Array.isArray(json.events) && json.events.length > 0) {
             for (const ev of json.events) {
               this.lastEventId = Math.max(this.lastEventId, ev.id || 0)

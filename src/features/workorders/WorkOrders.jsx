@@ -9,6 +9,7 @@ import {
   getJobDailyLogs,
   getLatestDailyLog,
   isDeletedRecord,
+  syncCommentDailyLogs,
 } from './workOrderNormalize.js'
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
@@ -19,7 +20,7 @@ import { startInterruption, stopInterruption, addManualInterruption, deleteInter
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
-import { saveDailyLog, confirmCancelJob, deleteDailyLog } from './workOrderDailyLogHandlers.js'
+import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause } from './workOrderTechHandlers.js'
@@ -273,9 +274,11 @@ export function buildCancelJobPayload(params = {}) {
   }
   const updatedLogs = [...existingLogs, newEntry]
   const logsJson = JSON.stringify(updatedLogs)
+  const syncedComment = syncCommentDailyLogs(job.Comment, updatedLogs)
   return {
     ...job,
     Status: 'CANCELLED',
+    ...(syncedComment !== job.Comment ? { Comment: syncedComment } : {}),
     DailyLogs: logsJson,
     daily_logs: logsJson,
     CancellationReason: reason.trim(),
@@ -473,7 +476,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Toggle helper for Problem Cause Filter Cards
   const toggleCauseFilter = (val) => {
     setCauseFilters((prev) => nextMultiFilter(prev, val))
-    setCauseFilter(nextCauseFilter(causeFilter, val))
+    setCauseFilter('')
   }
 
   const toggleYearFilter = (yr) => {
@@ -501,7 +504,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Interactive Quick Drilldown from Dashboard to Records Tab
   const handleDrilldownByCause = (causeKey) => {
-    drilldownByCause({ causeKey, setCauseFilter, setCurrentTab })
+    setCauseFilters(causeKey ? [causeKey] : [])
+    setCauseFilter('')
+    setCurrentTab('records')
   }
 
   const handleNavigateFromDashboard = (task) => {
@@ -512,6 +517,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     }
     setTypeFilters([])
     setStatusFilters([])
+    setCauseFilters([])
     setCauseFilter('')
     setSearch(task.code || '')
     setCurrentTab('records')
@@ -661,8 +667,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       derivedTargetInfo.targetJobType = explicitJobType
     }
 
+    const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
     await startInterruption({
-      interruptionJob,
+      interruptionJob: currentIntJob,
+      canEdit,
       taskName: name,
       interruptionTaskName,
       selectedTechs,
@@ -687,10 +695,13 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Stop live interruption timer
   const handleStopInterruption = async (logId, options = {}) => {
     const returnTechsToJob = options.returnTechsToJob !== false
+    const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
     await stopInterruption({
-      interruptionJob,
+      interruptionJob: currentIntJob,
+      canEdit,
       logId,
       returnTechsToJob,
+      allJobs,
       saveJob,
       setInterruptionJob,
       toast,
@@ -705,9 +716,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const handleAddManualInterruption = async (options) => {
     const selectedTechs = options?.selectedTechs || []
     const noTechRemaining = Boolean(options?.noTechRemaining)
+    const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
 
     await addManualInterruption({
-      interruptionJob,
+      interruptionJob: currentIntJob,
+      canEdit,
       interruptionTaskName,
       interruptionManualMins,
       interruptionManualNotes,
@@ -726,15 +739,27 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Delete an interruption record
   const handleDeleteInterruption = async (logId) => {
-    await deleteInterruption({ interruptionJob, logId, saveJob, setInterruptionJob, toast })
+    const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
+    await deleteInterruption({ interruptionJob: currentIntJob, canDelete, logId, saveJob, setInterruptionJob, toast })
   }
 
   // Open Create Work Order modal from Interruption
   const handleOpenCreateWorkOrderFromInterruption = ({ mc: targetMc, comment: initialComment, selectedTechs: initialTechs, jobType: initialJobType } = {}) => {
-    if (targetMc) setMc(targetMc)
-    if (initialComment) setComment(initialComment)
-    if (initialJobType) setJobType(initialJobType)
-    if (Array.isArray(initialTechs) && initialTechs.length > 0) setSelectedTechs(initialTechs)
+    if (!canAdd) return
+    setIsWaitingTech(false)
+    setStatus('IN_PROGRESS')
+    setKi('')
+    setDesign('')
+    setRollNo('')
+    setProblemCause('')
+    setMc(targetMc || '')
+    setComment(initialComment || '')
+    setJobType(initialJobType || 'REPAIR')
+    const freeInitialTechs = Array.isArray(initialTechs)
+      ? initialTechs.filter((name) => !techAvailabilityMap?.[String(name || '').trim()]?.isBusy)
+      : []
+    setSelectedTechs(freeInitialTechs)
+    setInterruptionTargetInfo(null)
     setInterruptionModalOpen(false)
     setCreateModalOpen(true)
   }
@@ -1223,7 +1248,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await saveDailyLog({
       dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs,
       allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
-      toast, user, cylinders, dailyLogSubmitting,
+      toast, user, cylinders, dailyLogSubmitting, canEdit,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
@@ -1373,7 +1398,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           repairRequests={repairRequests}
           repairsLoaded={repairsLoaded}
           kpiTargets={kpiTargets}
-          setKpiModalOpen={setKpiModalOpen}
+          setKpiModalOpen={canEdit ? setKpiModalOpen : undefined}
           handleDrilldownByCause={handleDrilldownByCause}
           onNavigateToTask={handleNavigateFromDashboard}
           onRefresh={async () => {
@@ -1469,7 +1494,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           onSelectJob={(jobRecord, source) => {
             if (source === 'REPAIR') {
               setCurrentTab('repair_requests')
-            } else if (jobRecord) {
+            } else if (canEdit && jobRecord) {
               openEditModal(jobRecord)
             }
           }}
@@ -1480,7 +1505,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* ── TAB 4: KPI & SLA SETTINGS ────────────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'settings' && (
-        <WorkOrdersSettings draftKpi={draftKpi} setDraftKpi={setDraftKpi} handleSaveKpiSettings={handleSaveKpiSettings} user={user} />
+        <WorkOrdersSettings draftKpi={draftKpi} setDraftKpi={setDraftKpi} handleSaveKpiSettings={handleSaveKpiSettings} user={user} canEdit={canEdit} />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
@@ -1531,7 +1556,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} />
 
       {/* 6. Interruption & Lost Time Modal */}
-        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} />
+        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} />
 
       {/* 5. Print A4 PDF Report Modal */}
       <WorkOrdersPrintModal printModalOpen={printModalOpen} printJob={printJob} setPrintModalOpen={setPrintModalOpen} />
@@ -1540,7 +1565,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersReportBridge reportModalOpen={reportModalOpen} setReportModalOpen={setReportModalOpen} filteredJobs={filteredJobs} typeFilters={typeFilters} statusFilters={statusFilters} search={search} showDeleted={showDeleted} kpiTargets={kpiTargets} user={user} />
 
       {/* 6. Daily Progress Update Modal (อัปเดตงานประจำวัน / บันทึกจบวัน) */}
-        <WorkOrdersDailyLogModal dailyLogModalOpen={dailyLogModalOpen} dailyLogJob={dailyLogJob} setDailyLogModalOpen={setDailyLogModalOpen} dailyLogDate={dailyLogDate} setDailyLogDate={setDailyLogDate} dailyLogDetails={dailyLogDetails} setDailyLogDetails={setDailyLogDetails} dailyLogHours={dailyLogHours} setDailyLogHours={setDailyLogHours} dailyLogStatus={dailyLogStatus} setDailyLogStatus={setDailyLogStatus} dailyLogTechs={dailyLogTechs} setDailyLogTechs={setDailyLogTechs} dailyLogSubmitting={dailyLogSubmitting} cancellingJobSubmitting={cancellingJobSubmitting} handleSaveDailyLog={handleSaveDailyLog} handleDeleteDailyLog={handleDeleteDailyLog} openCancelJobConfirm={openCancelJobConfirm} technicians={technicians} allJobs={allJobs} repairRequests={repairRequests} canEdit={canEdit} canDelete={canDelete} canEditDate={isAdminUser(user)} />
+        <WorkOrdersDailyLogModal dailyLogModalOpen={dailyLogModalOpen} dailyLogJob={dailyLogJob} setDailyLogModalOpen={setDailyLogModalOpen} dailyLogDate={dailyLogDate} setDailyLogDate={setDailyLogDate} dailyLogDetails={dailyLogDetails} setDailyLogDetails={setDailyLogDetails} dailyLogHours={dailyLogHours} setDailyLogHours={setDailyLogHours} dailyLogStatus={dailyLogStatus} setDailyLogStatus={setDailyLogStatus} dailyLogTechs={dailyLogTechs} setDailyLogTechs={setDailyLogTechs} dailyLogSubmitting={dailyLogSubmitting} cancellingJobSubmitting={cancellingJobSubmitting} handleSaveDailyLog={handleSaveDailyLog} handleDeleteDailyLog={handleDeleteDailyLog} openCancelJobConfirm={openCancelJobConfirm} technicians={technicians} allJobs={allJobs} repairRequests={repairRequests} canEdit={canEdit} canDelete={canDelete} canEditDate={isAdminUser(user)} user={user} />
 
       {/* 2-Step Confirmation Modal for Cancelling Job */}
         <WorkOrdersCancelModal cancelJobModalOpen={cancelJobModalOpen} dailyLogJob={dailyLogJob} cancelJobReason={cancelJobReason} setCancelJobReason={setCancelJobReason} cancellingJobSubmitting={cancellingJobSubmitting} setCancelJobModalOpen={setCancelJobModalOpen} handleConfirmCancelJob={handleConfirmCancelJob} />

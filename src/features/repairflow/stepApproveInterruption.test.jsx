@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { StepApprove } from './RepairPage'
+import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, TechnicianAPI, RepairRequestAPI } from '../../api/entities'
 import { approveRepairRequest } from '../../modules/repair'
 import { notifyLineInterruptionAssigned } from '../../utils/line'
@@ -25,6 +26,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
           Interruption_Logs: [],
         },
       ]),
+      update: vi.fn(async (id, job) => job),
       save: vi.fn(async (job) => job),
     },
     RepairRequestAPI: {
@@ -118,8 +120,8 @@ describe('StepApprove One-Stop Interruption Flow', () => {
 
     await waitFor(() => {
       // 1. Old job was saved with paused timer
-      expect(WorkOrderAPI.save).toHaveBeenCalled()
-      const savedJob = WorkOrderAPI.save.mock.calls[0][0]
+      expect(WorkOrderAPI.update).toHaveBeenCalled()
+      const savedJob = WorkOrderAPI.update.mock.calls[0][1]
       expect(savedJob.Technicians).toBe('') // Tech was pulled
       expect(savedJob.Interruption_Logs).toHaveLength(1)
       expect(savedJob.Interruption_Logs[0].is_active).toBe(true)
@@ -183,6 +185,42 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         { skipNotification: false }
       )
       expect(onUpdated).toHaveBeenCalled()
+    })
+  })
+
+  it('fails closed when mounted inside AuthProvider with unauthenticated user (user: null)', () => {
+    try { localStorage.clear() } catch {}
+    render(
+      <AuthProvider>
+        <StepApprove request={baseRequest} onUpdated={vi.fn()} />
+      </AuthProvider>
+    )
+    expect(screen.getByText(/ไม่มีสิทธิ์อนุมัติใบแจ้งซ่อม/)).toBeInTheDocument()
+  })
+
+  it('rolls back busy WorkOrder interruption if approveRepairRequest fails', async () => {
+    approveRepairRequest.mockRejectedValueOnce(new Error('DB write error'))
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+
+    const approveBtn = await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/)
+    fireEvent.click(approveBtn)
+
+    await waitFor(() => {
+      // Called twice: 1st to interrupt, 2nd to roll back original job state
+      expect(WorkOrderAPI.update).toHaveBeenCalledTimes(2)
+      expect(WorkOrderAPI.update.mock.calls[1][0]).toBe('job-101')
+      expect(WorkOrderAPI.update.mock.calls[1][1]).toEqual(
+        expect.objectContaining({
+          id: 'job-101',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างทดสอบ',
+          Interruption_Logs: [],
+        })
+      )
+      expect(screen.getByText(/DB write error/)).toBeInTheDocument()
     })
   })
 })

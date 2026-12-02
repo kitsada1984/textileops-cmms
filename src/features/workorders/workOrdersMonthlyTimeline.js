@@ -73,11 +73,11 @@ export function getTaskDayRange(task, year, month, daysInMonth, now = new Date()
   const parsedStart = parseYmd(startStr)
   if (!parsedStart) return null
 
-  const isCompleted = Boolean(task.isCompleted)
+  const isClosed = Boolean(task.isCompleted || task.isCancelled)
   const endStr = task.endDate || ''
   const parsedEndExplicit = parseYmd(endStr)
 
-  const parsedEnd = parsedEndExplicit || (isCompleted
+  const parsedEnd = parsedEndExplicit || (isClosed
     ? parsedStart
     : resolveActiveEndDate(parsedStart, year, month, daysInMonth, now))
 

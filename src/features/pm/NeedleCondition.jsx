@@ -370,7 +370,27 @@ export default function NeedleCondition() {
   }
 
   // ── QR CAMERA SCANNER LOGIC ──────────────────────────────
+  const scannerActiveRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      scannerActiveRef.current = false
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current)
+        animationFrameRef.current = null
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+      }
+    }
+  }, [])
+
   const startCamera = async (mode = facingMode) => {
+    scannerActiveRef.current = true
     setCameraError('')
     setScanning(true)
     try {
@@ -385,14 +405,19 @@ export default function NeedleCondition() {
           height: { ideal: 720 },
         },
       })
+      if (!mountedRef.current || !scannerActiveRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
       if (videoRef.current) {
         videoRef.current.srcObject = stream
         videoRef.current.setAttribute('playsinline', true)
         videoRef.current.play()
-        requestAnimationFrame(tickScan)
+        animationFrameRef.current = requestAnimationFrame(tickScan)
       }
     } catch (err) {
+      if (!mountedRef.current || !scannerActiveRef.current) return
       console.error('Camera access error:', err)
       setCameraError('ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตการใช้งานกล้อง หรือเลือกไฟล์รูป QR แทน')
       setScanning(false)
@@ -400,8 +425,10 @@ export default function NeedleCondition() {
   }
 
   const stopCamera = () => {
+    scannerActiveRef.current = false
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current)
+      animationFrameRef.current = null
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop())

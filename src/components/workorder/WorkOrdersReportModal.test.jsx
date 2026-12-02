@@ -301,4 +301,65 @@ describe('WorkOrdersReportModal Component', () => {
     fireEvent.click(closeBtn)
     expect(handleClose).toHaveBeenCalledTimes(1)
   })
+
+  it('excludes CANCELLED jobs from SLA & waiting counts and formats target hours cleanly without NaN', () => {
+    const itemsWithCancelled = [
+      {
+        id: 'wo-done',
+        Job_ID: 'JOB-101',
+        MC: 'MC-01',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        StartDate: '2026-10-22',
+        StartTime: '08:00',
+        EndDate: '2026-10-22',
+        EndTime: '14:00',
+        WorkingDurationText: '6 ชม.',
+      },
+      {
+        id: 'wo-cancelled',
+        Job_ID: 'JOB-102',
+        MC: 'MC-02',
+        JobType: 'REPAIR',
+        Status: 'CANCELLED',
+        StartDate: '2026-10-22',
+        StartTime: '08:00',
+        WorkingDurationText: '20 ชม.',
+      },
+    ]
+
+    let capturedCsv = ''
+    const OriginalBlob = globalThis.Blob
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    globalThis.Blob = vi.fn((parts, opts) => {
+      capturedCsv = Array.isArray(parts) ? parts.join('') : String(parts || '')
+      return new OriginalBlob(parts, opts)
+    })
+    URL.createObjectURL = vi.fn(() => 'blob:mock-csv')
+    URL.revokeObjectURL = vi.fn()
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    render(
+      <WorkOrdersReportModal
+        open={true}
+        onClose={vi.fn()}
+        items={itemsWithCancelled}
+        kpiTargets={{ REPAIR: 1.0 }}
+      />
+    )
+
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
+    // Target 1.0 day * 12h = 12h, completed in 6h => 100% SLA (CANCELLED excluded from waiting & denominator)
+    expect(screen.getByText('100%')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /CSV/i }))
+    expect(capturedCsv).toContain('12 ชม.')
+    expect(capturedCsv).not.toContain('NaN')
+
+    globalThis.Blob = OriginalBlob
+    URL.createObjectURL = originalCreateObjectURL
+    URL.revokeObjectURL = originalRevokeObjectURL
+    clickSpy.mockRestore()
+  })
 })

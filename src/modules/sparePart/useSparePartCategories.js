@@ -31,9 +31,9 @@ export function useSparePartCategories(sparePartsData = []) {
           if (Array.isArray(fetched) && fetched.length > 0) {
             setStoredCategories(fetched)
           } else {
-            // Seed with merged defaults and any active rows
-            const initial = mergeSparePartCategories(null, sparePartsData)
-            setStoredCategories(initial)
+            // Keep null when no persisted config exists so mergeSparePartCategories
+            // continuously incorporates categories as sparePartsData loads async.
+            setStoredCategories(null)
           }
         }
       } finally {

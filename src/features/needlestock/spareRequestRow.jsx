@@ -1,6 +1,6 @@
 import { Edit3, Eye, PackageCheck, Trash2 } from 'lucide-react'
 
-export function SpareRequestRow({ req, setSelectedSpareReq, setPrepareModalOpen, setSelectedEditReq, setEditSpareModalOpen, setSelectedDeleteReq, setDeleteAckReturned, setDeleteConfirmModalOpen }) {
+export function SpareRequestRow({ req, canEdit = true, canDelete = true, setSelectedSpareReq, setPrepareModalOpen, setSelectedEditReq, setEditSpareModalOpen, setSelectedDeleteReq, setDeleteAckReturned, setDeleteConfirmModalOpen }) {
   const dial = req.tracks_requested?.dial || {};
   const cyl = req.tracks_requested?.cylinder || {};
   return (
@@ -66,18 +66,20 @@ export function SpareRequestRow({ req, setSelectedSpareReq, setPrepareModalOpen,
                               <td className="p-3.5 text-center whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5 justify-center">
                                   {req.status === 'PENDING' ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedSpareReq(req)
-                                        setPrepareModalOpen(true)
-                                      }}
-                                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-                                      title="จัดเตรียมเข็มและตัดสต็อกออกจากคลัง"
-                                    >
-                                      <PackageCheck className="w-3.5 h-3.5" />
-                                      <span>จัดเตรียม</span>
-                                    </button>
+                                    canEdit && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedSpareReq(req)
+                                          setPrepareModalOpen(true)
+                                        }}
+                                        className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                                        title="จัดเตรียมเข็มและตัดสต็อกออกจากคลัง"
+                                      >
+                                        <PackageCheck className="w-3.5 h-3.5" />
+                                        <span>จัดเตรียม</span>
+                                      </button>
+                                    )
                                   ) : (
                                     <button
                                       type="button"
@@ -93,32 +95,36 @@ export function SpareRequestRow({ req, setSelectedSpareReq, setPrepareModalOpen,
                                     </button>
                                   )}
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedEditReq(req)
-                                      setEditSpareModalOpen(true)
-                                    }}
-                                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 rounded-xl text-xs font-semibold transition cursor-pointer"
-                                    title="แก้ไขข้อมูลใบเบิกเข็ม"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                    <span>แก้ไข</span>
-                                  </button>
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedEditReq(req)
+                                        setEditSpareModalOpen(true)
+                                      }}
+                                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 rounded-xl text-xs font-semibold transition cursor-pointer"
+                                      title="แก้ไขข้อมูลใบเบิกเข็ม"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>แก้ไข</span>
+                                    </button>
+                                  )}
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedDeleteReq(req)
-                                      setDeleteAckReturned(false)
-                                      setDeleteConfirmModalOpen(true)
-                                    }}
-                                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 rounded-xl text-xs font-semibold transition cursor-pointer"
-                                    title={req.issued_items?.length > 0 ? "ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ" : "ลบใบเบิก"}
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>ลบ</span>
-                                  </button>
+                                  {canDelete && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedDeleteReq(req)
+                                        setDeleteAckReturned(false)
+                                        setDeleteConfirmModalOpen(true)
+                                      }}
+                                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 rounded-xl text-xs font-semibold transition cursor-pointer"
+                                      title={req.issued_items?.length > 0 ? "ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ" : "ลบใบเบิก"}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>ลบ</span>
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>

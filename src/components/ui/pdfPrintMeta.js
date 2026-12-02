@@ -107,13 +107,13 @@ export const DOC_THEMES = {
 /* ── STATUS BADGE HELPER (moved verbatim from PdfPreviewModal) ── */
 export function getStatusStyle(status = '') {
   const norm = String(status || '').toUpperCase()
+  if (norm.includes('REJECTED') || norm.includes('ไม่อนุมัติ') || norm.includes('CANCELLED') || norm.includes('ยกเลิก') || norm.includes('BREAKDOWN') || norm.includes('ต่ำกว่าเกณฑ์') || norm.includes('ควรเปลี่ยน') || norm.includes('CRITICAL') || norm.includes('ด่วนที่สุด') || norm.includes('มาก')) {
+    return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', dot: '#ef4444' }
+  }
   if (norm.includes('APPROVED') || norm.includes('อนุมัติ') || norm.includes('ซ่อมเสร็จ') || norm.includes('COMPLETED') || norm.includes('ปกติ') || norm.includes('ผ่าน') || norm.includes('RUNNING')) {
     return { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', dot: '#22c55e' }
   }
-  if (norm.includes('REJECTED') || norm.includes('ไม่อนุมัติ') || norm.includes('BREAKDOWN') || norm.includes('ต่ำกว่าเกณฑ์') || norm.includes('ควรเปลี่ยน') || norm.includes('CRITICAL') || norm.includes('ด่วนที่สุด') || norm.includes('มาก')) {
-    return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', dot: '#ef4444' }
-  }
-  if (norm.includes('WAIT_PARTS') || norm.includes('รออะไหล่')) {
+  if (norm.includes('WAIT_PARTS') || norm.includes('WAITING_PARTS') || norm.includes('รออะไหล่')) {
     return { bg: '#f3e8ff', text: '#7e22ce', border: '#e9d5ff', dot: '#a855f7' }
   }
   // Pending / In progress / Default

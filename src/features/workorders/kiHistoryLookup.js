@@ -44,7 +44,7 @@ function extractDateLabel(rec) {
 }
 
 function buildObservationFromJob(job) {
-  if (!job || job.IsDeleted) return null
+  if (!job || job.IsDeleted || job.is_deleted || job.deleted_at) return null
   const kiRaw = job.KI ?? job.ki ?? ''
   const kiKey = normalizeKiKey(kiRaw)
   if (!kiKey) return null

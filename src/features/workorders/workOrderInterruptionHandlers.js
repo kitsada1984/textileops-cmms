@@ -27,8 +27,15 @@ export function restoreTechnicians(currentTechs = [], returnedTechs = []) {
 }
 
 // Was `const handleStartInterruption = async (taskName) => {...}`.
+const inFlightInterruptionOps = new Set()
+
+function getInterruptionLockKey(job) {
+  return String(job?.id || job?.Job_ID || job?.['Job ID'] || job?.WO_ID || 'unknown')
+}
+
 export async function startInterruption({
   interruptionJob,
+  canEdit = true,
   taskName,
   interruptionTaskName,
   selectedTechs = [],
@@ -47,9 +54,12 @@ export async function startInterruption({
   repairRequestApi = null,
   onRepairChanged = null,
 }) {
-  if (!interruptionJob) return
+  if (!interruptionJob || !canEdit) return
+  const lockKey = `start:${getInterruptionLockKey(interruptionJob)}`
+  if (inFlightInterruptionOps.has(lockKey)) return
   const name = (taskName || interruptionTaskName || '').trim()
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
+  inFlightInterruptionOps.add(lockKey)
 
   const currentLogs = getJobInterruptions(interruptionJob)
   const techList = Array.isArray(selectedTechs) ? selectedTechs : (selectedTechs ? [selectedTechs] : [])
@@ -168,29 +178,41 @@ export async function startInterruption({
       })
     }
 
-    // Auto-approve the target repair request if this interruption is for a repair request
+    // Auto-approve the target repair request ONLY if it exists and is still PENDING
     const targetReqId = newEntry.target_req_id
     if (targetReqId) {
-      const assignedTech = techList[0] || (user?.full_name || 'ช่างประจำกะ')
-      approveRepairRequest(
-        targetReqId,
-        {
-          status: 'APPROVED',
-          technician_name: assignedTech,
-          approval_notes: `[งานแทรก] ดึงช่าง ${techList.join(', ')} จากเครื่อง ${interruptionJob.MC || '-'}`,
-          approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
-          approved_at: new Date().toISOString(),
-        },
-        { skipNotification: true }
+      const targetReqKey = String(targetReqId).trim().toUpperCase()
+      const matchedReq = (Array.isArray(repairRequests) ? repairRequests : []).find(
+        (r) =>
+          r &&
+          (String(r.id ?? '').trim().toUpperCase() === targetReqKey ||
+            String(r.request_no || '').trim().toUpperCase() === targetReqKey)
       )
-        .then((res) => {
-          if (res?.data && typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
-          }
-        })
-        .catch((err) => {
-          console.warn('[startInterruption] Auto-approve repair request warning:', err)
-        })
+      const isPendingReq = matchedReq
+        ? String(matchedReq.status || 'PENDING').trim().toUpperCase() === 'PENDING'
+        : Boolean(targetJob?.source === 'REPAIR_REQUEST' && (!targetJob?.status || String(targetJob.status).toUpperCase() === 'PENDING'))
+      if (isPendingReq) {
+        const assignedTech = techList[0] || (user?.full_name || 'ช่างประจำกะ')
+        approveRepairRequest(
+          matchedReq?.id || targetReqId,
+          {
+            status: 'APPROVED',
+            technician_name: assignedTech,
+            approval_notes: `[งานแทรก] ดึงช่าง ${techList.join(', ')} จากเครื่อง ${interruptionJob.MC || '-'}`,
+            approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
+            approved_at: new Date().toISOString(),
+          },
+          { skipNotification: true }
+        )
+          .then((res) => {
+            if (res?.data && typeof onRepairChanged === 'function') {
+              onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
+            }
+          })
+          .catch((err) => {
+            console.warn('[startInterruption] Auto-approve repair request warning:', err)
+          })
+      }
     }
 
     // Push LINE notification directly to pulled technicians (Non-blocking)
@@ -218,14 +240,18 @@ export async function startInterruption({
       }
     }
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
+  } finally {
+    inFlightInterruptionOps.delete(lockKey)
   }
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
 export async function stopInterruption({
   interruptionJob,
+  canEdit = true,
   logId,
   returnTechsToJob = true,
+  allJobs = [],
   saveJob,
   setInterruptionJob,
   toast,
@@ -234,7 +260,10 @@ export async function stopInterruption({
   repairRequestApi = null,
   onRepairChanged = null,
 }) {
-  if (!interruptionJob) return
+  if (!interruptionJob || !canEdit) return
+  const lockKey = `stop:${getInterruptionLockKey(interruptionJob)}:${logId || 'active'}`
+  if (inFlightInterruptionOps.has(lockKey)) return
+  inFlightInterruptionOps.add(lockKey)
   const currentLogs = getJobInterruptions(interruptionJob)
   const now = new Date()
   const nowIso = now.toISOString()
@@ -287,6 +316,49 @@ export async function stopInterruption({
   try {
     await saveJob(updatedJob)
     setInterruptionJob(updatedJob)
+
+    // Remove pulled_techs from the target Work Order if they were transferred there on start
+    const targetJobId = stoppedEntry?.target_job_id
+    const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
+    if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0) {
+      const targetWo = allJobs.find(
+        (j) =>
+          j &&
+          (String(j.id ?? '') === String(targetJobId) ||
+            String(j.Job_ID || '') === String(targetJobId) ||
+            String(j['Job ID'] || '') === String(targetJobId) ||
+            String(j.WO_ID || '') === String(targetJobId))
+      )
+      if (targetWo) {
+        const targetTechs = parseJobTechnicians(targetWo)
+        const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
+        const nextTargetStatus = resolveAutoWaitingStatus({
+          currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
+          technicians: remainingTargetTechs,
+        })
+        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
+          nowIso,
+          techNames: remainingTargetTechs,
+        })
+        const updatedTargetWo = {
+          ...targetWo,
+          Status: nextTargetStatus,
+          StatusHistory: targetHistory,
+          Technicians: remainingTargetTechs.join(', '),
+          ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+        }
+        await saveJob(updatedTargetWo)
+        syncWorkOrderToRepairRequest(updatedTargetWo, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        }).catch((err) => {
+          console.warn('[stopInterruption] Target reverse sync warning:', err)
+        })
+      }
+    }
+
     syncWorkOrderToRepairRequest(updatedJob, {
       repairRequests,
       repairsLoaded,
@@ -295,19 +367,21 @@ export async function stopInterruption({
     }).catch((err) => {
       console.warn('[stopInterruption] Reverse sync warning:', err)
     })
-    const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
     const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
     const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
     const actionNotice = returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
     toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err.message)
+  } finally {
+    inFlightInterruptionOps.delete(lockKey)
   }
 }
 
 // Was `const handleAddManualInterruption = async () => {...}`.
 export async function addManualInterruption({
   interruptionJob,
+  canEdit = true,
   interruptionTaskName,
   interruptionManualMins,
   interruptionManualNotes,
@@ -322,11 +396,14 @@ export async function addManualInterruption({
   toast,
   user,
 }) {
-  if (!interruptionJob) return
+  if (!interruptionJob || !canEdit) return
+  const lockKey = `manual:${getInterruptionLockKey(interruptionJob)}`
+  if (inFlightInterruptionOps.has(lockKey)) return
   const name = interruptionTaskName.trim()
   const mins = parseInt(interruptionManualMins, 10)
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
   if (!mins || mins <= 0) return toast.warning('กรุณาระบุจำนวนนาทีที่สูญเสียไป', 'เช่น 30 นาที')
+  inFlightInterruptionOps.add(lockKey)
 
   const currentLogs = getJobInterruptions(interruptionJob)
   const duration_hours = Math.round((mins / 60) * 100) / 100
@@ -363,12 +440,17 @@ export async function addManualInterruption({
     toast.success('เพิ่มบันทึกงานแทรกย้อนหลังสำเร็จ', `${name} (${mins} นาที)`)
   } catch (err) {
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
+  } finally {
+    inFlightInterruptionOps.delete(lockKey)
   }
 }
 
 // Was `const handleDeleteInterruption = async (logId) => {...}`.
-export async function deleteInterruption({ interruptionJob, logId, saveJob, setInterruptionJob, toast }) {
-  if (!interruptionJob) return
+export async function deleteInterruption({ interruptionJob, canDelete = true, logId, saveJob, setInterruptionJob, toast }) {
+  if (!interruptionJob || !canDelete) return
+  const lockKey = `del:${getInterruptionLockKey(interruptionJob)}:${logId}`
+  if (inFlightInterruptionOps.has(lockKey)) return
+  inFlightInterruptionOps.add(lockKey)
   const currentLogs = getJobInterruptions(interruptionJob)
   const logToDelete = currentLogs.find((log) => log.id === logId)
   const updatedLogs = currentLogs.filter((log) => log.id !== logId)
@@ -383,5 +465,7 @@ export async function deleteInterruption({ interruptionJob, logId, saveJob, setI
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)
   } catch (err) {
     toast.error('ลบไม่สำเร็จ', err.message)
+  } finally {
+    inFlightInterruptionOps.delete(lockKey)
   }
 }

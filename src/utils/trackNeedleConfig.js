@@ -844,13 +844,15 @@ export async function loadTrackNeedleConfigDB() {
       const replaceAll = Boolean(parsed?.replaceAll)
       const merged = mergeTrackNeedleRules(customList, { replaceAll })
       try {
-        localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify(merged))
+        localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify({ rules: merged, replaceAll }))
       } catch {}
       return merged
     }
   } catch {}
 
-  return mergeTrackNeedleRules(cached || [])
+  const cachedReplaceAll = Boolean(cached && !Array.isArray(cached) && cached.replaceAll)
+  const cachedRules = Array.isArray(cached) ? cached : Array.isArray(cached?.rules) ? cached.rules : []
+  return mergeTrackNeedleRules(cachedRules, { replaceAll: cachedReplaceAll })
 }
 
 /**
@@ -859,7 +861,7 @@ export async function loadTrackNeedleConfigDB() {
 export async function saveTrackNeedleConfigDB(rules = [], { replaceAll = false } = {}) {
   const merged = mergeTrackNeedleRules(rules, { replaceAll })
   try {
-    localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify(merged))
+    localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify({ rules: merged, replaceAll }))
   } catch {}
 
   const payloadValue = JSON.stringify({
@@ -876,14 +878,14 @@ export async function saveTrackNeedleConfigDB(rules = [], { replaceAll = false }
   if (existing && (existing.id || existing._id)) {
     await AppConfigAPI.update(existing.id || existing._id, {
       ...existing,
-      config_key: TRACK_NEEDLE_CONFIG_KEY,
-      config_value: payloadValue,
+      key: TRACK_NEEDLE_CONFIG_KEY,
+      value: payloadValue,
     })
   } else {
     await AppConfigAPI.create({
       id: `CFG_${TRACK_NEEDLE_CONFIG_KEY.toUpperCase()}`,
-      config_key: TRACK_NEEDLE_CONFIG_KEY,
-      config_value: payloadValue,
+      key: TRACK_NEEDLE_CONFIG_KEY,
+      value: payloadValue,
     })
   }
 

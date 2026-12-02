@@ -134,7 +134,8 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                         if (!isActive) {
                           return <span className="badge badge-gray">ปิดใช้งาน</span>
                         }
-                        const info = techAvailabilityMap?.[tech.Name]
+                        const cleanTechName = String(tech.Name || '').trim()
+                        const info = techAvailabilityMap?.[cleanTechName] || techAvailabilityMap?.[tech.Name]
                         if (info?.isBusy) {
                           return (
                             <button

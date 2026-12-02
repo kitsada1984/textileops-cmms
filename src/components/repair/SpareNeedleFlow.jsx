@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Wrench,
   Layers,
@@ -951,25 +951,27 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
   const [configModalOpen, setConfigModalOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const initPromiseRef = useRef(null)
 
   useEffect(() => {
     let mounted = true
-    Promise.all([
+    const initPromise = Promise.all([
       MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
       loadTrackNeedleConfigDB().catch(() => DEFAULT_TRACK_NEEDLE_RULES),
       loadLineSettingsDB().catch(() => null),
     ]).then(([mcList, loadedRules, lineCfg]) => {
-      if (!mounted) return
       const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
-      setMachines(mcs)
-      if (Array.isArray(loadedRules) && loadedRules.length > 0) {
-        setRules(loadedRules)
-      }
+      const nextRules = Array.isArray(loadedRules) && loadedRules.length > 0 ? loadedRules : DEFAULT_TRACK_NEEDLE_RULES
       const lockedKeeper = lineCfg?.needle_keepers?.[0]?.name
-      if (lockedKeeper && String(lockedKeeper).trim()) {
-        setIssuerName(String(lockedKeeper).trim())
+      const nextIssuer = lockedKeeper && String(lockedKeeper).trim() ? String(lockedKeeper).trim() : 'สโตร์เข็ม'
+      if (mounted) {
+        setMachines(mcs)
+        setRules(nextRules)
+        setIssuerName(nextIssuer)
       }
+      return { machines: mcs, rules: nextRules, issuerName: nextIssuer }
     })
+    initPromiseRef.current = initPromise
     return () => {
       mounted = false
     }
@@ -1006,9 +1008,26 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
     setErrorMsg('')
     setSubmitting(true)
     try {
+      const resolvedInit = initPromiseRef.current ? await initPromiseRef.current.catch(() => null) : null
+      const activeSpecs = resolvedInit
+        ? resolveMachineSpecsForRequest(snr, cylinder, resolvedInit.machines)
+        : machineSpecs
+      const activeRules = resolvedInit ? resolvedInit.rules : rules
+      const activeIssuer = resolvedInit ? resolvedInit.issuerName : issuerName
+      const activeAutoItems = resolvedInit
+        ? resolveTrackNeedleItems({
+            tracksRequested: snr?.tracks_requested,
+            gauge: activeSpecs.gauge,
+            type: activeSpecs.type,
+            manufacturer: activeSpecs.manufacturer,
+            machine: activeSpecs.machine,
+            rules: activeRules,
+          })
+        : autoTrackItems
+
       const itemsToRecord =
-        autoTrackItems.length > 0
-          ? autoTrackItems
+        activeAutoItems.length > 0
+          ? activeAutoItems
           : Array.isArray(snr.issued_items) && snr.issued_items.length > 0
             ? snr.issued_items
             : []
@@ -1017,7 +1036,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
         issued_items: itemsToRecord,
-        issuer_name: issuerName,
+        issuer_name: activeIssuer,
         issuer_comment: '',
         prepared_at: new Date().toISOString(),
       })
@@ -1040,15 +1059,15 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           quantity: qty,
           dateAction: new Date().toISOString().slice(0, 10),
           technician: snr.technician_name,
-          remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${machineSpecs.mc} (${snr.request_no || snr.id})`,
-          targetMachine: machineSpecs.mc,
+          remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
+          targetMachine: activeSpecs.mc,
           qtyChange: `-${qty}`,
           balanceAfter: 0,
           stockDetail: 'SPARE',
           requestId: snr.id,
           requestNo: snr.request_no,
           shift: snr.shift,
-          issuerName,
+          issuerName: activeIssuer,
           tracksRequested: snr.tracks_requested,
         })
       }

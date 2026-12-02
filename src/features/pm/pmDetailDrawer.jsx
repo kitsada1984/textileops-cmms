@@ -1,7 +1,7 @@
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import { Calendar, ExternalLink, X } from 'lucide-react'
 import { formatPMCycle, getPMCountdown, PMCountdownBadge, stripImageUrlMeta } from './pmHelpers.jsx'
 
@@ -40,8 +40,8 @@ export function PMDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete, op
               {
                 label: t('dr_schedule'),
                 fields: [
-                  { label: t('field_last_pm'), value: detailRec.Last_PM_Date ? format(new Date(detailRec.Last_PM_Date), 'dd/MM/yyyy') : null },
-                  { label: t('pm_th_next'), value: detailRec.Next_PM_Date ? format(new Date(detailRec.Next_PM_Date), 'dd/MM/yyyy') : null },
+                  { label: t('field_last_pm'), value: formatSafeDate(detailRec.Last_PM_Date, 'dd/MM/yyyy', null) },
+                  { label: t('pm_th_next'), value: formatSafeDate(detailRec.Next_PM_Date, 'dd/MM/yyyy', null) },
                   {
                     label: 'นับถอยหลัง',
                     value: getPMCountdown(detailRec.Next_PM_Date).label,

@@ -69,15 +69,21 @@ export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setT
   setTechForm((prev) => buildTechFromUser(userObj, prev))
 }
 
+let isSavingTechInFlight = false
+
 // Was `const handleSaveTech = async () => {...}`.
 export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
   setTechModalOpen, reloadFn, toast,
 }) {
-  if (!techForm.Name.trim()) { toast.error('กรุณาระบุชื่อช่าง'); return }
+  if (isSavingTechInFlight) return
+  const cleanName = String(techForm?.Name || '').trim()
+  if (!cleanName) { toast.error('กรุณาระบุชื่อช่าง'); return }
+  isSavingTechInFlight = true
   const targetId = editingTechId || techForm.id || techForm.Technician_ID || `TECH-${Date.now()}`
   const payload = {
     ...techForm,
+    Name: cleanName,
     id: targetId,
     Technician_ID: techForm.Technician_ID || targetId,
   }
@@ -102,6 +108,8 @@ export async function saveTech({
   } catch (err) {
     console.warn('Backend update failed:', err)
     toast.error('ไม่สามารถบันทึกข้อมูลช่างไปยังเซิร์ฟเวอร์ได้', err.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')
+  } finally {
+    isSavingTechInFlight = false
   }
 }
 

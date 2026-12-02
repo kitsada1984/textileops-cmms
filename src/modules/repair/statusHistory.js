@@ -163,6 +163,80 @@ export function encodeStatusHistoryIntoWorkOrderComment(rawComment, history) {
   return baseText ? `${baseText}\n${tag}` : tag
 }
 
+const INTERRUPT_LOGS_TAG_RE = /<!--INTERRUPT_LOGS:(\[[\s\S]*?\])-->/g
+
+export function stripInterruptionLogsTag(text) {
+  if (typeof text !== 'string') return text
+  return text.replace(INTERRUPT_LOGS_TAG_RE, '').trim()
+}
+
+export function extractInterruptionLogsFromTag(text) {
+  if (typeof text !== 'string') return []
+  const match = text.match(/<!--INTERRUPT_LOGS:(\[[\s\S]*?\])-->/)
+  if (!match) return []
+  try {
+    const parsed = JSON.parse(match[1])
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+export function parseInterruptionLogs(record) {
+  if (!record) return []
+  if (Array.isArray(record)) return record
+
+  const candidates = [
+    record.Interruption_Logs,
+    record.interruption_logs,
+    record.Lost_Time_Logs,
+  ]
+  for (const cand of candidates) {
+    if (Array.isArray(cand)) return cand
+    if (typeof cand === 'string' && cand.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(cand)
+        if (Array.isArray(parsed)) return parsed
+      } catch {}
+    }
+  }
+
+  const rawComment = typeof record.Comment === 'string' ? record.Comment.trim() : ''
+  if (rawComment.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawComment)
+      if (Array.isArray(parsed?.interruption_logs)) {
+        return parsed.interruption_logs
+      }
+    } catch {}
+  }
+  if (rawComment) {
+    return extractInterruptionLogsFromTag(rawComment)
+  }
+
+  return []
+}
+
+export function encodeInterruptionLogsIntoWorkOrderComment(rawComment, logs) {
+  if (!Array.isArray(logs)) return rawComment
+  const str = typeof rawComment === 'string' ? rawComment : ''
+  const trimmed = str.trim()
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return JSON.stringify({ ...parsed, interruption_logs: logs })
+      }
+    } catch {}
+  }
+
+  const baseText = stripInterruptionLogsTag(str)
+  if (logs.length === 0) return baseText
+  const tag = `<!--INTERRUPT_LOGS:${JSON.stringify(logs)}-->`
+  return baseText ? `${baseText}\n${tag}` : tag
+}
+
 /**
  * Appends a transition entry to a status timeline. Closes any open segment with `nowIso`.
  * No-ops if the latest segment already has the exact same canonical status and is still open.
@@ -183,7 +257,7 @@ export function appendStatusHistoryEntry(
 
   if (history.length > 0) {
     const last = history[history.length - 1]
-    if (last && canonicalizeTimelineStatus(last.status) === canonicalNext && !last.end_at) {
+    if (last && canonicalizeTimelineStatus(last.status) === canonicalNext && (!last.end_at || isFinishedStatusValue(canonicalNext))) {
       if (techsStr && !last.techs) {
         history[history.length - 1] = { ...last, techs: techsStr }
       }

@@ -1,4 +1,4 @@
-import { parseAssignedTechList } from './workOrderNormalize'
+import { isDeletedRecord, parseAssignedTechList } from './workOrderNormalize'
 import { isFinishedStatusValue } from '../../modules/repair/statusHistory'
 
 /**
@@ -11,7 +11,7 @@ import { isFinishedStatusValue } from '../../modules/repair/statusHistory'
  * Extracts and normalizes a single work order if pending; returns null if completed/cancelled/deleted.
  */
 export function extractSingleWorkOrderPending(wo, excludeJobId = null) {
-  if (!wo || wo.IsDeleted) return null
+  if (!wo || isDeletedRecord(wo)) return null
   const id = String(wo.Job_ID || wo['Job ID'] || wo.id || '').trim()
   if (excludeJobId && id === String(excludeJobId).trim()) return null
 
@@ -83,23 +83,24 @@ export function extractPendingTasks({
 
   if (Array.isArray(workOrders)) {
     workOrders.forEach((wo) => {
+      if (!wo || isDeletedRecord(wo)) return
+      const woIdRaw = String(wo.WO_ID || wo.Job_ID || wo['Job ID'] || '').toUpperCase()
+      if (woIdRaw.startsWith('WO-RR')) {
+        linkedRepairNoSet.add(woIdRaw.slice(3))
+      }
+      const commentStr = typeof wo.Comment === 'string' ? wo.Comment.trim() : ''
+      if (commentStr.startsWith('{')) {
+        try {
+          const meta = JSON.parse(commentStr)
+          if (meta?.request_no) linkedRepairNoSet.add(String(meta.request_no).trim().toUpperCase())
+          if (meta?.req_id != null) linkedRepairIdSet.add(String(meta.req_id).trim())
+        } catch {
+          // Ignore parse errors
+        }
+      }
       const item = extractSingleWorkOrderPending(wo, excludeJobId)
       if (item) {
         pendingItems.push(item)
-        const woIdRaw = String(wo.WO_ID || wo.Job_ID || wo['Job ID'] || '').toUpperCase()
-        if (woIdRaw.startsWith('WO-RR')) {
-          linkedRepairNoSet.add(woIdRaw.slice(3))
-        }
-        const commentStr = typeof wo.Comment === 'string' ? wo.Comment.trim() : ''
-        if (commentStr.startsWith('{')) {
-          try {
-            const meta = JSON.parse(commentStr)
-            if (meta?.request_no) linkedRepairNoSet.add(String(meta.request_no).trim().toUpperCase())
-            if (meta?.req_id != null) linkedRepairIdSet.add(String(meta.req_id).trim())
-          } catch {
-            // Ignore parse errors
-          }
-        }
       }
     })
   }

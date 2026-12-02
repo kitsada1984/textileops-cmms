@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import { db } from '../../api/dbClient'
@@ -34,7 +34,7 @@ import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateRepairRequestPdfProps } from '../../utils/pdfDocGenerators'
 import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/problemCause'
 import { buildTechnicianAvailabilityMap, parseTechNames } from '../workorders/workOrderTechAvailability.js'
-import { resolveAutoWaitingStatus } from '../workorders/workOrderNormalize.js'
+import { resolveAutoWaitingStatus, isDeletedRecord } from '../workorders/workOrderNormalize.js'
 import { isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
 import { useAuth } from '../../contexts/AuthContext'
 import { getJobInterruptions } from '../workorders/workOrderInterruptions.js'
@@ -124,9 +124,13 @@ function Card({ children, style, className = '' }) {
 
 /* ── Step 2: Approve & Assign (อนุมัติและมอบหมายช่าง) ─────────────────────── */
 export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null }) {
-  const auth = (typeof useAuth === 'function' ? useAuth() : null) || {}
-  const activeUser = currentUser || auth.user || null
-  const canApprove = activeUser ? isPrivilegedStaff(activeUser) : true
+  const auth = typeof useAuth === 'function' ? useAuth() : null
+  const activeUser = currentUser || auth?.user || null
+  const canApprove = currentUser
+    ? isPrivilegedStaff(currentUser)
+    : auth
+      ? (auth.user ? isPrivilegedStaff(auth.user) : false)
+      : true
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
   const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
   const fallbackLocation = request.cylinder_location || cylinder?.Location || machine?.Location || null
@@ -139,6 +143,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   const [saving, setSaving] = useState('')
   const [error, setError] = useState('')
   const [isCustomMode, setIsCustomMode] = useState(false)
+  const approveLockRef = useRef(false)
 
   const isEasy =
     request.repair_type === 'EASY' ||
@@ -287,8 +292,16 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           <div style={{ marginTop: 20, display: 'flex', justifyContent: 'center' }}>
             <Btn
               onClick={() => {
-                const serialParam = encodeURIComponent(request.cylinder_serial || '')
-                window.location.href = `/repair/${serialParam}?req=${request.id}&step=complete`
+                const serialParam = encodeURIComponent(
+                  request.cylinder_serial ||
+                    cylinder?.Serial_NOW ||
+                    cylinder?.Serial_OLD ||
+                    request.machine_mc ||
+                    machine?.Mc ||
+                    'unknown'
+                )
+                const reqParam = encodeURIComponent(request.id || request.request_no || '')
+                window.location.href = `/repair/${serialParam}?req=${reqParam}&step=complete`
               }}
               variant="primary"
               style={{ padding: '12px 22px', fontSize: 14, fontWeight: 800 }}
@@ -314,10 +327,13 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   }
 
   const handle = async (action) => {
-    if (saving || !canApprove) return
+    if (saving || approveLockRef.current || !canApprove) return
     if (action === 'approve' && !tech.trim()) return setError('กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบ')
+    approveLockRef.current = true
     setSaving(action)
     setError('')
+    let interruptedWoRollback = null
+    let detachedRepairRollback = null
     try {
       if (action === 'reject') {
         const { data } = await approveRepairRequest(request.id, {
@@ -329,28 +345,34 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         })
         onUpdated(data)
         setSaving('')
+        approveLockRef.current = false
         return
       }
 
       // One-Stop Interruption Flow when selecting a busy technician (from either WorkOrder OR active RepairRequest)
       if (isSelectedBusy) {
-        const busyJob = allJobsList.find((j) => {
-          if (
-            selectedTechInfo?.jobId &&
-            (String(j.id) === String(selectedTechInfo.jobId) ||
-              String(j.Job_ID) === String(selectedTechInfo.jobId) ||
-              String(j.WO_ID) === String(selectedTechInfo.jobId) ||
-              String(j.wo_id) === String(selectedTechInfo.jobId))
-          ) {
-            return true
-          }
-          const techs = parseJobTechnicians(j)
-          return techs.includes(tech.trim())
-        })
+        const busyJob = (selectedTechInfo?.source === 'WORK_ORDER' || !selectedTechInfo?.source)
+          ? allJobsList.find((j) => {
+              if (!j || isDeletedRecord(j)) return false
+              const st = String(j.Status || j.status || '').toUpperCase()
+              if (st === 'COMPLETED' || st === 'CANCELLED' || st === 'เสร็จสิ้น' || st === 'ยกเลิก') return false
+              if (
+                selectedTechInfo?.jobId &&
+                (String(j.id) === String(selectedTechInfo.jobId) ||
+                  String(j.Job_ID) === String(selectedTechInfo.jobId) ||
+                  String(j.WO_ID) === String(selectedTechInfo.jobId) ||
+                  String(j.wo_id) === String(selectedTechInfo.jobId))
+              ) {
+                return true
+              }
+              return st === 'IN_PROGRESS' && parseJobTechnicians(j).includes(tech.trim())
+            })
+          : null
 
         const busyRepair = !busyJob
           ? allRepairsList.find((r) => {
               if (!r || String(r.id) === String(request.id)) return false
+              if (r.repair_type === 'EASY') return false
               if (selectedTechInfo?.jobId && (String(r.id) === String(selectedTechInfo.jobId) || String(r.request_no) === String(selectedTechInfo.jobId))) {
                 return true
               }
@@ -366,6 +388,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         const tag = `[งานแทรก] ดึงช่าง ${tech.trim()} จากเครื่อง ${oldMc}`
         autoNotes = autoNotes ? `${autoNotes} (${tag})` : tag
 
+        let interruptionLineSent = false
         if (busyJob) {
           const currentLogs = getJobInterruptions(busyJob)
           const originalTechs = parseJobTechnicians(busyJob)
@@ -418,24 +441,27 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             Interruption_Logs: [...currentLogs, newEntry],
           }
 
-          try {
+          const targetBusyId = busyJob.id || busyJob._id || busyJob.Job_ID
+          if (typeof WorkOrderAPI.update === 'function') {
+            await WorkOrderAPI.update(targetBusyId, updatedBusyJob)
+          } else if (typeof WorkOrderAPI.save === 'function') {
             await WorkOrderAPI.save(updatedBusyJob)
-            await syncWorkOrderToRepairRequest(updatedBusyJob, {
-              repairRequests: allRepairsList,
-              repairsLoaded: true,
-              repairRequestApi: RepairRequestAPI,
-            }).catch(() => {})
-          } catch (saveErr) {
-            console.warn('[StepApprove] Failed to save interrupted job:', saveErr)
           }
+          interruptedWoRollback = { targetBusyId, prevBusyJob: busyJob }
+          await syncWorkOrderToRepairRequest(updatedBusyJob, {
+            repairRequests: allRepairsList,
+            repairsLoaded: true,
+            repairRequestApi: RepairRequestAPI,
+          }).catch(() => {})
 
           try {
-            await notifyLineInterruptionAssigned({
+            const lineRes = await notifyLineInterruptionAssigned({
               job: busyJob,
               logEntry: newEntry,
               pulledTechs: pulledTechList,
               extra: { technicians: techList },
             })
+            interruptionLineSent = Boolean(lineRes?.ok && !lineRes?.skipped)
           } catch (lineErr) {
             console.warn('[StepApprove] notifyLineInterruptionAssigned error:', lineErr)
           }
@@ -457,16 +483,13 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             problem_cause: normBusy.problem_cause,
             status_history: sourceNextHist,
           })
-          try {
-            await updateRepairRequest(busyRepair.id, {
-              status: 'WAITING_TECH',
-              technician_name: '',
-              problem_description: sourceProblem,
-              updated_at: pullIso,
-            })
-          } catch (rrErr) {
-            console.warn('[StepApprove] Failed to detach tech from source repair request:', rrErr)
-          }
+          await updateRepairRequest(busyRepair.id, {
+            status: 'WAITING_TECH',
+            technician_name: '',
+            problem_description: sourceProblem,
+            updated_at: pullIso,
+          })
+          detachedRepairRollback = busyRepair
         }
 
         const { data } = await approveRepairRequest(
@@ -478,8 +501,10 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             approved_at: new Date().toISOString(),
             approved_by: activeUser?.full_name || activeUser?.username || 'หัวหน้างาน (งานแทรก)',
           },
-          { skipNotification: Boolean(busyJob) }
+          { skipNotification: Boolean(busyJob && interruptionLineSent) }
         )
+        interruptedWoRollback = null
+        detachedRepairRollback = null
         onUpdated(data)
       } else {
         // Standard Flow for Free Technician
@@ -497,9 +522,39 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         onUpdated(data)
       }
     } catch (e) {
+      if (interruptedWoRollback) {
+        try {
+          if (typeof WorkOrderAPI.update === 'function') {
+            await WorkOrderAPI.update(interruptedWoRollback.targetBusyId, interruptedWoRollback.prevBusyJob)
+          } else if (typeof WorkOrderAPI.save === 'function') {
+            await WorkOrderAPI.save(interruptedWoRollback.prevBusyJob)
+          }
+          await syncWorkOrderToRepairRequest(interruptedWoRollback.prevBusyJob, {
+            repairRequests: allRepairsList,
+            repairsLoaded: true,
+            repairRequestApi: RepairRequestAPI,
+          }).catch(() => {})
+        } catch (rbErr) {
+          console.warn('[StepApprove] Rollback interrupted work order failed:', rbErr)
+        }
+      }
+      if (detachedRepairRollback) {
+        try {
+          await updateRepairRequest(detachedRepairRollback.id, {
+            status: detachedRepairRollback.status,
+            technician_name: detachedRepairRollback.technician_name || '',
+            problem_description: detachedRepairRollback.raw_problem_description || detachedRepairRollback.problem_description,
+            updated_at: new Date().toISOString(),
+          })
+        } catch (rbErr) {
+          console.warn('[StepApprove] Rollback detached repair failed:', rbErr)
+        }
+      }
       setError(e.message)
+    } finally {
+      setSaving('')
+      approveLockRef.current = false
     }
-    setSaving('')
   }
 
   const inputStyle = {
@@ -1046,7 +1101,7 @@ function StatusView({ request, cylinder, machine, onOpenPdf }) {
           </div>
           <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: 10, border: '1px solid #dbeafe' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', display: 'block' }}>🧾 KI</span>
-            <span style={{ fontSize: 13, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{request.KI ?? '-'}</span>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#2563eb', fontFamily: 'monospace' }}>{(request.KI !== '' && request.KI !== undefined && request.KI !== null) ? request.KI : '-'}</span>
           </div>
           <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: 10, border: '1px solid #dbeafe' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', display: 'block' }}>📦 เลขม้วน</span>
@@ -1177,6 +1232,8 @@ export default function RepairPage() {
   const { serial } = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const auth = typeof useAuth === 'function' ? useAuth() : null
+  const activeUserId = auth?.user?.id || null
   const reqId = searchParams.get('req')
   const step = searchParams.get('step') // approve | complete | view | prepare | ack
   const needleReqId = searchParams.get('needle_req')
@@ -1313,25 +1370,6 @@ export default function RepairPage() {
             .maybeSingle()
           req = byNo
         }
-        if (!req && (mch?.Mc || cyl?.cylinder_serial)) {
-          try {
-            let fallbackQuery = db
-              .from('repair_requests')
-              .select('*')
-              .neq('status', 'COMPLETED')
-              .order('created_at', { ascending: false })
-              .limit(1)
-            if (mch?.Mc) {
-              fallbackQuery = fallbackQuery.eq('machine_mc', mch.Mc)
-            } else if (cyl?.cylinder_serial) {
-              fallbackQuery = fallbackQuery.eq('cylinder_serial', cyl.cylinder_serial)
-            }
-            const { data: fallbackReq } = await fallbackQuery.maybeSingle()
-            if (fallbackReq) {
-              req = fallbackReq
-            }
-          } catch {}
-        }
         noteError(reqErr)
         const normalized = req ? normalizeRepairRecord(req) : null
         setRequest((prev) => {
@@ -1341,13 +1379,26 @@ export default function RepairPage() {
             normalized &&
             prev.id === normalized.id &&
             prev.status === normalized.status &&
+            prev.updated_at === normalized.updated_at &&
             prev.technician_name === normalized.technician_name &&
-            prev.problem_description === normalized.problem_description
+            prev.problem_description === normalized.problem_description &&
+            prev.repair_details === normalized.repair_details &&
+            prev.parts_used === normalized.parts_used &&
+            prev.approval_notes === normalized.approval_notes &&
+            prev.Design === normalized.Design &&
+            prev.KI === normalized.KI &&
+            prev.roll_no === normalized.roll_no &&
+            prev.priority === normalized.priority &&
+            prev.problem_cause === normalized.problem_cause &&
+            prev.completed_at === normalized.completed_at &&
+            JSON.stringify(prev.interruption_logs || []) === JSON.stringify(normalized.interruption_logs || [])
           ) {
             return prev
           }
           return normalized
         })
+      } else {
+        setRequest(null)
       }
 
       if (needleReqId) {
@@ -1357,6 +1408,8 @@ export default function RepairPage() {
         } catch (err) {
           noteError(err)
         }
+      } else {
+        setNeedleRequest(null)
       }
       setAuthMissing(authFailed)
     } catch (e) {
@@ -1364,7 +1417,7 @@ export default function RepairPage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [serial, reqId, needleReqId])
+  }, [serial, reqId, needleReqId, activeUserId])
 
   useRealtimeTables(['cylinders', 'machines', 'repair_requests', 'spare_needle_requests'], () => {
     load({ silent: true })
@@ -1520,7 +1573,9 @@ export default function RepairPage() {
               : 'บันทึกสถานะค้างติดตามต่อเรียบร้อย'}
           </div>
           <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14, fontWeight: 600 }}>
-            แจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว
+            {request.status === 'REJECTED' || request.status === 'CANCELLED'
+              ? 'บันทึกสถานะใบแจ้งซ่อมเข้าสู่ระบบเรียบร้อยแล้ว'
+              : 'แจ้งเตือนเข้า Telegram & LINE เรียบร้อยแล้ว'}
           </div>
           <StatusView request={request} cylinder={cylinder} machine={machine} onOpenPdf={() => setPdfItem(request)} />
           <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>

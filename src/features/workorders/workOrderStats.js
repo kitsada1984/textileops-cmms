@@ -147,19 +147,30 @@ export function computeKpiStats(allJobs, kpiTargets) {
 
 // Was `const handleSaveKpiSettings = async () => {...}` in the component.
 export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast }) {
+  const normalizedKpi = {
+    REPAIR: parseFloat(draftKpi?.REPAIR) || 1.0,
+    DESIGN: parseFloat(draftKpi?.DESIGN) || 3.0,
+    PM: parseFloat(draftKpi?.PM) || 2.0,
+    SETUP: parseFloat(draftKpi?.SETUP) || 1.0,
+  }
   try {
     await Promise.all([
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_repair', Value: String(draftKpi.REPAIR) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_design', Value: String(draftKpi.DESIGN) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_pm',     Value: String(draftKpi.PM) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_setup',  Value: String(draftKpi.SETUP || 1.0) }),
+      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_repair', Value: String(normalizedKpi.REPAIR) }),
+      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_design', Value: String(normalizedKpi.DESIGN) }),
+      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_pm',     Value: String(normalizedKpi.PM) }),
+      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_setup',  Value: String(normalizedKpi.SETUP) }),
     ])
-    setKpiTargets({ ...draftKpi })
-    toast.success('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
+    setKpiTargets({ ...normalizedKpi })
+    toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
     setKpiModalOpen(false)
   } catch (err) {
-    setKpiTargets({ ...draftKpi })
-    toast.success('บันทึกเป้าหมาย KPI เรียบร้อย (Local)', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
+    try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
+    setKpiTargets({ ...normalizedKpi })
+    if (typeof toast?.warning === 'function') {
+      toast.warning('บันทึกเป้าหมาย KPI บนเครื่องชั่วคราว (Local)', err?.message || 'ไม่สามารถบันทึกลงเซิร์ฟเวอร์ได้')
+    } else {
+      toast.success?.('บันทึกเป้าหมาย KPI เรียบร้อย (Local)', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
+    }
     setKpiModalOpen(false)
   }
 }

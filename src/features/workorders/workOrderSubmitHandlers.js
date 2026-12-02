@@ -1,5 +1,11 @@
 import { format } from 'date-fns'
 import { getWorkOrderStatusMeta, hasAssignedTechnicians, resolveAutoWaitingStatus } from './workOrderNormalize.js'
+import {
+  computeCompleteDuration,
+  getJobInterruptions,
+  closeActiveInterruptionsAt,
+  normalizeEndTimeString,
+} from './workOrderInterruptions.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
@@ -161,8 +167,14 @@ export async function completeJob({
   }
   setCompSubmitting(true)
   try {
-    const endTimestamp = new Date(`${compEndDate}T${compEndTime}:00`).toISOString()
-    const durationResult = compCalcDuration || computeCompleteDuration(latestCompJob, compEndDate, compEndTime)
+    const normalizedEndTime = normalizeEndTimeString(compEndTime)
+    const endTimestamp = new Date(`${compEndDate}T${normalizedEndTime}`).toISOString()
+    const existingInterruptions = getJobInterruptions(latestCompJob)
+    const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, endTimestamp)
+    const jobForDuration = closedInterruptions !== existingInterruptions
+      ? { ...latestCompJob, Interruption_Logs: closedInterruptions }
+      : latestCompJob
+    const durationResult = compCalcDuration || computeCompleteDuration(jobForDuration, compEndDate, normalizedEndTime)
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
     const nextHistory = appendStatusHistoryEntry(parseStatusHistory(latestCompJob), 'COMPLETED', {
       nowIso: endTimestamp,
@@ -171,8 +183,9 @@ export async function completeJob({
 
     const payload = {
       ...latestCompJob,
+      ...(closedInterruptions.length > 0 ? { Interruption_Logs: closedInterruptions } : {}),
       EndDate: compEndDate,
-      EndTime: compEndTime.length === 5 ? `${compEndTime}:00` : compEndTime,
+      EndTime: normalizedEndTime,
       EndTimestamp: endTimestamp,
       DateEnd: endTimestamp,
       Duration: durationResult.netHoursDecimal,

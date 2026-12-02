@@ -211,6 +211,7 @@ export function computeDashboardFilterCounts(tasks = []) {
 
 export function nextMultiFilter(prev = [], value) {
   if (value === 'ALL') return []
+  if (!value) return Array.isArray(prev) ? prev : []
   if (!Array.isArray(prev)) return [value]
   if (prev.includes(value)) {
     return prev.filter((v) => v !== value)

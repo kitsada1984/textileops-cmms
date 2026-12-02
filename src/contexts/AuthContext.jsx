@@ -138,6 +138,7 @@ export function AuthProvider({ children }) {
             urlParams.delete('line_token')
             urlParams.delete('line_user')
             urlParams.delete('line_auth')
+            try { sessionStorage.removeItem('textileops_return_to') } catch {}
             const cleanQuery = urlParams.toString()
             const newUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '') + window.location.hash
             window.history.replaceState({}, document.title, newUrl)

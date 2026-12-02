@@ -5,6 +5,7 @@ import {
   getWorkOrderDetails,
 } from './WorkOrders.jsx'
 import { isDeletedRecord } from './workOrderNormalize.js'
+import { parseDateKey } from './workOrderDashboardStats.js'
 // Pure job-list filter predicate (moved verbatim out of the WorkOrders
 // component to meet the complexity gate; params only, no component
 // state, no side effects).
@@ -21,8 +22,9 @@ export function getJobYear(job) {
 
 export function getJobDate(job) {
   if (!job) return ''
-  const d = job.StartDate || job['Start Date'] || job.Date || job.date || (job.created_at ? String(job.created_at).slice(0, 10) : '')
-  return String(d || '').slice(0, 10)
+  const raw = job.StartDate || job['Start Date'] || job.Date || job.date || job.created_at || ''
+  if (!raw) return ''
+  return parseDateKey(raw) || String(raw).slice(0, 10)
 }
 
 export function sortWorkOrderJobs(jobs, sort = {}) {
@@ -81,8 +83,9 @@ export function filterWorkOrderJobs(allJobs, {
     }
 
     const jobDate = getJobDate(job)
-    if (dateFrom && jobDate && jobDate < dateFrom) return false
-    if (dateTo && jobDate && jobDate > dateTo) return false
+    if ((dateFrom || dateTo) && !jobDate) return false
+    if (dateFrom && jobDate < dateFrom) return false
+    if (dateTo && jobDate > dateTo) return false
 
     if (search && search.trim()) {
       const q = search.toLowerCase()

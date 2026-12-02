@@ -728,7 +728,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             const updateFields = buildCylinderInspectionSync({
               docDate: payload.doc_date || new Date().toISOString().slice(0, 10),
               inspectionStatus: payload.needle_cond,
-              forceWorn: payload.status === 'FAILED',
+              forceWorn: payload.status === 'ไม่ผ่าน' || payload.status === 'FAILED',
               currentStatus: matchingCyl.Status_Now,
             })
             await CylinderAPI.update(cylId, updateFields)

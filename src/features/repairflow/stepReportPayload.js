@@ -6,7 +6,8 @@
 export function validateStepReportInput({ problem = '', reporter = '', repairType = 'EASY', assignedTech = '' } = {}) {
   const safeProblem = String(problem || '').trim()
   const safeReporter = String(reporter || '').trim()
-  const safeTech = String(assignedTech || '').trim()
+  const rawTech = String(assignedTech || '').trim()
+  const safeTech = rawTech === '__custom__' ? '' : rawTech
 
   if (!safeProblem) return 'กรุณาระบุรายละเอียดอาการเสียที่พบ'
   if (!safeReporter) return 'กรุณาระบุชื่อผู้แจ้งซ่อม'
@@ -36,7 +37,8 @@ export function buildStepReportPayload({
   const safeKi = String(ki || '').trim()
   const safeRollNo = String(rollNo || '').trim()
   const safeReporter = String(reporter || '').trim()
-  const safeTech = String(assignedTech || '').trim()
+  const rawTech = String(assignedTech || '').trim()
+  const safeTech = rawTech === '__custom__' ? '' : rawTech
   const resolvedMc = String(machineMc || cylinder?.NewMC || machine?.Mc || '').trim() || null
 
   return {

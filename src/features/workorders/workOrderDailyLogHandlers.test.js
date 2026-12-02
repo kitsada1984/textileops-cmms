@@ -240,4 +240,34 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(afterDelete.DateEnd).toBe('')
     expect(Array.isArray(afterDelete.StatusHistory)).toBe(true)
   })
+
+  it('save: enforces canEdit and canUserCompleteJob RBAC locks cleanly', async () => {
+    const saveMock = vi.fn().mockResolvedValue({})
+    await saveDailyLog(deps({
+      canEdit: false,
+      dailyLogDetails: 'ทดลองแก้',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+    expect(saveMock).not.toHaveBeenCalled()
+
+    await saveDailyLog(deps({
+      canEdit: true,
+      user: { role: 'technician', full_name: 'คนอื่น' },
+      dailyLogDetails: 'ขอปิดงานแทน',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+    expect(saveMock).not.toHaveBeenCalled()
+  })
 })

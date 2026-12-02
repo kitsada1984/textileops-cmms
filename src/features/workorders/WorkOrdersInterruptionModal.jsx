@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Check, Clock, History, Pause, Play, Trash2, Layers, FilePlus, Users, Building2 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { format } from 'date-fns'
 import { calculateDuration, calculateInterruptionTotal, formatMinutesToThai, RepairRequestAPI } from '../../api/entities'
 import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining, parseInterruptionTargetFromTitle } from './workOrderPendingMachines'
+import { resolveDailyLogJob } from './workOrderDailyLogHandlers'
 import { approveRepairRequest } from '../../modules/repair/repairLifecycle'
 import { InterruptionTechSelector } from './InterruptionTechSelector'
 import { InterruptionPendingMachinesList } from './InterruptionPendingMachinesList'
@@ -30,6 +31,9 @@ export function WorkOrdersInterruptionModal({
   allJobs = [],
   technicians = [],
   onOpenCreateWorkOrder,
+  canEdit = true,
+  canDelete = true,
+  canAdd = true,
 }) {
   const [activeTab, setActiveTab] = useState('presets')
   const [repairRequests, setRepairRequests] = useState([])
@@ -37,6 +41,19 @@ export function WorkOrdersInterruptionModal({
   const [selectedPendingTask, setSelectedPendingTask] = useState(null)
   const [approvingId, setApprovingId] = useState(null)
   const [presetJobType, setPresetJobType] = useState('AUTO')
+  const prevOpenRef = useRef(false)
+
+  const liveJob = useMemo(() => {
+    if (!interruptionJob) return null
+    const fromAll = resolveDailyLogJob(allJobs, interruptionJob)
+    if (!fromAll || fromAll === interruptionJob) return interruptionJob
+    const fromTime = new Date(fromAll.updated_at || fromAll.LastUpdated || 0).getTime()
+    const propTime = new Date(interruptionJob.updated_at || interruptionJob.LastUpdated || 0).getTime()
+    const fromLogs = getJobInterruptions ? getJobInterruptions(fromAll).length : 0
+    const propLogs = getJobInterruptions ? getJobInterruptions(interruptionJob).length : 0
+    if (fromTime > propTime || fromLogs > propLogs) return fromAll
+    return interruptionJob
+  }, [allJobs, interruptionJob, getJobInterruptions])
 
   const handleManualApprove = async (req, techs = []) => {
     if (!req || approvingId) return
@@ -67,21 +84,20 @@ export function WorkOrdersInterruptionModal({
 
   // Parse assigned technicians of the current machine
   const assignedTechs = useMemo(() => {
-    return parseJobTechnicians(interruptionJob)
-  }, [interruptionJob])
+    return parseJobTechnicians(liveJob)
+  }, [liveJob])
 
-  // Initialize selectedTechs with all assigned technicians when modal opens
+  // Initialize selectedTechs only on modal open / job switch
   useEffect(() => {
-    if (interruptionModalOpen && interruptionJob) {
-      const techs = parseJobTechnicians(interruptionJob)
-      setSelectedTechs(techs)
+    if (interruptionModalOpen && liveJob) {
+      setSelectedTechs(parseJobTechnicians(liveJob))
     }
-  }, [interruptionModalOpen, interruptionJob])
+  }, [interruptionModalOpen, liveJob?.id, liveJob?.Job_ID])
 
   // Evaluate whether no technicians remain working at the machine
   const noTechRemaining = useMemo(() => {
-    return evaluateNoTechRemaining(interruptionJob, selectedTechs)
-  }, [interruptionJob, selectedTechs])
+    return evaluateNoTechRemaining(liveJob, selectedTechs)
+  }, [liveJob, selectedTechs])
 
   // Fetch pending repair requests when modal opens to aggregate all backlog across factory
   useEffect(() => {
@@ -106,31 +122,28 @@ export function WorkOrdersInterruptionModal({
     return extractPendingTasks({
       workOrders: allJobs,
       repairRequests,
-      excludeJobId: interruptionJob?.Job_ID || interruptionJob?.id,
+      excludeJobId: liveJob?.Job_ID || liveJob?.id,
     })
-  }, [allJobs, repairRequests, interruptionJob])
+  }, [allJobs, repairRequests, liveJob])
 
-  // Auto-select pending tab if there are pending tasks in the factory
+  // Auto-select initial tab only when modal opens (prevents async list load from kicking active tab)
   useEffect(() => {
-    if (interruptionModalOpen) {
-      if (pendingTasks.length > 0) {
-        setActiveTab('pending')
-      } else {
-        setActiveTab('presets')
-      }
-    } else {
+    if (interruptionModalOpen && !prevOpenRef.current) {
+      setActiveTab(pendingTasks.length > 0 ? 'pending' : 'presets')
+    } else if (!interruptionModalOpen && prevOpenRef.current) {
       setSelectedPendingTask(null)
       setPresetJobType('AUTO')
     }
+    prevOpenRef.current = interruptionModalOpen
   }, [interruptionModalOpen, pendingTasks.length])
 
   return (
     <>
-      {interruptionModalOpen && interruptionJob && (() => {
-        const interruptions = getJobInterruptions ? getJobInterruptions(interruptionJob) : []
+      {interruptionModalOpen && liveJob && (() => {
+        const interruptions = getJobInterruptions ? getJobInterruptions(liveJob) : []
         const activeInt = interruptions.find((i) => i.is_active && !i.end_time)
         const { lostDurationText } = calculateInterruptionTotal(interruptions)
-        const start = interruptionJob.StartTimestamp || interruptionJob.DateStart || interruptionJob.created_at
+        const start = liveJob.StartTimestamp || liveJob.DateStart || liveJob.created_at
         const now = new Date().toISOString()
         const durationRes = calculateDuration(start, now, interruptions)
 
@@ -394,12 +407,12 @@ export function WorkOrdersInterruptionModal({
                   {/* Tab 2: Create New Work Order Card */}
                   {activeTab === 'create_new' && (
                     <InterruptionCreateNewCard
-                      interruptionJob={interruptionJob}
+                      interruptionJob={liveJob}
                       selectedTechs={selectedTechs}
                       noTechRemaining={noTechRemaining}
-                      onOpenCreateWorkOrder={onOpenCreateWorkOrder}
+                      onOpenCreateWorkOrder={canAdd ? onOpenCreateWorkOrder : undefined}
                       onStartImmediate={(title, extra) => {
-                        triggerStart(title, extra)
+                        if (canEdit) triggerStart(title, extra)
                       }}
                     />
                   )}
@@ -452,7 +465,10 @@ export function WorkOrdersInterruptionModal({
                           <button
                             key={i}
                             type="button"
-                            onClick={() => setInterruptionTaskName(preset.template || preset.value || preset.label)}
+                            onClick={() => {
+                              setSelectedPendingTask(null)
+                              setInterruptionTaskName(preset.template || preset.value || preset.label)
+                            }}
                             className="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 text-slate-700 dark:text-slate-300 transition-all shadow-xs"
                           >
                             {preset.label}
@@ -466,7 +482,11 @@ export function WorkOrdersInterruptionModal({
                           type="text"
                           placeholder="ระบุชื่องานแทรก เช่น ไปขึ้นด้าย เครื่อง 12334..."
                           value={interruptionTaskName}
-                          onChange={(e) => setInterruptionTaskName(e.target.value)}
+                          onChange={(e) => {
+                            setSelectedPendingTask(null)
+                            setInterruptionTaskName(e.target.value)
+                          }}
+                          disabled={!canEdit}
                           className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/30 font-semibold"
                         />
                       </div>
@@ -628,14 +648,16 @@ export function WorkOrdersInterruptionModal({
                             <span className="font-mono font-bold text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900">
                               หยุดไป {formatMinutesToThai(durationMins)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteInterruption(item.id)}
-                              className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
-                              title="ลบรายการนี้"
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInterruption(item.id)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                                title="ลบรายการนี้"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
                           </div>
                         </div>
                       )

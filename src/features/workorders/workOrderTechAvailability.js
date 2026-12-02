@@ -143,7 +143,7 @@ export function buildTechnicianAvailabilityMap({
       if (!req) return false
       const isEasy =
         req.repair_type === 'EASY' ||
-        (!req.repair_type && (req.approved_by?.includes('งานง่าย') || (req.status === 'APPROVED' && req.technician_name && !req.approval_notes?.includes('[งานแทรก]'))))
+        (!req.repair_type && req.approved_by?.includes('งานง่าย'))
       if (isEasy) return false
       const status = req.status || req.Status || ''
       if (isFinishedStatusValue(status)) return false
@@ -163,18 +163,20 @@ export function buildTechnicianAvailabilityMap({
       return
     }
 
-    const techName = req.technician_name || req.technician || ''
-    if (!techName) return
+    const techNames = parseTechNames(req.technician_name || req.technician || '')
+    if (techNames.length === 0) return
 
     const mc = req.machine_mc || req.mc || ''
     const ref = req.request_no || (req.cylinder_serial ? `ซ่อม ${req.cylinder_serial}` : '')
 
-    markBusy(techName, {
-      machineMc: mc,
-      refId: ref,
-      source: 'REPAIR',
-      jobId: reqId,
-      jobRecord: req,
+    techNames.forEach((name) => {
+      markBusy(name, {
+        machineMc: mc,
+        refId: ref,
+        source: 'REPAIR',
+        jobId: reqId,
+        jobRecord: req,
+      })
     })
   })
 

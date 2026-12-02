@@ -51,8 +51,9 @@ import {
 import { generateSparePartPdfProps } from '../../utils/pdfDocGenerators'
 import ImagePreviewModal from '../../components/ui/ImagePreviewModal'
 import {
-  appendSparePartImageMeta,
   buildSparePartImagePayload,
+  getSparePartImageEmbedding,
+  getSparePartImageFingerprint,
   getSparePartImageUrl,
   preserveRemarkWithSparePartImageMeta,
   stripSparePartImageMeta,
@@ -586,6 +587,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         ? p.Compatible_Machines.join(',') : p.Compatible_Machines || '',
       Status: getSparePartStatus(p),
       ImageUrl: getSparePartImageUrl(p),
+      ImageFingerprint: getSparePartImageFingerprint(p),
+      ImageEmbedding: getSparePartImageEmbedding(p),
       // Hidden ImageUrl:/fingerprint/embedding lines live in Remark for
       // storage — keep them out of the notes input (save re-appends them).
       Remark: stripSparePartImageMeta(p.Remark),
@@ -617,7 +620,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       ImageUrl: getSparePartImageUrl(basePartForForm) || prev.ImageUrl,
       Remark: preserveRemarkWithSparePartImageMeta(
         prev.Remark,
-        stripSparePartImageMeta(basePartForForm.Remark)
+        basePartForForm
       ),
     }))
     toast.success(
@@ -668,26 +671,15 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
     while (true) {
       try {
-        await save(nextPayload)
-        return removedColumns
+        const savedRecord = await save(nextPayload)
+        return { removedColumns, savedRecord }
       } catch (error) {
         const missingColumn = getMissingSparePartColumn(error)
-        if (missingColumn === 'ImageUrl') {
+        if (missingColumn === 'ImageUrl' || missingColumn === 'ImageEmbedding') {
           removedColumns.push(missingColumn)
           nextPayload = {
-            ...omitKeys(nextPayload, ['ImageUrl']),
-            Remark: appendSparePartImageMeta(nextPayload.Remark, { imageUrl: nextPayload.ImageUrl }),
-          }
-          continue
-        }
-        if (missingColumn === 'ImageEmbedding') {
-          removedColumns.push(missingColumn)
-          nextPayload = {
-            ...omitKeys(nextPayload, ['ImageEmbedding']),
-            Remark: appendSparePartImageMeta(nextPayload.Remark, {
-              imageUrl: getSparePartImageUrl(nextPayload),
-              embedding: parseEmbedding(nextPayload.ImageEmbedding),
-            }),
+            ...omitKeys(nextPayload, [missingColumn]),
+            Remark: preserveRemarkWithSparePartImageMeta(nextPayload.Remark, nextPayload),
           }
           continue
         }
@@ -735,7 +727,9 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       ? data.find((p) => (p._id || p.id) === (form._id || form.id))
       : null
     try {
-      const removedColumns = await saveWithColumnFallback(payload)
+      const saveOutcome = await saveWithColumnFallback(payload)
+      const savedPart = saveOutcome?.savedRecord || payload
+      const removedColumns = saveOutcome?.removedColumns || []
 
       // Record stock ledger transaction for initial stock OR direct Stock_Qty edits
       const afterQty = toNumber(payload.Stock_Qty)
@@ -746,8 +740,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           await StockTxnAPI.create(
             buildStockTxnRecord({
               txnType: isEdit ? 'ADJUST' : 'RECEIVE',
-              part: payload,
-              partId: form.id || form._id || null,
+              part: savedPart,
+              partId: form.id || form._id || savedPart?.id || savedPart?._id || null,
               partCode: payload.Part_Code,
               partName: payload.Part_Name_EN || payload.Part_Name_TH || '',
               qtyBefore: beforeQty,

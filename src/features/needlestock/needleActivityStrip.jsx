@@ -37,7 +37,10 @@ export function NeedleActivityStrip({ kpis, setActiveTab, setOnlyLowStock }) {
           </div>
 
           <div
-            onClick={() => { setActiveTab('inventory'); setOnlyLowStock(prev => !prev) }}
+            onClick={() => {
+              setActiveTab('inventory')
+              setOnlyLowStock((prev) => !prev)
+            }}
             className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-amber-200/80 dark:border-amber-500/30 shadow-xs flex items-center justify-between cursor-pointer hover:border-amber-400 dark:hover:border-amber-400 transition"
           >
             <div>

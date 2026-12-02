@@ -1,3 +1,5 @@
+import { isCompletedStatusValue, isCancelledStatusValue } from '../modules/repair/statusHistory'
+
 // SLA shaping helpers moved verbatim from calculateSlaPerformance
 // (pure branching only — duration math stays in the caller).
 
@@ -20,11 +22,12 @@ export function hasAssignedTechnicians(job = {}) {
 
 export function isJobWaitingTech(job = {}) {
   if (!job) return false
-  const status = String(job.Status || job.status || '').trim().toUpperCase()
-  if (status === 'COMPLETED' || status === 'เสร็จสิ้น' || status === 'CANCELLED' || status === 'ยกเลิก') {
+  const rawStatus = job.Status || job.status || ''
+  if (isCompletedStatusValue(rawStatus) || isCancelledStatusValue(rawStatus)) {
     return false
   }
-  if (status === 'WAITING_TECH' || status === 'รอช่าง') {
+  const status = String(rawStatus).trim().toUpperCase()
+  if (status === 'WAITING_TECH' || rawStatus === 'รอช่าง') {
     return true
   }
   return !hasAssignedTechnicians(job)
@@ -42,7 +45,7 @@ export function resolveSlaStart(job) {
     if (job.StartTime) {
       return `${job.StartDate}T${job.StartTime}`
     }
-    return `${job.StartDate}T08:00:00Z`
+    return `${job.StartDate}T08:00:00`
   }
   return job.created_at || ''
 }

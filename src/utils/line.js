@@ -298,11 +298,13 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
     const easy = Boolean(
       isEasyRepair ||
       request.repair_type === 'EASY' ||
-      request.status === 'APPROVED' ||
-      (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+      (request.repair_type !== 'COMPLEX' && (
+        request.status === 'APPROVED' ||
+        (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+      ))
     )
 
-    // SCENARIO 1 (EASY): NEVER notify supervisors! Route directly to technician!
+    // SCENARIO 1 (EASY): route directly to technician when assigned; otherwise notify supervisor fallback
     if (easy) {
       if (request.technician_name) {
         const targetId = getTechnicianLineId(cfg, request.technician_name)
@@ -322,7 +324,7 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
           isEasy: true,
         })
       }
-      return { ok: true, skipped: true, reason: 'EASY repair without designated technician' }
+      // Fallback: EASY created without technician_name -> relay to supervisor so request isn't silently lost
     }
 
     // SCENARIO 2 (COMPLEX): Notify supervisor personal LINE only
@@ -403,8 +405,10 @@ export async function notifyLineTechnician(request) {
       if (cfg.channel_access_token && targetId && targetId.startsWith('U')) {
         const isEasy = Boolean(
           request.repair_type === 'EASY' ||
-          request.status === 'APPROVED' ||
-          (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+          (request.repair_type !== 'COMPLEX' && (
+            request.status === 'APPROVED' ||
+            (request.approved_by && String(request.approved_by).includes('งานง่าย'))
+          ))
         )
         const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url, isEasy)
         return await sendLineNotification({
@@ -462,13 +466,12 @@ export async function notifyLineCompleted(request) {
     const effectiveProvider = (cfg.provider === 'line_oa' || (cfg.channel_access_token && !cfg.notify_token)) ? 'line_oa' : 'line_notify'
 
     if (effectiveProvider === 'line_oa') {
-      if (!cfg.channel_access_token) {
-        return { ok: false, skipped: true, reason: 'LINE Channel Access Token not configured' }
-      }
-
       const targetIds = getSupervisorLineIds(cfg)
-      if (!targetIds.length) {
-        return { ok: false, skipped: true, reason: 'No Supervisor LINE User IDs configured' }
+      if (!cfg.channel_access_token || !targetIds.length) {
+        return await sendLineNotification({
+          type: 'repair_complete',
+          request,
+        })
       }
 
       const flexMsg = buildRepairCompletedFlexMessage(request, cfg.app_base_url)
@@ -487,7 +490,10 @@ export async function notifyLineCompleted(request) {
       return results[0] || { ok: true }
     } else {
       if (!cfg.notify_token) {
-        return { ok: false, skipped: true, reason: 'LINE Notify Token not configured' }
+        return await sendLineNotification({
+          type: 'repair_complete',
+          request,
+        })
       }
 
       const serial = request.cylinder_serial || '-'

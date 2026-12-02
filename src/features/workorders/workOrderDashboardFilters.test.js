@@ -155,5 +155,6 @@ describe('workOrderDashboardFilters helpers', () => {
     expect(nextMultiFilter(['REPAIR'], 'REPAIR')).toEqual([])
     expect(nextMultiFilter(['REPAIR'], 'PM')).toEqual(['REPAIR', 'PM'])
     expect(nextMultiFilter(['REPAIR', 'PM'], 'ALL')).toEqual([])
+    expect(nextMultiFilter(['IN_PROGRESS'], '')).toEqual(['IN_PROGRESS'])
   })
 })

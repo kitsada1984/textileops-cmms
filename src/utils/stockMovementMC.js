@@ -29,16 +29,19 @@ export function getStockTxnDate(row = {}) {
 export function toInputDateValue(val) {
   if (!val) return ''
   try {
-    // If it's already YYYY-MM-DD or starts with YYYY-MM-DD
-    const m = String(val).match(/^(\d{4})-(\d{2})-(\d{2})/)
-    if (m) return m[0]
+    const str = String(val).trim()
+    // Match date-only strings verbatim; full ISO timestamps convert via local Date
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str
 
-    const d = new Date(val)
-    if (isNaN(d.getTime())) return ''
-    const yyyy = d.getFullYear()
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const dd = String(d.getDate()).padStart(2, '0')
-    return `${yyyy}-${mm}-${dd}`
+    const d = new Date(str)
+    if (!isNaN(d.getTime())) {
+      const yyyy = d.getFullYear()
+      const mm = String(d.getMonth() + 1).padStart(2, '0')
+      const dd = String(d.getDate()).padStart(2, '0')
+      return `${yyyy}-${mm}-${dd}`
+    }
+    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    return m ? m[0] : ''
   } catch {
     return ''
   }
@@ -47,18 +50,23 @@ export function toInputDateValue(val) {
 export function formatStockTxnDate(val) {
   if (!val) return '—'
   try {
-    const parts = String(val).match(/^(\d{4})-(\d{2})-(\d{2})/)
-    if (parts) {
-      const [, y, m, day] = parts
+    const str = String(val).trim()
+    const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (dateOnly) {
+      const [, y, m, day] = dateOnly
       return `${day}/${m}/${y}`
     }
 
-    const d = new Date(val)
-    if (isNaN(d.getTime())) return String(val)
-    const dd = String(d.getDate()).padStart(2, '0')
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const yyyy = d.getFullYear()
-    return `${dd}/${mm}/${yyyy}`
+    const d = new Date(str)
+    if (!isNaN(d.getTime())) {
+      const dd = String(d.getDate()).padStart(2, '0')
+      const mm = String(d.getMonth() + 1).padStart(2, '0')
+      const yyyy = d.getFullYear()
+      return `${dd}/${mm}/${yyyy}`
+    }
+    const prefix = str.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (prefix) return `${prefix[3]}/${prefix[2]}/${prefix[1]}`
+    return str
   } catch {
     return String(val)
   }

@@ -97,7 +97,10 @@ export function sanitizeForSupabase(item) {
         return [key, null]
       }
       if (typeof value === 'string' && /^\d{1,2}:\d{2}(:\d{2})?$/.test(value.trim()) && TEMPORAL_FIELD_RE.test(key)) {
-        const datePart = item.StartDate || item.EndDate || item.DateStart || item.DateEnd || today
+        const isEndField = /end/i.test(key)
+        const datePart = isEndField
+          ? (item.EndDate || item.DateEnd || item.StartDate || item.DateStart || today)
+          : (item.StartDate || item.DateStart || item.EndDate || item.DateEnd || today)
         try {
           const d = new Date(`${datePart}T${value.trim()}`)
           if (!isNaN(d.getTime())) {

@@ -28,6 +28,7 @@ import {
 import { WAREHOUSE_OPTIONS } from '../../features/stock/stockMovementHelpers.jsx'
 import { DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import { findMatchingSparePart } from '../../utils/stockMovementMC'
+import { findExistingSparePart } from '../../features/stock/stockMovementPayload.js'
 import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -61,9 +62,14 @@ async function applyImmediateReceiptToSparePart({
   catalogList,
   performedBy,
 }) {
-  const matched = catalogList.find(
-    (p) => String(p?.Part_Code || '').trim().toLowerCase() === String(item.Part_Code || '').trim().toLowerCase()
-  )
+  const targetLoc = String(item?.Location_Store || '').trim()
+  const matched =
+    findExistingSparePart(catalogList, item.Part_Code, targetLoc, {
+      strictLocation: Boolean(targetLoc),
+    }) ||
+    catalogList.find(
+      (p) => String(p?.Part_Code || '').trim().toLowerCase() === String(item.Part_Code || '').trim().toLowerCase()
+    )
   const latestPart = await resolveLatestPartRecord(matched, SparePartAPI)
   const targetId = latestPart?.id || latestPart?._id
   if (!targetId) return

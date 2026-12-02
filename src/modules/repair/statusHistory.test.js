@@ -9,6 +9,9 @@ import {
   encodeStatusHistoryIntoWorkOrderComment,
   stripStatusHistTag,
   parseStatusHistory,
+  encodeInterruptionLogsIntoWorkOrderComment,
+  stripInterruptionLogsTag,
+  parseInterruptionLogs,
 } from './statusHistory'
 
 describe('statusHistory domain module', () => {
@@ -74,5 +77,20 @@ describe('statusHistory domain module', () => {
     expect(parsedJson.synced_from_repair).toBe(true)
     expect(parsedJson.status_history).toEqual(sampleHist)
     expect(parseStatusHistory({ Comment: jsonEncoded })).toEqual(sampleHist)
+  })
+
+  it('encodes/decodes interruption_logs inside plain and JSON comments and avoids duplicating finished segments', () => {
+    const logs = [{ id: 'INT-1', task_name: 'ขึ้นด้าย', duration_minutes: 15, is_active: false }]
+    const plain = encodeInterruptionLogsIntoWorkOrderComment('เครื่องดับ', logs)
+    expect(stripInterruptionLogsTag(plain)).toBe('เครื่องดับ')
+    expect(parseInterruptionLogs({ Comment: plain })).toEqual(logs)
+
+    const cleared = encodeInterruptionLogsIntoWorkOrderComment(plain, [])
+    expect(cleared).toBe('เครื่องดับ')
+    expect(parseInterruptionLogs({ Comment: cleared })).toEqual([])
+
+    const completedHist = [{ status: 'COMPLETED', start_at: '2026-11-23T08:00:00.000Z', end_at: '2026-11-23T08:00:00.000Z' }]
+    const nextHist = appendStatusHistoryEntry(completedHist, 'COMPLETED', { nowIso: '2026-11-23T09:00:00.000Z' })
+    expect(nextHist).toHaveLength(1)
   })
 })

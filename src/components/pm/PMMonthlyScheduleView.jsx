@@ -975,6 +975,7 @@ export default function PMMonthlyScheduleView({
 
   // Handle open actual execution update modal
   const handleOpenUpdateModal = (item) => {
+    if (!canEdit) return
     setSelectedItem(item)
     const autoEndDate = resolveEffectiveActualEnd(item, selectedYear, selectedMonth)
     setActualForm({
@@ -1005,7 +1006,7 @@ export default function PMMonthlyScheduleView({
   // Handle Save Actual Execution
   const handleSaveActual = (e) => {
     e?.preventDefault?.()
-    if (!selectedItem) return
+    if (!canEdit || !selectedItem) return
 
     let effectiveActualEnd = actualForm.actualEndDate
     let manualOverrideEndDate = selectedItem.manualOverrideEndDate || false
@@ -1613,9 +1614,10 @@ export default function PMMonthlyScheduleView({
                               <div className="w-40 shrink-0 py-1 px-2 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1 overflow-hidden">
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenUpdateModal(item)}
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer hover:opacity-85 transition-opacity truncate max-w-[80px] ${statusMeta.badgeClass}`}
-                                  title={`คลิกเพื่อดูหรืออัปเดตงานจริง${item.workOrderId ? ` | WO: ${item.workOrderId}` : ''}`}
+                                  onClick={() => canEdit && handleOpenUpdateModal(item)}
+                                  disabled={!canEdit}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-opacity truncate max-w-[80px] ${canEdit ? 'cursor-pointer hover:opacity-85' : 'cursor-default'} ${statusMeta.badgeClass}`}
+                                  title={canEdit ? `คลิกเพื่อดูหรืออัปเดตงานจริง${item.workOrderId ? ` | WO: ${item.workOrderId}` : ''}` : statusMeta.label}
                                 >
                                   {statusMeta.label}
                                 </button>

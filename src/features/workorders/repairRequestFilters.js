@@ -2,11 +2,13 @@
 // Pure filtering, sorting, and counting helpers for RepairRequests.
 
 import { isFinishedRepairStatus } from './repairStatusRow.jsx'
+import { parseDateKey } from './workOrderDashboardStats.js'
 
 export function getRepairRequestDate(r) {
   if (!r) return ''
   const d = r.created_at || r.approved_at || r.completed_at || r.date || ''
-  return String(d || '').slice(0, 10)
+  if (!d) return ''
+  return parseDateKey(d) || String(d).slice(0, 10)
 }
 
 export function getRepairRequestYear(r) {
@@ -76,8 +78,15 @@ export function sortRepairRequests(items = [], sort = {}) {
       valA = String(a?.Design || a?.design || '')
       valB = String(b?.Design || b?.design || '')
     } else if (key === 'created_at' || key === 'Date' || key === 'date') {
-      valA = getRepairRequestDate(a)
-      valB = getRepairRequestDate(b)
+      const rawA = a?.created_at || a?.created_date || a?.approved_at || a?.date || getRepairRequestDate(a) || ''
+      const rawB = b?.created_at || b?.created_date || b?.approved_at || b?.date || getRepairRequestDate(b) || ''
+      const tsA = Date.parse(rawA)
+      const tsB = Date.parse(rawB)
+      if (Number.isFinite(tsA) && Number.isFinite(tsB) && tsA !== tsB) {
+        return dir === 'desc' ? tsB - tsA : tsA - tsB
+      }
+      valA = String(rawA)
+      valB = String(rawB)
     } else if (key === 'request_no' || key === 'id') {
       valA = String(a?.request_no || a?.id || '')
       valB = String(b?.request_no || b?.id || '')
@@ -121,7 +130,7 @@ export function filterRepairRequests(items = [], {
         r.problem_description,
         r.problem_cause,
         r.repair_type,
-      ].some((v) => String(v || '').toLowerCase().includes(q))
+      ].some((v) => String(v ?? '').toLowerCase().includes(q))
       if (!match) return false
     }
 
@@ -132,9 +141,12 @@ export function filterRepairRequests(items = [], {
     }
 
     // 3. Date Range
-    const d = getRepairRequestDate(r)
-    if (dateFrom && d && d < dateFrom) return false
-    if (dateTo && d && d > dateTo) return false
+    if (dateFrom || dateTo) {
+      const d = getRepairRequestDate(r)
+      if (!d) return false
+      if (dateFrom && d < dateFrom) return false
+      if (dateTo && d > dateTo) return false
+    }
 
     // 4. Repair Type
     if (!matchesRepairType(r, typeFilters)) return false
@@ -156,7 +168,19 @@ export function computeRepairFilterCounts(items = []) {
     total: items.length,
     years: {},
     types: { ALL: items.length, EASY: 0, COMPLEX: 0 },
-    statuses: { ALL: items.length, PENDING: 0, IN_PROGRESS: 0, WAIT_PARTS: 0, APPROVED: 0, COMPLETED: 0, CANCELLED: 0 },
+    statuses: {
+      ALL: items.length,
+      PENDING: 0,
+      IN_PROGRESS: 0,
+      WAIT_PARTS: 0,
+      APPROVED: 0,
+      WAITING_TECH: 0,
+      WAITING_SUMMARY: 0,
+      WAITING_DYE_TEST: 0,
+      COMPLETED: 0,
+      REJECTED: 0,
+      CANCELLED: 0,
+    },
     causes: { ALL: items.length, คน: 0, เครื่องจักร: 0, วัตถุดิบ: 0, UNSPECIFIED: 0 },
   }
 

@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { AppConfigAPI } from '../api/entities'
 import {
   DEFAULT_TRACK_NEEDLE_RULES,
+  TRACK_NEEDLE_CONFIG_KEY,
+  TRACK_NEEDLE_STORAGE_KEY,
   normalizeGaugeKey,
   normalizeTypeKey,
   normalizeManufacturerKey,
@@ -10,6 +13,8 @@ import {
   resolveTrackNeedleItems,
   mergeTrackNeedleRules,
   summarizeSpareNeedlesByMonthAndYear,
+  loadTrackNeedleConfigDB,
+  saveTrackNeedleConfigDB,
 } from './trackNeedleConfig'
 
 describe('trackNeedleConfig pure functions', () => {
@@ -172,5 +177,43 @@ describe('trackNeedleConfig pure functions', () => {
     const replaced = mergeTrackNeedleRules([customListWithDup[0]], { replaceAll: true })
     expect(replaced).toHaveLength(1)
     expect(replaced[0].tracks.cyl_t1).toBe('CUSTOM-TOP-CODE-01')
+  })
+
+  describe('loadTrackNeedleConfigDB / saveTrackNeedleConfigDB persistence', () => {
+    beforeEach(() => {
+      localStorage.removeItem(TRACK_NEEDLE_STORAGE_KEY)
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      localStorage.removeItem(TRACK_NEEDLE_STORAGE_KEY)
+    })
+
+    it('writes key/value columns to AppConfigAPI and honors replaceAll in localStorage fallback', async () => {
+      const customRule = {
+        id: 'rule-only-1',
+        gauge: '28G',
+        type: 'S',
+        manufacturer: 'Mayer',
+        tracks: { cyl_t1: 'CUSTOM-TEST-01' },
+      }
+      vi.spyOn(AppConfigAPI, 'list').mockResolvedValueOnce([])
+      const createSpy = vi.spyOn(AppConfigAPI, 'create').mockResolvedValueOnce({ id: 'CFG_TRACK_NEEDLE_CONFIG' })
+
+      await saveTrackNeedleConfigDB([customRule], { replaceAll: true })
+
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      const [payload] = createSpy.mock.calls[0]
+      expect(payload.key).toBe(TRACK_NEEDLE_CONFIG_KEY)
+      expect(typeof payload.value).toBe('string')
+      expect(payload).not.toHaveProperty('config_key')
+      expect(payload).not.toHaveProperty('config_value')
+
+      // When cloud read fails, fallback must preserve replaceAll: true
+      vi.spyOn(AppConfigAPI, 'list').mockRejectedValueOnce(new Error('offline'))
+      const loadedFallback = await loadTrackNeedleConfigDB()
+      expect(loadedFallback).toHaveLength(1)
+      expect(loadedFallback[0].tracks.cyl_t1).toBe('CUSTOM-TEST-01')
+    })
   })
 })

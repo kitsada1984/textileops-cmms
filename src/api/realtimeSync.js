@@ -163,14 +163,18 @@ export function useRealtimeTables(
     }
 
     if (syncOnFocus && typeof window !== 'undefined') {
-      window.addEventListener('visibilitychange', handleFocusOrVisible)
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleFocusOrVisible)
+      }
       window.addEventListener('focus', handleFocusOrVisible)
     }
 
     return () => {
       unsub()
       if (syncOnFocus && typeof window !== 'undefined') {
-        window.removeEventListener('visibilitychange', handleFocusOrVisible)
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleFocusOrVisible)
+        }
         window.removeEventListener('focus', handleFocusOrVisible)
       }
     }

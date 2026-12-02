@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { StepComplete } from './repairSteps'
+import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
 import { completeRepairRequest, updateRepairRequest } from '../../modules/repair'
 
@@ -13,11 +14,11 @@ vi.mock('../../api/entities', async (importOriginal) => {
     ...orig,
     SparePartAPI: {
       ...(orig.SparePartAPI || {}),
-      list: async () => [{ id: 'p1', Part_Code: 'NDL-01', Part_Name_EN: 'เข็ม', Unit: 'ชิ้น', Unit_Price: 10, Stock_Qty: 5 }],
+      list: vi.fn(async () => [{ id: 'p1', Part_Code: 'NDL-01', Part_Name_EN: 'เข็ม', Unit: 'ชิ้น', Unit_Price: 10, Stock_Qty: 5 }]),
       update: vi.fn(async () => ({})),
     },
     StockTxnAPI: { ...(orig.StockTxnAPI || {}), create: vi.fn(async () => ({})) },
-    WorkOrderAPI: { ...(orig.WorkOrderAPI || {}), list: async () => [], create: vi.fn(async () => ({})) },
+    WorkOrderAPI: { ...(orig.WorkOrderAPI || {}), list: vi.fn(async () => []), update: vi.fn(async () => ({})), create: vi.fn(async () => ({})) },
   }
 })
 
@@ -197,5 +198,74 @@ describe('StepComplete characterization', () => {
       />
     )
     expect(updateRepairRequest).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when mounted inside AuthProvider with unauthenticated user (user: null)', () => {
+    try { localStorage.clear() } catch {}
+    render(
+      <AuthProvider>
+        <StepComplete request={{ ...base, id: 'r-anon', status: 'APPROVED', technician_name: 'ช่างสมชาย' }} onUpdated={() => {}} />
+      </AuthProvider>
+    )
+    expect(screen.getByText(/เฉพาะช่างที่ได้รับมอบหมาย/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ })).toBeDisabled()
+  })
+
+  it('matches numeric spare-part IDs and closes active interruptions while preserving WO Comment metadata', async () => {
+    SparePartAPI.list.mockResolvedValueOnce([
+      { id: 7, Part_Code: 'BLT-07', Part_Name_EN: 'สายพาน', Unit: 'เส้น', Unit_Price: 120, Stock_Qty: 3 },
+    ])
+    WorkOrderAPI.list.mockResolvedValue([
+      {
+        id: 'wo-77',
+        WO_ID: 'WO-RR-77',
+        JobType: 'REPAIR',
+        Comment: JSON.stringify({ request_no: 'RR-77', custom_tag: 'keep-me', daily_logs: [{ day: 1 }] }),
+        Interruption_Logs: [{ id: 'int-1', task_name: 'งานด่วน', is_active: true, start_time: '2026-06-01T08:00:00Z' }],
+      },
+    ])
+    completeRepairRequest.mockClear()
+    const onUpdated = vi.fn()
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-num-int',
+          request_no: 'RR-77',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+        }}
+        onUpdated={onUpdated}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    // Pick numeric catalog part id=7 and add it
+    const partSelect = (await screen.findAllByRole('combobox')).find((el) =>
+      Array.from(el.options).some((opt) => opt.value === '7')
+    )
+    expect(partSelect).toBeTruthy()
+    fireEvent.change(partSelect, { target: { value: '7' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /\+ เพิ่ม/ })[0])
+
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'เปลี่ยนสายพานสำเร็จ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(completeRepairRequest).toHaveBeenCalledWith(
+        'r-num-int',
+        expect.objectContaining({
+          parts_used: expect.stringContaining('BLT-07'),
+          interruption_logs: [expect.objectContaining({ id: 'int-1', is_active: false })],
+        })
+      )
+      expect(WorkOrderAPI.update).toHaveBeenCalledWith(
+        'wo-77',
+        expect.objectContaining({
+          Comment: expect.stringContaining('"custom_tag":"keep-me"'),
+        })
+      )
+    })
   })
 })

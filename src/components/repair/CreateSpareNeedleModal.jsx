@@ -118,7 +118,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
 
     // Look for matching cylinder currently installed on this machine
     const matchedCyl = cylinders.find((c) => {
-      const cMc = (c.Machine || c.machine_mc || c.mc || '').trim().toLowerCase()
+      const cMc = (c.NewMC || c.Standard || c.Machine || c.machine_mc || c.mc || '').trim().toLowerCase()
       return cMc === mc.trim().toLowerCase()
     })
 
@@ -318,7 +318,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
                   />
                   <datalist id="machines-list">
                     {machines.map((m, idx) => {
-                      const mcName = m.MC || m.machine_mc || m.id || ''
+                      const mcName = m.Mc || m.MC || m.machine_mc || m.id || ''
                       return mcName ? <option key={idx} value={mcName} /> : null
                     })}
                   </datalist>

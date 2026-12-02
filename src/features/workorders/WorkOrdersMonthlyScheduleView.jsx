@@ -209,7 +209,7 @@ export function WorkOrdersMonthlyScheduleView({
               className="bg-transparent text-xs font-bold px-2 py-1 font-mono cursor-pointer focus:outline-hidden border-l border-slate-200 dark:border-slate-800"
               style={{ color: 'var(--text-900)' }}
             >
-              {(availableYears.length > 0 ? availableYears : [selectedYear]).map((y) => (
+              {Array.from(new Set([...availableYears, selectedYear])).sort((a, b) => a - b).map((y) => (
                 <option key={y} value={y}>
                   {y + 543}
                 </option>
@@ -609,7 +609,7 @@ export function WorkOrdersMonthlyScheduleView({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0 ml-1 font-mono text-[10px]">
-                                <span>{range.startDay} → {task.isCompleted ? range.endDay : 'กำลังทำ'}</span>
+                                <span>{range.startDay} → {task.isCompleted ? range.endDay : (task.isCancelled ? 'ยกเลิก' : 'กำลังทำ')}</span>
                                 {task.isCompleted && <CheckCircle2 size={12} className="text-white" />}
                               </div>
                             </div>

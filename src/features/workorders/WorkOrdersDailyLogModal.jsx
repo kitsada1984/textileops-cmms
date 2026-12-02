@@ -1,10 +1,11 @@
 import { Ban, CalendarClock, Check, Trash2 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
+import { canUserCompleteJob } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
 
 // Daily-progress modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], canEdit, canDelete, canEditDate = true }) {
+export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], canEdit = true, canDelete = true, canEditDate = true, user = null }) {
   return (
     <>
       {dailyLogModalOpen && dailyLogJob && (() => {
@@ -97,16 +98,16 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-slate-400">
                               <span>บันทึกโดย: {entry.recorded_by || '—'}</span>
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteDailyLog(entry.id)}
-                                  className="text-slate-400 hover:text-red-500 p-0.5"
-                                  title="ลบรายการนี้"
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              )}
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteDailyLog(entry.id || entry.timestamp || `idx:${jobLogs.length - 1 - idx}`)}
+                                    className="text-slate-400 hover:text-red-500 p-0.5"
+                                    title="ลบรายการนี้"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
                             </div>
                           </div>
 
@@ -151,14 +152,25 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                     <label className="label text-[11px]">สถานะ ณ สิ้นวัน *</label>
                     <select
                       value={dailyLogStatus}
-                      onChange={(e) => setDailyLogStatus(e.target.value)}
+                      onChange={(e) => {
+                        const nextVal = e.target.value
+                        setDailyLogStatus(nextVal)
+                        if (nextVal === 'WAITING_TECH' && typeof setDailyLogTechs === 'function') {
+                          setDailyLogTechs([])
+                        }
+                      }}
+                      disabled={!canEdit}
                       className="select text-xs font-semibold"
                     >
-                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.fullLabel}
-                        </option>
-                      ))}
+                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                        const isCompOpt = opt.value === 'COMPLETED'
+                        const compAllowed = !isCompOpt || !user || canUserCompleteJob(currentJob, user)
+                        return (
+                          <option key={opt.value} value={opt.value} disabled={!compAllowed}>
+                            {opt.fullLabel}{!compAllowed ? ' (ล็อก)' : ''}
+                          </option>
+                        )
+                      })}
                     </select>
                   </div>
 
@@ -192,8 +204,9 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                       })
                       const originalTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
                       return technicians.filter((t) => t.Status !== 'INACTIVE').map((t, i) => {
-                        const isSel = dailyLogTechs.includes(t.Name)
-                        const badge = getTechnicianBadgeInfo(t.Name, availMap, {
+                        const cleanName = String(t.Name || '').trim()
+                        const isSel = dailyLogTechs.includes(cleanName) || dailyLogTechs.includes(t.Name)
+                        const badge = getTechnicianBadgeInfo(cleanName, availMap, {
                           currentAssignedTechs: originalTechs,
                         })
                         const disabled = !isSel && !badge.canSelect
@@ -272,18 +285,20 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                     <span>ยกเลิก</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleSaveDailyLog}
-                  disabled={dailyLogSubmitting || cancellingJobSubmitting || !dailyLogDetails.trim()}
-                  style={{ height: 44, minHeight: 44, maxHeight: 44 }}
-                  className="btn-primary w-full px-2 text-xs font-semibold flex items-center justify-center gap-1 rounded-xl whitespace-nowrap cursor-pointer"
-                  title="บันทึกความคืบหน้า"
-                  aria-label="บันทึก"
-                >
-                  <Check size={14} className="shrink-0" />
-                  <span>{dailyLogSubmitting ? 'กำลังบันทึก...' : 'บันทึก'}</span>
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDailyLog}
+                    disabled={dailyLogSubmitting || cancellingJobSubmitting || !dailyLogDetails.trim()}
+                    style={{ height: 44, minHeight: 44, maxHeight: 44 }}
+                    className="btn-primary w-full px-2 text-xs font-semibold flex items-center justify-center gap-1 rounded-xl whitespace-nowrap cursor-pointer"
+                    title="บันทึกความคืบหน้า"
+                    aria-label="บันทึก"
+                  >
+                    <Check size={14} className="shrink-0" />
+                    <span>{dailyLogSubmitting ? 'กำลังบันทึก...' : 'บันทึก'}</span>
+                  </button>
+                )}
               </div>
             </div>
           </Modal>

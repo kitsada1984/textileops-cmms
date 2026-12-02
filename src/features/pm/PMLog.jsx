@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { RefreshCw, Trash2 } from 'lucide-react'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { AuditLogAPI } from '../../api/entities'
 import SearchInput from '../../components/ui/SearchInput'
@@ -86,10 +86,7 @@ export default function PMLog() {
     [searched, FS_COLS, filterSort]
   )
 
-  const formatDate = (value) => {
-    if (!value) return '—'
-    try { return format(new Date(value), 'dd/MM/yyyy') } catch { return value }
-  }
+  const formatDate = (value) => formatSafeDate(value, 'dd/MM/yyyy', value || '—')
 
   const deleteLog = async (row) => {
     const id = row.id || row._id
@@ -135,7 +132,7 @@ export default function PMLog() {
             {!loading && displayRows.map((row, i) => (
               <tr key={row._id || row.id || i}>
                 <td className="text-xs whitespace-nowrap" style={{color:'var(--text-400)'}}>
-                  {getLogTime(row) ? format(new Date(getLogTime(row)), 'dd/MM/yy HH:mm') : '—'}
+                  {formatSafeDate(getLogTime(row), 'dd/MM/yy HH:mm')}
                 </td>
                 <td className="font-semibold">{row.RunNo}</td>
                 <td className="font-mono text-xs">{row.Machine_KI || '—'}</td>

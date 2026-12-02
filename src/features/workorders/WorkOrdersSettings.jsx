@@ -1,7 +1,14 @@
 import { Check, Target } from 'lucide-react'
 
 // Settings tab content moved verbatim from WorkOrders (props only).
-export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSettings, user }) {
+export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSettings, user, canEdit = true }) {
+  const handleKpiInput = (key) => (e) => {
+    setDraftKpi({ ...draftKpi, [key]: e.target.value })
+  }
+  const normalizeKpiBlur = (key, fallback) => (e) => {
+    const parsed = parseFloat(e.target.value)
+    setDraftKpi({ ...draftKpi, [key]: Number.isFinite(parsed) && parsed > 0 ? parsed : fallback })
+  }
   return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* KPI SLA Target Configuration */}
@@ -27,7 +34,9 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     min="0.1"
                     step="0.5"
                     value={draftKpi.REPAIR}
-                    onChange={(e) => setDraftKpi({ ...draftKpi, REPAIR: parseFloat(e.target.value) || 1.0 })}
+                    onChange={handleKpiInput('REPAIR')}
+                    onBlur={normalizeKpiBlur('REPAIR', 1.0)}
+                    disabled={!canEdit}
                     className="input font-mono font-bold text-sm"
                   />
                   <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -42,7 +51,9 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     min="0.1"
                     step="0.5"
                     value={draftKpi.DESIGN}
-                    onChange={(e) => setDraftKpi({ ...draftKpi, DESIGN: parseFloat(e.target.value) || 3.0 })}
+                    onChange={handleKpiInput('DESIGN')}
+                    onBlur={normalizeKpiBlur('DESIGN', 3.0)}
+                    disabled={!canEdit}
                     className="input font-mono font-bold text-sm"
                   />
                   <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -57,7 +68,9 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     min="0.1"
                     step="0.5"
                     value={draftKpi.PM}
-                    onChange={(e) => setDraftKpi({ ...draftKpi, PM: parseFloat(e.target.value) || 2.0 })}
+                    onChange={handleKpiInput('PM')}
+                    onBlur={normalizeKpiBlur('PM', 2.0)}
+                    disabled={!canEdit}
                     className="input font-mono font-bold text-sm"
                   />
                   <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -72,22 +85,26 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     min="0.1"
                     step="0.5"
                     value={draftKpi.SETUP ?? 1.0}
-                    onChange={(e) => setDraftKpi({ ...draftKpi, SETUP: parseFloat(e.target.value) || 1.0 })}
+                    onChange={handleKpiInput('SETUP')}
+                    onBlur={normalizeKpiBlur('SETUP', 1.0)}
+                    disabled={!canEdit}
                     className="input font-mono font-bold text-sm"
                   />
                   <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
                 </div>
               </div>
 
-              <div className="pt-2">
-                <button
-                  onClick={handleSaveKpiSettings}
-                  className="btn-primary w-full py-2.5"
-                >
-                  <Check size={14} />
-                  <span>บันทึกเป้าหมาย KPI ทั้งหมด</span>
-                </button>
-              </div>
+              {canEdit && (
+                <div className="pt-2">
+                  <button
+                    onClick={handleSaveKpiSettings}
+                    className="btn-primary w-full py-2.5"
+                  >
+                    <Check size={14} />
+                    <span>บันทึกเป้าหมาย KPI ทั้งหมด</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

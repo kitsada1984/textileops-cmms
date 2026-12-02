@@ -10,9 +10,9 @@
 import { db } from '../../api/dbClient'
 import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
-import { normalizeRepairRecord } from './repairNormalizer'
+import { normalizeRepairRecord, encodeRepairProblemDescription } from './repairNormalizer'
 import { buildRepairWorkOrderPayload, durationHoursBetween } from './repairWorkOrderSync'
-import { isFinishedStatusValue, parseStatusHistory } from './statusHistory'
+import { isFinishedStatusValue, parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
 import {
   dispatchNewRepairNotification,
   dispatchTechnicianAssignedNotification,
@@ -69,13 +69,18 @@ export const REPAIR_REQUEST_COLUMNS = new Set([
  * @param {object} payload
  * @returns {object} Clean payload with only valid column keys
  */
+const REPAIR_NULLABLE_EMPTY_FIELDS = new Set(['approved_at', 'completed_at', 'KI', 'roll_no'])
+
 export function sanitizeRepairRequestPayload(payload) {
   if (!payload || typeof payload !== 'object') return {}
   const sanitized = {}
   for (const [key, value] of Object.entries(payload)) {
-    if (REPAIR_REQUEST_COLUMNS.has(key)) {
-      sanitized[key] = value
+    if (!REPAIR_REQUEST_COLUMNS.has(key)) continue
+    if (REPAIR_NULLABLE_EMPTY_FIELDS.has(key) && typeof value === 'string' && value.trim() === '') {
+      sanitized[key] = null
+      continue
     }
+    sanitized[key] = value
   }
   return sanitized
 }
@@ -138,8 +143,16 @@ function emitRepairTableChange(eventType, payload = {}) {
 export async function createRepairRequest(rawPayload, options = {}) {
   const { cylinder = null, skipNotification = false } = options
   const isEasy = rawPayload.repair_type === 'EASY' || rawPayload.status === 'APPROVED'
+  const preparedPayload = isEasy && (!rawPayload.status || rawPayload.status === 'PENDING')
+    ? {
+        ...rawPayload,
+        status: 'APPROVED',
+        approved_by: rawPayload.approved_by || 'ผู้แจ้งซ่อม (งานง่าย)',
+        approved_at: rawPayload.approved_at || new Date().toISOString(),
+      }
+    : rawPayload
 
-  const { data: insertedData, effectivePayload } = await runWithSchemaRetry(rawPayload, (payload) =>
+  const { data: insertedData, effectivePayload } = await runWithSchemaRetry(preparedPayload, (payload) =>
     db.from('repair_requests').insert(payload).select().single()
   )
 
@@ -152,7 +165,7 @@ export async function createRepairRequest(rawPayload, options = {}) {
     machine_mc: cylinder?.NewMC || rawPayload.machine_mc || insertedData?.machine_mc,
     cylinder_serial: rawPayload.cylinder_serial || cylinder?.Serial_NOW || insertedData?.cylinder_serial,
     technician_name: isEasy ? (rawPayload.technician_name || insertedData?.technician_name) : insertedData?.technician_name,
-    status: isEasy ? 'APPROVED' : (insertedData?.status || 'PENDING'),
+    status: insertedData?.status || preparedPayload.status || (isEasy ? 'APPROVED' : 'PENDING'),
     approved_by: isEasy ? (rawPayload.approved_by || 'ผู้แจ้งซ่อม (งานง่าย)') : insertedData?.approved_by,
   })
 
@@ -251,9 +264,28 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
+  let resolvedProblemDesc = completionPayload.problem_description
+  if (!resolvedProblemDesc && (updatedData?.problem_description || updatedData?.raw_problem_description)) {
+    const existingNorm = normalizeRepairRecord(updatedData)
+    const nextHist = appendStatusHistoryEntry(parseStatusHistory(updatedData), targetRepairStatus, {
+      nowIso,
+      techNames: payload.completed_by || updatedData.technician_name || '',
+    })
+    resolvedProblemDesc = encodeRepairProblemDescription(existingNorm.problem_description || '', {
+      Design: existingNorm.Design,
+      KI: existingNorm.KI,
+      roll_no: existingNorm.roll_no,
+      priority: existingNorm.priority,
+      repair_type: existingNorm.repair_type,
+      problem_cause: existingNorm.problem_cause,
+      status_history: nextHist,
+    })
+  }
+
   const normalized = normalizeRepairRecord({
     ...(updatedData || {}),
     ...payload,
+    ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
 
   emitRepairTableChange('UPDATE', { new: normalized })
@@ -277,8 +309,11 @@ export async function updateRepairRequest(id, updatePayload) {
   const cleanPayload = sanitizeRepairRequestPayload(updatePayload)
   delete cleanPayload.id
 
+  const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
+  const idField = isReqNo ? 'request_no' : 'id'
+
   const { data: updatedData } = await runWithSchemaRetry(cleanPayload, (p) =>
-    db.from('repair_requests').update(p).eq('id', id).select().single()
+    db.from('repair_requests').update(p).eq(idField, id).select().single()
   )
 
   const normalized = normalizeRepairRecord({
@@ -303,9 +338,9 @@ function parseCommentJson(raw) {
 }
 
 function matchesWoCode(wo, reqNoUpper, reqIdStr) {
-  const woId = String(wo.WO_ID || wo.Job_ID || wo.wo_id || wo.id || '').trim().toUpperCase()
+  const woId = String(wo.WO_ID || wo.Job_ID || wo.wo_id || '').trim().toUpperCase()
   if (reqNoUpper && (woId === `WO-${reqNoUpper}` || woId === reqNoUpper)) return true
-  if (reqIdStr && (woId === `WO-${reqIdStr}` || woId === reqIdStr)) return true
+  if (reqIdStr && woId === `WO-${reqIdStr}`) return true
   return false
 }
 
@@ -348,7 +383,7 @@ async function resolveTargetRepairRecord(id, targetRecord, repairRequestApi) {
 
 async function deleteMatchingWorkOrders(workOrderApi, linkCriteria) {
   if (!workOrderApi || typeof workOrderApi.list !== 'function') return []
-  const allWOs = await workOrderApi.list().catch(() => [])
+  const allWOs = await workOrderApi.list()
   const matching = (Array.isArray(allWOs) ? allWOs : []).filter((wo) => isWorkOrderLinkedToRepair(wo, linkCriteria))
   if (typeof workOrderApi.delete !== 'function') return []
 
@@ -432,14 +467,17 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const cleanTechName = techName || (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : '')
   const startIso = savedRecord.approved_at || savedRecord.created_at || existingWo?.StartTime || existingWo?.DateStart || new Date().toISOString()
   const endIso = isClosed ? (savedRecord.completed_at || existingWo?.EndTime || existingWo?.DateEnd || new Date().toISOString()) : ''
-  const durationHours = targetStatus === 'COMPLETED' ? (savedRecord.net_working_hours ?? durationHoursBetween(startIso, endIso)) : 0
-  const detail = savedRecord.repair_details || fallback.repair_details || existingWo?.Detail || ''
-
   const existingMeta = existingWo ? parseCommentJson(existingWo.Comment) : null
+  const computedDuration = durationHoursBetween(startIso, endIso)
+  const rawNetHours = savedRecord.net_working_hours ?? existingMeta?.net_working_hours ?? (Number.isFinite(computedDuration) ? computedDuration : 0)
+  const durationHours = targetStatus === 'COMPLETED' ? (Number.isFinite(Number(rawNetHours)) ? Number(rawNetHours) : 0) : 0
+  const detail = savedRecord.repair_details || fallback.repair_details || existingMeta?.detail || existingWo?.Detail || ''
+
   const repairHistory = parseStatusHistory(savedRecord)
   const woHistory = existingWo ? parseStatusHistory(existingWo) : []
   const mergedHistory = repairHistory.length >= woHistory.length ? repairHistory : woHistory
   const extraComment = {
+    ...(existingMeta && typeof existingMeta === 'object' ? existingMeta : {}),
     ...(Array.isArray(existingMeta?.daily_logs) && existingMeta.daily_logs.length > 0 ? { daily_logs: existingMeta.daily_logs } : {}),
     ...(Array.isArray(existingMeta?.interruption_logs) && existingMeta.interruption_logs.length > 0 ? { interruption_logs: existingMeta.interruption_logs } : {}),
     ...(mergedHistory.length > 0 ? { status_history: mergedHistory } : {}),
@@ -460,7 +498,7 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
 }
 
 async function findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId) {
-  const existingWOs = await workOrderApi.list().catch(() => [])
+  const existingWOs = await workOrderApi.list()
   if (!Array.isArray(existingWOs)) return null
   return existingWOs.find((wo) => isWorkOrderLinkedToRepair(wo, { reqNo, reqId })) || null
 }
@@ -588,6 +626,9 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   const nextStatus = mapWorkOrderStatusToRepairStatus(workOrder.Status)
   const currentUpper = String(targetRepair.status || '').trim().toUpperCase()
   const isGateLocked = currentUpper === 'PENDING' || currentUpper === 'REJECTED'
+  if (isGateLocked) {
+    return { action: 'noop', record: targetRepair }
+  }
 
   const nextIsFinished = nextStatus ? isFinishedStatusValue(nextStatus) : isFinishedStatusValue(currentUpper)
   const wasCompleted = currentUpper === 'COMPLETED'
@@ -598,8 +639,26 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
 
   const patch = {}
-  if (nextStatus && !isGateLocked && targetRepair.status !== nextStatus) {
+  if (nextStatus && targetRepair.status !== nextStatus) {
     patch.status = nextStatus
+    const existingHist = parseStatusHistory(targetRepair)
+    const updatedHist = appendStatusHistoryEntry(existingHist, nextStatus, {
+      nowIso: new Date().toISOString(),
+      techNames: cleanedTech || targetRepair.technician_name || '',
+    })
+    const normalizedTarget = normalizeRepairRecord(targetRepair)
+    patch.problem_description = encodeRepairProblemDescription(
+      normalizedTarget.problem_description || targetRepair.problem_description || '',
+      {
+        Design: normalizedTarget.Design,
+        KI: normalizedTarget.KI,
+        roll_no: normalizedTarget.roll_no,
+        priority: normalizedTarget.priority,
+        repair_type: normalizedTarget.repair_type,
+        problem_cause: causeVal || normalizedTarget.problem_cause,
+        status_history: updatedHist,
+      }
+    )
   }
   if (rawTech !== undefined && !['-', '—', '--'].includes(techVal) && (targetRepair.technician_name || '') !== cleanedTech) {
     if (cleanedTech || nextStatus === 'WAITING_TECH') {

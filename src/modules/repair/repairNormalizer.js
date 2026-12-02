@@ -38,17 +38,17 @@ export function normalizeRepairRecord(row) {
   }
 
   // 2. Try extracting from text banner: [ข้อมูลผลิต | Design: ... | KI: ... | เลขม้วน: ...]
-  const textMatch = rawProb.match(/\[ข้อมูลผลิต\s*\|\s*Design:\s*([^|]*?)\s*\|\s*KI:\s*([^|]*?)\s*\|\s*เลขม้วน:\s*([^\]]*?)\]/)
+  const textMatch = rawProb.match(/\[ข้อมูลผลิต\s*\|\s*Design:\s*(.*?)\s*\|\s*KI:\s*(.*?)\s*\|\s*เลขม้วน:\s*(.*?)\](?=\r?\n|$)/)
   if (textMatch) {
     if (!design && textMatch[1] && textMatch[1] !== '—') design = textMatch[1].trim()
     if ((ki === '' || ki === undefined || ki === null) && textMatch[2] && textMatch[2] !== '—') ki = textMatch[2].trim()
     if (!roll && textMatch[3] && textMatch[3] !== '—') roll = textMatch[3].trim()
-    cleanProb = cleanProb.replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\]]*?\]\n?/, '').trim()
+    cleanProb = cleanProb.replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\r\n]*?\](?=\r?\n|$)\r?\n?/, '').trim()
   }
 
   return {
     ...row,
-    repair_type: repair_type || (row.status === 'APPROVED' && row.technician_name ? 'EASY' : (row.status === 'PENDING' ? 'COMPLEX' : 'EASY')),
+    repair_type: repair_type || (row.approved_by?.includes('งานง่าย') ? 'EASY' : 'COMPLEX'),
     Design: design,
     design: design,
     KI: ki,
@@ -59,7 +59,7 @@ export function normalizeRepairRecord(row) {
     problem_cause: cause,
     ProblemCause: cause,
     ...(statusHistory.length > 0 ? { status_history: statusHistory } : {}),
-    problem_description: cleanProb || rawProb,
+    problem_description: cleanProb || (rawProb.includes('<!--PROD:') ? '' : rawProb),
     raw_problem_description: rawProb,
   }
 }
@@ -71,7 +71,7 @@ export function normalizeRepairRecord(row) {
 export function encodeRepairProblemDescription(problemText, { Design, KI, roll_no, priority, repair_type, problem_cause, status_history } = {}) {
   const cleanText = String(problemText || '')
     .replace(/<!--PROD:\{.*?\}-->\n?/, '')
-    .replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\]]*?\]\n?/, '')
+    .replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\r\n]*?\](?=\r?\n|$)\r?\n?/, '')
     .trim()
 
   const metaObj = {
@@ -79,7 +79,7 @@ export function encodeRepairProblemDescription(problemText, { Design, KI, roll_n
     KI: KI !== undefined && KI !== null && KI !== '' ? KI : '',
     roll_no: roll_no || '',
     priority: priority || 'ปกติ',
-    repair_type: repair_type || 'EASY',
+    ...(repair_type ? { repair_type } : {}),
   }
   if (problem_cause) {
     metaObj.problem_cause = problem_cause

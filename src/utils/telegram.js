@@ -186,7 +186,7 @@ function buildRepairDetailLines(request, cylinder) {
 export async function notifySupervisor(request, cylinder, isEasyRepair = false) {
   const cfg     = await loadTelegramSettingsDB()
   const baseUrl = getAppBaseUrl()
-  const serial  = encodeURIComponent(request.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '')
+  const serial  = encodeURIComponent(request.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || request.machine_mc || 'unknown')
   const reqId   = encodeURIComponent(request.id || request._id || '')
   const approveLink = `${baseUrl}/repair/${serial}?req=${reqId}&step=approve`
   const viewLink    = `${baseUrl}/repair/${serial}?req=${reqId}&step=view`
@@ -216,7 +216,7 @@ export async function notifySupervisor(request, cylinder, isEasyRepair = false) 
 export async function notifyTechnician(request) {
   const cfg      = await loadTelegramSettingsDB()
   const baseUrl  = getAppBaseUrl()
-  const serial   = encodeURIComponent(request.cylinder_serial || '')
+  const serial   = encodeURIComponent(request.cylinder_serial || request.machine_mc || 'unknown')
   const reqId    = encodeURIComponent(request.id || request._id || '')
   const completeLink = `${baseUrl}/repair/${serial}?req=${reqId}&step=complete`
 

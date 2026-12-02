@@ -184,7 +184,8 @@ export function WorkOrdersRecords({
           <GoogleSheetSyncButton
             sheetName={exportConfig.sheetName}
             columns={exportConfig.columns}
-            fetchRows={workOrderList}
+            rows={filteredJobs}
+            totalCount={filteredJobs.length}
             valueGetters={exportConfig.valueGetters}
             className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
           />

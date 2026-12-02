@@ -91,6 +91,14 @@ export async function onRequestPost({ request, env }) {
       })
     }
 
+    if (body.type === 'repair_complete') {
+      const res = await dispatchServerRepairNotification(db, env, 'complete', body.request || body.record)
+      return new Response(JSON.stringify(res), {
+        status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
+    }
+
     if (body.type === 'pm_report' || body.type === 'center_check') {
       const res = await dispatchServerPMNotification(db, env, body.record || body.request || body.data)
       return new Response(JSON.stringify(res), {

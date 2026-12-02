@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { format, addDays, differenceInCalendarDays, startOfDay } from 'date-fns'
+import { addDaysFormattedSafe, parseValidDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { AuditLogAPI, CylinderAPI, PMPlanAPI, CenterCheckAPI, PM_TYPE, PM_STATUS, WO_PRIORITY, countWorkingDaysExcludingSundays } from '../../api/entities'
@@ -328,7 +329,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       // Always prioritize the latest Center Check inspection date!
       const resolvedLastDate = latestCC?.doc_date || existing?.Last_PM_Date || ''
       const resolvedNextDate = resolvedLastDate
-        ? format(addDays(new Date(resolvedLastDate), frequencyValue), 'yyyy-MM-dd')
+        ? addDaysFormattedSafe(resolvedLastDate, frequencyValue, 'yyyy-MM-dd', existing?.Next_PM_Date || '')
         : (existing?.Next_PM_Date || '')
 
       const resolvedTech = latestCC?.mechanic || existing?.Assigned_Tech || 'ช.หนึ่ง'
@@ -659,7 +660,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         if (latestCC) {
           const currentLastDate = plan.Last_PM_Date || ''
           const cycleDays = Number(plan.Frequency_Value) || Number(plan.PM_Type) || 30
-          const computedNextDate = format(addDays(new Date(latestCC.doc_date), cycleDays), 'yyyy-MM-dd')
+          const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', plan.Next_PM_Date || '')
 
           if (currentLastDate !== latestCC.doc_date || plan.Next_PM_Date !== computedNextDate) {
             const planId = plan.id || plan._id
@@ -1051,7 +1052,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     const newDays = Number(selectedValue)
     if (!newDays || newDays <= 0) return
 
-    const baseDate = row.Last_PM_Date ? new Date(row.Last_PM_Date) : startOfDay(new Date())
+    const baseDate = parseValidDate(row.Last_PM_Date) || startOfDay(new Date())
     const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
 
     const oldRow = row

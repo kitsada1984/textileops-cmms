@@ -281,5 +281,24 @@ describe('workOrderTechAvailability', () => {
       })
       expect(mapEasy['ช่างหนึ่ง'].isBusy).toBe(false)
     })
+
+    it('locks technician on APPROVED COMPLEX repair requests even when DB row lacks repair_type column', () => {
+      const mapComplex = buildTechnicianAvailabilityMap({
+        technicians: registeredTechs,
+        allJobs: [],
+        repairRequests: [
+          {
+            id: 'rr-complex-approved',
+            status: 'APPROVED',
+            approved_by: 'หัวหน้าช่าง',
+            approval_notes: 'อนุมัติด่วน',
+            machine_mc: 'MC-08',
+            technician_name: 'ช่างหนึ่ง, ช่างสอง',
+          },
+        ],
+      })
+      expect(mapComplex['ช่างหนึ่ง'].isBusy).toBe(true)
+      expect(mapComplex['ช่างสอง'].isBusy).toBe(true)
+    })
   })
 })

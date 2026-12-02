@@ -292,7 +292,12 @@ export default function StockMovement() {
     const part = code
       ? findExistingSparePart(parts, code, loc.toLowerCase(), { strictLocation: Boolean(loc) })
       : null
-    if (!part) return
+    if (!part) {
+      if (form.Qty_Before !== 0 || form.Qty_After !== 0) {
+        setForm((prev) => ({ ...prev, Qty_Before: 0, Qty_After: getSignedStockDelta(prev.TXN_Type, prev.Qty_Change) }))
+      }
+      return
+    }
 
     const editId = form.id || form._id
     const originalTxn = editId ? data.find((tx) => (tx.id || tx._id) === editId) : null
@@ -463,7 +468,7 @@ export default function StockMovement() {
     setSaving(true)
     const isEdit = !!(form._id || form.id)
     try {
-      let finalPayload = { ...form }
+      let finalPayload = { ...form, Date: form.created_date }
       const dateObj = parseStockDateInput(form.created_date)
       if (!isEdit) {
         const { before, after, partId } = await applyMovementToSparePart(form)
@@ -506,8 +511,12 @@ export default function StockMovement() {
     setSaving(false)
   }
 
+  const [deletingTxnId, setDeletingTxnId] = useState(null)
+
   const del = async (id) => {
+    if (deletingTxnId) return
     if (!confirm('ยืนยันการลบรายการเคลื่อนไหวสต๊อกนี้?')) return
+    setDeletingTxnId(id)
     try {
       const targetTxn = data.find((tx) => (tx.id || tx._id) === id)
       if (targetTxn) {
@@ -517,6 +526,8 @@ export default function StockMovement() {
       toast.success('ลบรายการสำเร็จ')
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
+    } finally {
+      setDeletingTxnId(null)
     }
   }
 
@@ -750,8 +761,9 @@ export default function StockMovement() {
                         {canDelete && (
                           <button
                             type="button"
+                            disabled={!!deletingTxnId}
                             onClick={() => del(tx._id || tx.id)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors disabled:opacity-40"
                             title="ลบรายการ"
                           >
                             <Trash2 size={13} />

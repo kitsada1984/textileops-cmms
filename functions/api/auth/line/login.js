@@ -182,7 +182,16 @@ export async function onRequestGet(context) {
     env?.LINE_CHANNEL_ID ||
     ''
 
-  const returnTo = urlObj.searchParams.get('return_to') || '/'
+  const rawReturnTo = urlObj.searchParams.get('return_to') || '/'
+  let returnTo = '/'
+  try {
+    const parsedReturn = new URL(rawReturnTo, urlObj.origin)
+    if (parsedReturn.origin === urlObj.origin) {
+      returnTo = `${parsedReturn.pathname}${parsedReturn.search}${parsedReturn.hash}` || '/'
+    }
+  } catch {
+    returnTo = '/'
+  }
 
   // Create a 6-digit session code for Webhook / QR Login via LINE Official Account (@418mmtcs)
   const sessionCode = generateShortCode(6)
