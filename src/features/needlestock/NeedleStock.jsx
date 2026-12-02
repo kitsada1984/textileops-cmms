@@ -485,25 +485,25 @@ export default function NeedleStock() {
   const renderGradeBadge = (grade) => {
     if (grade === 'เกรด A') {
       return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30">
           เกรด A
         </span>
       )
     } else if (grade === 'เกรด B') {
       return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 border border-blue-300">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-500/15 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-500/30">
           เกรด B
         </span>
       )
     } else if (grade === 'รอคัดแยก') {
       return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30">
           รอคัดแยก
         </span>
       )
     }
     return (
-      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-300">
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 dark:bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-500/30">
         ปลดระวาง
       </span>
     )
@@ -642,7 +642,7 @@ export default function NeedleStock() {
           <button
             type="button"
             onClick={() => setGrozRefModalOpen(true)}
-            className="px-3 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
+            className="px-3 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30 transition flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
             title="ดูตารางอ้างอิงรหัสเข็ม & ซิงเกอร์ Groz-Beckert แยกตามผู้ผลิต รุ่น และเครื่องจักร"
           >
             <span>📘 ตารางรหัสเข็ม Groz</span>
@@ -702,16 +702,16 @@ export default function NeedleStock() {
 
         {/* LOW STOCK ALERT BANNER */}
         {kpis.lowStockCount > 0 && (
-          <div className="bg-amber-50 border border-amber-300/80 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between text-xs sm:text-sm text-amber-900 shadow-xs">
+          <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-300/80 dark:border-amber-500/30 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between text-xs sm:text-sm text-amber-900 dark:text-amber-200 shadow-xs">
             <div className="flex items-center space-x-3">
-              <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-4 h-4" />
               </div>
               <div>
                 <p className="font-bold">
-                  แจ้งเตือนสต็อกเข็มเหลือน้อย: พบ <span className="underline font-extrabold text-amber-950">{kpis.lowStockCount}</span> ชุดเข็มที่ต่ำกว่าเกณฑ์ขั้นต่ำ (&le; 100 เล่ม)
+                  แจ้งเตือนสต็อกเข็มเหลือน้อย: พบ <span className="underline font-extrabold text-amber-950 dark:text-amber-100">{kpis.lowStockCount}</span> ชุดเข็มที่ต่ำกว่าเกณฑ์ขั้นต่ำ (&le; 100 เล่ม)
                 </p>
-                <p className="text-[11px] text-amber-700 mt-0.5">ควรตรวจสอบเพื่อจัดเตรียมสั่งซื้อหรือส่งคัดเกรดเพิ่ม</p>
+                <p className="text-[11px] text-amber-700 dark:text-amber-300/80 mt-0.5">ควรตรวจสอบเพื่อจัดเตรียมสั่งซื้อหรือส่งคัดเกรดเพิ่ม</p>
               </div>
             </div>
             <button
@@ -749,15 +749,15 @@ export default function NeedleStock() {
             {loading ? (
               <div className="py-20 text-center">
                 <div className="inline-block animate-spin w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full mb-3"></div>
-                <p className="text-sm text-slate-500">กำลังโหลดข้อมูลประวัติเข็ม...</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400">กำลังโหลดข้อมูลประวัติเข็ม...</p>
               </div>
             ) : filteredSets.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
-                <div className="w-14 h-14 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center shadow-xs">
+                <div className="w-14 h-14 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl flex items-center justify-center mx-auto mb-3">
                   <Package className="w-8 h-8 opacity-60" />
                 </div>
-                <h4 className="text-base font-semibold text-slate-700">ไม่พบข้อมูลชุดเข็ม</h4>
-                <p className="text-xs text-slate-400 mt-1">ลองปรับเปลี่ยนตัวกรอง หรือคลิก "เพิ่มชุดเข็มใหม่"</p>
+                <h4 className="text-base font-semibold text-slate-700 dark:text-slate-200">ไม่พบข้อมูลชุดเข็ม</h4>
+                <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">ลองปรับเปลี่ยนตัวกรอง หรือคลิก "เพิ่มชุดเข็มใหม่"</p>
               </div>
             ) : viewMode === 'grid' ? (
               /* GRID CARDS VIEW */
@@ -773,28 +773,32 @@ export default function NeedleStock() {
                   return (
                     <div
                       key={item.id || item.setId}
-                      className={`bg-white rounded-2xl border ${
-                        isLowStock ? 'border-amber-300 ring-1 ring-amber-100' : isOutOfStock ? 'border-rose-300 ring-1 ring-rose-100' : 'border-slate-200/90'
+                      className={`bg-white dark:bg-slate-900 rounded-2xl border ${
+                        isLowStock
+                          ? 'border-amber-300 dark:border-amber-500/40 ring-1 ring-amber-100 dark:ring-amber-500/20'
+                          : isOutOfStock
+                          ? 'border-rose-300 dark:border-rose-500/40 ring-1 ring-rose-100 dark:ring-rose-500/20'
+                          : 'border-slate-200/90 dark:border-slate-800'
                       } shadow-xs hover:shadow-md transition overflow-hidden flex flex-col`}
                     >
                       {/* Card Header */}
-                      <div className="p-4 border-b border-slate-100 flex justify-between items-start">
+                      <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-start">
                         <div>
                           <div className="flex items-center space-x-2">
-                            <span className="text-xs font-mono font-bold text-slate-400">{item.setId}</span>
-                            <span className="px-2 py-0.5 bg-slate-100 text-slate-700 font-bold rounded-md text-xs">{item.machineId || 'ไม่ระบุ'}</span>
-                            <span className="text-xs text-slate-500 font-medium">{item.machineType} • {item.gauge}</span>
+                            <span className="text-xs font-mono font-bold text-slate-400 dark:text-slate-500">{item.setId}</span>
+                            <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-md text-xs">{item.machineId || 'ไม่ระบุ'}</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">{item.machineType} • {item.gauge}</span>
                           </div>
-                          <h4 className="text-sm font-bold text-slate-800 mt-1.5 line-clamp-1" title={item.needleModel}>
+                          <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 mt-1.5 line-clamp-1" title={item.needleModel}>
                             {item.needleModel}
                           </h4>
                           <div className="flex items-center space-x-1.5 mt-0.5">
-                            <span className="text-[11px] text-slate-400">{item.brand || 'MAYER&CIE'}</span>
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500">{item.brand || 'MAYER&CIE'}</span>
                             {item.location && (
                               <>
-                                <span className="text-[10px] text-slate-300">•</span>
-                                <span className="inline-flex items-center text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 max-w-[140px] truncate" title={item.location}>
-                                  <MapPin className="w-2.5 h-2.5 mr-0.5 text-emerald-600 shrink-0" />
+                                <span className="text-[10px] text-slate-300 dark:text-slate-600">•</span>
+                                <span className="inline-flex items-center text-[10px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-200/60 dark:border-emerald-500/30 max-w-[140px] truncate" title={item.location}>
+                                  <MapPin className="w-2.5 h-2.5 mr-0.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                   <span className="truncate">{item.location}</span>
                                 </span>
                               </>
@@ -805,12 +809,12 @@ export default function NeedleStock() {
                         <div className="flex flex-col items-end space-y-1">
                           {renderGradeBadge(item.grade)}
                           {isOutOfStock && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold border border-rose-200">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-rose-100 dark:bg-rose-500/15 text-rose-800 dark:text-rose-300 font-bold border border-rose-200 dark:border-rose-500/30">
                               หมดสต็อก
                             </span>
                           )}
                           {isLowStock && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold border border-amber-200">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold border border-amber-200 dark:border-amber-500/30">
                               สต็อกเหลือน้อย
                             </span>
                           )}
@@ -822,7 +826,7 @@ export default function NeedleStock() {
                         {/* Image Preview Thumbnail */}
                         <div
                           onClick={() => openGallery(item)}
-                          className="relative h-36 bg-slate-100 rounded-xl overflow-hidden cursor-pointer group flex items-center justify-center"
+                          className="relative h-36 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-hidden cursor-pointer group flex items-center justify-center"
                         >
                           {hasImages ? (
                             <>
@@ -847,7 +851,7 @@ export default function NeedleStock() {
                               )}
                             </>
                           ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 group-hover:text-slate-600 transition">
+                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition">
                               <Camera className="w-8 h-8 mb-1 opacity-50" />
                               <span className="text-[11px]">คลิกเพื่อดู/เพิ่มรูปภาพ</span>
                             </div>
@@ -856,38 +860,38 @@ export default function NeedleStock() {
 
                         {/* Specs Grid */}
                         <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="bg-slate-50 p-2 rounded-xl">
-                            <p className="text-[10px] text-slate-400">สภาพการสึกหรอ</p>
-                            <p className="font-semibold text-slate-700 mt-0.5 line-clamp-1">{item.conditionDetail || '-'}</p>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-xl">
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500">สภาพการสึกหรอ</p>
+                            <p className="font-semibold text-slate-700 dark:text-slate-200 mt-0.5 line-clamp-1">{item.conditionDetail || '-'}</p>
                           </div>
-                          <div className="bg-slate-50 p-2 rounded-xl">
-                            <p className="text-[10px] text-slate-400">จำนวนคงเหลือ</p>
-                            <p className={`font-bold ${isOutOfStock ? 'text-rose-600' : isLowStock ? 'text-amber-600' : 'text-sky-600'} mt-0.5`}>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-xl">
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500">จำนวนคงเหลือ</p>
+                            <p className={`font-bold ${isOutOfStock ? 'text-rose-600 dark:text-rose-400' : isLowStock ? 'text-amber-600 dark:text-amber-400' : 'text-sky-600 dark:text-sky-400'} mt-0.5`}>
                               {qty.toLocaleString()} เล่ม
                             </p>
                           </div>
                         </div>
 
                         {/* Location Row */}
-                        <div className="flex items-center space-x-2 text-xs bg-slate-50 border border-slate-200/70 px-2.5 py-1.5 rounded-xl min-h-[44px]">
-                          <MapPin className={`w-3.5 h-3.5 ${item.location ? 'text-emerald-600' : 'text-slate-300'} shrink-0`} />
-                          <span className="text-[11px] text-slate-400 shrink-0">ตำแหน่งจัดเก็บ:</span>
-                          <span className="font-semibold text-slate-700 truncate">{item.location || 'ไม่ระบุ'}</span>
+                        <div className="flex items-center space-x-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-1.5 rounded-xl min-h-[44px]">
+                          <MapPin className={`w-3.5 h-3.5 ${item.location ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-600'} shrink-0`} />
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">ตำแหน่งจัดเก็บ:</span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">{item.location || 'ไม่ระบุ'}</span>
                         </div>
 
                         {item.remarks && (
-                          <p className="text-[11px] text-slate-500 bg-amber-50/60 border border-amber-100 p-2 rounded-xl">
-                            <strong className="text-amber-800">หมายเหตุ:</strong> {item.remarks}
+                          <p className="text-[11px] text-slate-500 dark:text-slate-300 bg-amber-50/60 dark:bg-amber-500/10 border border-amber-100 dark:border-amber-500/20 p-2 rounded-xl">
+                            <strong className="text-amber-800 dark:text-amber-300">หมายเหตุ:</strong> {item.remarks}
                           </p>
                         )}
                       </div>
 
                       {/* Card Footer Actions */}
-                      <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs gap-1">
+                      <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs gap-1">
                         <button
                           type="button"
                           onClick={() => openTimeline(item)}
-                          className="px-2.5 py-1.5 text-slate-600 hover:text-sky-600 font-medium flex items-center space-x-1 transition cursor-pointer"
+                          className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 font-medium flex items-center space-x-1 transition cursor-pointer"
                           title="ดูประวัติการเคลื่อนไหว"
                         >
                           <History className="w-3.5 h-3.5" />
@@ -898,7 +902,7 @@ export default function NeedleStock() {
                           <button
                             type="button"
                             onClick={() => openStockModal(item)}
-                            className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 rounded-lg font-semibold shadow-xs transition flex items-center space-x-1 cursor-pointer"
+                            className="px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 rounded-lg font-semibold shadow-xs transition flex items-center space-x-1 cursor-pointer"
                             title="ทำรายการสต็อก (เบิกออก / รับเข้า / ตัดยอด / ตัดทิ้ง)"
                           >
                             <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -907,7 +911,7 @@ export default function NeedleStock() {
                           <button
                             type="button"
                             onClick={() => openUpdate(item)}
-                            className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-sky-500 text-slate-700 hover:text-sky-600 rounded-lg font-medium shadow-xs transition flex items-center space-x-1 cursor-pointer"
+                            className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-sky-500 text-slate-700 dark:text-slate-200 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg font-medium shadow-xs transition flex items-center space-x-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>ตรวจ/เกรด</span>
@@ -920,10 +924,10 @@ export default function NeedleStock() {
               </div>
             ) : (
               /* TABLE VIEW */
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                    <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                       <tr>
                         <th className="p-3.5">รหัสชุด</th>
                         <th className="p-3.5">รูปภาพ</th>
@@ -935,7 +939,7 @@ export default function NeedleStock() {
                         <th className="p-3.5 text-center">การจัดการ</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredSets.map(item => {
                         const hasImages = item.images && item.images.length > 0
                         const mainImg = hasImages ? extractImageUrl(item.images[0]) : ''
@@ -945,12 +949,12 @@ export default function NeedleStock() {
                         const isLowStock = qty > 0 && qty <= 100
 
                         return (
-                          <tr key={item.id || item.setId} className={`hover:bg-slate-50 transition ${isLowStock ? 'bg-amber-50/20' : ''}`}>
-                            <td className="p-3.5 font-mono text-xs font-semibold text-slate-500">{item.setId}</td>
+                          <tr key={item.id || item.setId} className={`hover:bg-slate-50 dark:hover:bg-slate-800/60 transition ${isLowStock ? 'bg-amber-50/20 dark:bg-amber-500/5' : ''}`}>
+                            <td className="p-3.5 font-mono text-xs font-semibold text-slate-500 dark:text-slate-400">{item.setId}</td>
                             <td className="p-3.5">
                               <div
                                 onClick={() => openGallery(item)}
-                                className="w-12 h-12 bg-slate-100 rounded-lg overflow-hidden cursor-pointer relative"
+                                className="w-12 h-12 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-hidden cursor-pointer relative"
                               >
                                 {hasImages ? (
                                   <>
@@ -968,40 +972,40 @@ export default function NeedleStock() {
                                     )}
                                   </>
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-slate-300">
+                                  <div className="w-full h-full flex items-center justify-center text-slate-300 dark:text-slate-600">
                                     <ImageIcon className="w-4 h-4" />
                                   </div>
                                 )}
                               </div>
                             </td>
                             <td className="p-3.5">
-                              <div className="font-bold text-slate-800">{item.machineId}</div>
-                              <div className="text-xs text-slate-400">{item.machineType} • {item.gauge}</div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100">{item.machineId}</div>
+                              <div className="text-xs text-slate-400 dark:text-slate-500">{item.machineType} • {item.gauge}</div>
                             </td>
                             <td className="p-3.5">
-                              <div className="font-medium text-slate-800">{item.needleModel}</div>
-                              <div className="text-xs text-slate-400">{item.remarks || item.brand || '-'}</div>
+                              <div className="font-medium text-slate-800 dark:text-slate-100">{item.needleModel}</div>
+                              <div className="text-xs text-slate-400 dark:text-slate-500">{item.remarks || item.brand || '-'}</div>
                             </td>
                             <td className="p-3.5">
                               <div>{renderGradeBadge(item.grade)}</div>
-                              <div className="text-xs text-slate-500 mt-1">{item.conditionDetail || '-'}</div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{item.conditionDetail || '-'}</div>
                             </td>
                             <td className="p-3.5">
                               {item.location && (
-                                <div className="inline-flex items-center space-x-1.5 text-xs text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/60">
-                                  <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <div className="inline-flex items-center space-x-1.5 text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200/60 dark:border-slate-700/60">
+                                  <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                   <span className="font-medium">{item.location}</span>
                                 </div>
                               )}
                             </td>
                             <td className="p-3.5 text-right">
-                              <div className={`font-bold ${isOutOfStock ? 'text-rose-600' : isLowStock ? 'text-amber-600' : 'text-sky-600'}`}>
+                              <div className={`font-bold ${isOutOfStock ? 'text-rose-600 dark:text-rose-400' : isLowStock ? 'text-amber-600 dark:text-amber-400' : 'text-sky-600 dark:text-sky-400'}`}>
                                 {qty.toLocaleString()}
                               </div>
                               {isOutOfStock ? (
-                                <span className="text-[10px] text-rose-600 font-semibold block">หมดสต็อก</span>
+                                <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold block">หมดสต็อก</span>
                               ) : isLowStock ? (
-                                <span className="text-[10px] text-amber-600 font-semibold block">สต็อกเหลือน้อย</span>
+                                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold block">สต็อกเหลือน้อย</span>
                               ) : null}
                             </td>
                             <td className="p-3.5 text-center">
@@ -1009,7 +1013,7 @@ export default function NeedleStock() {
                                 <button
                                   type="button"
                                   onClick={() => openStockModal(item)}
-                                  className="px-2 py-1 text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-semibold flex items-center space-x-1 cursor-pointer"
+                                  className="px-2 py-1 text-xs bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 rounded-lg font-semibold flex items-center space-x-1 cursor-pointer"
                                   title="ทำรายการสต็อก"
                                 >
                                   <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -1018,7 +1022,7 @@ export default function NeedleStock() {
                                 <button
                                   type="button"
                                   onClick={() => openTimeline(item)}
-                                  className="p-1.5 text-slate-500 hover:text-sky-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+                                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                                   title="ดูประวัติ"
                                 >
                                   <History className="w-4 h-4" />
@@ -1026,7 +1030,7 @@ export default function NeedleStock() {
                                 <button
                                   type="button"
                                   onClick={() => openUpdate(item)}
-                                  className="p-1.5 text-slate-500 hover:text-sky-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+                                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                                   title="อัปเดตเกรด"
                                 >
                                   <Edit3 className="w-4 h-4" />
@@ -1051,15 +1055,15 @@ export default function NeedleStock() {
             <SpareNeedleMonthlySummary spareRequests={spareRequests} />
 
             {/* Ledger Toolbar */}
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
               {/* Header Bar: บันทึกการเคลื่อนไหวสต็อกจากการเบิกเข็มที่สแกนผ่าน QR */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2">
-                  <QrCode className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <span className="text-xs sm:text-sm font-bold text-slate-800">
+                  <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
                     บันทึกการเคลื่อนไหวสต็อก & การเบิกเข็มที่สแกนผ่าน QR
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
                     เบิกผ่าน QR {qrSpareLogCount} รายการ
                   </span>
                 </div>
@@ -1072,7 +1076,7 @@ export default function NeedleStock() {
                     type="button"
                     onClick={() => setLedgerTypeFilter('all')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${
-                      ledgerTypeFilter === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ledgerTypeFilter === 'all' ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
                     ทั้งหมด
@@ -1083,13 +1087,13 @@ export default function NeedleStock() {
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
                       ledgerTypeFilter === 'qr_spare'
                         ? 'bg-indigo-600 text-white font-bold shadow-xs'
-                        : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                        : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30'
                     }`}
                   >
                     <QrCode className="w-3.5 h-3.5" />
                     <span>เบิกผ่าน QR (Spare)</span>
                     <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      ledgerTypeFilter === 'qr_spare' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'
+                      ledgerTypeFilter === 'qr_spare' ? 'bg-white/20 text-white' : 'bg-indigo-100 dark:bg-indigo-500/25 text-indigo-800 dark:text-indigo-200'
                     }`}>
                       {qrSpareLogCount}
                     </span>
@@ -1098,7 +1102,7 @@ export default function NeedleStock() {
                     type="button"
                     onClick={() => setLedgerTypeFilter('in')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1 ${
-                      ledgerTypeFilter === 'in' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'
+                      ledgerTypeFilter === 'in' ? 'bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 hover:text-emerald-700 dark:hover:text-emerald-300'
                     }`}
                   >
                     <ArrowDownLeft className="w-3.5 h-3.5" />
@@ -1108,7 +1112,7 @@ export default function NeedleStock() {
                     type="button"
                     onClick={() => setLedgerTypeFilter('out')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1 ${
-                      ledgerTypeFilter === 'out' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700'
+                      ledgerTypeFilter === 'out' ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-blue-500/15 hover:text-blue-700 dark:hover:text-blue-300'
                     }`}
                   >
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -1118,7 +1122,7 @@ export default function NeedleStock() {
                     type="button"
                     onClick={() => setLedgerTypeFilter('adjust')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1 ${
-                      ledgerTypeFilter === 'adjust' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-amber-50 hover:text-amber-800'
+                      ledgerTypeFilter === 'adjust' ? 'bg-amber-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-amber-50 dark:hover:bg-amber-500/15 hover:text-amber-800 dark:hover:text-amber-300'
                     }`}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1128,7 +1132,7 @@ export default function NeedleStock() {
                     type="button"
                     onClick={() => setLedgerTypeFilter('scrap')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1 ${
-                      ledgerTypeFilter === 'scrap' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-700'
+                      ledgerTypeFilter === 'scrap' ? 'bg-rose-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300'
                     }`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1139,19 +1143,19 @@ export default function NeedleStock() {
                 {/* Search & Actions */}
                 <div className="flex items-center space-x-2 w-full sm:w-auto">
                   <div className="relative flex-1 sm:w-64">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-2.5" />
                     <input
                       type="text"
                       value={ledgerSearchQuery}
                       onChange={(e) => setLedgerSearchQuery(e.target.value)}
                       placeholder="ค้นหา: เลขใบเบิก QR, รหัสชุด, เครื่อง, ช่าง"
-                      className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 transition"
+                      className="w-full pl-9 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 transition"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => loadData(true)}
-                    className="p-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl transition cursor-pointer"
+                    className="p-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl transition cursor-pointer"
                     title="รีเฟรชประวัติสต็อก"
                   >
                     <RotateCw className="w-4 h-4" />
@@ -1159,7 +1163,7 @@ export default function NeedleStock() {
                   <button
                     type="button"
                     onClick={exportLedgerCSV}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-medium transition flex items-center space-x-1 cursor-pointer"
+                    className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-medium transition flex items-center space-x-1 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Export</span>
@@ -1167,21 +1171,21 @@ export default function NeedleStock() {
                 </div>
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-slate-100 text-xs text-slate-500">
+              <div className="flex justify-between items-center pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                 <div>
-                  <span>บันทึกการเคลื่อนไหวสต็อก: <strong className="text-slate-800 font-semibold">{filteredLedger.length}</strong> รายการ</span>
+                  <span>บันทึกการเคลื่อนไหวสต็อก: <strong className="text-slate-800 dark:text-slate-100 font-semibold">{filteredLedger.length}</strong> รายการ</span>
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-slate-400 dark:text-slate-500">
                   แสดงข้อมูลเรียงจากรายการล่าสุด
                 </div>
               </div>
             </div>
 
             {/* Ledger Table */}
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                  <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="p-3.5">วัน-เวลา</th>
                       <th className="p-3.5">รหัสชุดเข็ม</th>
@@ -1195,13 +1199,13 @@ export default function NeedleStock() {
                       <th className="p-3.5 text-center">ยกเลิกรายการ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {filteredLedger.length === 0 ? (
                       <tr>
-                        <td colSpan="10" className="py-16 text-center text-slate-400">
+                        <td colSpan="10" className="py-16 text-center text-slate-400 dark:text-slate-500">
                           <Package className="w-10 h-10 mx-auto mb-2 opacity-50" />
-                          <p className="font-semibold text-slate-600">ไม่พบรายการเคลื่อนไหวสต็อก</p>
-                          <p className="text-[11px] text-slate-400 mt-0.5">ลองปรับตัวกรอง หรือทำรายการสต็อกใหม่</p>
+                          <p className="font-semibold text-slate-600 dark:text-slate-300">ไม่พบรายการเคลื่อนไหวสต็อก</p>
+                          <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">ลองปรับตัวกรอง หรือทำรายการสต็อกใหม่</p>
                         </td>
                       </tr>
                     ) : (
@@ -1222,11 +1226,11 @@ export default function NeedleStock() {
                         const typeBadgeClass = needleActionBadgeClass(act)
 
                         return (
-                          <tr key={log.id || log.logId} className="hover:bg-slate-50 transition">
-                            <td className="p-3.5 text-xs text-slate-500 whitespace-nowrap">
+                          <tr key={log.id || log.logId} className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition">
+                            <td className="p-3.5 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                               {log.dateAction || log.createdAt?.split('T')[0] || '-'}
                             </td>
-                            <td className="p-3.5 font-mono text-xs font-bold text-sky-700">
+                            <td className="p-3.5 font-mono text-xs font-bold text-sky-700 dark:text-sky-400">
                               {log.setId}
                             </td>
                             <td className="p-3.5">
@@ -1236,7 +1240,7 @@ export default function NeedleStock() {
                                 </span>
                                 {isQr && (
                                   <div className="flex items-center gap-1 flex-wrap">
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 text-[10px] font-bold">
                                       <QrCode className="w-3 h-3" />
                                       <span>สแกน QR</span>
                                     </span>
@@ -1250,7 +1254,7 @@ export default function NeedleStock() {
                                           }
                                         }}
                                         className={`font-mono text-[11px] font-bold ${
-                                          matchedReq ? 'text-indigo-700 hover:underline cursor-pointer' : 'text-slate-600'
+                                          matchedReq ? 'text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer' : 'text-slate-600 dark:text-slate-300'
                                         }`}
                                         title={matchedReq ? 'คลิกเพื่อดูรายละเอียดใบเบิก QR' : reqNo}
                                       >
@@ -1262,7 +1266,7 @@ export default function NeedleStock() {
                               </div>
                             </td>
                             <td className="p-3.5">
-                              <span className="font-semibold text-slate-700">{log.stockDetail || 'PM'}</span>
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">{log.stockDetail || 'PM'}</span>
                               {tracksList.length > 0 && (
                                 <div className="flex flex-wrap gap-1 mt-1">
                                   {tracksList.map((tr) => (
@@ -1270,8 +1274,8 @@ export default function NeedleStock() {
                                       key={tr.key}
                                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                         tr.group === 'dial'
-                                          ? 'bg-blue-50 text-blue-700 border border-blue-200/70'
-                                          : 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                                          ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-500/30'
+                                          : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-500/30'
                                       }`}
                                     >
                                       {tr.text}
@@ -1279,35 +1283,35 @@ export default function NeedleStock() {
                                   ))}
                                 </div>
                               )}
-                              {log.remarks && <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">{log.remarks}</p>}
+                              {log.remarks && <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 line-clamp-1">{log.remarks}</p>}
                             </td>
                             <td className="p-3.5 text-right font-bold">
-                              <span className={isPlus ? 'text-emerald-600' : change < 0 ? 'text-rose-600' : 'text-slate-600'}>
+                              <span className={isPlus ? 'text-emerald-600 dark:text-emerald-400' : change < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}>
                                 {isPlus ? `+${change.toLocaleString()}` : change.toLocaleString()}
                               </span>
                             </td>
-                            <td className="p-3.5 text-right font-bold text-slate-800">
+                            <td className="p-3.5 text-right font-bold text-slate-800 dark:text-slate-100">
                               {log.balanceAfter?.toLocaleString() ?? '-'}
                             </td>
-                            <td className="p-3.5 text-xs text-slate-600">
+                            <td className="p-3.5 text-xs text-slate-600 dark:text-slate-300">
                               {targetMc && (
                                 <div>
                                   <span>เครื่อง: <strong>{targetMc}</strong></span>
-                                  {matchedReq?.gauge && <span className="ml-1 text-sky-600 font-semibold">({matchedReq.gauge})</span>}
+                                  {matchedReq?.gauge && <span className="ml-1 text-sky-600 dark:text-sky-400 font-semibold">({matchedReq.gauge})</span>}
                                 </div>
                               )}
                               {log.sourceFrom && <span>แหล่งที่มา: {log.sourceFrom}</span>}
-                              {log.scrapReason && <span className="text-rose-600 font-medium">สาเหตุ: {log.scrapReason}</span>}
+                              {log.scrapReason && <span className="text-rose-600 dark:text-rose-400 font-medium">สาเหตุ: {log.scrapReason}</span>}
                               {!targetMc && !log.sourceFrom && !log.scrapReason && '-'}
                             </td>
-                            <td className="p-3.5 text-xs text-slate-700">
+                            <td className="p-3.5 text-xs text-slate-700 dark:text-slate-200">
                               <div className="font-medium">
                                 {log.technician || '-'}
-                                {shift && <span className="text-[11px] text-slate-500 ml-1">({shift})</span>}
+                                {shift && <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1">({shift})</span>}
                               </div>
                               {issuer && (
-                                <div className="text-[11px] text-slate-500">
-                                  ผู้จ่าย: <span className="font-semibold text-slate-700">{issuer}</span>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  ผู้จ่าย: <span className="font-semibold text-slate-700 dark:text-slate-200">{issuer}</span>
                                 </div>
                               )}
                             </td>
@@ -1327,24 +1331,24 @@ export default function NeedleStock() {
                                     setGalleryZoom(1)
                                     setGalleryModalOpen(true)
                                   }}
-                                  className="w-9 h-9 rounded-lg overflow-hidden border border-slate-200 inline-block hover:opacity-80 transition cursor-pointer"
+                                  className="w-9 h-9 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 inline-block hover:opacity-80 transition cursor-pointer"
                                 >
                                   <NeedleImage src={firstImg} alt="" size="w160" fallbackSrcs={(log.images || []).slice(1)} className="w-full h-full object-cover" />
                                 </button>
                               ) : (
-                                <span className="text-slate-300 text-xs">-</span>
+                                <span className="text-slate-300 dark:text-slate-600 text-xs">-</span>
                               )}
                             </td>
                             <td className="p-3.5 text-center">
                               {(() => {
                                 if (!isReversibleLedgerAction(act)) {
-                                  return <span className="text-slate-300 text-xs">-</span>
+                                  return <span className="text-slate-300 dark:text-slate-600 text-xs">-</span>
                                 }
                                 const voided = findVoidEntry(historyLogs, log.logId || log.id)
                                 if (voided) {
                                   return (
                                     <span
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-200"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
                                       title={`ยกเลิกแล้วเมื่อ ${voided.dateAction || ''} โดย ${voided.technician || ''}`}
                                     >
                                       <RotateCcw className="w-3 h-3" /> ยกเลิกแล้ว
@@ -1355,7 +1359,7 @@ export default function NeedleStock() {
                                   <button
                                     type="button"
                                     onClick={() => { setVoidTarget(log); setVoidReason('') }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 transition cursor-pointer"
                                     title="ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม"
                                   >
                                     <RotateCcw className="w-3 h-3" /> ยกเลิก + คืนยอด
@@ -1378,12 +1382,12 @@ export default function NeedleStock() {
         {activeTab === 'spare_requests' && (
           <section className="space-y-4">
             {/* Toolbar */}
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 {/* Status Filter Pills */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
-                    { key: 'ALL', label: 'ทั้งหมด', count: spareRequests.length, activeClass: 'bg-slate-800 text-white' },
+                    { key: 'ALL', label: 'ทั้งหมด', count: spareRequests.length, activeClass: 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900' },
                     { key: 'PENDING', label: '⏳ รอจัดเตรียม (รอจ่าย)', count: spareRequests.filter(r => r.status === 'PENDING').length, activeClass: 'bg-amber-600 text-white' },
                     { key: 'PREPARED', label: '📦 จัดเตรียมแล้ว (รอรับ)', count: spareRequests.filter(r => r.status === 'PREPARED').length, activeClass: 'bg-blue-600 text-white' },
                     { key: 'COMPLETED', label: '✅ รับเข็มเรียบร้อย', count: spareRequests.filter(r => r.status === 'COMPLETED').length, activeClass: 'bg-emerald-600 text-white' },
@@ -1393,11 +1397,11 @@ export default function NeedleStock() {
                       type="button"
                       onClick={() => setSpareFilterStatus(tab.key)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
-                        spareFilterStatus === tab.key ? `${tab.activeClass} font-bold shadow-xs` : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        spareFilterStatus === tab.key ? `${tab.activeClass} font-bold shadow-xs` : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/10 font-bold">
+                      <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/10 dark:bg-white/15 font-bold">
                         {tab.count}
                       </span>
                     </button>
@@ -1407,19 +1411,19 @@ export default function NeedleStock() {
                 {/* Search & Keeper Config */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <div className="relative w-full sm:w-64">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={spareSearchQuery}
                       onChange={(e) => setSpareSearchQuery(e.target.value)}
                       placeholder="ค้นหาเลขที่, เครื่อง, ช่าง..."
-                      className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:border-sky-500 focus:outline-none transition"
+                      className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:border-sky-500 focus:outline-none transition"
                     />
                     {spareSearchQuery && (
                       <button
                         type="button"
                         onClick={() => setSpareSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1436,7 +1440,7 @@ export default function NeedleStock() {
                   <button
                     type="button"
                     onClick={() => setTrackConfigModalOpen(true)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                     title="ตั้งค่ารหัสเข็มอัตโนมัติตามเงื่อนไข (เกจ, ประเภท, ผู้ผลิต) และแต่ละ Track"
                   >
                     <span>⚙️ ตั้งค่ารหัสเข็มประจำ Track</span>
@@ -1444,7 +1448,7 @@ export default function NeedleStock() {
                   <button
                     type="button"
                     onClick={() => setKeeperConfigModalOpen(true)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30 transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                     title="ล็อค LINE USER ID คนคัดเข็มที่จะรับแจ้งเตือนเมื่อมีใบเบิกเข็ม Spare"
                   >
                     <span>🎯 ล็อคคนคัดเข็ม (LINE / TG)</span>
@@ -1454,11 +1458,11 @@ export default function NeedleStock() {
             </div>
 
             {/* List / Table */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <tr className="bg-slate-50/80 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-300 uppercase tracking-wider">
                       <th className="p-3.5">วันที่ / เวลา</th>
                       <th className="p-3.5">เลขที่ใบเบิก</th>
                       <th className="p-3.5">เครื่องจักร (MC)</th>
@@ -1469,7 +1473,7 @@ export default function NeedleStock() {
                       <th className="p-3.5 text-center">จัดการ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {spareRequests
                       .filter(r => {
                         if (spareFilterStatus !== 'ALL' && r.status !== spareFilterStatus) return false
@@ -1485,10 +1489,10 @@ export default function NeedleStock() {
                       })
                       .length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-12 text-center text-slate-400">
-                          <Layers className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-                          <p className="font-semibold text-sm">ไม่พบรายการขอเบิกเข็ม Spare</p>
-                          <p className="text-xs text-slate-400 mt-1">ช่างสามารถสแกน QR Code ประจำเครื่องเพื่อส่งคำขอเบิกเข็มได้</p>
+                        <td colSpan={8} className="p-12 text-center text-slate-400 dark:text-slate-500">
+                          <Layers className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
+                          <p className="font-semibold text-sm text-slate-600 dark:text-slate-300">ไม่พบรายการขอเบิกเข็ม Spare</p>
+                          <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">ช่างสามารถสแกน QR Code ประจำเครื่องเพื่อส่งคำขอเบิกเข็มได้</p>
                         </td>
                       </tr>
                     ) : (

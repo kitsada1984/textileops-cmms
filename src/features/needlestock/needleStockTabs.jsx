@@ -15,7 +15,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
           activeTab === 'inventory' ? 'tab-pill-active' : ''
         }`}
       >
-        <Package size={16} className="shrink-0 text-sky-600" />
+        <Package size={16} className={`shrink-0 ${activeTab === 'inventory' ? 'text-white' : 'text-sky-600 dark:text-sky-400'}`} />
         <span className="whitespace-nowrap">สต็อกเข็ม</span>
         <span className={`tab-pill-badge shrink-0 ${activeTab === 'inventory' ? 'bg-white/20 text-white' : ''}`}>
           {needleSets.length}
@@ -29,7 +29,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
           activeTab === 'ledger' ? 'tab-pill-active' : ''
         }`}
       >
-        <ScrollText size={16} className="shrink-0 text-slate-500" />
+        <ScrollText size={16} className={`shrink-0 ${activeTab === 'ledger' ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
         <span className="whitespace-nowrap">บันทึกสต็อก</span>
         <span className={`tab-pill-badge shrink-0 ${activeTab === 'ledger' ? 'bg-white/20 text-white' : ''}`}>
           {historyLogs.length}
@@ -43,7 +43,7 @@ export function NeedleStockTabs({ activeTab, setActiveTab, needleSets, historyLo
           activeTab === 'spare_requests' ? 'tab-pill-active' : ''
         }`}
       >
-        <Layers size={16} className="shrink-0 text-indigo-600" />
+        <Layers size={16} className={`shrink-0 ${activeTab === 'spare_requests' ? 'text-white' : 'text-indigo-600 dark:text-indigo-400'}`} />
         <span className="whitespace-nowrap">ขอเบิกเข็ม</span>
         {pendingCount > 0 ? (
           <span className="tab-pill-badge shrink-0 bg-amber-500 text-white font-bold animate-pulse">

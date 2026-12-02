@@ -338,7 +338,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="relative max-w-xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="relative max-w-xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className={`px-5 py-4 text-white flex justify-between items-center transition-colors duration-200 ${
           movementType === 'IN' ? 'bg-emerald-900' :
@@ -368,13 +368,13 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         </div>
 
         {/* Set Selector & Stock callout */}
-        <div className="px-5 pt-4 pb-2 bg-slate-50/80 border-b border-slate-200 space-y-2">
+        <div className="px-5 pt-4 pb-2 bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 space-y-2">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">เลือกชุดเข็มที่ต้องการทำรายการ *</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">เลือกชุดเข็มที่ต้องการทำรายการ *</label>
             <select
               value={selectedSetId}
               onChange={(e) => setSelectedSetId(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-sky-500 focus:outline-none"
+              className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-sky-500 focus:outline-none"
             >
               {needleSets.map(s => (
                 <option key={s.setId} value={s.setId}>
@@ -384,16 +384,16 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-white rounded-xl border border-slate-200 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
             <div>
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">ชุดเข็มที่เลือก</span>
-              <span className="font-bold text-slate-800 text-xs sm:text-sm font-mono">{activeSet?.setId}</span>
-              <span className="text-xs text-slate-500 ml-1.5">{activeSet?.machineId} • {activeSet?.machineType} {activeSet?.gauge} ({activeSet?.grade})</span>
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold block">ชุดเข็มที่เลือก</span>
+              <span className="font-bold text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-mono">{activeSet?.setId}</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 ml-1.5">{activeSet?.machineId} • {activeSet?.machineType} {activeSet?.gauge} ({activeSet?.grade})</span>
             </div>
             <div className="text-right">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">ยอดคงเหลือปัจจุบัน</span>
-              <span className="text-base sm:text-lg font-black text-sky-700">{currentQty.toLocaleString()}</span>
-              <span className="text-xs text-slate-500 ml-0.5">เล่ม</span>
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold block">ยอดคงเหลือปัจจุบัน</span>
+              <span className="text-base sm:text-lg font-black text-sky-700 dark:text-sky-400">{currentQty.toLocaleString()}</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 ml-0.5">เล่ม</span>
             </div>
           </div>
         </div>
@@ -402,46 +402,46 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 flex-1 text-xs sm:text-sm">
           {/* Segmented Control for Movement Type */}
           <div>
-            <label className="block font-semibold text-slate-700 mb-1.5">เลือกประเภทการทำรายการ *</label>
-            <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+            <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">เลือกประเภทการทำรายการ *</label>
+            <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => setMovementType('IN')}
                 className={`py-2 px-1 rounded-lg text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center sm:space-x-1 cursor-pointer ${
-                  movementType === 'IN' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-emerald-700'
+                  movementType === 'IN' ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400'
                 }`}
               >
-                <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
+                <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>รับเข้า</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMovementType('OUT')}
                 className={`py-2 px-1 rounded-lg text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center sm:space-x-1 cursor-pointer ${
-                  movementType === 'OUT' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-blue-700'
+                  movementType === 'OUT' ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-400 shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400'
                 }`}
               >
-                <ArrowUpRight className="w-3.5 h-3.5 text-blue-600" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>เบิกออก</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMovementType('ADJUST')}
                 className={`py-2 px-1 rounded-lg text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center sm:space-x-1 cursor-pointer ${
-                  movementType === 'ADJUST' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-600 hover:text-amber-700'
+                  movementType === 'ADJUST' ? 'bg-white dark:bg-slate-700 text-amber-700 dark:text-amber-400 shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-amber-700 dark:hover:text-amber-400'
                 }`}
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-600" />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>ตัดยอด</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMovementType('SCRAP')}
                 className={`py-2 px-1 rounded-lg text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center sm:space-x-1 cursor-pointer ${
-                  movementType === 'SCRAP' ? 'bg-white text-rose-700 shadow-xs' : 'text-slate-600 hover:text-rose-700'
+                  movementType === 'SCRAP' ? 'bg-white dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-400'
                 }`}
               >
-                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
                 <span>ตัดทิ้ง</span>
               </button>
             </div>
@@ -450,17 +450,17 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
           {/* Quantity Input & Chips */}
           <div>
             <div className="flex justify-between items-center mb-1">
-              <label className="font-semibold text-slate-700">
+              <label className="font-semibold text-slate-700 dark:text-slate-200">
                 {movementType === 'IN' ? 'จำนวนที่ต้องการรับเข้า (เล่ม) *' :
                  movementType === 'OUT' ? 'จำนวนที่ต้องการเบิก (เล่ม) *' :
                  movementType === 'ADJUST' ? (isDirectCount ? 'ยอดตรวจนับได้จริง (เล่ม) *' : 'จำนวนที่ต้องการปรับลด (เล่ม) *') :
                  'จำนวนที่ต้องการตัดทิ้ง (เล่ม) *'}
               </label>
               <div className="flex items-center space-x-1 text-[11px]">
-                <button type="button" onClick={() => setQuantity(50)} className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-medium cursor-pointer">50</button>
-                <button type="button" onClick={() => setQuantity(100)} className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-medium cursor-pointer">100</button>
-                <button type="button" onClick={() => setQuantity(500)} className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-medium cursor-pointer">500</button>
-                <button type="button" onClick={() => setQuantity(currentQty)} className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-medium cursor-pointer">ทั้งหมด</button>
+                <button type="button" onClick={() => setQuantity(50)} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-medium cursor-pointer">50</button>
+                <button type="button" onClick={() => setQuantity(100)} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-medium cursor-pointer">100</button>
+                <button type="button" onClick={() => setQuantity(500)} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-medium cursor-pointer">500</button>
+                <button type="button" onClick={() => setQuantity(currentQty)} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-medium cursor-pointer">ทั้งหมด</button>
               </div>
             </div>
             <input
@@ -470,14 +470,14 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
               required
               min="0"
               placeholder="กรอกจำนวน เช่น 100"
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
+              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
             />
           </div>
 
           {/* ADJUST Direct Count Toggle */}
           {movementType === 'ADJUST' && (
-            <div className="bg-amber-50/70 border border-amber-200 p-2.5 rounded-xl flex items-center justify-between">
-              <span className="text-xs text-amber-900 font-medium">ต้องการกรอกเป็น "ยอดที่ตรวจนับได้จริง" ใช่หรือไม่?</span>
+            <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-2.5 rounded-xl flex items-center justify-between">
+              <span className="text-xs text-amber-900 dark:text-amber-200 font-medium">ต้องการกรอกเป็น "ยอดที่ตรวจนับได้จริง" ใช่หรือไม่?</span>
               <label className="relative inline-flex items-center cursor-pointer">
                 <input
                   type="checkbox"
@@ -485,21 +485,21 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
                   onChange={(e) => setIsDirectCount(e.target.checked)}
                   className="sr-only peer"
                 />
-                <div className="w-9 h-5 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-600"></div>
+                <div className="w-9 h-5 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-600"></div>
               </label>
             </div>
           )}
 
           {/* Realtime Calculation Preview Box */}
           <div className={`p-3 rounded-xl border text-xs transition-all ${
-            isError ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'
+            isError ? 'bg-rose-50 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/30' : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
           }`}>
-            <div className="flex items-center justify-between text-slate-600">
-              <span>ยอดเดิม: <strong className="text-slate-800 font-bold">{currentQty.toLocaleString()}</strong></span>
-              <span className={`font-bold ${isError ? 'text-rose-600' : 'text-slate-600'}`}>
+            <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+              <span>ยอดเดิม: <strong className="text-slate-800 dark:text-slate-100 font-bold">{currentQty.toLocaleString()}</strong></span>
+              <span className={`font-bold ${isError ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}`}>
                 {diffText || 'รอระบุจำนวน'}
               </span>
-              <span>คงเหลือใหม่: <strong className="text-slate-800 font-bold">{Math.max(0, newBalance).toLocaleString()}</strong> เล่ม</span>
+              <span>คงเหลือใหม่: <strong className="text-slate-800 dark:text-slate-100 font-bold">{Math.max(0, newBalance).toLocaleString()}</strong> เล่ม</span>
             </div>
           </div>
 
@@ -510,10 +510,10 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block font-medium text-slate-700">รายละเอียด *</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200">รายละเอียด *</label>
                 <div className="flex items-center space-x-1 text-[11px]">
-                  <button type="button" onClick={() => setStockDetail('PM')} className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-md font-semibold cursor-pointer border border-indigo-200/60 transition">PM</button>
-                  <button type="button" onClick={() => setStockDetail('SPARE')} className="px-2 py-0.5 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 rounded-md font-semibold cursor-pointer border border-cyan-200/60 transition">SPARE</button>
+                  <button type="button" onClick={() => setStockDetail('PM')} className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 rounded-md font-semibold cursor-pointer border border-indigo-200/60 dark:border-indigo-500/30 transition">PM</button>
+                  <button type="button" onClick={() => setStockDetail('SPARE')} className="px-2 py-0.5 bg-cyan-50 dark:bg-cyan-500/15 hover:bg-cyan-100 dark:hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300 rounded-md font-semibold cursor-pointer border border-cyan-200/60 dark:border-cyan-500/30 transition">SPARE</button>
                 </div>
               </div>
               <input
@@ -522,19 +522,19 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
                 onChange={(e) => setStockDetail(e.target.value)}
                 placeholder="เลือก 'PM', 'SPARE' หรือกรอกเอง"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium text-slate-800 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ชื่อช่าง / ผู้ทำรายการ *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ชื่อช่าง / ผู้ทำรายการ *</label>
               <input
                 type="text"
                 value={technician}
                 onChange={(e) => setTechnician(e.target.value)}
                 placeholder="ระบุชื่อช่าง"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium text-slate-800 dark:text-slate-100"
               />
             </div>
           </div>
@@ -542,39 +542,39 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
           {/* Common Fields: Date & Remarks */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-slate-700 mb-1">วันที่ทำรายการ</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">วันที่ทำรายการ</label>
               <input
                 type="date"
                 value={dateAction}
                 onChange={(e) => setDateAction(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">หมายเหตุเพิ่มเติม</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">หมายเหตุเพิ่มเติม</label>
               <input
                 type="text"
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
                 placeholder="ระบุรายละเอียดเพิ่มเติม (ถ้ามี)"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none"
               />
             </div>
           </div>
 
           {/* Photos Upload Section */}
-          <div className="border border-dashed border-sky-300 rounded-2xl p-3.5 bg-sky-50/40 space-y-2">
+          <div className="border border-dashed border-sky-300 dark:border-sky-500/40 rounded-2xl p-3.5 bg-sky-50/40 dark:bg-sky-500/10 space-y-2">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-semibold text-slate-800 flex items-center space-x-1.5">
-                  <Camera className="w-4 h-4 text-sky-600" />
+                <p className="font-semibold text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
+                  <Camera className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                   <span>แนบรูปถ่ายหลักฐาน (ถ้ามี)</span>
-                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-normal">
+                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded-full font-normal">
                     <Cloud className="w-3 h-3" />
                     <span>Google Drive: {NEEDLE_IMAGE_FOLDER}</span>
                   </span>
                 </p>
-                <p className="text-[11px] text-slate-500">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
               </div>
               <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center space-x-1 shadow-xs transition ${
                 uploadingImage ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 text-white'
@@ -637,12 +637,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
           </div>
 
           {/* Footer Submit Buttons */}
-          <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end space-x-2">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting || uploadingImage}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
             >
               ยกเลิก
             </button>

@@ -270,5 +270,16 @@ describe('workOrderTechAvailability', () => {
       expect(badge.machineMc).toBe('MC-01')
       expect(badge.label).toBe('ติดเครื่อง MC-01')
     })
+
+    it('never locks technicians for inferred EASY repairs even when status is IN_PROGRESS', () => {
+      const mapEasy = buildTechnicianAvailabilityMap({
+        technicians: registeredTechs,
+        allJobs: [],
+        repairRequests: [
+          { id: 'rr-legacy-easy', status: 'IN_PROGRESS', approved_by: 'ผู้แจ้งซ่อม (งานง่าย)', machine_mc: 'MC-07', technician_name: 'ช่างหนึ่ง' },
+        ],
+      })
+      expect(mapEasy['ช่างหนึ่ง'].isBusy).toBe(false)
+    })
   })
 })

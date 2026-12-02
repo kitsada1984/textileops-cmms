@@ -206,7 +206,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="relative max-w-2xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="relative max-w-2xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 bg-sky-700 text-white flex justify-between items-center">
           <div className="flex items-center space-x-2.5">
@@ -223,12 +223,12 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Machine Type */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ประเภทเครื่องจักร *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ประเภทเครื่องจักร *</label>
               <select
                 value={machineType}
                 onChange={(e) => setMachineType(e.target.value)}
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               >
                 {MACHINE_TYPES.map(t => (
                   <option key={t} value={t}>{t}</option>
@@ -238,12 +238,12 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
             {/* Gauge */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">เบอร์เกจ (Gauge) *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">เบอร์เกจ (Gauge) *</label>
               <select
                 value={gauge}
                 onChange={(e) => setGauge(e.target.value)}
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               >
                 {GAUGES.map(g => (
                   <option key={g} value={g}>{g}</option>
@@ -253,35 +253,35 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
             {/* Machine ID */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">รหัสเครื่องจักร (Machine ID) *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">รหัสเครื่องจักร (Machine ID) *</label>
               <input
                 type="text"
                 value={machineId}
                 onChange={(e) => handleMachineIdChange(e.target.value)}
                 placeholder="เช่น MC-01, MC-14"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
               />
             </div>
 
             {/* Brand */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ยี่ห้อ / ผู้ผลิต</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ยี่ห้อ / ผู้ผลิต</label>
               <input
                 type="text"
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 placeholder="เช่น MAYER&CIE, GROZ-BECKERT"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
               />
             </div>
 
             {/* Needle Model */}
             <div className="sm:col-span-2">
               <div className="flex items-center justify-between mb-1">
-                <label className="block font-medium text-slate-700">รหัสรุ่นเข็ม / ชนิดเข็ม *</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200">รหัสรุ่นเข็ม / ชนิดเข็ม *</label>
                 {modelSuggestions.length > 0 && (
-                  <span className="text-[11px] text-amber-600 flex items-center">
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center">
                     <Sparkles className="w-3 h-3 mr-1" />
                     แนะนำสำหรับ {machineType} {gauge}
                   </span>
@@ -293,7 +293,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
                 onChange={(e) => setNeedleModel(e.target.value)}
                 placeholder="เช่น WO 146.41 G 01"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition font-medium"
               />
               {modelSuggestions.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -302,7 +302,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
                       key={m}
                       type="button"
                       onClick={() => setNeedleModel(m)}
-                      className="px-2 py-0.5 rounded bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-medium border border-sky-200 transition"
+                      className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-medium border border-sky-200 dark:border-sky-500/30 transition"
                     >
                       {m}
                     </button>
@@ -313,12 +313,12 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
             {/* Grade */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">เกรดเข็ม *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">เกรดเข็ม *</label>
               <select
                 value={grade}
                 onChange={(e) => setGrade(e.target.value)}
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               >
                 {GRADES.map(g => (
                   <option key={g} value={g}>{g}</option>
@@ -328,19 +328,19 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
             {/* Condition Detail */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ลักษณะสภาพเข็ม</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ลักษณะสภาพเข็ม</label>
               <input
                 type="text"
                 value={conditionDetail}
                 onChange={(e) => setConditionDetail(e.target.value)}
                 placeholder="เช่น สภาพดี, สึกหรอปานกลาง"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
               />
             </div>
 
             {/* Quantity */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">จำนวน (เล่ม) *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">จำนวน (เล่ม) *</label>
               <input
                 type="number"
                 value={quantity}
@@ -348,30 +348,30 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
                 placeholder="เช่น 660, 1320"
                 required
                 min="0"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               />
             </div>
 
             {/* Inspector */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ชื่อช่าง / ผู้บันทึก *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ชื่อช่าง / ผู้บันทึก *</label>
               <input
                 type="text"
                 value={inspector}
                 onChange={(e) => setInspector(e.target.value)}
                 placeholder="เช่น tuk"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 dark:text-slate-100"
               />
             </div>
 
             {/* Location */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ตำแหน่งจัดเก็บ (Location)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ตำแหน่งจัดเก็บ (Location)</label>
               <select
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 dark:text-slate-100"
               >
                 {LOCATIONS.map(loc => (
                   <option key={loc} value={loc}>{loc}</option>
@@ -381,30 +381,30 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
             {/* Remarks */}
             <div>
-              <label className="block font-medium text-slate-700 mb-1">หมายเหตุเพิ่มเติม</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">หมายเหตุเพิ่มเติม</label>
               <input
                 type="text"
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
                 placeholder="เช่น เข็มเรียง 1214, งาน Cotton"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               />
             </div>
           </div>
 
           {/* Photos Upload Section */}
-          <div className="border border-dashed border-sky-300 rounded-2xl p-4 bg-sky-50/40 space-y-3">
+          <div className="border border-dashed border-sky-300 dark:border-sky-500/40 rounded-2xl p-4 bg-sky-50/40 dark:bg-sky-500/10 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-semibold text-slate-800 flex items-center space-x-1.5">
-                  <Camera className="w-4 h-4 text-sky-600" />
+                <p className="font-semibold text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
+                  <Camera className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                   <span>รูปภาพประกอบชุดเข็ม (ถ่ายจากกล้อง หรือเลือกไฟล์)</span>
-                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-normal">
+                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded-full font-normal">
                     <Cloud className="w-3 h-3" />
                     <span>Google Drive: {NEEDLE_IMAGE_FOLDER}</span>
                   </span>
                 </p>
-                <p className="text-[11px] text-slate-500">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
               </div>
               <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center space-x-1 shadow-xs transition ${
                 uploadingImage ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 text-white'
@@ -467,12 +467,12 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
           </div>
 
           {/* Submit Buttons */}
-          <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end space-x-2">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting || uploadingImage}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
             >
               ยกเลิก
             </button>
@@ -665,7 +665,7 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="relative max-w-xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="relative max-w-xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 bg-slate-800 text-white flex justify-between items-center">
           <div className="flex items-center space-x-2.5">
@@ -684,11 +684,11 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 flex-1 text-xs sm:text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="sm:col-span-2">
-              <label className="block font-medium text-slate-700 mb-1">ประเภทการทำรายการ *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ประเภทการทำรายการ *</label>
               <select
                 value={actionType}
                 onChange={(e) => setActionType(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
               >
                 <option value="คัดแยก/เปลี่ยนเกรดเข็ม">คัดแยก / เปลี่ยนเกรดเข็ม</option>
                 <option value="ตรวจสภาพตามรอบ">ตรวจสภาพตามรอบ</option>
@@ -698,12 +698,12 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
             </div>
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">เกรดเข็มใหม่ *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">เกรดเข็มใหม่ *</label>
               <select
                 value={grade}
                 onChange={(e) => setGrade(e.target.value)}
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-medium"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-medium"
               >
                 {GRADES.map(g => (
                   <option key={g} value={g}>{g}</option>
@@ -712,46 +712,46 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
             </div>
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ลักษณะสภาพเข็ม *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ลักษณะสภาพเข็ม *</label>
               <input
                 type="text"
                 value={conditionDetail}
                 onChange={(e) => setConditionDetail(e.target.value)}
                 placeholder="เลือกหรือพิมพ์สภาพเข็ม"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 focus:outline-none transition"
               />
             </div>
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">จำนวนคงเหลือ (เล่ม)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">จำนวนคงเหลือ (เล่ม)</label>
               <input
                 type="number"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
                 min="0"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-bold"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-bold"
               />
             </div>
 
             <div>
-              <label className="block font-medium text-slate-700 mb-1">ชื่อช่าง / ผู้ทำรายการ *</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ชื่อช่าง / ผู้ทำรายการ *</label>
               <input
                 type="text"
                 value={technician}
                 onChange={(e) => setTechnician(e.target.value)}
                 placeholder="ระบุชื่อช่าง"
                 required
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 dark:text-slate-100"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block font-medium text-slate-700 mb-1">ตำแหน่งจัดเก็บ (Location)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ตำแหน่งจัดเก็บ (Location)</label>
               <select
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500 font-medium text-slate-800"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 dark:text-slate-100"
               >
                 {LOCATIONS.map(loc => (
                   <option key={loc} value={loc}>{loc}</option>
@@ -761,29 +761,29 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
           </div>
 
           <div>
-            <label className="block font-medium text-slate-700 mb-1">บันทึกผลการตรวจสอบ / หมายเหตุ</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">บันทึกผลการตรวจสอบ / หมายเหตุ</label>
             <textarea
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
               rows="2"
               placeholder="ระบุผลตรวจสภาพ เช่น ตะขอเข็มงอ 5 เล่ม, ผ่านการคัดแล้วพร้อมขึ้นเครื่อง"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-sky-500"
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-sky-500"
             ></textarea>
           </div>
 
           {/* Photo attachment */}
-          <div className="border border-dashed border-sky-300 rounded-2xl p-4 bg-sky-50/40 space-y-3">
+          <div className="border border-dashed border-sky-300 dark:border-sky-500/40 rounded-2xl p-4 bg-sky-50/40 dark:bg-sky-500/10 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-semibold text-slate-800 flex items-center space-x-1.5">
-                  <Camera className="w-4 h-4 text-sky-600" />
+                <p className="font-semibold text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
+                  <Camera className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                   <span>ถ่ายรูป/แนบรูปภาพสภาพเข็มในรอบนี้</span>
-                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-normal">
+                  <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded-full font-normal">
                     <Cloud className="w-3 h-3" />
                     <span>Google Drive: {NEEDLE_IMAGE_FOLDER}</span>
                   </span>
                 </p>
-                <p className="text-[11px] text-slate-500">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER} และบันทึกลงใน Timeline</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER} และบันทึกลงใน Timeline</p>
               </div>
               <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center space-x-1 shadow-xs transition ${
                 uploadingImage ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 text-white'
@@ -846,12 +846,12 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
           </div>
 
           {/* Submit Buttons */}
-          <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end space-x-2">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting || uploadingImage}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-medium transition cursor-pointer disabled:opacity-50"
             >
               ยกเลิก
             </button>
@@ -906,19 +906,19 @@ export function TimelineHistoryModal({ isOpen, onClose, currentSet, historyLogs,
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="relative max-w-2xl w-full bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative max-w-2xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+        <div className="px-5 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center">
           <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-sky-100 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
               <History className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="text-base font-bold text-slate-800">ประวัติ Timeline ชุดเข็ม {currentSet?.setId}</h4>
-              <p className="text-xs text-slate-500">{currentSet?.machineId} • {currentSet?.needleModel} ({currentSet?.grade})</p>
+              <h4 className="text-base font-bold text-slate-800 dark:text-slate-100">ประวัติ Timeline ชุดเข็ม {currentSet?.setId}</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{currentSet?.machineId} • {currentSet?.needleModel} ({currentSet?.grade})</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 rounded-lg transition">
+          <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg transition">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -926,71 +926,71 @@ export function TimelineHistoryModal({ isOpen, onClose, currentSet, historyLogs,
         {/* Timeline Content */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1">
           {historyLogs.length === 0 ? (
-            <div className="py-12 text-center text-slate-400">
+            <div className="py-12 text-center text-slate-400 dark:text-slate-500">
               <History className="w-8 h-8 mx-auto mb-2 opacity-40" />
-              <p className="font-semibold text-slate-600">ยังไม่มีประวัติการทำรายการเพิ่มเติมสำหรับชุดนี้</p>
-              <p className="text-xs text-slate-400 mt-1">ข้อมูลตั้งต้นนำเข้าจากสต็อกระบบเดิม</p>
+              <p className="font-semibold text-slate-600 dark:text-slate-300">ยังไม่มีประวัติการทำรายการเพิ่มเติมสำหรับชุดนี้</p>
+              <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">ข้อมูลตั้งต้นนำเข้าจากสต็อกระบบเดิม</p>
             </div>
           ) : (
-            <div className="relative border-l-2 border-sky-100 ml-3.5 space-y-6">
+            <div className="relative border-l-2 border-sky-100 dark:border-sky-500/30 ml-3.5 space-y-6">
               {historyLogs.map((log, idx) => {
                 const act = log.actionType || ''
                 const change = parseInt(log.qtyChange, 10) || 0
                 const hasImgs = log.images && log.images.length > 0
 
                 const dotClasses = {
-                  in: 'bg-emerald-500 ring-emerald-100',
-                  out: 'bg-blue-500 ring-blue-100',
-                  adjust: 'bg-amber-500 ring-amber-100',
-                  scrap: 'bg-rose-500 ring-rose-100',
+                  in: 'bg-emerald-500 ring-emerald-100 dark:ring-emerald-500/20',
+                  out: 'bg-blue-500 ring-blue-100 dark:ring-blue-500/20',
+                  adjust: 'bg-amber-500 ring-amber-100 dark:ring-amber-500/20',
+                  scrap: 'bg-rose-500 ring-rose-100 dark:ring-rose-500/20',
                 }
-                const dotColor = dotClasses[classifyNeedleAction(act)] || 'bg-sky-500 ring-sky-100'
+                const dotColor = dotClasses[classifyNeedleAction(act)] || 'bg-sky-500 ring-sky-100 dark:ring-sky-500/20'
 
                 return (
                   <div key={log.id || log.logId || idx} className="relative pl-6">
                     {/* Timeline dot */}
-                    <div className={`absolute -left-2 top-1 w-4 h-4 rounded-full border-2 border-white ring-4 ${dotColor}`}></div>
+                    <div className={`absolute -left-2 top-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-900 ring-4 ${dotColor}`}></div>
 
-                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 shadow-xs space-y-2">
+                    <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs space-y-2">
                       <div className="flex flex-wrap justify-between items-start gap-1">
                         <div>
-                          <span className="font-bold text-slate-800 text-xs sm:text-sm">{needleActionLabel(act)}</span>
-                          <span className="text-[11px] text-slate-400 ml-2">{log.dateAction || log.createdAt?.split('T')[0]}</span>
+                          <span className="font-bold text-slate-800 dark:text-slate-100 text-xs sm:text-sm">{needleActionLabel(act)}</span>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 ml-2">{log.dateAction || log.createdAt?.split('T')[0]}</span>
                         </div>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
                           คงเหลือ: {log.balanceAfter?.toLocaleString() ?? log.quantity} เล่ม
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs text-slate-600">
+                      <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-300">
                         {change !== 0 && (
                           <div>
-                            <span className="text-slate-400 text-[10px] block">จำนวนที่เปลี่ยน</span>
-                            <span className={`font-bold ${change > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            <span className="text-slate-400 dark:text-slate-500 text-[10px] block">จำนวนที่เปลี่ยน</span>
+                            <span className={`font-bold ${change > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                               {change > 0 ? `+${change.toLocaleString()}` : change.toLocaleString()} เล่ม
                             </span>
                           </div>
                         )}
                         <div>
-                          <span className="text-slate-400 text-[10px] block">ผู้ทำรายการ</span>
-                          <span className="font-medium text-slate-800">{log.technician || '-'}</span>
+                          <span className="text-slate-400 dark:text-slate-500 text-[10px] block">ผู้ทำรายการ</span>
+                          <span className="font-medium text-slate-800 dark:text-slate-100">{log.technician || '-'}</span>
                         </div>
                         {log.targetMachine && (
                           <div>
-                            <span className="text-slate-400 text-[10px] block">เบิกไปเครื่องจักร</span>
-                            <span className="font-semibold text-slate-800">{log.targetMachine}</span>
+                            <span className="text-slate-400 dark:text-slate-500 text-[10px] block">เบิกไปเครื่องจักร</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{log.targetMachine}</span>
                           </div>
                         )}
                         {log.scrapReason && (
                           <div className="col-span-2">
-                            <span className="text-slate-400 text-[10px] block">สาเหตุตัดทิ้ง</span>
-                            <span className="font-medium text-rose-600">{log.scrapReason}</span>
+                            <span className="text-slate-400 dark:text-slate-500 text-[10px] block">สาเหตุตัดทิ้ง</span>
+                            <span className="font-medium text-rose-600 dark:text-rose-400">{log.scrapReason}</span>
                           </div>
                         )}
                       </div>
 
                       {log.remarks && (
-                        <p className="text-[11px] text-slate-500 bg-white p-2 rounded-lg border border-slate-100">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-100 dark:border-slate-700">
                           {log.remarks}
                         </p>
                       )}
@@ -1004,7 +1004,7 @@ export function TimelineHistoryModal({ isOpen, onClose, currentSet, historyLogs,
                                 key={imgIdx}
                                 type="button"
                                 onClick={() => onViewImage(log.images, `หลักฐาน ${act}`, `${log.dateAction} โดย ${log.technician}`)}
-                                className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 hover:opacity-80 transition cursor-pointer relative"
+                                className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 hover:opacity-80 transition cursor-pointer relative"
                               >
                                 <NeedleImage src={url} alt="" size="w240" className="w-full h-full object-cover" />
                                 {isGoogleDriveUrl(url) && (
@@ -1026,11 +1026,11 @@ export function TimelineHistoryModal({ isOpen, onClose, currentSet, historyLogs,
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-800 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer"
+            className="px-4 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer"
           >
             ปิดหน้าต่าง
           </button>

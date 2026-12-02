@@ -214,6 +214,7 @@ function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, 
 export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
   saveJob, setDailyLogJob, toast, user, cylinders = [],
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!dailyLogJob || !canDelete) return
   const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
@@ -223,14 +224,26 @@ export async function deleteDailyLog({
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const statusPatch = reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry })
+  const wasCompleted = getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value === 'COMPLETED'
+  const revertedFromCompleted = wasCompleted && statusPatch.Status && statusPatch.Status !== 'COMPLETED'
+  const nowIso = new Date().toISOString()
+  const nextHistory = statusPatch.Status
+    ? appendStatusHistoryEntry(parseStatusHistory(currentJob), statusPatch.Status, {
+        nowIso,
+        techNames: parseAssignedTechList(currentJob.Technicians || currentJob.Tech || ''),
+      })
+    : parseStatusHistory(currentJob)
+
   const payload = {
     ...currentJob,
     ...statusPatch,
+    ...(statusPatch.Status ? { StatusHistory: nextHistory } : {}),
+    ...(revertedFromCompleted ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
     ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
     DailyLogs: logsJson,
     daily_logs: logsJson,
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   }
   try {
     await saveJob(payload)
@@ -238,6 +251,16 @@ export async function deleteDailyLog({
     if (String(payload.JobType || currentJob?.JobType || '').toUpperCase() === 'PM') {
       syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
         console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
+      })
+    }
+    if (statusPatch.Status) {
+      syncWorkOrderToRepairRequest(payload, {
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((e) => {
+        console.warn('[WorkOrders] Failed to reverse sync deleted daily log to repair request:', e)
       })
     }
     toast.success('ลบรายการบันทึกรายวันเรียบร้อย')

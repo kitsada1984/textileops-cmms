@@ -56,30 +56,30 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
           onClick={() => !deleteLoading && setDeleteConfirmModalOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-6 animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-800">ยืนยันการลบใบเบิกเข็ม Spare</h3>
-                <p className="text-xs text-slate-500 font-mono">{selectedDeleteReq.request_no || selectedDeleteReq.id}</p>
+                <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">ยืนยันการลบใบเบิกเข็ม Spare</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">{selectedDeleteReq.request_no || selectedDeleteReq.id}</p>
               </div>
             </div>
 
-            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-1.5 text-xs text-slate-700 mb-4">
+            <div className="bg-slate-50 dark:bg-slate-800/70 rounded-xl p-3.5 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs text-slate-700 dark:text-slate-200 mb-4">
               <div className="flex justify-between">
-                <span className="text-slate-500">เครื่องจักร (MC):</span>
-                <span className="font-bold text-slate-800">{selectedDeleteReq.machine_mc || '—'}</span>
+                <span className="text-slate-500 dark:text-slate-400">เครื่องจักร (MC):</span>
+                <span className="font-bold text-slate-800 dark:text-slate-100">{selectedDeleteReq.machine_mc || '—'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">ช่างผู้ขอ:</span>
+                <span className="text-slate-500 dark:text-slate-400">ช่างผู้ขอ:</span>
                 <span className="font-semibold">{selectedDeleteReq.technician_name} ({selectedDeleteReq.shift})</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">สถานะ:</span>
+                <span className="text-slate-500 dark:text-slate-400">สถานะ:</span>
                 <span className="font-bold">
                   {selectedDeleteReq.status === 'PENDING' && '⏳ รอจัดเตรียม'}
                   {selectedDeleteReq.status === 'PREPARED' && '📦 เตรียมแล้ว (รอรับ)'}
@@ -90,36 +90,36 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
 
             {/* Auto Stock Return Alert */}
             {inSystemIssuedItems.length > 0 ? (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-2 mb-5">
-                <div className="flex items-center gap-1.5 font-bold text-amber-800">
-                  <RotateCw className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-2 mb-5">
+                <div className="flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300">
+                  <RotateCw className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>คืนสต็อกเข้าคลังอัตโนมัติ (Auto Stock Return)</span>
                 </div>
-                <p className="text-[11px] text-amber-700 leading-relaxed">
+                <p className="text-[11px] text-amber-700 dark:text-amber-300/80 leading-relaxed">
                   ใบเบิกนี้ได้ตัดจ่ายเข็มออกจากคลังสต็อกไปแล้ว ระบบจะทำการ <strong>คืนยอดเข็มกลับเข้าคลังสต็อก</strong> และบันทึกประวัติการรับคืน (RETURN_SPARE) ให้ทันที:
                 </p>
-                <div className="bg-white/80 rounded-lg p-2 border border-amber-200/60 space-y-1">
+                <div className="bg-white/80 dark:bg-slate-800/80 rounded-lg p-2 border border-amber-200/60 dark:border-amber-500/30 space-y-1">
                   {inSystemIssuedItems.map((item, idx) => (
                     <div key={idx} className="flex justify-between items-center text-[11px]">
-                      <span className="font-medium text-slate-800">{item.needleModel || item.setId} ({item.grade})</span>
-                      <span className="font-bold text-emerald-600">+{item.quantity} ตัว</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-100">{item.needleModel || item.setId} ({item.grade})</span>
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">+{item.quantity} ตัว</span>
                     </div>
                   ))}
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-slate-500 mb-5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
                 ใบเบิกนี้ไม่ได้ตัดสต็อกจากชุดเข็มในคลัง การลบจะยกเลิกใบเบิกและลบบันทึกการเคลื่อนไหวของใบเบิกนี้ออกจากสมุดบัญชีสต็อก
               </p>
             )}
 
             {selectedDeleteReq.status === 'COMPLETED' && inSystemIssuedItems.length > 0 && (
-              <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-xs text-rose-900 space-y-2 mb-5">
-                <div className="flex items-center gap-1.5 font-bold text-rose-700">
+              <div className="bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-900 dark:text-rose-200 space-y-2 mb-5">
+                <div className="flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
                   <AlertTriangle className="w-4 h-4" />
                   <span>ใบเบิกนี้ช่างรับเข็มไปแล้ว</span>
                 </div>
-                <p className="text-[11px] text-rose-700 leading-relaxed">
+                <p className="text-[11px] text-rose-700 dark:text-rose-300/80 leading-relaxed">
                   เข็มชุดนี้อยู่ที่เครื่องจักรแล้ว การคืนยอดเข้าคลังจะถูกต้อง <strong>เฉพาะเมื่อได้รับเข็มคืนจากช่างจริง</strong>
                 </p>
                 <label className="flex items-start gap-2 cursor-pointer select-none">
@@ -139,7 +139,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
                 type="button"
                 disabled={deleteLoading}
                 onClick={() => setDeleteConfirmModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 ยกเลิก
               </button>

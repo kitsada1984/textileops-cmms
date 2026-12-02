@@ -134,6 +134,35 @@ export function buildEditJobPayload(editJob, editTechs, user) {
 
   const { _rawRepairCommentMeta, _originalComment, ...cleanJob } = editJob
 
+  let autoCompPatch = {}
+  if (isComp && !editJob.EndDate) {
+    const now = new Date()
+    const autoEndDate = format(now, 'yyyy-MM-dd')
+    const autoEndTime = format(now, 'HH:mm:ss')
+    const nowIso = now.toISOString()
+    const d = computeCompleteDuration(editJob, autoEndDate, autoEndTime.slice(0, 5))
+    autoCompPatch = {
+      EndDate: autoEndDate,
+      EndTime: autoEndTime,
+      EndTimestamp: nowIso,
+      DateEnd: nowIso,
+      CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
+      ...(d ? {
+        Duration: d.netHoursDecimal,
+        WorkingHoursDecimal: d.netHoursDecimal,
+        WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
+        GrossDurationHours: d.grossHoursDecimal,
+        GrossDurationText: d.grossDurationText,
+        OffShiftDurationHours: d.offShiftHoursDecimal,
+        OffShiftDurationText: d.offShiftDurationText,
+        SundayDurationHours: d.sundayHoursDecimal,
+        SundayDurationText: d.sundayDurationText,
+        LostDurationHours: d.lostHoursDecimal,
+        LostDurationText: d.lostDurationText,
+      } : {}),
+    }
+  }
+
   return {
     ...cleanJob,
     ...syncEditedDateFields(editJob),
@@ -147,13 +176,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     Technicians: techStr,
     Tech: techStr,
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
-    ...(isComp && !editJob.EndDate ? {
-      EndDate: format(new Date(), 'yyyy-MM-dd'),
-      EndTime: format(new Date(), 'HH:mm:ss'),
-      EndTimestamp: new Date().toISOString(),
-      DateEnd: new Date().toISOString(),
-      CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
-    } : {}),
+    ...autoCompPatch,
   }
 }
 

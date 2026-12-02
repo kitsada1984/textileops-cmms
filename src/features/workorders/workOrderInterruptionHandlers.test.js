@@ -224,4 +224,45 @@ describe('workOrderInterruptionHandlers behavior', () => {
       expect.stringContaining('คืนช่าง ช่าง1 สู่ส่วนกลาง')
     )
   })
+
+  it('stop: only closes the matching logId and restores its own pulled_techs when multiple interruptions are active', async () => {
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Technicians: '',
+        Status: 'WAITING_TECH',
+        Interruption_Logs: [
+          { id: 'INT-1', task_name: 'งานแทรก 1', is_active: true, end_time: null, pulled_techs: ['ช่าง1'], start_time: '2026-11-01T08:00:00.000Z' },
+          { id: 'INT-2', task_name: 'งานแทรก 2', is_active: true, end_time: null, pulled_techs: ['ช่าง2'], start_time: '2026-11-01T08:05:00.000Z' },
+        ],
+      },
+    })
+
+    await stopInterruption({ ...d, logId: 'INT-1', returnTechsToJob: true })
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Interruption_Logs[0].is_active).toBe(false)
+    expect(saved.Interruption_Logs[1].is_active).toBe(true)
+    expect(saved.Technicians).toBe('ช่าง1')
+  })
+
+  it('start: rolls back source job if saving target work order fails', async () => {
+    const targetJob = { id: 'wo-target', Job_ID: 'JOB-TARGET', MC: 'MC-02', Status: 'WAITING_TECH', Technicians: '' }
+    const saveJob = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('target save failed'))
+      .mockResolvedValueOnce({})
+    const d = deps({
+      saveJob,
+      interruptionTaskName: 'ช่วยเครื่อง MC-02',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      targetJob,
+    })
+
+    await startInterruption(d)
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][0]).toEqual(d.interruptionJob)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'target save failed')
+  })
 })

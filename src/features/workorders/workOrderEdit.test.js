@@ -461,4 +461,24 @@ describe('workOrderEdit characterization', () => {
     expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
     expect(saveJob).not.toHaveBeenCalled()
   })
+
+  it('computes Duration and WorkingHoursDecimal when completing an IN_PROGRESS job without EndDate via Edit Modal', () => {
+    const startIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    const p = buildEditJobPayload(
+      {
+        Job_ID: 'JOB-EDIT-COMP',
+        Status: 'COMPLETED',
+        StartDate: startIso.slice(0, 10),
+        StartTimestamp: startIso,
+        EndDate: '',
+      },
+      ['ช่างA'],
+      { username: 'admin1', role: 'admin' }
+    )
+    expect(p.Status).toBe('COMPLETED')
+    expect(p.EndDate).toBeTruthy()
+    expect(typeof p.Duration).toBe('number')
+    expect(typeof p.WorkingHoursDecimal).toBe('number')
+    expect(p.WorkingDurationText).toBeTruthy()
+  })
 })

@@ -117,8 +117,10 @@ export async function startInterruption({
     Interruption_Logs: updatedLogs,
   }
 
+  let sourceSaved = false
   try {
     await saveJob(updatedJob)
+    sourceSaved = true
     setInterruptionJob(updatedJob)
     setInterruptionTaskName('')
 
@@ -207,6 +209,14 @@ export async function startInterruption({
     const noTechNotice = effectiveNoTech ? ' (ไม่มีช่างอยู่ - หยุดเวลาชั่วคราว)' : ''
     toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
   } catch (err) {
+    if (sourceSaved) {
+      try {
+        await saveJob(interruptionJob)
+        setInterruptionJob(interruptionJob)
+      } catch (rollbackErr) {
+        console.warn('[startInterruption] Rollback source job failed:', rollbackErr)
+      }
+    }
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
   }
 }
@@ -231,7 +241,8 @@ export async function stopInterruption({
   let stoppedEntry = null
 
   const updatedLogs = currentLogs.map((log) => {
-    if (log.id === logId || (log.is_active && !log.end_time)) {
+    const isMatch = logId ? log.id === logId : (log.is_active && !log.end_time)
+    if (isMatch) {
       const start = new Date(log.start_time || log.created_at)
       const diffMs = Math.max(0, now.getTime() - start.getTime())
       const duration_minutes = Math.floor(diffMs / (1000 * 60))

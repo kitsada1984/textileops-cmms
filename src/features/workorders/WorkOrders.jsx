@@ -1169,15 +1169,22 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     setCompleteModalOpen(true)
   }
 
-  // Calculated duration for Complete Modal with Interruption deduction
-  const compCalcDuration = useMemo(() => computeCompleteDuration(compJob, compEndDate, compEndTime), [compJob, compEndDate, compEndTime])
+  // Calculated duration for Complete Modal with Interruption deduction (using latest job from allJobs)
+  const resolvedCompJob = useMemo(() => {
+    if (!compJob) return null
+    const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
+    if (!targetId) return compJob
+    return allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId)) || compJob
+  }, [compJob, allJobs])
+
+  const compCalcDuration = useMemo(() => computeCompleteDuration(resolvedCompJob, compEndDate, compEndTime), [resolvedCompJob, compEndDate, compEndTime])
 
   // Submit Complete Job
   const handleCompleteJob = async () => {
     await completeJob({
-      compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
+      compSubmitting, compJob: resolvedCompJob, compEndDate, compEndTime, compCalcDuration,
       saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob,
-      toast, user, cylinders,
+      toast, user, cylinders, allJobs,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }
@@ -1239,7 +1246,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Delete a Daily Log Entry (admin / correction)
   const handleDeleteDailyLog = async (logId) => {
-    await deleteDailyLog({ dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, toast, user, cylinders })
+    await deleteDailyLog({
+      dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, toast, user, cylinders,
+      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Submit Edit Job

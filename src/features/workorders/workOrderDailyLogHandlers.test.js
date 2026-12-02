@@ -234,5 +234,10 @@ describe('workOrderDailyLogHandlers behavior', () => {
     const afterDelete = delSaveMock.mock.calls[0][0]
     expect(JSON.parse(afterDelete.DailyLogs)).toEqual([])
     expect(afterDelete.Status).toBe('IN_PROGRESS')
+    expect(afterDelete.EndDate).toBe('')
+    expect(afterDelete.EndTime).toBe('')
+    expect(afterDelete.EndTimestamp).toBe('')
+    expect(afterDelete.DateEnd).toBe('')
+    expect(Array.isArray(afterDelete.StatusHistory)).toBe(true)
   })
 })

@@ -80,4 +80,26 @@ describe('WorkOrdersEditModal characterization', () => {
     expect(onEditStatusChange).toHaveBeenCalledWith('WAITING_TECH')
     expect(h.setEditJob).not.toHaveBeenCalled()
   })
+
+  it('auto-defaults empty DateEnd when admin edits EndTime first', () => {
+    const h = renderModal({
+      editJob: {
+        Job_ID: 'WO-TIME-1',
+        MC: 'MC-01',
+        Status: 'IN_PROGRESS',
+        DateStart: '2026-11-10',
+        EndDate: '',
+        EndTime: '',
+      },
+      canEditDate: true,
+    })
+    const endTimeInput = screen.getByLabelText('เวลาจบงาน')
+    fireEvent.change(endTimeInput, { target: { value: '14:30' } })
+    expect(h.setEditJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        EndDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        EndTime: expect.stringContaining('T'),
+      })
+    )
+  })
 })

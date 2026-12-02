@@ -146,26 +146,31 @@ export async function startJob({
 export async function completeJob({
   compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
   saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders,
+  allJobs = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (compSubmitting) return
   if (!compJob || !compEndDate || !compEndTime) return
-  if (!canUserCompleteJob(compJob, user)) {
-    toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(compJob, user))
+  const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
+  const latestCompJob = (Array.isArray(allJobs) && targetId
+    ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
+    : null) || compJob
+  if (!canUserCompleteJob(latestCompJob, user)) {
+    toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(latestCompJob, user))
     return
   }
   setCompSubmitting(true)
   try {
     const endTimestamp = new Date(`${compEndDate}T${compEndTime}:00`).toISOString()
-    const durationResult = compCalcDuration
+    const durationResult = compCalcDuration || computeCompleteDuration(latestCompJob, compEndDate, compEndTime)
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
-    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(compJob), 'COMPLETED', {
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(latestCompJob), 'COMPLETED', {
       nowIso: endTimestamp,
-      techNames: compJob.Technicians || compJob.Tech || '',
+      techNames: latestCompJob.Technicians || latestCompJob.Tech || '',
     })
 
     const payload = {
-      ...compJob,
+      ...latestCompJob,
       EndDate: compEndDate,
       EndTime: compEndTime.length === 5 ? `${compEndTime}:00` : compEndTime,
       EndTimestamp: endTimestamp,

@@ -68,6 +68,7 @@ export function WorkOrdersCreateModal({
     setStatus(newStatus)
     if (newStatus === 'WAITING_TECH') {
       setIsWaitingTech(true)
+      if (setSelectedTechs) setSelectedTechs([])
     } else if (isWaitingTech && selectedTechs.length === 0) {
       setIsWaitingTech(false)
     }

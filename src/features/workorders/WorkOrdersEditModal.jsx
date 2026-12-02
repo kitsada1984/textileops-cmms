@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { format } from 'date-fns'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isAdminUser } from './workOrderNormalize.js'
@@ -31,8 +32,9 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
           aria-label="เวลาเริ่มงาน"
           value={toTimeInputValue(editJob.StartTime)}
           onChange={(e) => {
-            const iso = combineDateTimeInput(toDateInputValue(editJob.DateStart), e.target.value)
-            setEditJob({ ...editJob, StartTime: iso })
+            const dateVal = toDateInputValue(editJob.DateStart) || format(new Date(), 'yyyy-MM-dd')
+            const iso = combineDateTimeInput(dateVal, e.target.value)
+            setEditJob({ ...editJob, DateStart: dateVal, StartTime: iso })
           }}
           className="input font-mono"
           disabled={!canEditDate}
@@ -56,8 +58,9 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
           aria-label="เวลาจบงาน"
           value={toTimeInputValue(editJob.EndTime)}
           onChange={(e) => {
-            const iso = combineDateTimeInput(toDateInputValue(editJob.EndDate), e.target.value)
-            setEditJob({ ...editJob, EndTime: iso, EndTimestamp: iso, DateEnd: iso })
+            const dateVal = toDateInputValue(editJob.EndDate) || format(new Date(), 'yyyy-MM-dd')
+            const iso = combineDateTimeInput(dateVal, e.target.value)
+            setEditJob({ ...editJob, EndDate: dateVal, EndTime: iso, EndTimestamp: iso, DateEnd: iso })
           }}
           className="input font-mono"
           disabled={!canEditDate}
@@ -70,6 +73,10 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
 // Edit-job modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {}, onEditStatusChange = null }) {
   const [durationPreview, setDurationPreview] = useState(null)
+
+  useEffect(() => {
+    setDurationPreview(null)
+  }, [editModalOpen, editJob?.id, editJob?.Job_ID])
   const handleRecalc = () => {
     const d = recomputeDurationForEdit(editJob)
     if (!d) return

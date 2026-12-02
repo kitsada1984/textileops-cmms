@@ -10,7 +10,7 @@ export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selec
           onClick={() => setPrepareModalOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto"
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {selectedSpareReq.status === 'PENDING' ? (

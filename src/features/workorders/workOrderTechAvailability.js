@@ -144,10 +144,7 @@ export function buildTechnicianAvailabilityMap({
       const isEasy =
         req.repair_type === 'EASY' ||
         (!req.repair_type && (req.approved_by?.includes('งานง่าย') || (req.status === 'APPROVED' && req.technician_name && !req.approval_notes?.includes('[งานแทรก]'))))
-      if (isEasy && canonicalizeTimelineStatus(req.status || req.Status) !== 'IN_PROGRESS') {
-        return false
-      }
-      if (req.repair_type === 'EASY') return false
+      if (isEasy) return false
       const status = req.status || req.Status || ''
       if (isFinishedStatusValue(status)) return false
       const canonical = canonicalizeTimelineStatus(status)

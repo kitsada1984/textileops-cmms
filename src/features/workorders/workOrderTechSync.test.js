@@ -36,4 +36,14 @@ describe('workOrderTechSync behavior', () => {
 
     await expect(syncTechToNotifications([])).resolves.toBeUndefined()
   })
+
+  it('skips upsert when db select returns { data: null, error } so existing credentials are not wiped', async () => {
+    upsert.mockClear()
+    maybeSingle
+      .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
+      .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
+
+    await syncTechToNotifications([{ Name: 'ช่างA', Line_ID: 'L1', Telegram_ID: 'T1' }])
+    expect(upsert).not.toHaveBeenCalled()
+  })
 })
