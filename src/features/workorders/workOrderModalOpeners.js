@@ -71,6 +71,7 @@ export function buildEditModalState(job) {
       Details: detailsVal === '—' ? (job.Details || '') : detailsVal,
       ProblemCause: job.ProblemCause || job.problem_cause || '',
       Status: statusCode,
+      _prevStatus: statusCode,
       _rawRepairCommentMeta: rawCommentMeta,
       _originalComment: job.Comment,
     },

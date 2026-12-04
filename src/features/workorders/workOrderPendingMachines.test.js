@@ -137,6 +137,8 @@ describe('workOrderPendingMachines', () => {
     // Empty or falsy input
     expect(parseInterruptionTargetFromTitle('')).toEqual({ reqNo: null, mc: null })
     expect(parseInterruptionTargetFromTitle(null)).toEqual({ reqNo: null, mc: null })
+    // Text without colon delimiter must not capture Thai phrase as MC
+    expect(parseInterruptionTargetFromTitle('[งานแทรก] เปิดใบสั่งงานใหม่ด่วน [ช่าง: สมชาย]')).toEqual({ reqNo: null, mc: null })
   })
 
   it('deduplicates synced pending work order and repair request to prevent double counting', () => {

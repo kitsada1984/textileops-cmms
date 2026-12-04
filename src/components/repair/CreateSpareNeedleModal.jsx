@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   X,
@@ -23,8 +23,9 @@ import {
 } from '../../api/entities'
 import { notifySpareNeedleRequested, loadTelegramSettingsDB } from '../../utils/telegram'
 import { notifyLineSpareNeedleRequested, loadLineSettingsDB } from '../../utils/line'
+import { buildSpareNeedleRequestNo } from '../../modules/repair/repairNumbers'
 
-const GAUGES = ['16G', '18G', '24G', '28G', '32G', '38G', '44G', '50G']
+const GAUGES = ['16G', '18G', '22G', '24G', '28G', '30G', '32G', '38G', '44G', '50G']
 const PRESET_QTYS = [50, 100, 150, 200, 250, 300]
 
 export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, currentUser }) {
@@ -79,7 +80,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
     })
 
     // Auto set technician
-    const defaultTechName = currentUser?.name || currentUser?.username || ''
+    const defaultTechName = currentUser?.full_name || currentUser?.name || currentUser?.username || ''
     setTechnician(defaultTechName)
 
     // Load data
@@ -181,8 +182,11 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
     (cylTracks.t3.active ? cylTracks.t3.qty : 0) +
     (cylTracks.t4.active ? cylTracks.t4.qty : 0)
 
+  const submittingRef = useRef(false)
+
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submittingRef.current) return
     setErrorMsg('')
 
     const mc = machineMc.trim()
@@ -201,6 +205,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const tracksPayload = {
@@ -217,7 +222,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
         },
       }
 
-      const reqNo = `SNR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
+      const reqNo = buildSpareNeedleRequestNo()
 
       const newRequest = await SpareNeedleRequestAPI.create({
         id: reqNo,
@@ -249,6 +254,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
       console.error('Failed to create spare needle request:', err)
       setErrorMsg('เกิดข้อผิดพลาดในการบันทึกคำขอ: ' + (err.message || err))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -335,6 +341,9 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
                   {GAUGES.map((g) => (
                     <option key={g} value={g}>{g}</option>
                   ))}
+                  {gauge && !GAUGES.includes(gauge) && (
+                    <option value={gauge}>{gauge}</option>
+                  )}
                 </select>
               </div>
 

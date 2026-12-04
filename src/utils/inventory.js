@@ -246,4 +246,62 @@ export async function resolveLatestPartRecord(part, sparePartApi) {
   return part
 }
 
+async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
+  if (!entry || !entry.id) return
+  if (entry.kind === 'createTxn' && typeof stockTxnApi?.delete === 'function') {
+    await stockTxnApi.delete(entry.id)
+    return
+  }
+  if (entry.kind === 'updatePart' && entry.previousPart && typeof sparePartApi?.update === 'function') {
+    await sparePartApi.update(entry.id, entry.previousPart)
+    return
+  }
+  if (entry.kind === 'createPart' && typeof sparePartApi?.delete === 'function') {
+    await sparePartApi.delete(entry.id)
+  }
+}
+
+/**
+ * Best-effort LIFO compensating rollback for recorded SparePart / StockTxn mutations.
+ * Never throws so the caller preserves and surfaces the original failure.
+ */
+export async function rollbackInventoryOperations({
+  sparePartApi,
+  stockTxnApi,
+  operations = [],
+} = {}) {
+  const reversed = [...(Array.isArray(operations) ? operations : [])].reverse()
+  for (const entry of reversed) {
+    try {
+      await compensateSingleOperation({ sparePartApi, stockTxnApi, entry })
+    } catch {
+      // Best-effort cleanup; preserve the primary error thrown by the caller
+    }
+  }
+}
+
+/**
+ * Convenience wrapper for single-part quick actions (Issue / Return / Quick Purchase)
+ * that may update/create one SparePart and one StockTxn before a downstream write fails.
+ */
+export async function rollbackSparePartMutation({
+  sparePartApi,
+  stockTxnApi,
+  previousPart = null,
+  createdPartId = null,
+  createdTxnId = null,
+} = {}) {
+  const operations = []
+  const previousId = previousPart?.id || previousPart?._id || null
+  if (previousId) {
+    operations.push({ kind: 'updatePart', id: previousId, previousPart: { ...previousPart } })
+  } else if (createdPartId) {
+    operations.push({ kind: 'createPart', id: createdPartId })
+  }
+  if (createdTxnId) {
+    operations.push({ kind: 'createTxn', id: createdTxnId })
+  }
+  await rollbackInventoryOperations({ sparePartApi, stockTxnApi, operations })
+}
+
 

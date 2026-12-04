@@ -11,8 +11,8 @@ export default function CylinderQRModal({ open, onClose, cylinder }) {
   if (!open || !cylinder) return null
 
   const cfg        = loadQRSettings()
-  const serial     = cylinder.Serial_NOW || '-'
-  const qrValue    = cfg.useUrl ? `${getAppBaseUrl()}/repair/${serial}` : serial
+  const serial     = cylinder.Serial_NOW || cylinder.Serial_OLD || cylinder.NewMC || '-'
+  const qrValue    = cfg.useUrl ? `${getAppBaseUrl()}/repair/${encodeURIComponent(serial)}` : serial
   const qrSize     = cfg.qrSize ?? 140
   const primaryMachine = String(cylinder.NewMC || '').trim()
   const headerTitle = primaryMachine ? `${primaryMachine} (${serial})` : serial
@@ -31,6 +31,10 @@ export default function CylinderQRModal({ open, onClose, cylinder }) {
     ).join('')
 
     const w = window.open('', '_blank', 'width=420,height=560')
+    if (!w) {
+      window.alert?.('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาต Pop-up เพื่อพิมพ์ QR Code')
+      return
+    }
     w.document.write(`<!DOCTYPE html>
 <html>
 <head>

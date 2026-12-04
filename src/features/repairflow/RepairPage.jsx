@@ -351,36 +351,41 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
 
       // One-Stop Interruption Flow when selecting a busy technician (from either WorkOrder OR active RepairRequest)
       if (isSelectedBusy) {
+        const isActiveWo = (j) => {
+          if (!j || isDeletedRecord(j)) return false
+          const st = String(j.Status || j.status || '').toUpperCase()
+          return st !== 'COMPLETED' && st !== 'CANCELLED' && st !== 'เสร็จสิ้น' && st !== 'ยกเลิก'
+        }
+        const matchWoById = (j) =>
+          selectedTechInfo?.jobId &&
+          (String(j.id) === String(selectedTechInfo.jobId) ||
+            String(j.Job_ID) === String(selectedTechInfo.jobId) ||
+            String(j.WO_ID) === String(selectedTechInfo.jobId) ||
+            String(j.wo_id) === String(selectedTechInfo.jobId))
         const busyJob = (selectedTechInfo?.source === 'WORK_ORDER' || !selectedTechInfo?.source)
-          ? allJobsList.find((j) => {
-              if (!j || isDeletedRecord(j)) return false
-              const st = String(j.Status || j.status || '').toUpperCase()
-              if (st === 'COMPLETED' || st === 'CANCELLED' || st === 'เสร็จสิ้น' || st === 'ยกเลิก') return false
-              if (
-                selectedTechInfo?.jobId &&
-                (String(j.id) === String(selectedTechInfo.jobId) ||
-                  String(j.Job_ID) === String(selectedTechInfo.jobId) ||
-                  String(j.WO_ID) === String(selectedTechInfo.jobId) ||
-                  String(j.wo_id) === String(selectedTechInfo.jobId))
-              ) {
-                return true
-              }
-              return st === 'IN_PROGRESS' && parseJobTechnicians(j).includes(tech.trim())
-            })
+          ? (allJobsList.find((j) => isActiveWo(j) && matchWoById(j)) ||
+              allJobsList.find((j) => isActiveWo(j) && String(j.Status || j.status || '').toUpperCase() === 'IN_PROGRESS' && parseJobTechnicians(j).includes(tech.trim())))
           : null
 
+        const normRepairs = !busyJob ? allRepairsList.map((r) => normalizeRepairRecord(r) || r) : []
+        const isInterruptibleRepair = (r) => {
+          if (!r || String(r.id) === String(request.id)) return false
+          const isEasy = r.repair_type === 'EASY' || (!r.repair_type && String(r.approved_by || '').includes('งานง่าย'))
+          return !isEasy
+        }
         const busyRepair = !busyJob
-          ? allRepairsList.find((r) => {
-              if (!r || String(r.id) === String(request.id)) return false
-              if (r.repair_type === 'EASY') return false
-              if (selectedTechInfo?.jobId && (String(r.id) === String(selectedTechInfo.jobId) || String(r.request_no) === String(selectedTechInfo.jobId))) {
-                return true
-              }
-              return (
-                String(r.technician_name || '').trim() === tech.trim() &&
-                ['APPROVED', 'IN_PROGRESS'].includes(String(r.status || '').toUpperCase())
-              )
-            })
+          ? (normRepairs.find(
+              (r) =>
+                isInterruptibleRepair(r) &&
+                selectedTechInfo?.jobId &&
+                (String(r.id) === String(selectedTechInfo.jobId) || String(r.request_no) === String(selectedTechInfo.jobId))
+            ) ||
+              normRepairs.find(
+                (r) =>
+                  isInterruptibleRepair(r) &&
+                  String(r.technician_name || '').trim() === tech.trim() &&
+                  ['APPROVED', 'IN_PROGRESS'].includes(String(r.status || '').toUpperCase())
+              ))
           : null
 
         let autoNotes = notes.trim()
@@ -467,11 +472,17 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           }
         } else if (busyRepair) {
           // Source job is an active RepairRequest without a WorkOrder yet:
-          // detach technician and flip status to WAITING_TECH automatically.
+          // deduct only the pulled technician so any co-assigned technicians remain on busyRepair.
           const pullIso = new Date().toISOString()
-          const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(busyRepair), 'WAITING_TECH', {
+          const busyOrigTechs = parseJobTechnicians({ Technicians: busyRepair.technician_name })
+          const busyRemainingTechs = deductTechnicians(busyOrigTechs, [tech.trim()])
+          const nextBusyRepairStatus = resolveAutoWaitingStatus({
+            currentStatus: busyRepair.status || 'APPROVED',
+            technicians: busyRemainingTechs,
+          })
+          const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(busyRepair), nextBusyRepairStatus, {
             nowIso: pullIso,
-            techNames: '',
+            techNames: busyRemainingTechs,
           })
           const normBusy = normalizeRepairRecord(busyRepair)
           const sourceProblem = encodeRepairProblemDescription(normBusy.problem_description || '', {
@@ -484,8 +495,8 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             status_history: sourceNextHist,
           })
           await updateRepairRequest(busyRepair.id, {
-            status: 'WAITING_TECH',
-            technician_name: '',
+            status: nextBusyRepairStatus,
+            technician_name: busyRemainingTechs.join(', '),
             problem_description: sourceProblem,
             updated_at: pullIso,
           })
@@ -1152,7 +1163,8 @@ function StatusView({ request, cylinder, machine, onOpenPdf }) {
           value={(() => {
             const start = request.approved_at || request.created_at
             if (!start) return '-'
-            const end = request.completed_at || (request.status === 'COMPLETED' ? (request.updated_at || new Date().toISOString()) : new Date().toISOString())
+            const isTerminalClosed = request.status === 'COMPLETED' || request.status === 'REJECTED' || request.status === 'CANCELLED'
+            const end = request.completed_at || (isTerminalClosed ? (request.updated_at || request.approved_at || start) : new Date().toISOString())
             const diffMs = Math.max(0, new Date(end) - new Date(start))
             const days = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)))
             return `${days} วัน`
@@ -1248,8 +1260,23 @@ export default function RepairPage() {
   const [loading, setLoading] = useState(true)
   const [done, setDone] = useState(false)
   const [pdfItem, setPdfItem] = useState(null)
+  const doneRef = useRef(false)
+  const needleDoneRef = useRef(false)
+  const loadSeqRef = useRef(0)
+  useEffect(() => { doneRef.current = done }, [done])
+  useEffect(() => { needleDoneRef.current = needleDone }, [needleDone])
+
+  // Reset post-submit view flags when route target parameters change via SPA navigation
+  useEffect(() => {
+    doneRef.current = false
+    needleDoneRef.current = false
+    setDone(false)
+    setNeedleDone(false)
+    setActiveAction(null)
+  }, [serial, reqId, needleReqId, step])
 
   const load = useCallback(async ({ silent = false } = {}) => {
+    const mySeq = ++loadSeqRef.current
     if (!silent) setLoading(true)
     try {
       let decodedSerial = String(serial || '').trim()
@@ -1339,6 +1366,7 @@ export default function RepairPage() {
           console.warn('Machine fallback lookup warning:', e)
         }
       }
+      if (mySeq !== loadSeqRef.current) return
       setCylinder((prev) => {
         if (!prev && !cyl) return prev
         if (prev && cyl && prev.id === cyl.id && prev.Serial_NOW === cyl.Serial_NOW && prev.NewMC === cyl.NewMC && prev.Location === cyl.Location) {
@@ -1371,51 +1399,58 @@ export default function RepairPage() {
           req = byNo
         }
         noteError(reqErr)
-        const normalized = req ? normalizeRepairRecord(req) : null
-        setRequest((prev) => {
-          if (!prev && !normalized) return prev
-          if (
-            prev &&
-            normalized &&
-            prev.id === normalized.id &&
-            prev.status === normalized.status &&
-            prev.updated_at === normalized.updated_at &&
-            prev.technician_name === normalized.technician_name &&
-            prev.problem_description === normalized.problem_description &&
-            prev.repair_details === normalized.repair_details &&
-            prev.parts_used === normalized.parts_used &&
-            prev.approval_notes === normalized.approval_notes &&
-            prev.Design === normalized.Design &&
-            prev.KI === normalized.KI &&
-            prev.roll_no === normalized.roll_no &&
-            prev.priority === normalized.priority &&
-            prev.problem_cause === normalized.problem_cause &&
-            prev.completed_at === normalized.completed_at &&
-            JSON.stringify(prev.interruption_logs || []) === JSON.stringify(normalized.interruption_logs || [])
-          ) {
-            return prev
-          }
-          return normalized
-        })
-      } else {
+        if (mySeq !== loadSeqRef.current) return
+        if (!doneRef.current) {
+          const normalized = req ? normalizeRepairRecord(req) : null
+          setRequest((prev) => {
+            if (!prev && !normalized) return prev
+            if (
+              prev &&
+              normalized &&
+              prev.id === normalized.id &&
+              prev.status === normalized.status &&
+              prev.updated_at === normalized.updated_at &&
+              prev.technician_name === normalized.technician_name &&
+              prev.problem_description === normalized.problem_description &&
+              prev.repair_details === normalized.repair_details &&
+              prev.parts_used === normalized.parts_used &&
+              prev.approval_notes === normalized.approval_notes &&
+              prev.Design === normalized.Design &&
+              prev.KI === normalized.KI &&
+              prev.roll_no === normalized.roll_no &&
+              prev.priority === normalized.priority &&
+              prev.problem_cause === normalized.problem_cause &&
+              prev.completed_at === normalized.completed_at &&
+              JSON.stringify(prev.interruption_logs || []) === JSON.stringify(normalized.interruption_logs || [])
+            ) {
+              return prev
+            }
+            return normalized
+          })
+        }
+      } else if (mySeq === loadSeqRef.current && !doneRef.current) {
         setRequest(null)
       }
 
       if (needleReqId) {
         try {
           const snr = await SpareNeedleRequestAPI.getById(needleReqId)
-          setNeedleRequest(snr)
+          if (mySeq === loadSeqRef.current && !needleDoneRef.current) {
+            setNeedleRequest(snr)
+          }
         } catch (err) {
           noteError(err)
         }
-      } else {
+      } else if (mySeq === loadSeqRef.current && !needleDoneRef.current) {
         setNeedleRequest(null)
       }
-      setAuthMissing(authFailed)
+      if (mySeq === loadSeqRef.current) {
+        setAuthMissing(authFailed)
+      }
     } catch (e) {
       console.error('Error loading repair data:', e)
     } finally {
-      if (!silent) setLoading(false)
+      if (!silent && mySeq === loadSeqRef.current) setLoading(false)
     }
   }, [serial, reqId, needleReqId, activeUserId])
 
@@ -1428,8 +1463,15 @@ export default function RepairPage() {
   }, [load])
 
   const handleDone = (updated) => {
+    doneRef.current = true
     setRequest(updated ? normalizeRepairRecord(updated) : null)
     setDone(true)
+  }
+
+  const markNeedleDone = (updated) => {
+    needleDoneRef.current = true
+    setNeedleRequest(updated)
+    setNeedleDone(true)
   }
 
   const renderContent = () => {
@@ -1498,10 +1540,7 @@ export default function RepairPage() {
             snr={needleRequest}
             cylinder={cylinder}
             machine={machine}
-            onPrepared={(updated) => {
-              setNeedleRequest(updated)
-              setNeedleDone(true)
-            }}
+            onPrepared={markNeedleDone}
             onClose={() => navigate('/')}
           />
         )
@@ -1531,10 +1570,7 @@ export default function RepairPage() {
           snr={needleRequest}
           cylinder={cylinder}
           machine={machine}
-          onAcknowledged={(updated) => {
-            setNeedleRequest(updated)
-            setNeedleDone(true)
-          }}
+          onAcknowledged={markNeedleDone}
           onHome={() => navigate('/')}
         />
       )
@@ -1640,10 +1676,7 @@ export default function RepairPage() {
           cylinder={cylinder}
           machine={machine}
           serial={serial}
-          onSubmitted={(newSnr) => {
-            setNeedleRequest(newSnr)
-            setNeedleDone(true)
-          }}
+          onSubmitted={markNeedleDone}
           onBack={() => setActiveAction(null)}
         />
       )

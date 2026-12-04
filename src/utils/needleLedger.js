@@ -161,13 +161,22 @@ export function formatSpareTracksList(tracksRequested) {
   return items
 }
 
+export function formatLocalDateYMD(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now)
+  if (Number.isNaN(d.getTime())) return ''
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 /** @returns {'in'|'out'|'adjust'|'scrap'|'other'} */
 export function classifyNeedleAction(actionType) {
   const act = String(actionType || '')
   if (!act) return 'other'
 
   if (act.includes('รับเข้า') || act.includes('Stock In') || act.includes('RETURN_SPARE')) return 'in'
-  if (act.includes('เบิกออก') || act.includes('Stock Out') || act.startsWith('ISSUE_SPARE')) return 'out'
+  if (act.includes('เบิกออก') || act.includes('เบิกเข็ม') || act.includes('Stock Out') || act.startsWith('ISSUE_SPARE')) return 'out'
   if (act.includes('ตัดยอด') || act.includes('Adjustment') || act.includes('เปลี่ยนเกรด') || act.includes('คัดแยก') || act.includes('ยกเลิกรายการ')) return 'adjust'
   if (act.includes('ตัดทิ้ง') || act.includes('Scrap') || act.includes('ปลดระวาง')) return 'scrap'
   return 'other'
@@ -296,8 +305,9 @@ export function findVoidEntry(logs = [], logId) {
 export function buildVoidLedgerEntry({ log = {}, set = {}, technician = '', reason = '', now = new Date() } = {}) {
   const original = parseInt(log.qtyChange, 10) || 0
   const currentBal = parseInt(set.quantity, 10) || 0
-  const reverseQty = -original
-  const balanceAfter = Math.max(0, currentBal + reverseQty)
+  const rawReverseQty = -original
+  const balanceAfter = Math.max(0, currentBal + rawReverseQty)
+  const effectiveQtyChange = balanceAfter - currentBal
   const originalId = log.logId || log.id || ''
   const stamp = now.getTime()
 
@@ -310,10 +320,10 @@ export function buildVoidLedgerEntry({ log = {}, set = {}, technician = '', reas
     oldGrade: set.grade || log.oldGrade || '',
     newGrade: set.grade || log.newGrade || '',
     conditionDetail: set.conditionDetail || log.conditionDetail || '',
-    quantity: Math.abs(reverseQty),
-    qtyChange: reverseQty,
+    quantity: Math.abs(effectiveQtyChange),
+    qtyChange: effectiveQtyChange,
     balanceAfter,
-    dateAction: now.toISOString().slice(0, 10),
+    dateAction: formatLocalDateYMD(now),
     technician,
     remarks: `ยกเลิกรายการ "${log.actionType}" (${formatSignedQty(original)}) เหตุผล: ${reason || '-'} [อ้างอิง ${originalId}]`,
     images: [],

@@ -24,10 +24,11 @@ export function InterruptionCreateNewCard({
     const taskName = targetMc.trim()
       ? `[งานแทรกเปิดใบงานใหม่] เครื่อง ${targetMc.trim()}${taskDetail.trim() ? `: ${taskDetail.trim()}` : ''}${techSnippet}`
       : `[งานแทรก] เปิดใบสั่งงานใหม่ด่วน${techSnippet}`
+    const interruptionLogId = `INT-${Date.now()}`
 
-    // Start timer on current job
+    // Trigger interruption transfer on current job before opening the Create modal
     if (onStartImmediate) {
-      onStartImmediate(taskName, { selectedTechs, noTechRemaining, targetJobType })
+      onStartImmediate(taskName, { selectedTechs, noTechRemaining, targetJobType, targetTask: null, interruptionLogId })
     }
 
     // Open create work order modal with initial prefill
@@ -37,6 +38,8 @@ export function InterruptionCreateNewCard({
         comment: `งานแทรกระหว่างทำใบงาน ${interruptionJob?.Job_ID || ''}${taskDetail.trim() ? ` - ${taskDetail.trim()}` : ''}`,
         selectedTechs,
         jobType: targetJobType,
+        pulledFromJobId: interruptionJob?.id || interruptionJob?.Job_ID || interruptionJob?.['Job ID'] || null,
+        interruptionLogId,
       })
     }
   }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import QuickSparePartPurchaseModal from './QuickSparePartPurchaseModal'
+import QuickSparePartPurchaseModal, { persistQuickPurchaseOrder } from './QuickSparePartPurchaseModal'
 import { PurchaseOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
 
 const { mockToast } = vi.hoisted(() => ({
@@ -19,9 +19,11 @@ vi.mock('../../api/entities', async (importOriginal) => {
       get: vi.fn(),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-created', ...payload })),
       update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+      delete: vi.fn().mockResolvedValue({ ok: true }),
     },
     StockTxnAPI: {
       create: vi.fn().mockResolvedValue({ id: 'txn-new' }),
+      delete: vi.fn().mockResolvedValue({ ok: true }),
     },
   }
 })
@@ -151,6 +153,84 @@ describe('QuickSparePartPurchaseModal', () => {
           Status: 'RECEIVED',
         })
       )
+    })
+  })
+
+  it('stores composite Part_Code::Location_Store key in InventoryAppliedItems when warehouse is specified', async () => {
+    const partInWarehouse = {
+      id: 'sp-loc-1',
+      Part_Code: 'SP-001',
+      Part_Name_EN: 'Bearing 6204',
+      Unit: 'ตลับ',
+      Location_Store: 'GMK3',
+      Stock_Qty: 2,
+      Min_Qty: 1,
+    }
+    SparePartAPI.list.mockResolvedValueOnce([partInWarehouse])
+    SparePartAPI.get.mockResolvedValueOnce(partInWarehouse)
+
+    await persistQuickPurchaseOrder({
+      formState: {
+        poNumber: 'PO-LOC-1',
+        partCode: 'SP-001',
+        partName: 'Bearing 6204',
+        category: 'ลูกปืน',
+        unit: 'ตลับ',
+        locationStore: 'GMK3',
+        qty: 3,
+        unitPrice: 120,
+        supplier: 'SKF',
+        status: 'RECEIVED',
+        note: '',
+      },
+      existingParts: [partInWarehouse],
+      totalAmount: 360,
+      performedBy: 'Kitsada Buyer',
+    })
+
+    expect(PurchaseOrderAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Status: 'RECEIVED',
+        Note: expect.stringContaining('"SP-001::GMK3":3'),
+      })
+    )
+  })
+
+  it('rolls back auto-created part, stock update, and StockTxn if PurchaseOrderAPI.create rejects', async () => {
+    const newPart = {
+      id: 'sp-002',
+      Part_Code: 'SP-002',
+      Part_Name_EN: 'Rollback Sensor',
+      Unit: 'ตัว',
+      Location_Store: 'Store',
+      Stock_Qty: 0,
+      Min_Qty: 0,
+    }
+    SparePartAPI.create.mockResolvedValueOnce(newPart)
+    SparePartAPI.get.mockResolvedValueOnce(newPart)
+    PurchaseOrderAPI.create.mockRejectedValueOnce(new Error('PO create timeout'))
+
+    render(
+      <QuickSparePartPurchaseModal
+        open={true}
+        onClose={vi.fn()}
+        existingParts={existingParts}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText(/พิมพ์ชื่ออะไหล่/), { target: { value: 'Rollback Sensor' } })
+    fireEvent.click(screen.getByText(/ซื้อแล้วรับเข้าสต๊อกทันที/))
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกสั่งซื้อ & รับเข้าสต๊อก/ }))
+
+    await waitFor(() => {
+      expect(StockTxnAPI.delete).toHaveBeenCalledWith('txn-new')
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-002',
+        expect.objectContaining({ Stock_Qty: 0 })
+      )
+      expect(SparePartAPI.delete).toHaveBeenCalledWith('sp-002')
+      expect(mockToast.error).toHaveBeenCalledWith('เปิดใบสั่งซื้อไม่สำเร็จ', expect.stringContaining('PO create timeout'))
     })
   })
 })

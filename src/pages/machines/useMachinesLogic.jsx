@@ -632,6 +632,7 @@ export default function useMachinesLogic() {
 
   const FS_COLS = useMemo(() => {
     const src = normalizedWbCols?.length ? normalizedWbCols : [
+      { field: 'Mc', type: 'text' },
       { field: 'Location', type: 'text' },
       { field: 'Status', type: 'select' },
       { field: 'Type', type: 'text' },
@@ -798,6 +799,7 @@ export default function useMachinesLogic() {
   }
 
   const submit = async () => {
+    if (saving || uploadingImage) return
     const mc = String(form.Mc || '').trim()
     const loc = String(form.Location || '').trim()
     if (!mc || !loc) {
@@ -816,7 +818,7 @@ export default function useMachinesLogic() {
         ITEM: Number.isFinite(itemNum) ? itemNum : null,
         Remark: remarkWithMeta,
       }
-      payload = omitKeys(payload, ['ImageUrl', 'Tape5_No', 'ImagePreview'])
+      payload = omitKeys(payload, ['ImageUrl', 'ImagePreview'])
       await saveMachineWithColumnFallback(payload)
       toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `เครื่อง ${mc}`)
       setModal(false)
@@ -828,12 +830,14 @@ export default function useMachinesLogic() {
   }
 
   const del = async (id) => {
-    if (!confirm(t('mc_del_confirm'))) return
+    if (!confirm(t('mc_del_confirm'))) return false
     try {
       await remove(id)
       toast.success('ลบข้อมูลสำเร็จ')
+      return true
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
+      return false
     }
   }
 

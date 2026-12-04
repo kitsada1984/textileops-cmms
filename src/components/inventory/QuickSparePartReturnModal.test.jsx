@@ -129,4 +129,34 @@ describe('QuickSparePartReturnModal', () => {
       expect(onCloseMock).toHaveBeenCalled()
     })
   })
+
+  it('rolls back SparePartAPI stock update when StockTxnAPI.create fails', async () => {
+    SparePartAPI.get = vi.fn().mockResolvedValueOnce({ ...samplePart, Stock_Qty: 10 })
+    StockTxnAPI.create.mockRejectedValueOnce(new Error('TXN create failed'))
+
+    render(
+      <QuickSparePartReturnModal
+        open={true}
+        onClose={vi.fn()}
+        part={samplePart}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '+2' }))
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันคืนเข้าสต็อก/ }))
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
+        1,
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 12 })
+      )
+      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
+        2,
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 10 })
+      )
+    })
+  })
 })

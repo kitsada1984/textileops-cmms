@@ -624,5 +624,67 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(resFail.record).toBeNull()
       expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync_error' }))
     })
+
+    it('rejects 0-row DB updates instead of fabricating ok:true responses', async () => {
+      const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+      await expect(approveRepairRequest('missing-id', { technician_name: 'ช่างเอ' })).rejects.toThrow(/ไม่พบข้อมูล/)
+      await expect(updateRepairRequest('missing-id', { status: 'IN_PROGRESS' })).rejects.toThrow(/ไม่พบข้อมูล/)
+    })
+
+    it('preserves explicit machine_mc over cylinder.NewMC and keeps numeric roll_no=0', async () => {
+      const mockSingle = vi.fn().mockResolvedValue({
+        data: { id: 801, request_no: 'RR202612-0801', machine_mc: 'DA-308M', status: 'PENDING' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+      supabase.from.mockReturnValue({ insert: vi.fn().mockReturnValue({ select: mockSelect }) })
+
+      const res = await createRepairRequest(
+        {
+          cylinder_serial: 'CYL-001',
+          machine_mc: 'DA-308M',
+          KI: 0,
+          roll_no: 0,
+          problem_description: encodeRepairProblemDescription('อาการทดสอบ', { Design: '', KI: 0, roll_no: 0 }),
+          reported_by: 'OP',
+        },
+        { cylinder: { Serial_NOW: 'CYL-001', NewMC: 'DA-306M' }, skipNotification: true }
+      )
+
+      expect(res.data.machine_mc).toBe('DA-308M')
+      expect(res.data.KI).toBe(0)
+      expect(res.data.roll_no).toBe(0)
+    })
+
+    it('clears net_working_hours on reopen and forwards skipNotification on updateRepairRequest', async () => {
+      const mockUpdate = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 802, status: 'IN_PROGRESS', net_working_hours: null }, error: null }),
+            single: vi.fn().mockResolvedValue({ data: { id: 802, status: 'IN_PROGRESS', net_working_hours: null }, error: null }),
+          }),
+        }),
+      })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+
+      await updateRepairRequest(802, { status: 'IN_PROGRESS' }, { skipNotification: true })
+      expect(mockUpdate).toHaveBeenCalledWith(expect.any(Object), { skipNotification: true })
+
+      const res = await syncWorkOrderToRepairRequest(
+        { WO_ID: 'WO-RR202612-0802', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ' },
+        { repairRequests: [{ id: 802, request_no: 'RR202612-0802', status: 'COMPLETED', completed_at: '2026-12-02T08:00:00Z', completed_by: 'ช่างเอ', net_working_hours: 2.5 }] }
+      )
+      expect(res.action).toBe('updated')
+      expect(mockUpdate.mock.calls[1][0]).toMatchObject({
+        completed_at: null,
+        completed_by: null,
+        gross_duration_hours: null,
+        net_working_hours: null,
+      })
+    })
   })
 });

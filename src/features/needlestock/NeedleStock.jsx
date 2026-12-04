@@ -139,9 +139,15 @@ export default function NeedleStock() {
         SpareNeedleRequestAPI.list(),
       ])
 
+      const hasInitFlag = typeof window !== 'undefined' && localStorage.getItem('needle_sets_initialized') === '1'
       const validSets = Array.isArray(setsData) && setsData.length > 0
         ? setsData
-        : (initialNeedleSetsData || []).map(normalizeNeedleSet)
+        : (!hasInitFlag && (!Array.isArray(logsData) || logsData.length === 0))
+          ? (initialNeedleSetsData || []).map(normalizeNeedleSet)
+          : []
+      if (Array.isArray(setsData) && setsData.length > 0 && typeof window !== 'undefined') {
+        try { localStorage.setItem('needle_sets_initialized', '1') } catch {}
+      }
 
       setNeedleSets(validSets)
       setHistoryLogs(Array.isArray(logsData) ? logsData : [])
@@ -203,6 +209,7 @@ export default function NeedleStock() {
 
   // Reverse a manual stock movement from the ledger (คืนยอด + เก็บบันทึกเดิมไว้)
   const handleConfirmVoidLedger = async () => {
+    if (voidSaving) return
     const log = voidTarget
     if (!log) return
     if (!voidReason.trim()) {
@@ -220,9 +227,10 @@ export default function NeedleStock() {
 
     setVoidSaving(true)
     try {
-      let setRecord = needleSets.find((x) => x.id === log.setId || x.setId === log.setId)
+      let setRecord = null
+      try { setRecord = await NeedleSetAPI.getById(log.setId) } catch {}
       if (!setRecord) {
-        try { setRecord = await NeedleSetAPI.getById(log.setId) } catch {}
+        setRecord = needleSets.find((x) => x.id === log.setId || x.setId === log.setId) || null
       }
       if (!setRecord) {
         toast.error('ไม่พบชุดเข็ม', `ไม่พบชุด ${log.setId} ในคลัง — ยกเลิกรายการไม่ได้`)
@@ -244,7 +252,12 @@ export default function NeedleStock() {
         status: nextStatus,
         Status: nextStatus,
       })
-      await NeedleHistoryAPI.create(entry)
+      try {
+        await NeedleHistoryAPI.create(entry)
+      } catch (histErr) {
+        await NeedleSetAPI.update(setRecord.id || setRecord.setId, setRecord).catch(() => {})
+        throw histErr
+      }
 
       setNeedleSets((prev) => prev.map((x) => (
         (x.id === setRecord.id || x.setId === setRecord.setId)
@@ -266,21 +279,36 @@ export default function NeedleStock() {
 
   // Handle Delete Spare Needle Request (with Automatic Stock Refund)
   const handleConfirmDeleteSpareRequest = async () => {
-    if (!selectedDeleteReq) return
-    const req = selectedDeleteReq
-    const issuedItems = Array.isArray(req.issued_items) ? req.issued_items : []
-    const inSystemItems = getInSystemIssuedItems(issuedItems)
-
-    // A request the technician already received (COMPLETED) means the needles are
-    // physically on the machine — refunding them without a real return would
-    // overstate the store stock, so the keeper has to confirm the return first.
-    if (req.status === 'COMPLETED' && inSystemItems.length > 0 && !deleteAckReturned) {
-      toast.warning('ต้องยืนยันการรับคืนก่อน', 'ใบเบิกนี้ช่างรับเข็มไปแล้ว — ต้องติ๊กยืนยันว่ารับเข็มคืนจากช่างแล้วก่อนจึงจะคืนสต็อกได้')
-      return
-    }
-
+    if (deleteLoading || !selectedDeleteReq) return
+    const initialReq = selectedDeleteReq
     setDeleteLoading(true)
+    const setRollbacks = []
+    const createdLogIds = []
     try {
+      let req = initialReq
+      if (typeof SpareNeedleRequestAPI?.get === 'function') {
+        const liveReq = await SpareNeedleRequestAPI.get(initialReq.id).catch(() => null)
+        if (!liveReq) {
+          toast.warning('ไม่พบใบเบิกเข็ม', 'รายการนี้อาจถูกลบไปแล้ว')
+          setDeleteConfirmModalOpen(false)
+          setSelectedDeleteReq(null)
+          loadData(true)
+          return
+        }
+        req = liveReq
+      }
+
+      const issuedItems = Array.isArray(req.issued_items) ? req.issued_items : []
+      const inSystemItems = getInSystemIssuedItems(issuedItems)
+
+      // A request the technician already received (COMPLETED) means the needles are
+      // physically on the machine — refunding them without a real return would
+      // overstate the store stock, so the keeper has to confirm the return first.
+      if (req.status === 'COMPLETED' && inSystemItems.length > 0 && !deleteAckReturned) {
+        toast.warning('ต้องยืนยันการรับคืนก่อน', 'ใบเบิกนี้ช่างรับเข็มไปแล้ว — ต้องติ๊กยืนยันว่ารับเข็มคืนจากช่างแล้วก่อนจึงจะคืนสต็อกได้')
+        return
+      }
+
       let returnedCount = 0
       const missingSets = []
 
@@ -312,15 +340,17 @@ export default function NeedleStock() {
           const nextStatus = needleStatusForQuantity(newBal)
           returnedCount += totalReturnQty
 
-          await NeedleSetAPI.update(setRecord.id || targetSetId, {
+          const setTargetId = setRecord.id || targetSetId
+          await NeedleSetAPI.update(setTargetId, {
             ...setRecord,
             quantity: newBal,
             Quantity: newBal,
             status: nextStatus,
             Status: nextStatus,
           })
+          setRollbacks.push({ id: setTargetId, prev: setRecord })
 
-          await NeedleHistoryAPI.create({
+          const createdLog = await NeedleHistoryAPI.create({
             id: `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             setId: targetSetId,
             actionType: 'RETURN_SPARE',
@@ -328,7 +358,7 @@ export default function NeedleStock() {
             newGrade: setRecord.grade,
             conditionDetail: setRecord.conditionDetail,
             quantity: totalReturnQty,
-            dateAction: new Date().toISOString().slice(0, 10),
+            dateAction: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`,
             technician: user?.name || user?.username || 'ผู้ดูแลระบบ',
             remarks: `ยกเลิก/ลบใบเบิก ${req.request_no || req.id} คืนเข็ม Spare เข้าคลังสต็อกอัตโนมัติ${req.status === 'COMPLETED' ? ' (ยืนยันรับคืนจากช่างแล้ว)' : ''}`,
             targetMachine: req.machine_mc,
@@ -340,6 +370,9 @@ export default function NeedleStock() {
             shift: req.shift,
             tracksRequested: req.tracks_requested,
           })
+          if (createdLog?.id || createdLog?.logId) {
+            createdLogIds.push(createdLog.id || createdLog.logId)
+          }
         }
       }
 
@@ -368,6 +401,12 @@ export default function NeedleStock() {
         toast.warning('คืนสต็อกไม่ครบ', `ไม่พบชุดเข็ม ${missingSets.join(', ')} ในคลัง — ยังไม่ได้คืนยอดให้ชุดเหล่านี้ กรุณาตรวจสอบ`)
       }
     } catch (err) {
+      for (const rb of [...setRollbacks].reverse()) {
+        await NeedleSetAPI.update(rb.id, rb.prev).catch(() => {})
+      }
+      if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+        await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+      }
       console.error('Delete spare needle request error:', err)
       toast.error('ไม่สามารถลบใบเบิกได้: ' + (err.message || err))
     } finally {

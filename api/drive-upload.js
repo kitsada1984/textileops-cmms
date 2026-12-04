@@ -1,5 +1,6 @@
 import { Readable } from 'stream'
 import { google } from 'googleapis'
+import { getNodeBearerToken, verifyBearerPayload } from './_nodeAuth.js'
 
 const SERVICE_ACCOUNT_QUOTA_RE = /Service Accounts do not have storage quota/i
 const DRIVE_TARGET_NOT_FOUND_RE = /(File not found|file you have requested does not exist|Page Not Found|notFound|404)/i
@@ -196,6 +197,14 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed' })
+  }
+
+  const auth = verifyBearerPayload(getNodeBearerToken(req))
+  if (!auth) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: missing or invalid token' })
+  }
+  if (auth.role === 'viewer') {
+    return res.status(403).json({ ok: false, error: 'Forbidden: viewer role cannot upload files' })
   }
 
   try {

@@ -21,7 +21,7 @@ import { generateMachinePdfProps } from '../../utils/pdfDocGenerators'
 import { AuditLogAPI, CylinderAPI, MACHINE_STATUS } from '../../api/entities'
 import useEntity from '../../hooks/useEntity'
 import CylinderHistoryModal from '../../components/CylinderHistoryModal'
-import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import {
   Cpu, Disc, Layers, SlidersHorizontal, Image as ImageIcon,
   Upload, RefreshCw, Check, ExternalLink, History
@@ -131,9 +131,9 @@ export default function MachinesPage() {
         canDelete={canDelete}
         onPdf={() => setPdfItem(detailRec)}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => {
-          del(detailRec._id || detailRec.id)
-          setDetailRec(null)
+        onDelete={async () => {
+          const deleted = await del(detailRec._id || detailRec.id)
+          if (deleted) setDetailRec(null)
         }}
         extraActions={detailRec && (
           <button
@@ -248,7 +248,7 @@ export default function MachinesPage() {
               {
                 label: t('field_updated_at'),
                 value: (detailRec.updated_at || detailRec.LastUpdated)
-                  ? format(new Date(detailRec.updated_at || detailRec.LastUpdated), 'dd/MM/yyyy HH:mm')
+                  ? formatSafeDate(detailRec.updated_at || detailRec.LastUpdated, 'dd/MM/yyyy HH:mm', null)
                   : null,
               },
             ].filter((f) => f.value),
@@ -267,7 +267,7 @@ export default function MachinesPage() {
             <button type="button" className="btn-outline px-4" onClick={() => setModal(false)}>
               {t('cancel')}
             </button>
-            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving}>
+            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving || uploadingImage}>
               {saving ? (
                 <>
                   <RefreshCw size={14} className="animate-spin" />

@@ -268,6 +268,8 @@ export default function PdfPreviewModal({
     return filtered
   }, [orderedKeys, selectableItems])
 
+  const [popupBlocked, setPopupBlocked] = useState(false)
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && open) onClose()
@@ -282,22 +284,6 @@ export default function PdfPreviewModal({
       document.body.style.overflow = ''
     }
   }, [open])
-
-  if (!open) return null
-
-  const [popupBlocked, setPopupBlocked] = useState(false)
-
-  const handlePrint = () => {
-    // Spec filename (report_{date}.pdf): browsers suggest document.title.
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    const restore = () => {
-      document.title = prevTitle
-    }
-    window.addEventListener('afterprint', restore, { once: true })
-    window.print()
-    setTimeout(restore, 1000)
-  }
 
   const handleOpenDesktopWindow = () => {
     if (!printRef.current) return null
@@ -334,6 +320,20 @@ export default function PdfPreviewModal({
       return () => clearTimeout(timer)
     }
   }, [open, autoOpenDesktop])
+
+  if (!open) return null
+
+  const handlePrint = () => {
+    // Spec filename (report_{date}.pdf): browsers suggest document.title.
+    const prevTitle = document.title
+    document.title = buildReportFilename()
+    const restore = () => {
+      document.title = prevTitle
+    }
+    window.addEventListener('afterprint', restore, { once: true })
+    window.print()
+    setTimeout(restore, 1000)
+  }
 
   const { theme, currentDateStr, formattedDocDate, qrValue } = resolvePrintHeader({ docType, docDate, docNo })
   const statusCfg = getStatusStyle(status)

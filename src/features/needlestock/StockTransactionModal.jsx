@@ -243,6 +243,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submitting || uploadingImage) return
     if (!activeSet) return
     if (isNaN(inputQtyNum) || inputQtyNum < 0) {
       alert('กรุณากรอกจำนวนให้ถูกต้อง')
@@ -281,13 +282,22 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         qtyChange = -inputQtyNum
       }
 
-      // Merge newly uploaded images into activeSet.images so the card and gallery show them immediately!
-      const mergedImages = [...(activeSet.images || []), ...uploadedImages]
+      // Refresh latest set state before computing balance & merging images
+      let latestSet = activeSet
+      try {
+        const fetched = await NeedleSetAPI.getById(activeSet.id || activeSet.setId)
+        if (fetched) latestSet = fetched
+      } catch {}
 
-      const nextQty = Math.max(0, newBalance)
-      const nextStatus = newBalance === 0 ? 'หมดสต็อก' : newBalance <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
+      const liveQty = parseInt(latestSet.quantity, 10) || 0
+      const resolvedNextQty = Math.max(0, movementType === 'ADJUST' && isDirectCount ? newBalance : liveQty + qtyChange)
+      const resolvedQtyChange = resolvedNextQty - liveQty
+      const mergedImages = [...(latestSet.images || []), ...uploadedImages]
+
+      const nextQty = resolvedNextQty
+      const nextStatus = nextQty === 0 ? 'หมดสต็อก' : nextQty <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
       const updatedSetData = {
-        ...activeSet,
+        ...latestSet,
         quantity: nextQty,
         Quantity: nextQty,
         status: nextStatus,
@@ -299,15 +309,15 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       const newLogData = {
         id: `LOG-${Date.now()}`,
         logId: `LOG-${Date.now()}`,
-        setId: activeSet.setId,
+        setId: latestSet.setId,
         actionType: actionLabel,
         movementType,
-        oldGrade: activeSet.grade,
-        newGrade: activeSet.grade,
-        conditionDetail: activeSet.conditionDetail,
-        quantity: Math.max(0, newBalance),
-        qtyChange,
-        balanceAfter: Math.max(0, newBalance),
+        oldGrade: latestSet.grade,
+        newGrade: latestSet.grade,
+        conditionDetail: latestSet.conditionDetail,
+        quantity: nextQty,
+        qtyChange: resolvedQtyChange,
+        balanceAfter: nextQty,
         dateAction,
         technician: technician.trim(),
         targetMachine: movementType === 'OUT' ? targetMachine.trim() : '',
@@ -319,11 +329,15 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         createdAt: new Date().toISOString(),
       }
 
-      // Persist to API
-      await Promise.all([
-        NeedleSetAPI.update(activeSet.id || activeSet.setId, updatedSetData),
-        NeedleHistoryAPI.create(newLogData),
-      ])
+      // Persist sequentially with compensating rollback if history log creation fails
+      const targetSetId = activeSet.id || activeSet.setId
+      await NeedleSetAPI.update(targetSetId, updatedSetData)
+      try {
+        await NeedleHistoryAPI.create(newLogData)
+      } catch (histErr) {
+        await NeedleSetAPI.update(targetSetId, latestSet).catch(() => {})
+        throw histErr
+      }
 
       try {
         if (typeof onSuccess === 'function') {

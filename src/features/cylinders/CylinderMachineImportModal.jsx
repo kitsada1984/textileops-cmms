@@ -2,7 +2,7 @@
 // Modal for previewing and batch-importing machine records into the Cylinders menu.
 // Smartly separates new cylinder insertions from existing cylinder spec/serial updates.
 
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import Modal from '../../components/ui/Modal'
 import {
   Download,
@@ -26,14 +26,15 @@ export function CylinderMachineImportModal({
   const { toInsert = [], toUpdate = [] } = analysis
   const allCandidates = useMemo(() => [...toInsert, ...toUpdate], [toInsert, toUpdate])
 
-  // Track selected candidate IDs (all selected by default)
+  // Track selected candidate IDs (initialized only when modal transitions open)
   const [selectedIds, setSelectedIds] = useState(new Set())
+  const wasOpenRef = useRef(false)
 
-  // Initialize or reset selected items whenever the modal opens or candidates change
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setSelectedIds(new Set(allCandidates.map((c) => c.id)))
     }
+    wasOpenRef.current = Boolean(open)
   }, [open, allCandidates])
 
   const toggleSelect = (id) => {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   X,
@@ -23,7 +23,7 @@ import {
   CylinderAPI,
 } from '../../api/entities'
 
-const GAUGES = ['16G', '18G', '24G', '28G', '32G', '38G', '44G', '50G']
+const GAUGES = ['16G', '18G', '22G', '24G', '28G', '30G', '32G', '38G', '44G', '50G']
 const PRESET_QTYS = [50, 100, 150, 200, 250, 300]
 
 export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }) {
@@ -40,6 +40,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
   const [issuerName, setIssuerName] = useState('')
   const [issuerComment, setIssuerComment] = useState('')
 
+  const [dialSingleQty, setDialSingleQty] = useState(0)
   const [dialTracks, setDialTracks] = useState({
     t1: { active: false, qty: 0 },
     t2: { active: false, qty: 0 },
@@ -73,6 +74,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
     const cyl = req.tracks_requested?.cylinder || {}
     const singkerQty = dial.singker || dial.sinker || 0
 
+    setDialSingleQty(Number(dial.single) || 0)
     setDialTracks({
       t1: { active: (dial.t1 || 0) > 0, qty: dial.t1 || 0 },
       t2: { active: (dial.t2 || 0) > 0, qty: dial.t2 || 0 },
@@ -145,15 +147,18 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
   const totalNeedles =
     (dialTracks.t1.active ? dialTracks.t1.qty : 0) +
     (dialTracks.t2.active ? dialTracks.t2.qty : 0) +
+    (dialSingleQty || 0) +
     (dialTracks.singker.active ? dialTracks.singker.qty : 0) +
     (cylTracks.t1.active ? cylTracks.t1.qty : 0) +
     (cylTracks.t2.active ? cylTracks.t2.qty : 0) +
     (cylTracks.t3.active ? cylTracks.t3.qty : 0) +
     (cylTracks.t4.active ? cylTracks.t4.qty : 0)
 
+  const submittingRef = useRef(false)
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!req) return
+    if (!req || submittingRef.current) return
     setErrorMsg('')
 
     if (!machineMc.trim()) {
@@ -171,6 +176,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const updatedFields = {
@@ -185,6 +191,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       if (isPending) {
         updatedFields.tracks_requested = {
           dial: {
+            ...(dialSingleQty > 0 ? { single: dialSingleQty } : {}),
             t1: dialTracks.t1.active ? dialTracks.t1.qty : 0,
             t2: dialTracks.t2.active ? dialTracks.t2.qty : 0,
             singker: dialTracks.singker.active ? dialTracks.singker.qty : 0,
@@ -211,6 +218,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       console.error('Failed to update spare needle request:', err)
       setErrorMsg('เกิดข้อผิดพลาดในการบันทึกการแก้ไข: ' + (err.message || err))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -314,6 +322,9 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
                   {GAUGES.map((g) => (
                     <option key={g} value={g}>{g}</option>
                   ))}
+                  {gauge && !GAUGES.includes(gauge) && (
+                    <option value={gauge}>{gauge}</option>
+                  )}
                 </select>
               </div>
 

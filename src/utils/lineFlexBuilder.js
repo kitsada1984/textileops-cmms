@@ -905,7 +905,10 @@ export function buildWorkOrderAssignedFlexMessage(job = {}, assignedTechs = [], 
   const design = job.Design || job.design || ''
   const rollNo = job.RollNo || job.roll_no || job.roll_number || ''
   const jobType = job.JobType || job.job_type || 'REPAIR'
-  const problem = job.Comment || job.Details || job.details || job.Problem || job.Detail || 'ไม่มีรายละเอียดอาการหรือคำอธิบาย'
+  const rawComment = typeof job.Comment === 'string' ? job.Comment.trim() : ''
+  const isJsonComment = rawComment.startsWith('{') && rawComment.endsWith('}')
+  const safeComment = isJsonComment ? '' : rawComment
+  const problem = safeComment || job.Details || job.details || job.Problem || job.Detail || 'ไม่มีรายละเอียดอาการหรือคำอธิบาย'
   const createdBy = job.CreatedBy || job.created_by || 'เจ้าหน้าที่'
   const status = job.Status || job.status || 'IN_PROGRESS'
 

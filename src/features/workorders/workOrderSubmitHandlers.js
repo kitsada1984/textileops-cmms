@@ -1,10 +1,11 @@
 import { format } from 'date-fns'
-import { getWorkOrderStatusMeta, hasAssignedTechnicians, resolveAutoWaitingStatus } from './workOrderNormalize.js'
+import { getWorkOrderStatusMeta, hasAssignedTechnicians, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import {
   computeCompleteDuration,
   getJobInterruptions,
   closeActiveInterruptionsAt,
   normalizeEndTimeString,
+  REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
@@ -23,6 +24,7 @@ export async function startJob({
   setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs,
   setComment, setStatus, setCreateModalOpen, toast,
   isWaitingTech = false, setIsWaitingTech = null,
+  pendingInterruptionLink = null, setPendingInterruptionLink = null,
 }) {
   e?.preventDefault()
   if (submittingStart) return
@@ -32,6 +34,10 @@ export async function startJob({
   const waitingTech = Boolean(isWaitingTech || status === 'WAITING_TECH')
   if (selectedTechs.length === 0 && !waitingTech) {
     toast.error('กรุณาเลือกช่างผู้ปฏิบัติงานอย่างน้อย 1 คน หรือติ๊ก "รอช่าง"')
+    return
+  }
+  if (status === 'COMPLETED' && user && !canUserCompleteJob({ Technicians: selectedTechs.join(', ') }, user)) {
+    toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice({ Technicians: selectedTechs.join(', ') }, user))
     return
   }
 
@@ -98,6 +104,23 @@ export async function startJob({
     }
 
     await saveJob(payload)
+    if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
+      const sourceJob = (Array.isArray(allJobs) ? allJobs : []).find(
+        (j) =>
+          String(j?.id || '') === String(pendingInterruptionLink.pulledFromJobId) ||
+          String(j?.Job_ID || '') === String(pendingInterruptionLink.pulledFromJobId)
+      )
+      if (sourceJob) {
+        const sourceLogs = getJobInterruptions(sourceJob)
+        const linkedLogs = sourceLogs.map((entry) =>
+          entry && entry.id === pendingInterruptionLink.interruptionLogId
+            ? { ...entry, target_job_id: jobId }
+            : entry
+        )
+        await saveJob({ ...sourceJob, Interruption_Logs: linkedLogs }).catch(() => {})
+      }
+      setPendingInterruptionLink?.(null)
+    }
     toast.success('เปิดใบสั่งงานสำเร็จ', `${jobId} (${mc} - ${ki})`)
 
     // Auto-sync PM work orders to Monthly PM Schedule (non-blocking async)
@@ -254,14 +277,22 @@ export async function quickStatusChange({
   }
 
   try {
+    const existingTechs = parseAssignedTechList(job.Technicians || job.Tech || '')
+    if (currentMeta.value === 'WAITING_TECH' && nextMeta.value === 'IN_PROGRESS' && existingTechs.length === 0) {
+      toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
+      return
+    }
     const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+    const isSwitchingToWaitingTech = nextMeta.value === 'WAITING_TECH'
+    const nextTechs = isSwitchingToWaitingTech ? '' : (job.Technicians || job.Tech || '')
     const nextHistory = appendStatusHistoryEntry(parseStatusHistory(job), nextMeta.value, {
       nowIso: new Date().toISOString(),
-      techNames: job.Technicians || job.Tech || '',
+      techNames: isSwitchingToWaitingTech ? [] : nextTechs,
     })
     const payload = {
       ...job,
-      ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
+      ...(isReopening ? REOPEN_CLEAR_FIELDS : {}),
+      ...(isSwitchingToWaitingTech ? { Technicians: '', Tech: '' } : {}),
       Status: nextMeta.value,
       StatusHistory: nextHistory,
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',

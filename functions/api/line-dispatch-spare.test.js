@@ -239,7 +239,7 @@ describe('dispatchServerSpareNeedleNotification', () => {
 })
 
 describe('/api/line-notify spare needle routing', () => {
-  it('answers 404 when a relayed prepared event names an unknown request', async () => {
+  it('answers 401 when a relayed prepared event is unauthenticated', async () => {
     const mockFetch = vi.fn()
     globalThis.fetch = mockFetch
     const request = new Request(`${ORIGIN}/api/line-notify`, {
@@ -252,7 +252,7 @@ describe('/api/line-notify spare needle routing', () => {
       env: { DB: mockSpareDb({ lineSettings: { channel_access_token: 'tok-1' }, request: null }) },
     })
 
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(401)
     expect(mockFetch).not.toHaveBeenCalled()
   })
 

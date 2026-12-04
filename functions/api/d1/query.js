@@ -178,7 +178,7 @@ export function validatePublicRepairInsert(data) {
   return { ok: true, value: buildPublicRepairPayload(data) }
 }
 
-export async function generatePublicRequestNo(db, now = new Date(), random = Math.random) {
+export async function generatePublicRequestNo(db, now = new Date(), random = Math.random, reservedSet = null) {
   const bkk = new Date(now.getTime() + 7 * 60 * 60 * 1000) // Asia/Bangkok
   const prefix = `RR${bkk.getUTCFullYear()}${String(bkk.getUTCMonth() + 1).padStart(2, '0')}-`
   try {
@@ -186,9 +186,18 @@ export async function generatePublicRequestNo(db, now = new Date(), random = Mat
       .prepare('SELECT request_no FROM repair_requests WHERE request_no LIKE ? ORDER BY request_no DESC LIMIT 1')
       .bind(`${prefix}%`)
       .first()
-    const seq = parseInt(String(row?.request_no || '').slice(prefix.length), 10) || 0
-    for (let attempt = 0; attempt < 5; attempt++) {
+    let seq = parseInt(String(row?.request_no || '').slice(prefix.length), 10) || 0
+    if (reservedSet && typeof reservedSet.forEach === 'function') {
+      reservedSet.forEach((existingNo) => {
+        if (String(existingNo || '').startsWith(prefix)) {
+          const parsedSeq = parseInt(String(existingNo).slice(prefix.length), 10)
+          if (Number.isFinite(parsedSeq) && parsedSeq > seq) seq = parsedSeq
+        }
+      })
+    }
+    for (let attempt = 0; attempt < 10; attempt++) {
       const candidate = `${prefix}${String(seq + 1 + attempt).padStart(4, '0')}`
+      if (reservedSet?.has?.(candidate)) continue
       const taken = await db.prepare('SELECT id FROM repair_requests WHERE request_no = ? LIMIT 1').bind(candidate).first()
       if (!taken) return candidate
     }
@@ -313,9 +322,12 @@ const SECRET_SUBFIELD_RE = /^(.*_)?(token|secret|api_?key|client_secret|password
 const SECRET_ROW_KEYS = new Set(['cfg_cloudflare_api_token'])
 const JSON_SECRET_KEYS = new Set(['line_settings', 'telegram_settings', 'gemini_settings'])
 
+const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic)_/i
+
 export function isSecretAppConfigKey(key) {
   const k = String(key || '')
   if (SECRET_ROW_KEYS.has(k) || JSON_SECRET_KEYS.has(k)) return true
+  if (SESSION_CONFIG_KEY_RE.test(k)) return true
   return /token|secret|api[_-]?key|client_secret|password|private/i.test(k)
 }
 
@@ -342,18 +354,39 @@ export function redactAppConfigValue(key, value) {
 
 function stripHashFields(row) {
   if (!row || typeof row !== 'object') return row
-  const { password_hash, password_salt, ...safe } = row
+  const safe = {}
+  for (const [k, v] of Object.entries(row)) {
+    const lower = String(k).toLowerCase()
+    if (lower === 'password_hash' || lower === 'password_salt') continue
+    safe[k] = v
+  }
   return safe
+}
+
+function getRecordAppConfigKey(rec) {
+  if (!rec || typeof rec !== 'object') return ''
+  if (typeof rec.key === 'string' && rec.key) return rec.key
+  for (const [k, v] of Object.entries(rec)) {
+    if (String(k).toLowerCase() === 'key' && typeof v === 'string' && v) return v
+  }
+  return ''
 }
 
 // Strip/redact sensitive fields for non-admin readers. Admin sees everything.
 export function sanitizeRowForRole(table, row, role) {
   if (!row || role === 'admin') return row
-  if (table === 'users') return stripHashFields(row)
-  if (table === 'appconfigs') {
-    const redacted = redactAppConfigValue(row.key, row.value)
+  const normTable = String(table || '').toLowerCase()
+  if (normTable === 'users') return stripHashFields(row)
+  if (normTable === 'appconfigs') {
+    const keyVal = getRecordAppConfigKey(row)
+    const valueKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'value')
+    if (!valueKey) {
+      return isSecretAppConfigKey(keyVal) ? null : row
+    }
+    const rawValue = row[valueKey]
+    const redacted = redactAppConfigValue(keyVal, rawValue)
     if (redacted === null) return null
-    return redacted === row.value ? row : { ...row, value: redacted }
+    return redacted === rawValue ? row : { ...row, [valueKey]: redacted }
   }
   return row
 }
@@ -363,11 +396,11 @@ function extractAppConfigKeys(data, filters) {
   const push = (v) => {
     if (typeof v === 'string' && v) keys.push(v)
   }
-  if (Array.isArray(data)) data.forEach((d) => push(d?.key))
-  else push(data?.key)
+  if (Array.isArray(data)) data.forEach((d) => push(getRecordAppConfigKey(d)))
+  else push(getRecordAppConfigKey(data))
   if (Array.isArray(filters)) {
     for (const f of filters) {
-      if (String(f?.column) === 'key') {
+      if (String(f?.column || '').toLowerCase() === 'key') {
         if (f?.op === 'eq' || f?.op === 'is') push(f.value)
         else if (f?.op === 'in' && Array.isArray(f.value)) f.value.forEach(push)
       }
@@ -382,8 +415,9 @@ function extractAppConfigKeys(data, filters) {
 export function canWriteTable(role, table, action, keysOrData, filters) {
   if (role === 'admin') return true
   if (role === 'viewer') return false
-  if (table === 'users') return false
-  if (table === 'appconfigs') {
+  const normTable = String(table || '').toLowerCase()
+  if (normTable === 'users') return false
+  if (normTable === 'appconfigs') {
     const keys = Array.isArray(keysOrData) ? keysOrData : extractAppConfigKeys(keysOrData, filters)
     if (keys.some(isSecretAppConfigKey)) return false
   }
@@ -514,18 +548,23 @@ export async function onRequestPost(context) {
   }
 
   const { table, action = 'select', select = '*', filters = [], order, limit, offset, data, onConflict } = body
+  if (action !== undefined && typeof action !== 'string') {
+    return jr({ data: null, error: 'Unsupported action' }, 400)
+  }
+  const normAction = String(action || 'select').trim().toLowerCase()
 
   try {
     if (!table) {
       return jr({ data: null, error: 'Table name is required' }, 400)
     }
     assertIdent(table, 'table name')
-    if (BLOCKED_TABLES.has(table)) {
+    const normTable = String(table).toLowerCase()
+    if (BLOCKED_TABLES.has(normTable)) {
       return jr({ data: null, error: 'Table not accessible' }, 403)
     }
 
     // Defense-in-depth: บล็อกคำสั่งแก้ไข/ลบ/เพิ่ม สำหรับบทบาท viewer
-    if (auth?.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
+    if (auth?.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
       return jr({
         data: null,
         error: 'ไม่อนุญาต: บัญชีผู้ใช้นี้มีสิทธิ์ดูข้อมูลเท่านั้น (View Only) ไม่สามารถ เพิ่ม แก้ไข หรือลบข้อมูลได้',
@@ -534,8 +573,8 @@ export async function onRequestPost(context) {
 
     // Secret guard: non-admin may not write users table or secret appconfig keys.
     // Public inserts were already restricted to one table + insert (see auth gate above).
-    if (!publicRepairInsert && !publicSpareInsert && ['insert', 'update', 'delete', 'upsert'].includes(action.toLowerCase())) {
-      if (!canWriteTable(auth?.role, table, action, data, filters)) {
+    if (!publicRepairInsert && !publicSpareInsert && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
+      if (!canWriteTable(auth?.role, normTable, normAction, data, filters)) {
         return jr({
           data: null,
           error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
@@ -544,6 +583,45 @@ export async function onRequestPost(context) {
     }
 
     const { whereSql, whereParams } = buildWhere(filters)
+
+    // Secondary target-row guard for appconfigs: prevents non-admins from bypassing
+    // canWriteTable via id/like filters on update/delete or conflicting id on upsert.
+    if (auth?.role !== 'admin' && normTable === 'appconfigs') {
+      if ((normAction === 'update' || normAction === 'delete') && whereSql) {
+        try {
+          const checkRes = await db.prepare(`SELECT "key" FROM "appconfigs"${whereSql}`).bind(...whereParams).all()
+          if (Array.isArray(checkRes?.results) && checkRes.results.some((r) => isSecretAppConfigKey(getRecordAppConfigKey(r)))) {
+            return jr({
+              data: null,
+              error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
+            }, 403)
+          }
+        } catch {}
+      } else if (normAction === 'upsert') {
+        const conflictCol = assertIdent(onConflict || 'id', 'conflict column')
+        const records = Array.isArray(data) ? data : [data]
+        for (const rec of records) {
+          if (rec && isSecretAppConfigKey(getRecordAppConfigKey(rec))) {
+            return jr({
+              data: null,
+              error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
+            }, 403)
+          }
+          const conflictVal = rec?.[conflictCol]
+          if (conflictVal !== undefined && conflictVal !== null && conflictVal !== '') {
+            try {
+              const existing = await db.prepare(`SELECT "key" FROM "appconfigs" WHERE "${conflictCol}" = ? LIMIT 1`).bind(conflictVal).first()
+              if (existing && isSecretAppConfigKey(getRecordAppConfigKey(existing))) {
+                return jr({
+                  data: null,
+                  error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
+                }, 403)
+              }
+            } catch {}
+          }
+        }
+      }
+    }
 
     const TABLE_MODULE_MAP = {
       machines: { code: 'MACHINE', label: 'เครื่องจักร' },
@@ -565,11 +643,10 @@ export async function onRequestPost(context) {
 
     // Helper: Log mutation to auditlogs table
     async function logAuditEvent(act, recId, fieldName, oldValue, newValue, customComment) {
-      if (table === 'auditlogs' || table === '_d1_change_log') return
-      if (table === 'appconfigs' && String(recId || '').startsWith('cfg_line_login_session_')) return
-      if (table === 'appconfigs' && String(recId || '').startsWith('cfg_line_magic_')) return
+      if (normTable === 'auditlogs' || normTable === '_d1_change_log') return
+      if (normTable === 'appconfigs' && SESSION_CONFIG_KEY_RE.test(String(recId || ''))) return
 
-      const modInfo = TABLE_MODULE_MAP[table.toLowerCase()] || { code: table.toUpperCase(), label: table }
+      const modInfo = TABLE_MODULE_MAP[normTable] || { code: normTable.toUpperCase(), label: table }
       const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
       const actor = auth?.username || auth?.user || auth?.uid || (publicRepairInsert ? 'ผู้แจ้งซ่อม (ไม่ระบุตัวตน)' : publicSpareInsert ? 'ผู้ขอเบิกเข็ม (ไม่ระบุตัวตน)' : 'ผู้ใช้ระบบ')
 
@@ -590,10 +667,10 @@ export async function onRequestPost(context) {
       // Appconfigs values may embed API secrets — keep field names only.
       let auditOld = oldValue
       let auditNew = newValue
-      if (table === 'users') {
+      if (normTable === 'users') {
         if (auditOld && typeof auditOld === 'object') auditOld = stripHashFields(auditOld)
         if (auditNew && typeof auditNew === 'object') auditNew = stripHashFields(auditNew)
-      } else if (table === 'appconfigs') {
+      } else if (normTable === 'appconfigs') {
         if (auditOld != null) auditOld = '[redacted config value]'
         if (auditNew != null) auditNew = '[redacted config value]'
       }
@@ -640,8 +717,17 @@ export async function onRequestPost(context) {
     }
 
     // A) SELECT
-    if (action === 'select') {
-      const cols = buildSelectColumns(select)
+    if (normAction === 'select') {
+      const effectiveRole = auth?.role || 'viewer'
+      const rawCols = buildSelectColumns(select)
+      const needsAppConfigKeyInjection =
+        normTable === 'appconfigs' &&
+        effectiveRole !== 'admin' &&
+        rawCols !== '*' &&
+        !String(select || '')
+          .split(',')
+          .some((c) => String(c).trim().toLowerCase() === 'key' || String(c).trim() === '*')
+      const cols = needsAppConfigKeyInjection ? `"key", ${rawCols}` : rawCols
       let query = `SELECT ${cols} FROM "${table}"${whereSql}`
       if (order && order.column) {
         query += ` ORDER BY ${quoteIdent(order.column, 'order column')} ${order.ascending === false ? 'DESC' : 'ASC'}`
@@ -662,8 +748,11 @@ export async function onRequestPost(context) {
       const stmt = db.prepare(query).bind(...whereParams)
       const res = await stmt.all()
       let rows = (res.results || [])
-        .map((r) => sanitizeRowForRole(table, r, auth?.role || 'viewer'))
+        .map((r) => sanitizeRowForRole(table, r, effectiveRole))
         .filter((r) => r !== null)
+      if (needsAppConfigKeyInjection) {
+        rows = rows.map(({ key: _injectedKey, ...rest }) => rest)
+      }
       // Public tech roster: strip PII fields server-side (Line_ID, Telegram_ID, Phone).
       if (publicTechRoster) {
         const isTechFilter = Array.isArray(filters) && filters.some((f) => String(f?.column) === 'key' && String(f?.value) === PUBLIC_TECH_KEY)
@@ -675,7 +764,7 @@ export async function onRequestPost(context) {
     }
 
     // A2) COUNT (for SettingsPage record counts)
-    if (action === 'count') {
+    if (normAction === 'count') {
       const query = `SELECT COUNT(*) AS count FROM "${table}"${whereSql}`
       const res = await db.prepare(query).bind(...whereParams).first()
       return jr({ data: null, count: res?.count ?? 0, error: null })
@@ -685,7 +774,34 @@ export async function onRequestPost(context) {
     const serialize = (v) => (typeof v === 'object' && v !== null ? JSON.stringify(v) : v)
 
     // B) INSERT
-    if (action === 'insert') {
+    const ensureRepairRequestNo = async (rec, reservedReqNos = null) => {
+      if (normTable !== 'repair_requests' || publicRepairInsert) return
+      try {
+        const reqNo = String(rec.request_no || '').trim()
+        let needsNewReqNo = !reqNo || Boolean(reservedReqNos?.has?.(reqNo))
+        if (reqNo && !needsNewReqNo) {
+          const dup = await db.prepare('SELECT 1 FROM "repair_requests" WHERE "request_no" = ? LIMIT 1').bind(reqNo).first()
+          if (dup) needsNewReqNo = true
+        }
+        if (needsNewReqNo) {
+          rec.request_no = await generatePublicRequestNo(db, new Date(), Math.random, reservedReqNos)
+        }
+        reservedReqNos?.add?.(rec.request_no)
+      } catch {}
+    }
+
+    const notifyRepairInsertIfNeeded = async (saved) => {
+      if (normTable !== 'repair_requests' || body.skipNotification) return
+      try {
+        const notifRes = await dispatchServerRepairNotification(db, env, 'new_repair', saved)
+        const totalSent = (notifRes?.sent?.supervisors || 0) + (notifRes?.sent?.technician || 0)
+        if (notifRes?.ok && totalSent > 0) saved.server_notified = true
+      } catch (notifErr) {
+        console.warn('[D1 Query] Repair notification warning:', notifErr.message)
+      }
+    }
+
+    if (normAction === 'insert') {
       const records = Array.isArray(data) ? data : [data]
       const inserted = []
 
@@ -693,6 +809,7 @@ export async function onRequestPost(context) {
       if (records.length > 1 && typeof db.batch === 'function') {
         const insertStmts = []
         const preparedRecords = []
+        const reservedReqNos = new Set()
 
         for (const source of records) {
           if (!source || typeof source !== 'object') {
@@ -704,6 +821,7 @@ export async function onRequestPost(context) {
             return jr({ data: null, error: 'Insert requires at least one column value' }, 400)
           }
           if (!rec.id) rec.id = crypto.randomUUID()
+          await ensureRepairRequestNo(rec, reservedReqNos)
           const keys = Object.keys(rec).filter((k) => k !== '_id')
           keys.forEach((k) => assertIdent(k, 'column name'))
           const cols = keys.map((k) => `"${k}"`).join(', ')
@@ -722,15 +840,7 @@ export async function onRequestPost(context) {
           const recId = resRow.id || resRow.Technician_ID || resRow.WO_ID || resRow.ITEM || ''
           await logRealtimeEvent('INSERT', recId, resRow)
           await logAuditEvent('CREATE', recId, null, null, resRow, null)
-
-          if (table === 'repair_requests') {
-            try {
-              await dispatchServerRepairNotification(db, env, 'new_repair', resRow)
-              resRow.server_notified = true
-            } catch (notifErr) {
-              console.warn('[D1 Query] Batch repair notification warning:', notifErr.message)
-            }
-          }
+          await notifyRepairInsertIfNeeded(resRow)
         }
 
         return jr({ data: inserted, error: null })
@@ -750,6 +860,7 @@ export async function onRequestPost(context) {
         // TEXT PRIMARY KEY accepts NULL in SQLite — always provide an id so
         // later update/delete by id can find the row.
         if (!rec.id) rec.id = crypto.randomUUID()
+        await ensureRepairRequestNo(rec)
         const keys = Object.keys(rec).filter((k) => k !== '_id')
         keys.forEach((k) => assertIdent(k, 'column name'))
         const cols = keys.map((k) => `"${k}"`).join(', ')
@@ -764,22 +875,14 @@ export async function onRequestPost(context) {
         const recId = saved.id || saved.Technician_ID || saved.WO_ID || saved.ITEM || ''
         await logRealtimeEvent('INSERT', recId, saved)
         await logAuditEvent('CREATE', recId, null, null, saved, null)
-
-        if (table === 'repair_requests') {
-          try {
-            await dispatchServerRepairNotification(db, env, 'new_repair', saved)
-            saved.server_notified = true
-          } catch (notifErr) {
-            console.warn('[D1 Query] Repair notification warning:', notifErr.message)
-          }
-        }
+        await notifyRepairInsertIfNeeded(saved)
       }
 
       return jr({ data: Array.isArray(data) ? inserted : inserted[0], error: null })
     }
 
     // C) UPDATE — filters are mandatory to prevent mass overwrite
-    if (action === 'update') {
+    if (normAction === 'update') {
       if (!Array.isArray(filters) || filters.length === 0) {
         return jr({ data: null, error: 'Update requires at least one filter' }, 400)
       }
@@ -830,10 +933,11 @@ export async function onRequestPost(context) {
           null
         )
 
-        if (table === 'repair_requests' && row.status === 'APPROVED' && row.technician_name && oldRow.status !== 'APPROVED') {
+        if (normTable === 'repair_requests' && !body.skipNotification && row.status === 'APPROVED' && row.technician_name && oldRow.status !== 'APPROVED') {
           try {
-            await dispatchServerRepairNotification(db, env, 'approve', row)
-            row.server_notified = true
+            const notifRes = await dispatchServerRepairNotification(db, env, 'approve', row)
+            const totalSent = (notifRes?.sent?.supervisors || 0) + (notifRes?.sent?.technician || 0)
+            if (notifRes?.ok && totalSent > 0) row.server_notified = true
           } catch (notifErr) {
             console.warn('[D1 Query] Repair approval notification warning:', notifErr.message)
           }
@@ -844,7 +948,7 @@ export async function onRequestPost(context) {
     }
 
     // D) DELETE — filters are mandatory
-    if (action === 'delete') {
+    if (normAction === 'delete') {
       if (!Array.isArray(filters) || filters.length === 0) {
         return jr({ data: null, error: 'Delete requires at least one filter' }, 400)
       }
@@ -869,7 +973,7 @@ export async function onRequestPost(context) {
     }
 
     // E) UPSERT — supports single record or array
-    if (action === 'upsert') {
+    if (normAction === 'upsert') {
       const conflictCol = assertIdent(onConflict || 'id', 'conflict column')
       const records = Array.isArray(data) ? data : [data]
       const savedRows = []
@@ -878,10 +982,18 @@ export async function onRequestPost(context) {
       if (records.length > 1 && typeof db.batch === 'function') {
         const upsertStmts = []
         const preparedRecords = []
+        const preparedHasUpdate = []
 
         for (const source of records) {
+          if (!source || typeof source !== 'object') {
+            return jr({ data: null, error: 'Upsert requires a record object' }, 400)
+          }
           const rec = { ...source }
           delete rec._id
+          const sourceKeys = Object.keys(rec).filter((k) => k !== 'id')
+          if (sourceKeys.length === 0) {
+            return jr({ data: null, error: 'Upsert requires at least one column value' }, 400)
+          }
           if (!rec.id) rec.id = crypto.randomUUID()
           const keys = Object.keys(rec)
           keys.forEach((k) => assertIdent(k, 'column name'))
@@ -895,11 +1007,14 @@ export async function onRequestPost(context) {
             : `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO NOTHING RETURNING *`
           upsertStmts.push(db.prepare(upsertSql).bind(...values))
           preparedRecords.push(rec)
+          preparedHasUpdate.push(Boolean(updateSets))
         }
 
         const batchResults = await db.batch(upsertStmts)
         for (let i = 0; i < batchResults.length; i++) {
-          const resRow = batchResults[i]?.results?.[0] || preparedRecords[i]
+          const rawRow = batchResults[i]?.results?.[0] || null
+          if (!preparedHasUpdate[i] && !rawRow) continue
+          const resRow = rawRow || preparedRecords[i]
           savedRows.push(resRow)
           const recId = resRow.id || resRow[conflictCol] || resRow.ITEM || ''
           await logRealtimeEvent('UPSERT', recId, resRow)
@@ -910,8 +1025,15 @@ export async function onRequestPost(context) {
       }
 
       for (const source of records) {
+        if (!source || typeof source !== 'object') {
+          return jr({ data: null, error: 'Upsert requires a record object' }, 400)
+        }
         const rec = { ...source }
         delete rec._id
+        const sourceKeys = Object.keys(rec).filter((k) => k !== 'id')
+        if (sourceKeys.length === 0) {
+          return jr({ data: null, error: 'Upsert requires at least one column value' }, 400)
+        }
         if (!rec.id) rec.id = crypto.randomUUID()
         const keys = Object.keys(rec)
         keys.forEach((k) => assertIdent(k, 'column name'))
@@ -924,6 +1046,7 @@ export async function onRequestPost(context) {
           ? `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateSets} RETURNING *`
           : `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO NOTHING RETURNING *`
         const res = await db.prepare(upsertSql).bind(...values).first()
+        if (!updateSets && !res) continue
         const saved = res || rec
         savedRows.push(saved)
 
@@ -932,7 +1055,7 @@ export async function onRequestPost(context) {
         await logAuditEvent('UPDATE', recId, null, null, saved, `บันทึกข้อมูล (Upsert) ใน ${TABLE_MODULE_MAP[table.toLowerCase()]?.label || table} (รหัส: ${recId})`)
       }
 
-      return jr({ data: Array.isArray(data) ? savedRows : savedRows[0], error: null })
+      return jr({ data: Array.isArray(data) ? savedRows : (savedRows[0] ?? null), error: null })
     }
 
     return jr({ data: null, error: `Unsupported action: ${action}` }, 400)

@@ -42,6 +42,7 @@ import { fetchLineQuota } from '../../utils/line'
 import DetailDrawer from '../../components/ui/DetailDrawer'
 import { getWorkOrderDetails } from '../../pages/WorkOrders'
 import { isDeletedRecord, normalizeWorkOrderRow } from '../workorders/workOrderNormalize'
+import { resolvePmEffectiveStatus } from '../pm/pmHelpers.jsx'
 
 export * from './dashboardHelpers.jsx'
 import {
@@ -111,7 +112,9 @@ export default function Dashboard() {
 
       const pendingApprove = repairRequests.filter((x) => x.status === 'PENDING').length
       const inProgressRepairs = repairRequests.filter((x) => x.status === 'IN_PROGRESS').length
-      const waitPartsRepairs = repairRequests.filter((x) => x.status === 'WAIT_PARTS').length
+      const waitPartsRepairs = repairRequests.filter(
+        (x) => x.status === 'WAIT_PARTS' || x.status === 'WAITING_PARTS'
+      ).length
 
       setStats({
         totalMachines: machines.length,
@@ -119,8 +122,8 @@ export default function Dashboard() {
         running: machines.filter((x) => x.Status === 'RUNNING').length,
         openWO: dashboardWorkorders.filter(isPendingWorkOrder).length,
         overdueWO: dashboardWorkorders.filter((x) => x.Status === 'OVERDUE').length,
-        pmScheduled: pm.filter((x) => x.Status === 'SCHEDULED').length,
-        pmOverdue: pm.filter((x) => x.Status === 'OVERDUE').length,
+        pmScheduled: pm.filter((x) => resolvePmEffectiveStatus(x) === 'SCHEDULED').length,
+        pmOverdue: pm.filter((x) => resolvePmEffectiveStatus(x) === 'OVERDUE').length,
         lowStock: parts.filter((x) => x.Status === 'LOW_STOCK').length,
         outOfStock: parts.filter((x) => x.Status === 'OUT_OF_STOCK').length,
         pendingRepairsCount: pendingRepairs.length,

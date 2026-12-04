@@ -1,13 +1,50 @@
 import { getPartStockStatus } from './inventory'
+import { normalizeRepairRecord } from '../modules/repair/repairNormalizer'
+import { computeCounterDiff } from './counterDiff'
+import { parsePOItems, calculatePOTotals } from '../features/purchasing/purchaseOrderUtils.jsx'
+
+const REPAIR_STATUS_EXPORT_LABELS = {
+  PENDING: 'รอดำเนินการ',
+  APPROVED: 'อนุมัติแล้ว',
+  IN_PROGRESS: 'กำลังซ่อม',
+  WAITING_TECH: 'รอช่าง',
+  WAIT_PARTS: 'รออะไหล่',
+  WAITING_PARTS: 'รออะไหล่',
+  WAITING_SUMMARY: 'รอสรุปงาน',
+  WAITING_DYE_TEST: 'รอผลเทสย้อม',
+  COMPLETED: 'ซ่อมเสร็จสิ้น',
+  REJECTED: 'ไม่อนุมัติ',
+  CANCELLED: 'ยกเลิก',
+}
 
 const col = (key, label) => ({ key, label })
 
-const stripMetaLine = (value = '', prefix = 'ImageUrl:') =>
-  String(value || '')
+const HIDDEN_META_PREFIXES = [
+  'ImageUrl:',
+  'CoverImageUrl:',
+  'AppImageUrl:',
+  'MasterImageUrl:',
+  'Tape5_No:',
+  'Category:',
+  'PartCode:',
+  'PartName:',
+  'AppliedQty:',
+  'AppliedPartCode:',
+  'AppliedItems:',
+  'LocationStore:',
+]
+
+const stripMetaLine = (value = '', prefix = null) => {
+  const prefixes = prefix ? [prefix] : HIDDEN_META_PREFIXES
+  return String(value || '')
     .split('\n')
-    .filter((line) => !line.trim().startsWith(prefix))
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !prefixes.some((p) => trimmed.startsWith(p))
+    })
     .join('\n')
     .trim()
+}
 
 const extractMetaLine = (value = '', prefix = 'ImageUrl:') => {
   const line = String(value || '').split('\n').find((item) => item.trim().startsWith(prefix))
@@ -54,6 +91,7 @@ export const SHEET_EXPORTS = [
       col('updated_at', 'อัปเดตล่าสุด'),
     ],
     valueGetters: {
+      Tape5_No: (row) => row.Tape5_No || extractMetaLine(row.Remark, 'Tape5_No:'),
       ImageUrl: (row) => imageFromNote(row, 'Remark'),
       Remark: (row) => stripMetaLine(row.Remark),
     },
@@ -141,6 +179,7 @@ export const SHEET_EXPORTS = [
       col('updated_at', 'อัปเดตล่าสุด'),
     ],
     valueGetters: {
+      Tape5_No: (row) => row.Tape5_No || extractMetaLine(row.Remark, 'Tape5_No:'),
       ImageUrl: (row) => imageFromNote(row, 'Remark'),
       Remark: (row) => stripMetaLine(row.Remark),
     },
@@ -169,9 +208,9 @@ export const SHEET_EXPORTS = [
       col('LastUpdated', 'อัปเดตล่าสุด'),
     ],
     valueGetters: {
-      ImageUrl: (row) => imageFromNote(row, 'Comment'),
-      AppImageUrl: (row) => extractMetaLine(row.Comment, 'AppImageUrl:'),
-      MasterImageUrl: (row) => extractMetaLine(row.Comment, 'MasterImageUrl:'),
+      ImageUrl: (row) => row.CoverImageUrl || imageFromNote(row, 'Comment') || extractMetaLine(row.Comment, 'CoverImageUrl:'),
+      AppImageUrl: (row) => row.AppImageUrl || extractMetaLine(row.Comment, 'AppImageUrl:'),
+      MasterImageUrl: (row) => row.MasterImageUrl || extractMetaLine(row.Comment, 'MasterImageUrl:'),
       Comment: (row) => stripMetaLine(row.Comment),
     },
   },
@@ -188,17 +227,41 @@ export const SHEET_EXPORTS = [
       col('Design', 'Design (ลายผ้า)'),
       col('KI', 'KI'),
       col('roll_no', 'เลขม้วน'),
-      col('reporter_name', 'ผู้แจ้ง'),
-      col('problem', 'ปัญหา'),
+      col('reported_by', 'ผู้แจ้ง'),
+      col('problem_description', 'ปัญหา'),
       col('problem_cause', 'สาเหตุปัญหา'),
       col('priority', 'ความสำคัญ'),
-      col('assigned_to', 'ผู้รับผิดชอบ'),
-      col('report_date', 'วันที่แจ้ง'),
-      col('approve_date', 'วันที่อนุมัติ'),
-      col('complete_date', 'วันที่เสร็จ'),
-      col('note', 'หมายเหตุ'),
+      col('technician_name', 'ผู้รับผิดชอบ'),
+      col('created_at', 'วันที่แจ้ง'),
+      col('approved_at', 'วันที่อนุมัติ'),
+      col('completed_at', 'วันที่เสร็จ'),
+      col('approval_notes', 'หมายเหตุ'),
       col('updated_at', 'อัปเดตล่าสุด'),
     ],
+    valueGetters: {
+      status: (row) => {
+        const s = normalizeRepairRecord(row).status || row.status || ''
+        return REPAIR_STATUS_EXPORT_LABELS[s] || s
+      },
+      Design: (row) => normalizeRepairRecord(row).Design || '',
+      KI: (row) => {
+        const k = normalizeRepairRecord(row).KI
+        return k !== undefined && k !== null ? k : ''
+      },
+      roll_no: (row) => {
+        const r = normalizeRepairRecord(row)
+        return r.roll_no !== undefined && r.roll_no !== null && r.roll_no !== '' ? r.roll_no : (row.RollNo || '')
+      },
+      reported_by: (row) => row.reported_by || row.reporter_name || '',
+      problem_description: (row) => normalizeRepairRecord(row).problem_description || '',
+      problem_cause: (row) => normalizeRepairRecord(row).problem_cause || '',
+      priority: (row) => normalizeRepairRecord(row).priority || 'NORMAL',
+      technician_name: (row) => row.technician_name || row.assigned_to || '',
+      created_at: (row) => row.created_at || row.report_date || '',
+      approved_at: (row) => row.approved_at || row.approve_date || '',
+      completed_at: (row) => row.completed_at || row.complete_date || '',
+      approval_notes: (row) => row.approval_notes || row.repair_details || row.note || '',
+    },
   },
   {
     key: 'spareparts',
@@ -230,7 +293,7 @@ export const SHEET_EXPORTS = [
     sheetName: 'จัดซื้อ',
     columns: [
       col('PO_Number', 'เลขที่ PO'),
-      col('PO_Date', 'วันที่ PO'),
+      col('Order_Date', 'วันที่ PO'),
       col('Supplier', 'ผู้ขาย'),
       col('Status', 'สถานะ'),
       col('Category', 'หมวดหมู่'),
@@ -247,6 +310,27 @@ export const SHEET_EXPORTS = [
       col('updated_at', 'อัปเดตล่าสุด'),
     ],
     valueGetters: {
+      Order_Date: (row) => row.Order_Date || row.PO_Date || '',
+      Category: (row) => {
+        const items = parsePOItems(row)
+        return row.Category || items.map((it) => it.Category).filter(Boolean).join(', ') || extractMetaLine(row.Note, 'Category:')
+      },
+      Part_Code: (row) => {
+        const items = parsePOItems(row)
+        return items.map((it) => it.Part_Code).filter(Boolean).join(', ') || row.Part_Code || extractMetaLine(row.Note, 'PartCode:')
+      },
+      Part_Name_EN: (row) => {
+        const items = parsePOItems(row)
+        return items.map((it) => it.Part_Name_EN).filter(Boolean).join(', ') || row.Part_Name_EN || extractMetaLine(row.Note, 'PartName:')
+      },
+      Qty: (row) => {
+        const items = parsePOItems(row)
+        return items.length ? calculatePOTotals(items).totalQty : (row.Qty || 0)
+      },
+      Total_Amount: (row) => {
+        const items = parsePOItems(row)
+        return items.length ? calculatePOTotals(items).totalAmount : (row.Total_Amount || 0)
+      },
       ImageUrl: (row) => imageFromNote(row, 'Note'),
       Note: (row) => stripMetaLine(row.Note),
     },
@@ -298,6 +382,10 @@ export const SHEET_EXPORTS = [
       col('updated_at', 'อัปเดตล่าสุด'),
     ],
     valueGetters: {
+      counter_total: (row) =>
+        row.counter_prev
+          ? computeCounterDiff(row.counter, row.counter_prev)
+          : (Number(row.counter_total) > 0 ? Number(row.counter_total) : 0),
       images: (row) => (Array.isArray(row.images) ? row.images.join(', ') : row.images || ''),
     },
   },

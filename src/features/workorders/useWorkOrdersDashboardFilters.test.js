@@ -151,4 +151,21 @@ describe('useWorkOrdersDashboardFilters composable hook', () => {
     expect(result.current.displayLimit).toBe(25)
     expect(result.current.hasActiveFilters).toBe(false)
   })
+
+  it('clears preset dateFrom/dateTo when toggling a prior year pill so results are not empty', () => {
+    const { result } = renderHook(() => useWorkOrdersDashboardFilters(mockTasks, 2026))
+
+    act(() => {
+      result.current.selectPreset('MONTH', 2026)
+    })
+    expect(result.current.dateFrom).toBeTruthy()
+    expect(result.current.dateTo).toBeTruthy()
+
+    act(() => {
+      result.current.toggleYearFilter(2025)
+    })
+    expect(result.current.dateFrom).toBe('')
+    expect(result.current.dateTo).toBe('')
+    expect(result.current.filteredTasks.map((t) => t.code)).toEqual(['RR-202511-001'])
+  })
 })

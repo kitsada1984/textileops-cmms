@@ -111,9 +111,9 @@ export function SpareEditModal({ modal, setModal, form, setForm, saving, uploadi
               <span>สต๊อกและราคา</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <F form={form} setForm={setForm} label={t('sp_th_stock')} id="Stock_Qty" type="number" placeholder="0" />
-              <F form={form} setForm={setForm} label={t('sp_th_min')} id="Min_Qty" type="number" placeholder="0" />
-              <F form={form} setForm={setForm} label={t('sp_th_price')} id="Unit_Price" type="number" placeholder="0" />
+              <F form={form} setForm={setForm} label={t('sp_th_stock')} id="Stock_Qty" type="number" min={0} placeholder="0" />
+              <F form={form} setForm={setForm} label={t('sp_th_min')} id="Min_Qty" type="number" min={0} placeholder="0" />
+              <F form={form} setForm={setForm} label={t('sp_th_price')} id="Unit_Price" type="number" min={0} placeholder="0" />
               <div className="sm:col-span-3">
                 <F form={form} setForm={setForm} label="เครื่องที่ใช้ได้ (คั่นด้วยจุลภาค)" id="Compatible_Machines" placeholder="เช่น SA-301M, SA-302M" />
               </div>

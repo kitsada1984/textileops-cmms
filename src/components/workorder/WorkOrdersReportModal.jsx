@@ -103,7 +103,7 @@ export default function WorkOrdersReportModal({
       }
     })
 
-    const slaComplianceRate = evaluatedSlaCount > 0 ? Math.round((onTimeCount / evaluatedSlaCount) * 100) : 100
+    const slaComplianceRate = evaluatedSlaCount > 0 ? Math.round((onTimeCount / evaluatedSlaCount) * 100) : 0
 
     return {
       total,
@@ -401,9 +401,9 @@ ${origin}`
           messages: [{ type: 'text', text: lineMessageText }],
           type: 'text',
         })
-      } else if (cfg.line_notify_token) {
+      } else if (cfg.notify_token) {
         res = await sendLineNotification({
-          notifyToken: cfg.line_notify_token,
+          notifyToken: cfg.notify_token,
           textMessage: '\n' + lineMessageText,
           type: 'notify',
         })

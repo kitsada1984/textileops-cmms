@@ -73,4 +73,10 @@ describe('PdfPreviewModal characterization', () => {
 
     expect(screen.getByText(/กำลังเตรียม.*ในรูปแบบ Desktop View/)).toBeInTheDocument()
   })
+
+  it('transitions cleanly from closed to open without breaking hook order', () => {
+    const { rerender } = render(<PdfPreviewModal {...base} open={false} />)
+    rerender(<PdfPreviewModal {...base} open={true} />)
+    expect(screen.getAllByText('ใบรายงานเครื่องจักร').length).toBeGreaterThan(0)
+  })
 })

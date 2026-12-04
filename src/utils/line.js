@@ -3,6 +3,7 @@
  * LINE Messaging API & LINE Notify Integration for TextileOps CMMS
  */
 import { db } from '../api/dbClient'
+import { getAuthToken } from '../api/d1Client'
 import { resolveAppBaseUrl } from './telegram'
 import { buildSpareNeedlePreparedFlexMessage, buildSpareNeedleReceivedFlexMessage } from './lineSpareCards'
 import { ensureJson } from './lineFlexBuilder'
@@ -106,19 +107,18 @@ export const loadLineSettingsDB = async () => {
 export const saveLineSettingsDB = async (cfg) => {
   const merged = { ...DEFAULT_LINE_SETTINGS, ...cfg }
   saveLineSettings(merged)
-  try {
-    await db
-      .from('appconfigs')
-      .upsert(
-        {
-          key: DB_KEY,
-          value: JSON.stringify(merged),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      )
-  } catch (e) {
-    console.warn('LINE settings DB save warning:', e)
+  const res = await db
+    .from('appconfigs')
+    .upsert(
+      {
+        key: DB_KEY,
+        value: JSON.stringify(merged),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    )
+  if (res?.error) {
+    throw new Error(res.error.message || 'บันทึกการตั้งค่า LINE ลงฐานข้อมูลไม่สำเร็จ')
   }
 }
 
@@ -249,9 +249,14 @@ export function getTechnicianLineId(cfg, technicianName) {
  */
 export async function sendLineNotification(payload) {
   try {
+    const token = getAuthToken()
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    }
     const fetchOptions = {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     }
 
@@ -704,7 +709,7 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       })
     }
 
-    if (sentOa) return { ok: true, results: oaResults }
+    if (sentOa) return { ok: oaResults.some((r) => Boolean(r?.ok)), results: oaResults }
     if (notifyToken) return { ok: true }
     if (!cfg.channel_access_token) {
       return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
@@ -775,7 +780,7 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
         }
         return res
       }))
-      return { ok: true, results }
+      return { ok: results.some((r) => Boolean(r?.ok)), results }
     } else if (cfg.notify_token || cfg.needle_keeper_notify_token) {
       return await sendLineNotification({
         type: 'notify',
@@ -834,7 +839,7 @@ export async function notifyLineSpareNeedleReceived(snr, cylinder) {
         }
         return res
       }))
-      return { ok: true, results }
+      return { ok: results.some((r) => Boolean(r?.ok)), results }
     } else if (cfg.notify_token || cfg.needle_keeper_notify_token) {
       return await sendLineNotification({
         type: 'notify',
@@ -1184,7 +1189,10 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
     const ki = (jobData.KI !== undefined && jobData.KI !== null && jobData.KI !== '') ? String(jobData.KI) : ''
     const design = jobData.Design || jobData.design || ''
     const rollNo = jobData.RollNo || jobData.roll_no || ''
-    const problem = jobData.Comment || jobData.Details || jobData.details || jobData.Problem || 'ไม่มีรายละเอียด'
+    const rawComment = typeof jobData.Comment === 'string' ? jobData.Comment.trim() : ''
+    const isJsonComment = rawComment.startsWith('{') && rawComment.endsWith('}')
+    const safeComment = isJsonComment ? '' : rawComment
+    const problem = safeComment || jobData.Details || jobData.details || jobData.Problem || jobData.Detail || 'ไม่มีรายละเอียด'
     const createdBy = jobData.CreatedBy || jobData.created_by || 'เจ้าหน้าที่'
 
     if (effectiveProvider === 'line_oa') {
@@ -1283,9 +1291,12 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
  */
 export async function fetchLineQuota() {
   try {
+    const token = getAuthToken()
+    const headers = { Accept: 'application/json' }
+    if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetch('/api/line-quota', {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
     })
     const data = await res.json()
     return data
@@ -1303,12 +1314,15 @@ export async function fetchLineQuota() {
  */
 export async function sendLineQuotaAlertTest() {
   try {
+    const token = getAuthToken()
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }
+    if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetch('/api/line-quota', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers,
       body: JSON.stringify({ action: 'test_alert' }),
     })
     const data = await res.json()
@@ -1326,26 +1340,18 @@ export async function sendLineQuotaAlertTest() {
  * Connects via Cloudflare Edge Function (/api/line-notify).
  */
 export async function sendPMReportLineNotification(pmRecord) {
-  try {
-    const res = await fetch('/api/line-notify', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        type: 'pm_report',
-        record: pmRecord,
-      }),
-    })
-    const data = await res.json()
-    return data
-  } catch (err) {
+  const res = await sendLineNotification({
+    type: 'pm_report',
+    record: pmRecord,
+  })
+  if (!res?.ok) {
     return {
       ok: false,
-      error: err.message || 'ไม่สามารถส่งข้อความแจ้งเตือนผล PM ไปยัง LINE ได้',
+      error: res?.error || 'ไม่สามารถส่งข้อความแจ้งเตือนผล PM ไปยัง LINE ได้',
+      status: res?.status,
     }
   }
+  return res
 }
 
 /**

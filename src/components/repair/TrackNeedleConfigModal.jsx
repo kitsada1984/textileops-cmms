@@ -38,7 +38,7 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     setMsg({ text: '', type: '' })
     loadTrackNeedleConfigDB()
       .then((loaded) => {
-        if (Array.isArray(loaded) && loaded.length > 0) {
+        if (Array.isArray(loaded)) {
           setRules(loaded)
         }
       })

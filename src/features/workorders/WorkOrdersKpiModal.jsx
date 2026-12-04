@@ -1,8 +1,15 @@
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
+import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Quick KPI-settings modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpiModalOpen, handleSaveKpiSettings }) {
+  const handleInputChange = (key) => (e) => {
+    setDraftKpi({ ...draftKpi, [key]: e.target.value })
+  }
+  const handleInputBlur = (key, fallback) => (e) => {
+    setDraftKpi({ ...draftKpi, [key]: normalizePositiveKpi(e.target.value, fallback) })
+  }
   return (
     <>
       {kpiModalOpen && (
@@ -24,7 +31,8 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
                   min="0.1"
                   step="0.5"
                   value={draftKpi.REPAIR}
-                  onChange={(e) => setDraftKpi({ ...draftKpi, REPAIR: parseFloat(e.target.value) || 1.0 })}
+                  onChange={handleInputChange('REPAIR')}
+                  onBlur={handleInputBlur('REPAIR', 1.0)}
                   className="input font-mono font-bold"
                 />
                 <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -39,7 +47,8 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
                   min="0.1"
                   step="0.5"
                   value={draftKpi.DESIGN}
-                  onChange={(e) => setDraftKpi({ ...draftKpi, DESIGN: parseFloat(e.target.value) || 3.0 })}
+                  onChange={handleInputChange('DESIGN')}
+                  onBlur={handleInputBlur('DESIGN', 3.0)}
                   className="input font-mono font-bold"
                 />
                 <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -54,7 +63,8 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
                   min="0.1"
                   step="0.5"
                   value={draftKpi.PM}
-                  onChange={(e) => setDraftKpi({ ...draftKpi, PM: parseFloat(e.target.value) || 2.0 })}
+                  onChange={handleInputChange('PM')}
+                  onBlur={handleInputBlur('PM', 2.0)}
                   className="input font-mono font-bold"
                 />
                 <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>
@@ -69,7 +79,8 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
                   min="0.1"
                   step="0.5"
                   value={draftKpi.SETUP ?? 1.0}
-                  onChange={(e) => setDraftKpi({ ...draftKpi, SETUP: parseFloat(e.target.value) || 1.0 })}
+                  onChange={handleInputChange('SETUP')}
+                  onBlur={handleInputBlur('SETUP', 1.0)}
                   className="input font-mono font-bold"
                 />
                 <span className="font-bold" style={{ color: 'var(--text-500)' }}>วัน</span>

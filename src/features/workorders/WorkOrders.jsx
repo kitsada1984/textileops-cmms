@@ -421,7 +421,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [selectedYears, setSelectedYears] = useState([])
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [sort, setSort] = useState({ key: '', dir: 'asc' })
+  const [sort, setSort] = useState({ key: 'Date', dir: 'desc' })
   const [showDeleted, setShowDeleted] = useState(false)
 
   // Collapsible Filter Panels with localStorage persistence
@@ -596,6 +596,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [interruptionManualNotes, setInterruptionManualNotes] = useState('')
   const [showManualAdd, setShowManualAdd] = useState(false)
   const [interruptionTargetInfo, setInterruptionTargetInfo] = useState(null)
+  const [pendingInterruptionLink, setPendingInterruptionLink] = useState(null)
   const [activeTimerSeconds, setActiveTimerSeconds] = useState(0)
 
   useEffect(() => {
@@ -607,6 +608,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Open Interruption Modal
   const openInterruptionModal = (job) => {
+    setInterruptionTargetInfo(null)
     fireOpenInterruptionModal({ setInterruptionJob, setInterruptionTaskName, setInterruptionManualMins, setInterruptionManualNotes, setShowManualAdd, setInterruptionModalOpen, job })
   }
 
@@ -617,6 +619,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     let noTechRemaining = false
     let targetTask = null
     let explicitJobType = null
+    let interruptionLogId = null
 
     if (typeof taskNameOrOptions === 'string') {
       name = taskNameOrOptions
@@ -625,6 +628,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         noTechRemaining = Boolean(maybeOptions.noTechRemaining)
         targetTask = maybeOptions.targetTask || null
         explicitJobType = maybeOptions.targetJobType || maybeOptions.jobType || null
+        interruptionLogId = maybeOptions.interruptionLogId || null
       }
     } else if (taskNameOrOptions && typeof taskNameOrOptions === 'object') {
       name = taskNameOrOptions.taskName || ''
@@ -632,6 +636,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       noTechRemaining = Boolean(taskNameOrOptions.noTechRemaining)
       targetTask = taskNameOrOptions.targetTask || null
       explicitJobType = taskNameOrOptions.targetJobType || taskNameOrOptions.jobType || null
+      interruptionLogId = taskNameOrOptions.interruptionLogId || null
     }
 
     let targetJob = null
@@ -656,19 +661,25 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     }
     if (!derivedTargetInfo && name) {
       const parsed = parseInterruptionTargetFromTitle(name)
-      if (parsed.reqNo || parsed.mc || explicitJobType) {
+      if (parsed.reqNo || parsed.mc || explicitJobType || interruptionLogId) {
         derivedTargetInfo = {
           reqId: parsed.reqNo,
           mc: parsed.mc,
           targetJobType: explicitJobType || null,
+          ...(interruptionLogId ? { interruptionLogId } : {}),
         }
       }
-    } else if (derivedTargetInfo && explicitJobType && !derivedTargetInfo.targetJobType) {
-      derivedTargetInfo.targetJobType = explicitJobType
+    } else if (derivedTargetInfo) {
+      if (explicitJobType && !derivedTargetInfo.targetJobType) {
+        derivedTargetInfo.targetJobType = explicitJobType
+      }
+      if (interruptionLogId && !derivedTargetInfo.interruptionLogId) {
+        derivedTargetInfo.interruptionLogId = interruptionLogId
+      }
     }
 
     const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
-    await startInterruption({
+    const startedLogId = await startInterruption({
       interruptionJob: currentIntJob,
       canEdit,
       taskName: name,
@@ -690,6 +701,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       onRepairChanged: handleRepairChanged,
     })
     setInterruptionTargetInfo(null)
+    return startedLogId || null
   }
 
   // Stop live interruption timer
@@ -740,11 +752,23 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Delete an interruption record
   const handleDeleteInterruption = async (logId) => {
     const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
-    await deleteInterruption({ interruptionJob: currentIntJob, canDelete, logId, saveJob, setInterruptionJob, toast })
+    await deleteInterruption({
+      interruptionJob: currentIntJob,
+      canDelete,
+      logId,
+      allJobs,
+      saveJob,
+      setInterruptionJob,
+      toast,
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi: RepairRequestAPI,
+      onRepairChanged: handleRepairChanged,
+    })
   }
 
   // Open Create Work Order modal from Interruption
-  const handleOpenCreateWorkOrderFromInterruption = ({ mc: targetMc, comment: initialComment, selectedTechs: initialTechs, jobType: initialJobType } = {}) => {
+  const handleOpenCreateWorkOrderFromInterruption = ({ mc: targetMc, comment: initialComment, selectedTechs: initialTechs, jobType: initialJobType, pulledFromJobId = null, interruptionLogId = null } = {}) => {
     if (!canAdd) return
     setIsWaitingTech(false)
     setStatus('IN_PROGRESS')
@@ -756,9 +780,14 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     setComment(initialComment || '')
     setJobType(initialJobType || 'REPAIR')
     const freeInitialTechs = Array.isArray(initialTechs)
-      ? initialTechs.filter((name) => !techAvailabilityMap?.[String(name || '').trim()]?.isBusy)
+      ? initialTechs.filter((name) => {
+          const busyInfo = techAvailabilityMap?.[String(name || '').trim()]
+          if (!busyInfo?.isBusy) return true
+          return Boolean(pulledFromJobId && String(busyInfo.jobId || '') === String(pulledFromJobId))
+        })
       : []
     setSelectedTechs(freeInitialTechs)
+    setPendingInterruptionLink(pulledFromJobId && interruptionLogId ? { pulledFromJobId, interruptionLogId } : null)
     setInterruptionTargetInfo(null)
     setInterruptionModalOpen(false)
     setCreateModalOpen(true)
@@ -865,12 +894,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
         if (targetJob) {
           setCurrentTab('records')
+          openInterruptionModal(targetJob)
           setInterruptionTargetInfo({
             reqId: targetReqId || null,
             serial: targetSerial || null,
             mc: targetMc || null,
           })
-          openInterruptionModal(targetJob)
           if (targetMc) {
             setInterruptionTaskName(`งานแทรก: ซ่อมเครื่อง ${targetMc}`)
           }
@@ -1182,7 +1211,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Start New Job
   const handleStartJob = async (e) => {
-    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech })
+    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink })
   }
 
   // Open Complete Modal
@@ -1342,11 +1371,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
 
   const handleSaveTech = async () => {
-    await saveTech({ techForm, editingTechId, technicians, saveTechFn: TechnicianAPI, setTechnicians, setTechModalOpen, reloadFn: loadTechsAndSettings, toast })
+    await saveTech({ techForm, editingTechId, technicians, saveTechFn: TechnicianAPI, setTechnicians, setTechModalOpen, reloadFn: loadTechsAndSettings, toast, canAdd, canEdit })
   }
 
   const handleDeleteTech = async (tech) => {
-    await deleteTech({ tech, confirmFn: (msg) => confirm(msg), deleteTechFn: TechnicianAPI, technicians, setTechnicians, reloadFn: loadTechsAndSettings, toast })
+    await deleteTech({ tech, confirmFn: (msg) => confirm(msg), deleteTechFn: TechnicianAPI, technicians, setTechnicians, reloadFn: loadTechsAndSettings, toast, canDelete })
   }
 
   // Save KPI Settings
@@ -1515,7 +1544,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* 1. Complete Job Modal */}
       <WorkOrdersCompleteModal
         completeModalOpen={completeModalOpen}
-        compJob={compJob}
+        compJob={resolvedCompJob}
         compCalcDuration={compCalcDuration}
         compEndDate={compEndDate}
         compEndTime={compEndTime}
@@ -1526,8 +1555,8 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         handleCompleteJob={handleCompleteJob}
         openInterruptionModal={openInterruptionModal}
         canEditDate={isAdminUser(user)}
-        canComplete={canUserCompleteJob(compJob, user)}
-        permissionNotice={getCompletionPermissionNotice(compJob, user)}
+        canComplete={canUserCompleteJob(resolvedCompJob, user)}
+        permissionNotice={getCompletionPermissionNotice(resolvedCompJob, user)}
       />
 
       {/* 2. Edit Job Modal */}
@@ -1556,7 +1585,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} />
 
       {/* 6. Interruption & Lost Time Modal */}
-        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} />
+        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} onCloseModal={() => setInterruptionTargetInfo(null)} />
 
       {/* 5. Print A4 PDF Report Modal */}
       <WorkOrdersPrintModal printModalOpen={printModalOpen} printJob={printJob} setPrintModalOpen={setPrintModalOpen} />

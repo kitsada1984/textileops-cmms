@@ -1,5 +1,5 @@
 import { CalendarClock, CheckCircle2, Clock, Pause, Pencil, Printer, Trash2 } from 'lucide-react'
-import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isDeletedRecord } from './workOrderNormalize.js'
 import { computeStatusDurations, formatStatusDurationsText } from '../../modules/repair/statusHistory'
 import { getProblemCauseMeta } from '../../constants/problemCause'
 
@@ -78,9 +78,10 @@ export function WorkOrderDetailsCell({ job, detailsDisplay, dailyLogs, latestDai
 }
 
 export function WorkOrderStatusCell({ job, statusMeta, canEdit, handleQuickStatusChange }) {
+  const isDeleted = isDeletedRecord(job)
   return (
                         <td>
-                          {canEdit && !job.IsDeleted ? (
+                          {canEdit && !isDeleted ? (
                             <select
                               value={statusMeta.value}
                               onChange={(e) => handleQuickStatusChange(job, e.target.value)}
@@ -125,7 +126,7 @@ export function formatWorkOrderDurationDays(job, sla, isCompleted) {
   if (sla?.isWaitingTech || sla?.isPaused) {
     return sla.daysText || '0 วัน'
   }
-  if (job?.WorkingDurationText) {
+  if (isCompleted && job?.WorkingDurationText) {
     const durText = String(job.WorkingDurationText)
     if (durText.includes('วัน')) return durText
     return hoursToThaiDays(parseJobHours(job, durText))
@@ -194,11 +195,12 @@ export function WorkOrderDurationCell({ job, sla, isCompleted }) {
 
 export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete, dailyLogs, openInterruptionModal, openCompleteModal, openDailyLogModal, openPrintModal, openEditModal, handleDeleteJob }) {
   const isCancelled = getWorkOrderStatusMeta(job?.Status).isCancelled
+  const isDeleted = isDeletedRecord(job)
   return (
                         <td className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Interruption / Lost Time Button */}
-                            {!job.IsDeleted && !isCancelled && canEdit && (
+                            {!isDeleted && !isCancelled && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openInterruptionModal(job)}
@@ -226,7 +228,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             )}
 
                             {/* Complete Job Button (if in progress) */}
-                            {!isCompleted && !isCancelled && !job.IsDeleted && canEdit && (
+                            {!isCompleted && !isCancelled && !isDeleted && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openCompleteModal(job)}
@@ -239,7 +241,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             )}
 
                             {/* Daily Work Progress Update Button */}
-                            {!job.IsDeleted && !isCancelled && canEdit && (
+                            {!isDeleted && !isCancelled && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openDailyLogModal(job)}
@@ -270,7 +272,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             </button>
 
                             {/* Edit Job */}
-                            {!job.IsDeleted && canEdit && (
+                            {!isDeleted && canEdit && (
                               <button
                                 onClick={() => openEditModal(job)}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-amber-600 transition-colors"

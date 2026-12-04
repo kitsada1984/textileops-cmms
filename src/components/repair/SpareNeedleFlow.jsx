@@ -28,6 +28,7 @@ import {
   NeedleHistoryAPI,
   MachineAPI,
 } from '../../api/entities'
+import { buildSpareNeedleRequestNo } from '../../modules/repair/repairNumbers'
 import {
   DEFAULT_TRACK_NEEDLE_RULES,
   resolveMachineSpecsForRequest,
@@ -535,14 +536,19 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
   }, [])
 
   useEffect(() => {
-    TechnicianAPI.list().then((list) => {
-      const active = (list || []).filter((t) => t.Active !== false && t.Active !== 'false')
-      setTechList(active)
-      if (active.length > 0 && !technician) {
-        setTechnician(active[0].Name || active[0].name || '')
-      }
-    })
+    TechnicianAPI.list()
+      .then((list) => {
+        const active = (list || []).filter((t) => t.Active !== false && t.Active !== 'false')
+        setTechList(active)
+        if (active.length > 0 && !technician) {
+          setTechnician(active[0].Name || active[0].name || '')
+        }
+      })
+      .catch(() => {})
   }, [])
+
+  const [customTechMode, setCustomTechMode] = useState(false)
+  const submitRef = useRef(false)
 
   const hasAnySelection =
     dialTracks.t1.active ||
@@ -555,10 +561,11 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
 
   const handleSubmit = async (e) => {
     e?.preventDefault()
+    if (submitRef.current) return
     setErrorMsg('')
 
     if (!technician.trim()) {
-      setErrorMsg('กรุณาเลือกชื่อช่างผู้ขอเบิก')
+      setErrorMsg('กรุณาเลือกหรือระบุชื่อช่างผู้ขอเบิก')
       return
     }
 
@@ -567,6 +574,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
       return
     }
 
+    submitRef.current = true
     setSubmitting(true)
     try {
       const tracksPayload = {
@@ -583,7 +591,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
         },
       }
 
-      const reqNo = `SNR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
+      const reqNo = buildSpareNeedleRequestNo()
 
       const newRequest = await SpareNeedleRequestAPI.create({
         id: reqNo,
@@ -610,6 +618,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
       setErrorMsg(msg)
       alert(msg)
     } finally {
+      submitRef.current = false
       setSubmitting(false)
     }
   }
@@ -672,8 +681,16 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
               👷 ชื่อช่างผู้ขอเบิก *
             </label>
             <select
-              value={technician}
-              onChange={(e) => setTechnician(e.target.value)}
+              value={customTechMode || techList.length === 0 ? '__custom__' : technician}
+              onChange={(e) => {
+                if (e.target.value === '__custom__') {
+                  setCustomTechMode(true)
+                  setTechnician('')
+                } else {
+                  setCustomTechMode(false)
+                  setTechnician(e.target.value)
+                }
+              }}
               style={{
                 width: '100%',
                 padding: '10px 12px',
@@ -692,10 +709,29 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
                   </option>
                 )
               })}
-              {!techList.some((t) => (t.Name || t.name) === technician) && technician && (
+              {!customTechMode && !techList.some((t) => (t.Name || t.name) === technician) && technician && (
                 <option value={technician}>{technician}</option>
               )}
+              <option value="__custom__">✏️ พิมพ์ชื่อช่างเอง...</option>
             </select>
+            {(customTechMode || techList.length === 0) && (
+              <input
+                type="text"
+                placeholder="พิมพ์ชื่อช่างผู้ขอเบิก..."
+                value={technician}
+                onChange={(e) => setTechnician(e.target.value)}
+                style={{
+                  width: '100%',
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  boxSizing: 'border-box',
+                }}
+              />
+            )}
           </div>
 
           <div>
@@ -952,6 +988,11 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const initPromiseRef = useRef(null)
+  const rulesRef = useRef(rules)
+  const prepareSubmitRef = useRef(false)
+  useEffect(() => {
+    rulesRef.current = rules
+  }, [rules])
 
   useEffect(() => {
     let mounted = true
@@ -961,11 +1002,12 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       loadLineSettingsDB().catch(() => null),
     ]).then(([mcList, loadedRules, lineCfg]) => {
       const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
-      const nextRules = Array.isArray(loadedRules) && loadedRules.length > 0 ? loadedRules : DEFAULT_TRACK_NEEDLE_RULES
+      const nextRules = Array.isArray(loadedRules) ? loadedRules : DEFAULT_TRACK_NEEDLE_RULES
       const lockedKeeper = lineCfg?.needle_keepers?.[0]?.name
       const nextIssuer = lockedKeeper && String(lockedKeeper).trim() ? String(lockedKeeper).trim() : 'สโตร์เข็ม'
       if (mounted) {
         setMachines(mcs)
+        rulesRef.current = nextRules
         setRules(nextRules)
         setIssuerName(nextIssuer)
       }
@@ -1004,7 +1046,8 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 
   // 3) One-Click Confirm Prepare (No manual typing, no needle_sets stock deduction)
   const handleConfirmPrepare = async () => {
-    if (submitting || snr?.status === 'PREPARED' || snr?.status === 'COMPLETED') return
+    if (prepareSubmitRef.current || submitting || snr?.status === 'PREPARED' || snr?.status === 'COMPLETED') return
+    prepareSubmitRef.current = true
     setErrorMsg('')
     setSubmitting(true)
     try {
@@ -1012,18 +1055,18 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       const activeSpecs = resolvedInit
         ? resolveMachineSpecsForRequest(snr, cylinder, resolvedInit.machines)
         : machineSpecs
-      const activeRules = resolvedInit ? resolvedInit.rules : rules
+      const activeRules = (Array.isArray(rulesRef.current) && rulesRef.current.length > 0)
+        ? rulesRef.current
+        : (resolvedInit ? resolvedInit.rules : rules)
       const activeIssuer = resolvedInit ? resolvedInit.issuerName : issuerName
-      const activeAutoItems = resolvedInit
-        ? resolveTrackNeedleItems({
-            tracksRequested: snr?.tracks_requested,
-            gauge: activeSpecs.gauge,
-            type: activeSpecs.type,
-            manufacturer: activeSpecs.manufacturer,
-            machine: activeSpecs.machine,
-            rules: activeRules,
-          })
-        : autoTrackItems
+      const activeAutoItems = resolveTrackNeedleItems({
+        tracksRequested: snr?.tracks_requested,
+        gauge: activeSpecs.gauge,
+        type: activeSpecs.type,
+        manufacturer: activeSpecs.manufacturer,
+        machine: activeSpecs.machine,
+        rules: activeRules,
+      })
 
       const itemsToRecord =
         activeAutoItems.length > 0
@@ -1043,33 +1086,50 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 
       // 2. Log each Track requisition to needle_history_logs with a deterministic idempotent ID per (request, track)
       const reqIdKey = snr.id || snr.request_no || 'REQ'
-      for (let idx = 0; idx < itemsToRecord.length; idx++) {
-        const item = itemsToRecord[idx]
-        const qty = parseInt(item.quantity, 10) || 0
-        if (qty <= 0) continue
+      const createdLogIds = []
+      try {
+        for (let idx = 0; idx < itemsToRecord.length; idx++) {
+          const item = itemsToRecord[idx]
+          const qty = parseInt(item.quantity, 10) || 0
+          if (qty <= 0) continue
 
-        const trackSlug = item.trackKey || `track_${idx}`
-        await NeedleHistoryAPI.create({
-          id: `LOG-SPARE-${reqIdKey}-${trackSlug}`,
-          setId: item.needleCode || item.setId || 'TRACK_AUTO',
-          actionType: 'ISSUE_SPARE',
-          oldGrade: 'เกรด B',
-          newGrade: 'เกรด B',
-          conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
-          quantity: qty,
-          dateAction: new Date().toISOString().slice(0, 10),
-          technician: snr.technician_name,
-          remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
-          targetMachine: activeSpecs.mc,
-          qtyChange: `-${qty}`,
-          balanceAfter: 0,
-          stockDetail: 'SPARE',
-          requestId: snr.id,
-          requestNo: snr.request_no,
-          shift: snr.shift,
-          issuerName: activeIssuer,
-          tracksRequested: snr.tracks_requested,
-        })
+          const trackSlug = item.trackKey || `track_${idx}`
+          const logId = `LOG-SPARE-${reqIdKey}-${trackSlug}`
+          await NeedleHistoryAPI.create({
+            id: logId,
+            setId: item.needleCode || item.setId || 'TRACK_AUTO',
+            actionType: 'ISSUE_SPARE',
+            oldGrade: 'เกรด B',
+            newGrade: 'เกรด B',
+            conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
+            quantity: qty,
+            dateAction: new Date().toISOString().slice(0, 10),
+            technician: snr.technician_name,
+            remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
+            targetMachine: activeSpecs.mc,
+            qtyChange: `-${qty}`,
+            balanceAfter: 0,
+            stockDetail: 'SPARE',
+            requestId: snr.id,
+            requestNo: snr.request_no,
+            shift: snr.shift,
+            issuerName: activeIssuer,
+            tracksRequested: snr.tracks_requested,
+          })
+          createdLogIds.push(logId)
+        }
+      } catch (logErr) {
+        if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+          await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+        }
+        await SpareNeedleRequestAPI.update(snr.id, {
+          status: snr.status || 'PENDING',
+          issued_items: snr.issued_items || [],
+          issuer_name: snr.issuer_name || '',
+          issuer_comment: snr.issuer_comment || '',
+          prepared_at: snr.prepared_at || '',
+        }).catch(() => {})
+        throw logErr
       }
 
       // Send Telegram and LINE notifications to technician
@@ -1081,6 +1141,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       console.error('Prepare spare needle error:', err)
       setErrorMsg('เกิดข้อผิดพลาดในการบันทึกการจัดเตรียมเข็ม: ' + (err.message || err))
     } finally {
+      prepareSubmitRef.current = false
       setSubmitting(false)
     }
   }
@@ -1403,7 +1464,10 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       <TrackNeedleConfigModal
         isOpen={configModalOpen}
         onClose={() => setConfigModalOpen(false)}
-        onSaved={(updatedRules) => setRules(updatedRules)}
+        onSaved={(updatedRules) => {
+          rulesRef.current = updatedRules
+          setRules(updatedRules)
+        }}
       />
     </div>
   )
@@ -1412,9 +1476,12 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 /* ── 5. StepAcknowledgeSpareNeedle (ช่างกดรับทราบ) ─────────────────────────── */
 export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHome }) {
   const [submitting, setSubmitting] = useState(false)
+  const ackSubmitRef = useRef(false)
   const isCompleted = snr.status === 'COMPLETED'
 
   const handleAcknowledge = async () => {
+    if (ackSubmitRef.current || submitting) return
+    ackSubmitRef.current = true
     setSubmitting(true)
     try {
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
@@ -1431,6 +1498,7 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
       console.error('Ack error:', err)
       alert('เกิดข้อผิดพลาดในการกดรับทราบ: ' + (err.message || err))
     } finally {
+      ackSubmitRef.current = false
       setSubmitting(false)
     }
   }

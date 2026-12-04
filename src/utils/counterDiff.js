@@ -48,12 +48,14 @@ function newestFirst(a, b) {
  * @param {string} [args.excludeId]              Record being edited (ignored)
  * @param {(row:object)=>any} [args.getCounter]  Counter field accessor
  */
-export function pickPreviousWithCounter(rows, { matches, excludeId, getCounter = (r) => r.counter } = {}) {
+export function pickPreviousWithCounter(rows, { matches, excludeId, getCounter = (r) => r.counter, beforeDate } = {}) {
   if (!Array.isArray(rows)) return null
+  const cutoffTs = beforeDate ? toTime(beforeDate) : 0
   const candidates = rows
     .filter((r) => r && (excludeId ? r.id !== excludeId : true))
     .filter((r) => (typeof matches === 'function' ? matches(r) : false))
     .filter((r) => normalizeCounter(getCounter(r)) > 0)
+    .filter((r) => (!cutoffTs || !r.doc_date ? true : toTime(r.doc_date) <= cutoffTs))
     .sort(newestFirst)
   return candidates[0] || null
 }

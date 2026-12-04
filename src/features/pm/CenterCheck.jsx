@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react'
 import { format, differenceInCalendarDays, addDays } from 'date-fns'
+import { parseValidDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import {
@@ -183,9 +184,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       belt_tape3: toBool(r.belt_tape3),
       belt_tape4: toBool(r.belt_tape4),
       belt_tape5: toBool(r.belt_tape5),
-      greasing_text: r.greasing ? 'ดำเนินการแล้ว' : '—',
-      oil_change_text: r.oil_change ? 'ดำเนินการแล้ว' : '—',
-      yarn_belts_text: [1, 2, 3, 4, 5].filter((n) => r[`belt_tape${n}`]).map((n) => `เทป ${n}`).join(', ') || '—',
+      greasing_text: toBool(r.greasing) ? 'ดำเนินการแล้ว' : '—',
+      oil_change_text: toBool(r.oil_change) ? 'ดำเนินการแล้ว' : '—',
+      yarn_belts_text: [1, 2, 3, 4, 5].filter((n) => toBool(r[`belt_tape${n}`])).map((n) => `เทป ${n}`).join(', ') || '—',
     }))
   }, [rawRecords])
 
@@ -558,11 +559,12 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     let prevDate = ''
 
     if (cleanMc) {
-      const lastCheck = pickPreviousWithCounter(records, {
-        matches: (r) => r.mc && r.mc.toUpperCase() === cleanMc,
-        excludeId: editingId || undefined,
-        getCounter: (r) => r.counter_latest,
-      })
+        const lastCheck = pickPreviousWithCounter(records, {
+          matches: (r) => r.mc && r.mc.toUpperCase() === cleanMc,
+          excludeId: editingId || undefined,
+          getCounter: (r) => r.counter_latest,
+          beforeDate: formData.doc_date,
+        })
       if (lastCheck) {
         prevVal = Number(lastCheck.counter_latest || 0)
         prevDate = lastCheck.doc_date || ''
@@ -584,9 +586,12 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     let autoSerial = formData.serial
     if (!autoSerial && cleanMc && rawCylinders) {
       const normMc = normalizeCode(mcVal)
-      const matchCyl = rawCylinders.find((c) => normalizeCode(c.NewMC || c.Standard) === normMc)
-      if (matchCyl && matchCyl.Serial_NOW) {
-        autoSerial = matchCyl.Serial_NOW
+      const isInUse = (c) => String(c?.Status_Now || '').trim().toLowerCase() === 'in-use'
+      const matchCyl =
+        rawCylinders.find((c) => isInUse(c) && normalizeCode(c.NewMC || c.Standard) === normMc)
+        || rawCylinders.find((c) => normalizeCode(c.NewMC || c.Standard) === normMc)
+      if (matchCyl) {
+        autoSerial = matchCyl.Serial_OLD || matchCyl.Serial_NOW || ''
       }
     }
 
@@ -775,9 +780,10 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
           .sort((a, b) => (normalizePlanType(b.Type) === machineType ? 1 : 0) - (normalizePlanType(a.Type) === machineType ? 1 : 0))
           [0]
 
-        const lastPmDate = payload.doc_date || format(new Date(), 'yyyy-MM-dd')
+        const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
+        const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')
         const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 30) : 30
-        const nextPmDate = format(addDays(new Date(lastPmDate), cycleDays), 'yyyy-MM-dd')
+        const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 
         if (matchingPlan) {

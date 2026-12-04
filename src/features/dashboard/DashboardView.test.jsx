@@ -134,4 +134,22 @@ describe('Dashboard workorder badge helpers', () => {
     expect(getWorkOrderBadgeClass('CANCELLED')).toBe('badge-gray')
     expect(getWorkOrderBadgeLabel('CANCELLED')).toBe('ยกเลิก')
   })
+
+  it('builds DetailDrawer-compatible { label, fields } groups and renders WAITING_PARTS badge', async () => {
+    const { buildRepairDrawerGroups, buildWoDrawerGroups } = await import('./dashboardDrawers.jsx')
+    const { RepairStatusBadge } = await import('./dashboardHelpers.jsx')
+
+    const rrGroups = buildRepairDrawerGroups({ id: 'r1', request_no: 'RR-1', machine_mc: 'MC-1', status: 'WAITING_PARTS', KI: 0, roll_no: 0 })
+    expect(rrGroups[0].label).toBe('ข้อมูลการแจ้งซ่อม')
+    expect(Array.isArray(rrGroups[0].fields)).toBe(true)
+    expect(rrGroups[0].fields.find((f) => f.label === 'เลขม้วน')?.value).toBe(0)
+
+    const woGroups = buildWoDrawerGroups({ Job_ID: 'JOB-1', MC: 'MC-1', Status: 'IN_PROGRESS', KI: 0 })
+    expect(woGroups[0].label).toBe('ข้อมูลใบสั่งงาน')
+    expect(Array.isArray(woGroups[0].fields)).toBe(true)
+    expect(woGroups[0].fields.find((f) => f.label === 'รหัสงาน (KI)')?.value).toBe(0)
+
+    render(<RepairStatusBadge status="WAITING_PARTS" />)
+    expect(screen.getByText('รออะไหล่')).toBeInTheDocument()
+  })
 })

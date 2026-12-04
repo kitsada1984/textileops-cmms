@@ -47,6 +47,7 @@ import {
   computeValidatedStockTransition,
   generateNextUniquePartCode,
   getPartStockStatus,
+  rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
 import { WAREHOUSE_OPTIONS } from '../stock/stockMovementHelpers.jsx'
@@ -74,6 +75,9 @@ import {
   calculatePOTotals,
   resolvePOColumns,
   getPOAppliedItems,
+  getPOItemApplyKey,
+  parsePOAppliedKey,
+  getItemAppliedInfo,
   buildPurchasePayload,
   buildQuickReceivePayload,
   buildCancelPOPayload,
@@ -255,6 +259,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         UnitPrice: priceNum || '',
         Total_Amount: qtyNum * priceNum,
         Category: category || 'อะไหล่',
+        Location_Store: locationStore || '',
       })
       setForm({
         ...EMPTY,
@@ -528,7 +533,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
-  const updateSparePartStock = async (partCode, delta, po, itemMeta = {}) => {
+  const updateSparePartStock = async (partCode, delta, po, itemMeta = {}, operations = null) => {
     const allParts = await SparePartAPI.list()
     const targetLoc = String(
       itemMeta?.Location_Store || itemMeta?.Warehouse || po?.Location_Store || po?.Warehouse || ''
@@ -586,8 +591,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const savedPart = existing
       ? await SparePartAPI.update(existing.id || existing._id, partPayload)
       : await SparePartAPI.create(partPayload)
+    if (Array.isArray(operations)) {
+      if (existing) {
+        operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart: { ...existing } })
+      } else if (savedPart?.id || savedPart?._id) {
+        operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id })
+      }
+    }
 
-    await StockTxnAPI.create(
+    const createdTxn = await StockTxnAPI.create(
       buildStockTxnRecord({
         txnType: delta >= 0 ? 'RECEIVE' : 'ADJUST',
         part: {
@@ -608,21 +620,81 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         date: new Date(),
       })
     )
+    const createdTxnId = createdTxn?.id || createdTxn?._id
+    if (Array.isArray(operations) && createdTxnId) {
+      operations.push({ kind: 'createTxn', id: createdTxnId })
+    }
   }
 
-  const rollbackPOAppliedItems = async (po) => {
+  const resolvePORollbackPlan = (po) => {
     const appliedItems = getPOAppliedItems(po)
     const entries = Object.entries(appliedItems).filter(([, qty]) => toNumber(qty) > 0)
-    if (entries.length === 0) return false
+    const poItems = parsePOItems(po)
+    return entries.map(([appliedKey, prevQty]) => {
+      const { partCode, locationStore } = parsePOAppliedKey(appliedKey)
+      const matchedItem = poItems.find((it) => {
+        const c = String(it?.Part_Code || '').trim()
+        const l = String(it?.Location_Store || '').trim()
+        return c === partCode && (!locationStore || l === locationStore)
+      })
+      const targetLoc = locationStore || matchedItem?.Location_Store || po?.Location_Store || po?.Warehouse || ''
+      return { partCode, prevQty: toNumber(prevQty), matchedItem, targetLoc }
+    })
+  }
 
-    for (const [prevCode, prevQty] of entries) {
-      await updateSparePartStock(prevCode, -toNumber(prevQty), po, { Part_Code: prevCode })
+  const validatePORollback = async (po) => {
+    const plan = resolvePORollbackPlan(po)
+    if (plan.length === 0) return false
+    const allParts = await SparePartAPI.list()
+    for (const step of plan) {
+      const existing = findExistingSparePart(allParts, step.partCode, step.targetLoc, {
+        strictLocation: Boolean(step.targetLoc),
+      })
+      if (!existing) {
+        throw new Error(`ไม่พบอะไหล่ ${step.partCode}${step.targetLoc ? ` ในคลัง "${step.targetLoc}"` : ''} ในเมนูอะไหล่`)
+      }
+      computeValidatedStockTransition({
+        before: existing?.Stock_Qty,
+        delta: -step.prevQty,
+        label: step.partCode,
+      })
+    }
+    return true
+  }
+
+  const rollbackPOAppliedItems = async (po, operations = null) => {
+    const plan = resolvePORollbackPlan(po)
+    if (plan.length === 0) return false
+
+    for (const step of plan) {
+      await updateSparePartStock(step.partCode, -step.prevQty, po, {
+        ...(step.matchedItem || {}),
+        Part_Code: step.partCode,
+        Location_Store: step.targetLoc,
+      }, operations)
     }
     await loadParts()
     return true
   }
 
-  const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null) => {
+  const aggregateItemsByKey = (items, poContext) => {
+    const grouped = new Map()
+    for (const item of items) {
+      const code = String(item?.Part_Code || '').trim()
+      const applyKey = getPOItemApplyKey(item, poContext)
+      if (!code || !applyKey) continue
+      const existingGroup = grouped.get(applyKey)
+      const itemQty = toNumber(item.Qty)
+      if (existingGroup) {
+        existingGroup.totalQty += itemQty
+      } else {
+        grouped.set(applyKey, { code, item, totalQty: itemQty })
+      }
+    }
+    return grouped
+  }
+
+  const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null, operations = null) => {
     const nextStatus = nextForm.Status
     const previousStatus = currentRecord?.Status || 'ORDERED'
     const items = parsePOItems(nextForm)
@@ -632,54 +704,74 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     let nextAppliedItems = {}
 
     if (Array.isArray(selectedCodes)) {
-      nextAppliedItems = { ...previousAppliedItems }
-      const consumedPrev = new Set()
-      for (const item of items) {
+      const selectedSet = new Set(selectedCodes.map((c) => String(c).trim()).filter(Boolean))
+      const selectedItems = items.filter((item) => {
         const code = String(item.Part_Code || '').trim()
-        if (!code || !selectedCodes.includes(code)) continue
-
-        const itemQty = toNumber(item.Qty)
-        const prevQty = consumedPrev.has(code) ? 0 : toNumber(previousAppliedItems[code])
-        const delta = computeReceiveDelta(itemQty, prevQty)
-        const baseApplied = consumedPrev.has(code) ? (nextAppliedItems[code] || 0) : 0
-        consumedPrev.add(code)
-
-        if (delta !== 0) {
-          await updateSparePartStock(code, delta, nextForm, item)
+        const applyKey = getPOItemApplyKey(item, nextForm)
+        return Boolean(code && (selectedSet.has(applyKey) || selectedSet.has(code)))
+      })
+      const grouped = aggregateItemsByKey(selectedItems, nextForm)
+      nextAppliedItems = { ...previousAppliedItems }
+      for (const [applyKey, group] of grouped.entries()) {
+        const prevEntry = getItemAppliedInfo(previousAppliedItems, group.item, currentRecord || nextForm)
+        const delta = computeReceiveDelta(group.totalQty, prevEntry.qty)
+        if (prevEntry.key !== applyKey && prevEntry.key in nextAppliedItems) {
+          delete nextAppliedItems[prevEntry.key]
         }
-        nextAppliedItems[code] = baseApplied + itemQty
+        if (delta !== 0) {
+          await updateSparePartStock(group.code, delta, nextForm, group.item, operations)
+        }
+        nextAppliedItems[applyKey] = group.totalQty
       }
       await loadParts()
     } else if (nextStatus === 'RECEIVED') {
-      const consumedPrev = new Set()
-      for (const item of items) {
-        const code = String(item.Part_Code || '').trim()
-        if (!code) continue
-
-        const itemQty = toNumber(item.Qty)
-        const prevQty = consumedPrev.has(code) ? 0 : toNumber(previousAppliedItems[code])
-        const delta = computeReceiveDelta(itemQty, prevQty)
-        consumedPrev.add(code)
-
+      const grouped = aggregateItemsByKey(items, nextForm)
+      for (const [applyKey, group] of grouped.entries()) {
+        const prevEntry = getItemAppliedInfo(previousAppliedItems, group.item, currentRecord || nextForm)
+        const delta = computeReceiveDelta(group.totalQty, prevEntry.qty)
         if (delta !== 0) {
-          await updateSparePartStock(code, delta, nextForm, item)
+          await updateSparePartStock(group.code, delta, nextForm, group.item, operations)
         }
-        nextAppliedItems[code] = (nextAppliedItems[code] || 0) + itemQty
+        nextAppliedItems[applyKey] = group.totalQty
       }
 
       // Rollback any items removed from the PO
-      for (const [prevCode, prevQty] of Object.entries(previousAppliedItems)) {
-        if (!nextAppliedItems[prevCode] && prevQty > 0) {
-          await updateSparePartStock(prevCode, -prevQty, nextForm, { Part_Code: prevCode })
+      for (const [prevKey, prevQty] of Object.entries(previousAppliedItems)) {
+        const { partCode, locationStore } = parsePOAppliedKey(prevKey)
+        const stillApplied =
+          Boolean(nextAppliedItems[prevKey]) ||
+          (!locationStore && Object.keys(nextAppliedItems).some((k) => parsePOAppliedKey(k).partCode === partCode))
+        if (!stillApplied && toNumber(prevQty) > 0) {
+          await updateSparePartStock(partCode, -toNumber(prevQty), nextForm, {
+            Part_Code: partCode,
+            Location_Store: locationStore,
+          }, operations)
         }
       }
 
       await loadParts()
     } else if (shouldRollbackPOInventory({ nextStatus, previousStatus, previousAppliedItems })) {
-      await rollbackPOAppliedItems({ ...currentRecord, ...nextForm, Note: currentRecord?.Note || nextForm.Note })
+      await rollbackPOAppliedItems({ ...currentRecord, ...nextForm, Items: currentRecord?.Items ?? nextForm.Items, Note: currentRecord?.Note || nextForm.Note }, operations)
       nextAppliedItems = {}
     } else {
       nextAppliedItems = { ...previousAppliedItems }
+      const groupedCurrent = aggregateItemsByKey(items, nextForm)
+      let removedAny = false
+      for (const [prevKey, prevQty] of Object.entries(previousAppliedItems)) {
+        const { partCode, locationStore } = parsePOAppliedKey(prevKey)
+        const stillPresent =
+          groupedCurrent.has(prevKey) ||
+          (!locationStore && Array.from(groupedCurrent.keys()).some((k) => parsePOAppliedKey(k).partCode === partCode))
+        if (!stillPresent && toNumber(prevQty) > 0) {
+          await updateSparePartStock(partCode, -toNumber(prevQty), nextForm, {
+            Part_Code: partCode,
+            Location_Store: locationStore,
+          }, operations)
+          delete nextAppliedItems[prevKey]
+          removedAny = true
+        }
+      }
+      if (removedAny) await loadParts()
     }
 
     const appliedItemsText = Object.keys(nextAppliedItems).length > 0 ? JSON.stringify(nextAppliedItems) : ''
@@ -700,6 +792,19 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
+  const resolveLivePO = async (id, fallback) => {
+    if (!id || typeof PurchaseOrderAPI?.get !== 'function') return fallback
+    try {
+      const live = await PurchaseOrderAPI.get(id)
+      return live || null
+    } catch (err) {
+      if (err?.status === 404 || /404|not found/i.test(String(err?.message || ''))) {
+        return null
+      }
+      return fallback
+    }
+  }
+
   const submit = async () => {
     if (saving) return
     if (!form.PO_Number) {
@@ -714,9 +819,19 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
 
     setSaving(true)
-    const isEdit = !!(form._id || form.id)
-    const currentRecord = isEdit ? data.find((item) => (item.id || item._id) === (form.id || form._id)) : null
+    const editId = form._id || form.id
+    const isEdit = Boolean(editId)
+    const rollbackOps = []
     try {
+      const currentRecord = isEdit
+        ? await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId))
+        : null
+      if (isEdit && !currentRecord) {
+        toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+        await load()
+        setModal(false)
+        return
+      }
       const allParts = await SparePartAPI.list()
       const { updatedItems, createdCount } = await ensureMissingSparePartsForPO({
         items,
@@ -724,6 +839,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         sparePartApi: SparePartAPI,
         existingParts: allParts,
         poImageUrl: getPOImageUrl(form),
+        operations: rollbackOps,
       })
 
       await loadParts()
@@ -736,7 +852,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Category: updatedItems[0]?.Category || form.Category || '',
       }
 
-      const syncedForm = await syncInventoryOnStatusChange(formWithUpdatedItems, currentRecord)
+      const syncedForm = await syncInventoryOnStatusChange(formWithUpdatedItems, currentRecord, null, rollbackOps)
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
@@ -760,23 +876,45 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setModal(false)
       await load()
     } catch (e) {
+      if (rollbackOps.length > 0) {
+        await rollbackInventoryOperations({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          operations: rollbackOps,
+        })
+        await loadParts().catch(() => {})
+      }
       toast.error('เกิดข้อผิดพลาด', e.message)
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {
     if (deletingId) return
     if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return
     setDeletingId(id)
+    const rollbackOps = []
     try {
-      const targetPO = data.find((item) => (item.id || item._id) === id)
-      if (targetPO) {
-        await rollbackPOAppliedItems(targetPO)
+      const targetPO = await resolveLivePO(id, data.find((item) => (item.id || item._id) === id))
+      if (!targetPO) {
+        toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+        await load()
+        return
       }
+      await validatePORollback(targetPO)
       await remove(id)
+      await rollbackPOAppliedItems(targetPO, rollbackOps)
       toast.success('ลบใบสั่งซื้อสำเร็จ')
     } catch (e) {
+      if (rollbackOps.length > 0) {
+        await rollbackInventoryOperations({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          operations: rollbackOps,
+        }).catch(() => {})
+        await loadParts().catch(() => {})
+      }
       toast.error('เกิดข้อผิดพลาด', e.message)
     } finally {
       setDeletingId(null)
@@ -792,8 +930,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const items = parsePOItems(po)
     const appliedItems = getPOAppliedItems(po)
     const unappliedCodes = items
-      .map((it) => String(it.Part_Code || '').trim())
-      .filter((code) => code && (!appliedItems[code] || appliedItems[code] <= 0))
+      .filter((it) => {
+        const key = getPOItemApplyKey(it, po)
+        return Boolean(key) && getItemAppliedInfo(appliedItems, it, po).qty <= 0
+      })
+      .map((it) => getPOItemApplyKey(it, po))
 
     setReceiveItem(po)
     setSelectedReceiveCodes(unappliedCodes)
@@ -802,12 +943,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   }
 
   const confirmQuickReceive = async () => {
-    if (!receiveItem) return
-    const currentStatusNorm = String(receiveItem.Status || '').toUpperCase().trim()
-    if (currentStatusNorm === 'CANCELLED' || currentStatusNorm === 'ยกเลิก') {
-      toast.warning('ไม่สามารถรับสินค้าได้', 'ใบสั่งซื้อนี้ถูกยกเลิกแล้ว')
-      return
-    }
+    if (receiving || !receiveItem) return
     if (!receiveDate) {
       toast.warning('กรุณากรอกข้อมูล', 'กรุณาระบุวันที่รับสินค้า')
       return
@@ -819,18 +955,33 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
 
     setReceiving(true)
+    const rollbackOps = []
     try {
-      const currentRecord = receiveItem
-      const items = parsePOItems(receiveItem)
+      const poId = receiveItem.id || receiveItem._id
+      const livePO = await resolveLivePO(poId, receiveItem)
+      if (!livePO) {
+        toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+        setReceiveItem(null)
+        await load()
+        return
+      }
+      const currentStatusNorm = String(livePO.Status || '').toUpperCase().trim()
+      if (currentStatusNorm === 'CANCELLED' || currentStatusNorm === 'ยกเลิก') {
+        toast.warning('ไม่สามารถรับสินค้าได้', 'ใบสั่งซื้อนี้ถูกยกเลิกแล้ว')
+        setReceiveItem(null)
+        await load()
+        return
+      }
+      const items = parsePOItems(livePO)
       const formToSync = buildQuickReceivePayload({
-        po: receiveItem,
+        po: livePO,
         receivedDate: receiveDate,
         note: receiveNote,
         selectedItemCodes: selectedReceiveCodes,
       })
 
       // Sync inventory for selected items
-      const syncedForm = await syncInventoryOnStatusChange(formToSync, currentRecord, selectedReceiveCodes)
+      const syncedForm = await syncInventoryOnStatusChange(formToSync, livePO, selectedReceiveCodes, rollbackOps)
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
@@ -841,10 +992,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const isComplete = syncedForm.Status === 'RECEIVED'
       toast.success(
         isComplete ? 'รับสินค้าเข้าสต็อกครบทุกรายการแล้ว' : 'รับสินค้าเข้าสต็อกบางส่วนแล้ว',
-        `PO: ${receiveItem.PO_Number} (รับ ${selectedReceiveCodes.length} จาก ${items.length} รายการ, วันที่รับ: ${receiveDate})`
+        `PO: ${livePO.PO_Number} (รับ ${selectedReceiveCodes.length} จาก ${items.length} รายการ, วันที่รับ: ${receiveDate})`
       )
 
-      if (detailRec && (detailRec.id || detailRec._id) === (receiveItem.id || receiveItem._id)) {
+      if (detailRec && (detailRec.id || detailRec._id) === poId) {
         setDetailRec({
           ...detailRec,
           ...syncedForm,
@@ -857,9 +1008,18 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setReceiveItem(null)
       await load()
     } catch (e) {
+      if (rollbackOps.length > 0) {
+        await rollbackInventoryOperations({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          operations: rollbackOps,
+        })
+        await loadParts().catch(() => {})
+      }
       toast.error('เกิดข้อผิดพลาดในการรับสินค้า', e.message)
+    } finally {
+      setReceiving(false)
     }
-    setReceiving(false)
   }
 
   const openCancelPOConfirm = (po) => {
@@ -869,26 +1029,42 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   }
 
   const handleConfirmCancelPO = async () => {
-    if (!cancelPOItem) return
+    if (cancellingPO || !cancelPOItem) return
     setCancellingPO(true)
+    const rollbackOps = []
     try {
+      const cancelId = cancelPOItem.id || cancelPOItem._id
+      const liveCancelPO = await resolveLivePO(cancelId, cancelPOItem)
+      if (!liveCancelPO) {
+        toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+        setCancelPOItem(null)
+        await load()
+        return
+      }
+      const liveNorm = String(liveCancelPO.Status || '').toUpperCase().trim()
+      if (liveNorm === 'CANCELLED' || liveNorm === 'ยกเลิก') {
+        toast.info('ใบสั่งซื้อถูกยกเลิกอยู่แล้ว')
+        setCancelPOItem(null)
+        await load()
+        return
+      }
       const todayStr = format(new Date(), 'yyyy-MM-dd')
       const cancelPayloadBase = buildCancelPOPayload({
-        po: cancelPOItem,
+        po: liveCancelPO,
         cancelDate: todayStr,
         reason: cancelReason,
       })
-      const syncedCancelForm = await syncInventoryOnStatusChange(cancelPayloadBase, cancelPOItem)
+      const syncedCancelForm = await syncInventoryOnStatusChange(cancelPayloadBase, liveCancelPO, null, rollbackOps)
       const payload = buildPurchasePayload(syncedCancelForm)
 
       await saveWithColumnFallback(payload)
 
       toast.success(
         'ยกเลิกใบสั่งซื้อสำเร็จ',
-        `PO: ${cancelPOItem.PO_Number} สถานะเปลี่ยนเป็นยกเลิก (CANCELLED)`
+        `PO: ${liveCancelPO.PO_Number} สถานะเปลี่ยนเป็นยกเลิก (CANCELLED)`
       )
 
-      if (detailRec && (detailRec.id || detailRec._id) === (cancelPOItem.id || cancelPOItem._id)) {
+      if (detailRec && (detailRec.id || detailRec._id) === cancelId) {
         setDetailRec({
           ...detailRec,
           Status: 'CANCELLED',
@@ -900,6 +1076,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setReceiveItem(null)
       await load()
     } catch (e) {
+      if (rollbackOps.length > 0) {
+        await rollbackInventoryOperations({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          operations: rollbackOps,
+        })
+        await loadParts().catch(() => {})
+      }
       toast.error('เกิดข้อผิดพลาดในการยกเลิกใบสั่งซื้อ', e.message)
     }
     setCancellingPO(false)
@@ -1818,10 +2002,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           const totals = calculatePOTotals(items)
           const appliedItems = getPOAppliedItems(receiveItem)
           const unappliedCodes = items
-            .map((it) => String(it.Part_Code || '').trim())
-            .filter((code) => code && (!appliedItems[code] || appliedItems[code] <= 0))
+            .filter((it) => getPOItemApplyKey(it, receiveItem) && getItemAppliedInfo(appliedItems, it, receiveItem).qty <= 0)
+            .map((it) => getPOItemApplyKey(it, receiveItem))
 
-          const selectedItems = items.filter((it) => selectedReceiveCodes.includes(String(it.Part_Code || '').trim()))
+          const selectedItems = items.filter((it) => selectedReceiveCodes.includes(getPOItemApplyKey(it, receiveItem)))
           const selectedTotalQty = selectedItems.reduce((sum, it) => sum + (Number(it.Qty) || 1), 0)
 
           return (
@@ -1904,8 +2088,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-[11px]">
                       {items.map((it, idx) => {
                         const code = String(it.Part_Code || '').trim()
-                        const isAlreadyApplied = Boolean(code && appliedItems[code] && appliedItems[code] > 0)
-                        const isSelected = selectedReceiveCodes.includes(code)
+                        const applyKey = getPOItemApplyKey(it, receiveItem)
+                        const isAlreadyApplied = Boolean(applyKey && getItemAppliedInfo(appliedItems, it, receiveItem).qty > 0)
+                        const isSelected = selectedReceiveCodes.includes(applyKey)
                         const qty = Number(it.Qty || 1)
 
                         return (
@@ -1934,9 +2119,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                                   checked={isSelected}
                                   onChange={() => {
                                     if (isSelected) {
-                                      setSelectedReceiveCodes(selectedReceiveCodes.filter((c) => c !== code))
+                                      setSelectedReceiveCodes(selectedReceiveCodes.filter((c) => c !== applyKey))
                                     } else {
-                                      setSelectedReceiveCodes([...selectedReceiveCodes, code])
+                                      setSelectedReceiveCodes([...selectedReceiveCodes, applyKey])
                                     }
                                   }}
                                   className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { computeQuotaItem, QUOTA_LIMITS, onRequestGet, onRequestPost } from './quota'
+import * as authModule from '../_auth'
 
 describe('functions/api/d1/quota.js - Quota & Telemetry Calculations', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u1', role: 'admin' })
   })
 
   it('calculates quota percentages and assigns correct risk levels', () => {
@@ -135,5 +137,25 @@ describe('functions/api/d1/quota.js - Quota & Telemetry Calculations', () => {
     const data = await response.json()
     expect(data.ok).toBe(true)
     expect(mockBind).toHaveBeenCalledWith('cf-secret-123')
+  })
+
+  it('rejects unauthenticated and non-admin requests', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce(null)
+    const unauthRes = await onRequestGet({
+      request: new Request('https://test/api/d1/quota'),
+      env: { DB: {} },
+    })
+    expect(unauthRes.status).toBe(401)
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u2', role: 'viewer' })
+    const nonAdminPost = await onRequestPost({
+      request: new Request('https://test/api/d1/quota', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok' },
+        body: JSON.stringify({ api_token: 'x' }),
+      }),
+      env: { DB: {} },
+    })
+    expect(nonAdminPost.status).toBe(403)
   })
 })

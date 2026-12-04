@@ -17,6 +17,7 @@ vi.mock('../../contexts/AuthContext', () => ({
     refreshUser: vi.fn(),
   }),
   hashPassword: vi.fn(),
+  hashSaltedPassword: vi.fn(),
   hasPerm: () => true,
   canAccess: () => true,
 }))

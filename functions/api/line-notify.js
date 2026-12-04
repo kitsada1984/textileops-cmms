@@ -6,21 +6,17 @@ import {
   dispatchServerPMNotification,
   dispatchServerSpareNeedleNotification,
 } from './line-dispatch.js'
+import { corsHeaders, verifyAuthToken, getBearerToken } from './_auth.js'
+import { enforcePublicSpareRateLimit } from './d1/rateLimit.js'
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-}
-
-export async function onRequestOptions() {
+export async function onRequestOptions(context) {
   return new Response(null, {
     status: 204,
-    headers: CORS_HEADERS,
+    headers: corsHeaders(context?.request),
   })
 }
 
-export async function onRequestGet() {
+export async function onRequestGet(context) {
   return new Response(
     JSON.stringify({
       ok: true,
@@ -33,16 +29,17 @@ export async function onRequestGet() {
     {
       status: 200,
       headers: {
-        ...CORS_HEADERS,
+        ...corsHeaders(context?.request),
         'Content-Type': 'application/json',
       },
     }
   )
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context
   const jsonHeaders = {
-    ...CORS_HEADERS,
+    ...corsHeaders(request),
     'Content-Type': 'application/json',
   }
 
@@ -61,6 +58,25 @@ export async function onRequestPost({ request, env }) {
       body.type === 'spare_needle_prepared' ||
       body.type === 'spare_needle_received'
     ) {
+      const auth = await verifyAuthToken(env, getBearerToken(request))
+      const requiresAuth = body.type !== 'spare_needle_new'
+      if (requiresAuth && !auth) {
+        return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+          status: 401,
+          headers: jsonHeaders,
+        })
+      }
+      if (!auth) {
+        if (db) {
+          const limited = await enforcePublicSpareRateLimit({ context, request, env, db })
+          if (limited) return limited
+        }
+      } else if (auth.role === 'viewer') {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
       const res = await dispatchServerSpareNeedleNotification(
         db,
         env,
@@ -76,9 +92,52 @@ export async function onRequestPost({ request, env }) {
 
     // ── Mode 0: Server-Side Automated Repair Notifications ──
     if (body.type === 'repair_new') {
-      const res = await dispatchServerRepairNotification(db, env, 'new_repair', body.request || body.record, body.cylinder)
+      let targetRecord = body.request || body.record || null
+      const auth = await verifyAuthToken(env, getBearerToken(request))
+      if (!auth) {
+        // Public anonymous QR flow: verify against an actual D1 repair_requests row to prevent spoofed pushes
+        const reqId = targetRecord?.id
+        const reqNo = targetRecord?.request_no
+        if (!db || (!reqId && !reqNo)) {
+          return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+            status: 401,
+            headers: jsonHeaders,
+          })
+        }
+        const verified = reqId
+          ? await db.prepare('SELECT * FROM "repair_requests" WHERE "id" = ? LIMIT 1').bind(reqId).first()
+          : await db.prepare('SELECT * FROM "repair_requests" WHERE "request_no" = ? LIMIT 1').bind(reqNo).first()
+        if (!verified) {
+          return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: repair record not found' }), {
+            status: 401,
+            headers: jsonHeaders,
+          })
+        }
+        targetRecord = verified
+      } else if (auth.role === 'viewer') {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
+      const res = await dispatchServerRepairNotification(db, env, 'new_repair', targetRecord, body.cylinder)
       return new Response(JSON.stringify(res), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
+    }
+
+    // All internal notification modes require an authenticated non-viewer token
+    const auth = await verifyAuthToken(env, getBearerToken(request))
+    if (!auth) {
+      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+        status: 401,
+        headers: jsonHeaders,
+      })
+    }
+    if (auth.role === 'viewer') {
+      return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
+        status: 403,
         headers: jsonHeaders,
       })
     }

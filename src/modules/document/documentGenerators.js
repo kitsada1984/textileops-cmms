@@ -58,12 +58,30 @@ export function extractTape5(note = '') {
   return line?.trim().slice('Tape5:'.length).trim() || ''
 }
 
+function flattenRawImagesInput(rawImages) {
+  if (!rawImages) return []
+  if (Array.isArray(rawImages)) return rawImages.flatMap((item) => flattenRawImagesInput(item))
+  if (typeof rawImages === 'string') {
+    const trimmed = rawImages.trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[') || trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        return flattenRawImagesInput(JSON.parse(trimmed))
+      } catch {
+        // Not valid JSON — keep raw string URL
+      }
+    }
+    return [trimmed]
+  }
+  return [rawImages]
+}
+
 /**
  * Normalizes any image or list of images into standard [{ url, caption }] array
  */
 export function normalizeImagesList(rawImages, defaultCaption = 'รูปถ่ายตัวอย่าง / Inspection Photo') {
   if (!rawImages) return []
-  const list = Array.isArray(rawImages) ? rawImages : [rawImages]
+  const list = flattenRawImagesInput(rawImages)
   return list
     .filter(Boolean)
     .map((img, idx) => {
@@ -457,10 +475,13 @@ export function generateRepairRequestPdfProps(rawReq, context = {}) {
   const cylinders = resolveCylinders(context)
   const machines = resolveMachines(context)
 
-  const matchedCyl = cylinders.find((c) =>
-    (req.cylinder_serial && (c.Serial_NOW === req.cylinder_serial || c.Serial_OLD === req.cylinder_serial)) ||
-    (req.machine_mc && (c.NewMC === req.machine_mc || c.OLDMC === req.machine_mc))
-  )
+  const matchedCyl =
+    (req.cylinder_serial
+      ? cylinders.find((c) => c.Serial_NOW === req.cylinder_serial || c.Serial_OLD === req.cylinder_serial)
+      : null) ||
+    (req.machine_mc
+      ? cylinders.find((c) => c.NewMC === req.machine_mc || c.OLDMC === req.machine_mc)
+      : null)
   const matchedMc = machines.find((m) => m.Mc === req.machine_mc)
 
   const locationVal = req.cylinder_location || matchedCyl?.Location || matchedMc?.Location || 'โรงทอ'
@@ -481,11 +502,15 @@ export function generateRepairRequestPdfProps(rawReq, context = {}) {
 
   const statusLabel = RR_PDF_STATUS_TH[String(req.status || '').toUpperCase()] || req.status || 'รอดำเนินการ'
 
+  const parsedCreated = req.created_at ? new Date(req.created_at) : null
+  const validDocDate = parsedCreated && !Number.isNaN(parsedCreated.getTime()) ? req.created_at : new Date()
+  const rawRoll = req.roll_no ?? req.RollNo ?? req.roll_number
+
   return {
     docType: 'repair_request',
     title: 'ใบแจ้งซ่อมเครื่องจักร / MACHINE REPAIR REQUEST',
     docNo: req.request_no || req.RequestNo || req.code || `REQ-${req.id || req._id}`,
-    docDate: req.created_at || new Date(),
+    docDate: validDocDate,
     status: statusLabel,
     priority: req.urgency || req.priority || 'ปกติ',
     remarks: cleanProblem || '—',
@@ -500,7 +525,7 @@ export function generateRepairRequestPdfProps(rawReq, context = {}) {
           { label: 'ซีเรียลกระบอก (Cylinder Serial)', value: serialVal, mono: true },
           { label: '🎨 Design (ลายผ้า)', value: req.Design || req.design || '—' },
           { label: '🧾 KI', value: (req.KI !== undefined && req.KI !== null && req.KI !== '') ? String(req.KI) : '—', mono: true },
-          { label: '📦 เลขม้วน (Roll No.)', value: (req.roll_no || req.RollNo || req.roll_number) ? String(req.roll_no || req.RollNo || req.roll_number) : '—', mono: true },
+          { label: '📦 เลขม้วน (Roll No.)', value: (rawRoll !== undefined && rawRoll !== null && String(rawRoll).trim() !== '') ? String(rawRoll) : '—', mono: true },
           { label: 'สถานที่ติดตั้ง (Location)', value: locationVal },
           { label: 'มาตรฐานการผลิต (Standard)', value: stdVal },
         ],
@@ -529,32 +554,42 @@ export function generateRepairRequestPdfProps(rawReq, context = {}) {
 /* ── 5. PREVENTIVE MAINTENANCE PLAN ──────────────────────────────────────── */
 export function generatePMPlanPdfProps(pm, context = {}) {
   if (!pm) return null
-  const pmImages = pm.images || pm.Images || pm.ImageUrl || pm.image_url
-  const images = normalizeImagesList(pmImages, `รูปถ่ายประกอบแผน PM ${pm.PM_No || ''}`.trim())
+  const rawRemark = pm.Remark || pm.Description || ''
+  const pmImages = pm.images || pm.Images || pm.ImageUrl || pm.image_url || extractImageUrl(rawRemark)
+  const pmNo = pm.PM_No || pm.PM_ID || `PM-${pm.id || pm._id || ''}`
+  const machineCode = pm.Machine_MC || pm.Machine_KI || pm.NewMC || pm.MachineCode
+  const intervalVal = pm.Frequency_Value || pm.IntervalDays
+  const intervalText = intervalVal ? `${intervalVal} วัน` : (pm.IntervalRuntime ? `${pm.IntervalRuntime} ชม.` : '—')
+  const lastPmDate = pm.Last_PM_Date || pm.LastPMDate
+  const nextPmDate = pm.Next_PM_Date || pm.NextPMDate || pm.TargetDate
+  const techName = pm.Assigned_Tech || pm.ResponsiblePerson || pm.Mechanic || '—'
+  const cleanRemarks = rawRemark.replace(/\[?ImageUrl:[^\n\]]+\]?/g, '').trim()
+
+  const images = normalizeImagesList(pmImages, `รูปถ่ายประกอบแผน PM ${pmNo}`.trim())
 
   // Cross-reference machine
   const machines = resolveMachines(context)
-  const matchedMc = machines.find((m) => m.Mc === (pm.Machine_KI || pm.NewMC || pm.MachineCode))
+  const matchedMc = machines.find((m) => m.Mc === machineCode || m.Serial_OLD === pm.Machine_KI)
 
   return {
     docType: 'pmplan',
     title: 'แผนการบำรุงรักษาเชิงป้องกัน / PREVENTIVE MAINTENANCE PLAN',
-    docNo: pm.PM_No || `PM-${pm.id || pm._id}`,
-    docDate: pm.TargetDate || pm.PM_Date || pm.created_at || new Date(),
+    docNo: pmNo,
+    docDate: nextPmDate || pm.PM_Date || pm.created_at || new Date(),
     status: pm.Status || 'รอดำเนินการ',
-    priority: pm.PM_Type || 'RUNTIME',
-    remarks: pm.Remark || pm.Description || '',
+    priority: pm.Priority || pm.PM_Type || 'RUNTIME',
+    remarks: cleanRemarks,
     sections: [
       {
         title: 'ข้อมูลแผน PM (PM Plan Information)',
         fields: [
-          { label: 'รหัสเครื่องจักร (Machine ID)', value: pm.Machine_KI || pm.NewMC || pm.MachineCode, mono: true },
+          { label: 'รหัสเครื่องจักร (Machine ID)', value: machineCode, mono: true },
           { label: 'ประเภทเครื่อง (Type)', value: pm.Type || matchedMc?.Type || 'Single Jersey' },
           { label: 'ตำแหน่ง (Location)', value: pm.Location || matchedMc?.Location || 'โรงทอ' },
-          { label: 'รอบการบำรุงรักษา (Interval)', value: pm.IntervalDays ? `${pm.IntervalDays} วัน` : (pm.IntervalRuntime ? `${pm.IntervalRuntime} ชม.` : '—') },
-          { label: 'วันที่ทำ PM ล่าสุด (Last PM)', value: safeFormatDate(pm.LastPMDate, 'dd/MM/yyyy') },
-          { label: 'วันที่กำหนดทำ PM ถัดไป (Next Due)', value: safeFormatDate(pm.NextPMDate || pm.TargetDate, 'dd/MM/yyyy') },
-          { label: 'ช่างผู้รับผิดชอบ (Mechanic)', value: pm.ResponsiblePerson || pm.Mechanic || '—' },
+          { label: 'รอบการบำรุงรักษา (Interval)', value: intervalText },
+          { label: 'วันที่ทำ PM ล่าสุด (Last PM)', value: safeFormatDate(lastPmDate, 'dd/MM/yyyy') },
+          { label: 'วันที่กำหนดทำ PM ถัดไป (Next Due)', value: safeFormatDate(nextPmDate, 'dd/MM/yyyy') },
+          { label: 'ช่างผู้รับผิดชอบ (Mechanic)', value: techName },
           { label: 'สถานะแผนงาน (Status)', value: pm.Status || 'รอดำเนินการ' },
         ],
       },
@@ -569,7 +604,7 @@ export function generatePMPlanPdfProps(pm, context = {}) {
     images,
     signatories: [
       { title: 'ผู้จัดทำแผน', name: '', date: safeFormatDate(new Date(), 'dd/MM/yyyy') },
-      { title: 'ช่าง PM ผู้ปฏิบัติงาน', name: pm.ResponsiblePerson || pm.Mechanic || '', date: '' },
+      { title: 'ช่าง PM ผู้ปฏิบัติงาน', name: techName === '—' ? '' : techName, date: '' },
       { title: 'หัวหน้างานแผน PM', name: '', date: '' },
       { title: 'ผู้จัดการฝ่ายวิศวกรรม', name: '', date: '' },
     ],
@@ -721,11 +756,17 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
     'REPLACED': 'เปลี่ยนเข็มใหม่แล้ว (Replaced)',
   }
 
+  const resolveRowDiff = (row) => {
+    const explicitDiff = Number(row?.counter_diff)
+    if (Number.isFinite(explicitDiff) && explicitDiff > 0) return explicitDiff
+    const prev = Number(row?.counter_prev ?? 0) || 0
+    if (prev > 0 && Number(row?.counter) > 0) return Math.max(0, Number(row.counter) - prev)
+    const legacy = Number(row?.counter_total ?? 0) || 0
+    return legacy > 0 ? legacy : 0
+  }
+
   const tableRows = historyList.map((h, idx) => {
-    const prev = Number(h.counter_prev ?? 0) || 0
-    const diff = Number(
-      h.counter_total ?? (prev > 0 && Number(h.counter) > 0 ? Math.max(0, Number(h.counter) - prev) : 0)
-    ) || 0
+    const diff = resolveRowDiff(h)
     return [
       idx + 1,
       safeFormatDate(h.doc_date, 'dd/MM/yyyy'),
@@ -767,8 +808,8 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
           { label: 'ช่างผู้ตรวจเช็ค (Inspector)', value: needle.inspector || '—' },
           { label: 'สถานะสภาพเข็ม (Condition Status)', value: statusLabels[needle.status] || needle.status || 'ปกติ' },
           { label: 'จำนวนรอบ Counter ล่าสุด', value: needle.counter ? `${Number(needle.counter).toLocaleString()} รอบ` : '—', mono: true },
-          { label: 'Counter ครั้งก่อน (Previous)', value: (needle.counter_prev ?? needle.counter_total) ? `${Number(needle.counter_prev ?? 0).toLocaleString()} รอบ` : '—', mono: true },
-          { label: 'ผลต่างรอบ (Difference)', value: (needle.counter_prev ?? needle.counter_total) ? `+${Number(needle.counter_total ?? Math.max(0, Number(needle.counter || 0) - Number(needle.counter_prev || 0))).toLocaleString()} รอบ` : '—', mono: true },
+          { label: 'Counter ครั้งก่อน (Previous)', value: Number(needle.counter_prev) > 0 ? `${Number(needle.counter_prev).toLocaleString()} รอบ` : '—', mono: true },
+          { label: 'ผลต่างรอบ (Difference)', value: resolveRowDiff(needle) > 0 ? `+${resolveRowDiff(needle).toLocaleString()} รอบ` : '—', mono: true },
         ],
       },
     ],
@@ -791,12 +832,15 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
 export function generateSparePartPdfProps(sp, context = {}) {
   if (!sp) return null
   const spImage = sp.ImageUrl || extractHiddenValue(sp.Remark, 'ImageUrl:')
-  const images = normalizeImagesList(spImage, `รูปถ่ายอะไหล่ ${sp.PartNumber || sp.PartName || ''}`.trim())
+  const partCode = sp.Part_Code || sp.PartNumber || sp.Code || `SP-${sp.id || sp._id || ''}`
+  const partName = sp.Part_Name_EN || sp.Part_Name_TH || sp.PartName || sp.Name
+  const images = normalizeImagesList(spImage, `รูปถ่ายอะไหล่ ${partCode || partName || ''}`.trim())
 
-  const qty = Number(sp.QuantityOnHand || sp.Stock || 0)
-  const minStock = Number(sp.MinStock || 0)
-  const maxStock = Number(sp.MaxStock || 0)
-  const unitPrice = Number(sp.UnitPrice || 0)
+  const qty = Number(sp.Stock_Qty ?? sp.QuantityOnHand ?? sp.Stock ?? 0)
+  const minStock = Number(sp.Min_Qty ?? sp.MinStock ?? 0)
+  const maxStock = Number(sp.Max_Qty ?? sp.MaxStock ?? 0)
+  const unitPrice = Number(sp.Unit_Price ?? sp.UnitPrice ?? 0)
+  const location = sp.Location_Store || sp.Location || sp.Shelf || 'คลังอะไหล่'
   const totalValuation = qty * unitPrice
 
   const isLowStock = qty <= minStock
@@ -811,7 +855,7 @@ export function generateSparePartPdfProps(sp, context = {}) {
   return {
     docType: 'sparepart',
     title: 'ทะเบียนอะไหล่และอุปกรณ์ / SPARE PART DATA SHEET',
-    docNo: sp.PartNumber || sp.Code || `SP-${sp.id || sp._id}`,
+    docNo: partCode,
     docDate: sp.updated_at || sp.created_at || new Date(),
     status: statusText,
     priority: sp.Category || 'อะไหล่ทั่วไป',
@@ -820,11 +864,11 @@ export function generateSparePartPdfProps(sp, context = {}) {
       {
         title: 'ข้อมูลอะไหล่และอุปกรณ์ (Spare Part Specifications)',
         fields: [
-          { label: 'รหัสอะไหล่ (Part No.)', value: sp.PartNumber || sp.Code, mono: true },
-          { label: 'ชื่ออะไหล่ (Part Name)', value: sp.PartName || sp.Name, full: true },
+          { label: 'รหัสอะไหล่ (Part No.)', value: sp.Part_Code || sp.PartNumber || sp.Code, mono: true },
+          { label: 'ชื่ออะไหล่ (Part Name)', value: partName, full: true },
           { label: 'หมวดหมู่อะไหล่ (Category)', value: sp.Category || '—' },
           { label: 'หน่วยนับ (Unit)', value: sp.Unit || 'ชิ้น' },
-          { label: 'ตำแหน่งจัดเก็บ (Location)', value: sp.Location || sp.Shelf || 'คลังอะไหล่' },
+          { label: 'ตำแหน่งจัดเก็บ (Location)', value: location },
           { label: 'ราคาต่อหน่วย (Unit Price)', value: unitPrice ? `${unitPrice.toLocaleString()} บาท` : '—' },
           { label: 'มูลค่าสต็อกรวม (Total Value)', value: totalValuation ? `${totalValuation.toLocaleString()} บาท` : '—' },
           { label: 'ผู้จัดจำหน่าย (Supplier)', value: sp.Supplier || sp.Vendor || '—' },

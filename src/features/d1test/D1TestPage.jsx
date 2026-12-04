@@ -121,7 +121,8 @@ export default function D1TestPage({ initialTab }) {
 
   const handleUpdateLine = (updater) => {
     setLineConfig((prev) => {
-      const next = typeof updater === 'function' ? updater(prev || {}) : updater
+      if (!prev) return prev
+      const next = typeof updater === 'function' ? updater(prev) : updater
       saveLineSettingsDB(next).catch(() => {})
       return next
     })
@@ -175,12 +176,16 @@ export default function D1TestPage({ initialTab }) {
   }, [tableData])
 
   const channelRef = useRef(null)
+  const selectedTableRef = useRef(selectedTable)
+  useEffect(() => {
+    selectedTableRef.current = selectedTable
+  }, [selectedTable])
 
   const addLog = (msg, type = 'info') => {
     setTestLog(prev => [{ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg, type }, ...prev.slice(0, 49)])
   }
 
-  // 1. Setup Realtime SSE Subscription
+  // 1. Setup Realtime SSE Subscription (once on mount to avoid listener stacking across table switches)
   useEffect(() => {
     addLog('กำลังเชื่อมต่อ Realtime SSE Stream...', 'info')
     const channel = d1.channel('d1-realtime-test')
@@ -188,8 +193,9 @@ export default function D1TestPage({ initialTab }) {
         addLog(`⚡ ได้รับ Event เรียลไทม์ [${payload.eventType}] จากตาราง ${payload.table}`, 'success')
         setEvents(prev => [{ ...payload, receivedAt: new Date().toLocaleTimeString() }, ...prev.slice(0, 29)])
         // Auto-refresh table if current table is modified
-        if (payload.table === selectedTable) {
-          loadTableData(selectedTable)
+        const activeTable = selectedTableRef.current
+        if (payload.table === activeTable) {
+          loadTableData(activeTable)
         }
       })
       .subscribe((status) => {
@@ -200,11 +206,14 @@ export default function D1TestPage({ initialTab }) {
     channelRef.current = channel
 
     return () => {
-      if (channelRef.current) {
-        channelRef.current.unsubscribe()
+      if (typeof d1.removeChannel === 'function') {
+        d1.removeChannel(channel)
+      } else {
+        channel.unsubscribe?.()
       }
+      channelRef.current = null
     }
-  }, [selectedTable])
+  }, [])
 
   // 2. Load Table Data
   const loadTableData = async (table) => {
@@ -238,7 +247,9 @@ export default function D1TestPage({ initialTab }) {
     setQuotaError(null)
     try {
       if (typeof fetch === 'function') {
-        const res = await fetch('/api/d1/quota')
+        const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : ''
+        const headers = token ? { Authorization: `Bearer ${token}` } : {}
+        const res = await fetch('/api/d1/quota', { headers })
         if (res.ok) {
           const data = await res.json()
           if (data && data.ok) {
@@ -269,9 +280,12 @@ export default function D1TestPage({ initialTab }) {
     if (!apiTokenInput.trim()) return
     setSavingToken(true)
     try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : ''
+      const headers = { 'Content-Type': 'application/json' }
+      if (token) headers.Authorization = `Bearer ${token}`
       const res = await fetch('/api/d1/quota', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ api_token: apiTokenInput.trim() }),
       })
       const data = await res.json()

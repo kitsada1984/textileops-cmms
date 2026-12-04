@@ -102,6 +102,8 @@ export function useWorkOrdersDashboardFilters(tasks = [], defaultYear = new Date
   // Handlers
   const toggleYearFilter = useCallback((yr) => {
     setSelectedYears((prev) => nextMultiFilter(prev, yr))
+    setDateFrom('')
+    setDateTo('')
     setPreset('CUSTOM')
   }, [])
 

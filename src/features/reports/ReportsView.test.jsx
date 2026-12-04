@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import Reports from './Reports'
+import { matchesTimeFilter } from './reportParts'
 
 // Characterization: lock Reports header/KPI behavior before splitting
 // presentational blocks out of the main component (no logic change).
@@ -46,5 +47,13 @@ describe('Reports characterization', () => {
     fireEvent.click(screen.getByText('rpt_filter_week'))
 
     expect(screen.getByText('rpt_filter_week')).toBeInTheDocument()
+  })
+
+  it('matches today YYYY-MM-DD local date cleanly across timezones', () => {
+    const now = new Date()
+    const ymd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    expect(matchesTimeFilter(ymd, 'today')).toBe(true)
+    expect(matchesTimeFilter(ymd, 'week')).toBe(true)
+    expect(matchesTimeFilter(ymd, 'month')).toBe(true)
   })
 })

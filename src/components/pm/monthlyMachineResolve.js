@@ -109,7 +109,12 @@ export function matchSyncMachine(effectiveMachines, woKI, woMC) {
   })
 }
 
-export function matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC) {
+export function matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId = '') {
+  const cleanWoId = String(woId || '').trim()
+  if (cleanWoId) {
+    const byWoIdx = updatedItems.findIndex(item => String(item.workOrderId || '').trim() === cleanWoId)
+    if (byWoIdx >= 0) return byWoIdx
+  }
   return updatedItems.findIndex(item => {
     const itemMC = String(item.mc || '').toUpperCase()
     const itemKI = String(item.ki || '').toUpperCase()

@@ -135,4 +135,33 @@ describe('QuickSparePartIssueModal', () => {
       expect(StockTxnAPI.create).not.toHaveBeenCalled()
     })
   })
+
+  it('rolls back SparePartAPI stock update when StockTxnAPI.create fails', async () => {
+    SparePartAPI.get = vi.fn().mockResolvedValueOnce({ ...mockPart, Stock_Qty: 5 })
+    StockTxnAPI.create.mockRejectedValueOnce(new Error('D1 write error'))
+
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={{ ...mockPart, Stock_Qty: 5 }}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByText('ยืนยันการเบิกอะไหล่'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
+        1,
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 4 })
+      )
+      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
+        2,
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 5 })
+      )
+    })
+  })
 })

@@ -19,6 +19,7 @@ import {
   buildStockTxnRecord,
   getTotalStockAcrossWarehouses,
   resolveLatestPartRecord,
+  rollbackSparePartMutation,
   toNumber,
   getPartStockStatus,
 } from '../../utils/inventory'
@@ -153,7 +154,7 @@ export default function QuickSparePartStockModal({
         Status: nextStatus,
       })
 
-      // 2. Record StockTxn (ADJUST)
+      // 2. Record StockTxn (ADJUST) with compensating rollback on failure
       const dateObj = new Date()
       const diffFormatted = latestDiff > 0 ? `+${latestDiff}` : `${latestDiff}`
       const txnPayload = buildStockTxnRecord({
@@ -170,7 +171,16 @@ export default function QuickSparePartStockModal({
         date: dateObj,
       })
 
-      await StockTxnAPI.create(txnPayload)
+      try {
+        await StockTxnAPI.create(txnPayload)
+      } catch (txnErr) {
+        await rollbackSparePartMutation({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          previousPart: latestPart,
+        }).catch(() => {})
+        throw txnErr
+      }
 
       toast.success(
         'ปรับยอดสต็อกสำเร็จ',

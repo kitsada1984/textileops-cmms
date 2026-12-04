@@ -1,5 +1,5 @@
 import { CalendarClock, CheckCircle2, Clock, Pause, Pencil, Printer, Trash2 } from 'lucide-react'
-import { getWorkOrderStatusMeta } from './workOrderNormalize.js'
+import { getWorkOrderStatusMeta, isDeletedRecord } from './workOrderNormalize.js'
 
 export function WorkOrderCardActions({
   job,
@@ -16,6 +16,7 @@ export function WorkOrderCardActions({
   onDailyLog,
 }) {
   const isCancelled = getWorkOrderStatusMeta(job?.Status).isCancelled
+  const isDeleted = isDeletedRecord(job)
   return (
     <div
       className="pt-2.5 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-2"
@@ -37,7 +38,7 @@ export function WorkOrderCardActions({
       {/* ── Bottom Row: Dedicated Uniform Action Bar (Height 40px) ── */}
       <div className="flex items-center gap-1.5 w-full">
         {/* Primary Action Button: Complete Job (Uniform 40px height to match sibling tool buttons) */}
-        {!isCompleted && !isCancelled && !job.IsDeleted && canEdit && (
+        {!isCompleted && !isCancelled && !isDeleted && canEdit && (
           <button
             type="button"
             onClick={() => onComplete(job)}
@@ -63,12 +64,12 @@ export function WorkOrderCardActions({
         )}
 
         {/* Fallback spacer if not canEdit, cancelled, or deleted */}
-        {(!canEdit || isCancelled || job.IsDeleted) && !isCompleted && <div className="flex-1" />}
+        {(!canEdit || isCancelled || isDeleted) && !isCompleted && <div className="flex-1" />}
 
         {/* Uniform 40x40 px Tool Buttons */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Interruption / Lost Time */}
-          {!job.IsDeleted && !isCancelled && canEdit && (
+          {!isDeleted && !isCancelled && canEdit && (
             <button
               type="button"
               onClick={() => onInterruption(job)}
@@ -86,7 +87,7 @@ export function WorkOrderCardActions({
           )}
 
           {/* Daily Work Progress Update Button */}
-          {!job.IsDeleted && !isCancelled && canEdit && (
+          {!isDeleted && !isCancelled && canEdit && (
             <button
               type="button"
               onClick={() => onDailyLog?.(job)}
@@ -117,7 +118,7 @@ export function WorkOrderCardActions({
           </button>
 
           {/* Edit */}
-          {!job.IsDeleted && canEdit && (
+          {!isDeleted && canEdit && (
             <button
               type="button"
               onClick={() => onEdit(job)}

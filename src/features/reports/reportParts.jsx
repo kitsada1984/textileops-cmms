@@ -77,6 +77,69 @@ export const STATUS_CONFIG = {
     text: '#d97706',
     darkText: '#fbbf24',
   },
+  PENDING: {
+    label: 'รอดำเนินการ',
+    enLabel: 'Pending',
+    color: '#f59e0b',
+    bg: 'rgba(245, 158, 11, 0.12)',
+    border: 'rgba(245, 158, 11, 0.3)',
+    text: '#d97706',
+    darkText: '#fbbf24',
+  },
+  WAITING_TECH: {
+    label: 'รอช่าง',
+    enLabel: 'Waiting Tech',
+    color: '#f97316',
+    bg: 'rgba(249, 115, 22, 0.12)',
+    border: 'rgba(249, 115, 22, 0.3)',
+    text: '#ea580c',
+    darkText: '#fb923c',
+  },
+  WAITING_PARTS: {
+    label: 'รออะไหล่',
+    enLabel: 'Waiting Parts',
+    color: '#a855f7',
+    bg: 'rgba(168, 85, 247, 0.12)',
+    border: 'rgba(168, 85, 247, 0.3)',
+    text: '#9333ea',
+    darkText: '#c084fc',
+  },
+  WAIT_PARTS: {
+    label: 'รออะไหล่',
+    enLabel: 'Waiting Parts',
+    color: '#a855f7',
+    bg: 'rgba(168, 85, 247, 0.12)',
+    border: 'rgba(168, 85, 247, 0.3)',
+    text: '#9333ea',
+    darkText: '#c084fc',
+  },
+  WAITING_SUMMARY: {
+    label: 'รอสรุป',
+    enLabel: 'Waiting Summary',
+    color: '#3b82f6',
+    bg: 'rgba(59, 130, 246, 0.12)',
+    border: 'rgba(59, 130, 246, 0.3)',
+    text: '#2563eb',
+    darkText: '#60a5fa',
+  },
+  WAITING_DYE_TEST: {
+    label: 'รอเทส-ย้อม',
+    enLabel: 'Waiting Dye Test',
+    color: '#14b8a6',
+    bg: 'rgba(20, 184, 166, 0.12)',
+    border: 'rgba(20, 184, 166, 0.3)',
+    text: '#0d9488',
+    darkText: '#2dd4bf',
+  },
+  WAITING_EXTERNAL: {
+    label: 'รอผู้รับเหมา',
+    enLabel: 'Waiting External',
+    color: '#ec4899',
+    bg: 'rgba(236, 72, 153, 0.12)',
+    border: 'rgba(236, 72, 153, 0.3)',
+    text: '#db2777',
+    darkText: '#f472b6',
+  },
   CANCELLED: {
     label: 'ยกเลิก',
     enLabel: 'Cancelled',
@@ -148,6 +211,35 @@ export const getStatusMeta = (key) =>
     darkText: '#94a3b8',
   }
 
+export const REPORT_WO_STATUS_KEYS = [
+  'COMPLETED',
+  'IN_PROGRESS',
+  'WAITING_TECH',
+  'WAITING_PARTS',
+  'WAIT_PARTS',
+  'WAITING_SUMMARY',
+  'WAITING_DYE_TEST',
+  'OPEN',
+  'PENDING',
+  'WAITING_EXTERNAL',
+  'CANCELLED',
+]
+
+export function buildWorkOrderSlices(list = []) {
+  const safeList = Array.isArray(list) ? list : []
+  return REPORT_WO_STATUS_KEYS
+    .map((st) => {
+      const meta = getStatusMeta(st)
+      return {
+        key: st,
+        label: meta.label,
+        color: meta.color,
+        value: safeList.filter((w) => w.Status === st).length,
+      }
+    })
+    .filter((d) => d.value > 0)
+}
+
 /* ─────────────────────────────────────────────────────────────
    DATE MATCHING HELPER
    ───────────────────────────────────────────────────────────── */
@@ -157,8 +249,13 @@ export function matchesTimeFilter(itemDateStr, filter) {
 
   let dateObj = null
   if (typeof itemDateStr === 'string') {
-    const raw = itemDateStr.trim().split('T')[0]
-    dateObj = new Date(raw)
+    const raw = itemDateStr.trim().split('T')[0].split(' ')[0]
+    const ymdMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (ymdMatch) {
+      dateObj = new Date(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]))
+    } else {
+      dateObj = new Date(itemDateStr)
+    }
   } else if (itemDateStr instanceof Date) {
     dateObj = itemDateStr
   }
@@ -174,9 +271,11 @@ export function matchesTimeFilter(itemDateStr, filter) {
   }
 
   if (filter === 'week') {
-    const oneWeekAgo = new Date(now)
-    oneWeekAgo.setDate(now.getDate() - 7)
-    return dateObj >= oneWeekAgo && dateObj <= now
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const oneWeekAgo = new Date(startOfToday)
+    oneWeekAgo.setDate(startOfToday.getDate() - 6)
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+    return dateObj >= oneWeekAgo && dateObj <= endOfToday
   }
 
   if (filter === 'month') {
@@ -484,16 +583,16 @@ export function DrilldownModal({
               if (category === 'machines') {
                 return (
                   <div
-                    key={item.id || item.MC || index}
+                    key={item.id || item.MC || item.Mc || index}
                     className="p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 flex items-center justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-bold text-sm text-blue-600 dark:text-blue-400">
-                          {item.MC || item.Machine_MC}
+                          {item.MC || item.Mc || item.Machine_MC || item.Serial_NOW || item.Serial_OLD || '—'}
                         </span>
                         <span className="text-xs text-slate-600 dark:text-slate-300">
-                          {item.Brand} {item.Model}
+                          {item.Brand || item.Manufacturer || ''} {item.Model || ''}
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-0.5">
@@ -511,7 +610,7 @@ export function DrilldownModal({
               }
 
               if (category === 'workorders') {
-                const woId = item.Job_ID || item['Job ID'] || item.id || `WO-${index + 1}`
+                const woId = item.Job_ID || item.WO_ID || item['Job ID'] || item.id || `WO-${index + 1}`
                 return (
                   <div
                     key={woId}
@@ -523,17 +622,17 @@ export function DrilldownModal({
                           {woId}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          เครื่อง: {item.MC || '—'}
+                          เครื่อง: {item.MC || item.Mc || item.Machine_MC || '—'}
                         </span>
                         <span className="text-xs text-slate-500 dark:text-slate-400">
-                          ประเภท: {item.JobType || '—'}
+                          ประเภท: {item.JobType || item.Job_Type || '—'}
                         </span>
                       </div>
                       <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-1">
-                        {item.Details || item.Comment || item.Problem || '—'}
+                        {item.Details || item.Detail || item.Comment || item.Problem || '—'}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
-                        KI: {item.KI || '—'} | แบบ: {item.Design || '—'} | ม้วน: {item.Roll_No || '—'}
+                        KI: {item.KI || item.Machine_KI || '—'} | แบบ: {item.Design || '—'} | ม้วน: {item.Roll_No || item.RollNo || '—'}
                       </div>
                     </div>
                     <span
@@ -547,7 +646,7 @@ export function DrilldownModal({
               }
 
               if (category === 'pmplans') {
-                const planId = item.Plan_ID || item['Plan ID'] || item.id || `PM-${index + 1}`
+                const planId = item.PM_ID || item.Plan_ID || item['Plan ID'] || item.id || `PM-${index + 1}`
                 return (
                   <div
                     key={planId}
@@ -559,14 +658,14 @@ export function DrilldownModal({
                           {planId}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          เครื่อง: {item.MC || '—'}
+                          เครื่อง: {item.Machine_MC || item.MC || item.Machine_KI || '—'}
                         </span>
                         <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                          {item.Title || item.Task || '—'}
+                          {item.Title || item.Task || item.PM_Type || '—'}
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-1">
-                        กำหนด: {item.DueDate || item.PlanDate || '—'} | ผู้รับผิดชอบ: {item.Technician || '—'}
+                        กำหนด: {item.Next_PM_Date || item.DueDate || item.PlanDate || item.Last_PM_Date || '—'} | ผู้รับผิดชอบ: {item.Assigned_Tech || item.Technician || '—'}
                       </div>
                     </div>
                     <span
@@ -580,10 +679,10 @@ export function DrilldownModal({
               }
 
               if (category === 'spareparts') {
-                const partId = item.Part_ID || item['Part ID'] || item.id || `SP-${index + 1}`
+                const partId = item.Part_Code || item.Part_ID || item['Part ID'] || item.id || `SP-${index + 1}`
                 return (
                   <div
-                    key={partId}
+                    key={partId + '_' + (item.Location_Store || index)}
                     className="p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 flex items-center justify-between gap-3"
                   >
                     <div>
@@ -592,11 +691,11 @@ export function DrilldownModal({
                           {partId}
                         </span>
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                          {item.Part_Name || item.Name || '—'}
+                          {item.Part_Name_EN || item.Part_Name_TH || item.Part_Name || item.Name || '—'}
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-0.5">
-                        คลัง: {item.Location || '—'} | คงเหลือ: {item.Stock_Qty ?? 0} {item.Unit || 'ชิ้น'} | ขั้นต่ำ: {item.Min_Stock ?? 0}
+                        คลัง: {item.Location_Store || item.Location || '—'} | คงเหลือ: {item.Stock_Qty ?? 0} {item.Unit || 'ชิ้น'} | ขั้นต่ำ: {item.Min_Qty ?? item.Min_Stock ?? 0}
                       </div>
                     </div>
                     <span

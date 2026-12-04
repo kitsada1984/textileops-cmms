@@ -70,6 +70,16 @@ export default function PMMonthlyPrintModal({
     ? 'ทุกโซน / โรงทอทั้งหมด'
     : `เฉพาะโรงทอ ${locationFilter}`
 
+  const filteredPrintItems = useMemo(() => {
+    const rawFilter = String(locationFilter || '').trim()
+    if (!rawFilter || rawFilter === 'ALL') return items
+    const allowedLocs = new Set(
+      rawFilter.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+    )
+    if (allowedLocs.size === 0) return items
+    return items.filter((item) => allowedLocs.has(String(item.location || '').trim().toUpperCase()))
+  }, [items, locationFilter])
+
   // Handlers
   const handlePrint = () => {
     const prevTitle = document.title
@@ -214,7 +224,7 @@ export default function PMMonthlyPrintModal({
                 <span className="sm:hidden">พรีวิวแผน PM (A4 Landscape)</span>
               </h2>
               <span className="text-[10px] sm:text-[11px] font-normal px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 whitespace-nowrap">
-                {monthName} {buddhistYear} | รวม {items.length} เครื่อง
+                {monthName} {buddhistYear} | รวม {filteredPrintItems.length} เครื่อง
               </span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 truncate hidden xs:block">
@@ -406,7 +416,7 @@ export default function PMMonthlyPrintModal({
                 </span>
               </div>
               <span className="font-bold text-slate-800">
-                จำนวนเครื่องจักรในแผนทั้งหมด: {items.length} เครื่อง
+                จำนวนเครื่องจักรในแผนทั้งหมด: {filteredPrintItems.length} เครื่อง
               </span>
             </div>
           </div>
@@ -490,10 +500,10 @@ export default function PMMonthlyPrintModal({
               </div>
 
               {/* Timeline Machine Rows */}
-              {items.length === 0 ? (
+              {filteredPrintItems.length === 0 ? (
                 <div className="py-8 text-center text-slate-400 italic">ไม่มีรายการแผน PM สำหรับเดือนนี้</div>
               ) : (
-                items.map((item, idx) => {
+                filteredPrintItems.map((item, idx) => {
                   const range = getItemDayRange(item, year, month, daysInMonth)
                   const effectiveActualEnd = resolveEffectiveActualEnd ? resolveEffectiveActualEnd(item, year, month) : (item.actualEndDate || item.actualStartDate)
                   const actItem = item.actualStartDate
@@ -549,6 +559,10 @@ export default function PMMonthlyPrintModal({
                               ? 'bg-amber-100 text-amber-800 border-amber-300'
                               : item.status === 'DELAYED'
                               ? 'bg-red-100 text-red-800 border-red-300'
+                              : item.status === 'POSTPONED'
+                              ? 'bg-orange-100 text-orange-800 border-orange-300'
+                              : item.status === 'CANCELLED'
+                              ? 'bg-slate-100 text-slate-600 border-slate-300'
                               : 'bg-blue-50 text-blue-800 border-blue-200'
                           }`}
                         >
@@ -559,6 +573,10 @@ export default function PMMonthlyPrintModal({
                               ? 'กำลังทำ'
                               : item.status === 'DELAYED'
                               ? 'ล่าช้า'
+                              : item.status === 'POSTPONED'
+                              ? 'เลื่อนแผน'
+                              : item.status === 'CANCELLED'
+                              ? 'ยกเลิก'
                               : 'ตามแผน'}
                           </span>
                         </span>
@@ -681,17 +699,19 @@ export default function PMMonthlyPrintModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {items.length === 0 ? (
+                  {filteredPrintItems.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-6 text-center text-slate-400 border border-slate-200 italic">
                         ไม่มีรายการแผน PM สำหรับเดือนนี้
                       </td>
                     </tr>
                   ) : (
-                    items.map((item, idx) => {
+                    filteredPrintItems.map((item, idx) => {
                       const isCompleted = item.status === 'COMPLETED'
                       const isInProgress = item.status === 'IN_PROGRESS'
                       const isDelayed = item.status === 'DELAYED'
+                      const isPostponed = item.status === 'POSTPONED'
+                      const isCancelled = item.status === 'CANCELLED'
 
                       const statusBadgeClass = isCompleted
                         ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -699,6 +719,10 @@ export default function PMMonthlyPrintModal({
                         ? 'bg-amber-100 text-amber-800 border-amber-300'
                         : isDelayed
                         ? 'bg-red-100 text-red-800 border-red-300'
+                        : isPostponed
+                        ? 'bg-orange-100 text-orange-800 border-orange-300'
+                        : isCancelled
+                        ? 'bg-slate-100 text-slate-600 border-slate-300'
                         : 'bg-blue-50 text-blue-800 border-blue-200'
 
                       const statusLabel = isCompleted
@@ -707,6 +731,10 @@ export default function PMMonthlyPrintModal({
                         ? 'กำลังทำ'
                         : isDelayed
                         ? 'ล่าช้า'
+                        : isPostponed
+                        ? 'เลื่อนแผน'
+                        : isCancelled
+                        ? 'ยกเลิก'
                         : 'ตามแผน'
 
                       const plannedText = item.plannedStartDate

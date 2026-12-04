@@ -159,7 +159,7 @@ export function StepReportTypeSelector({
           {(techList.length === 0 || assignedTech === '__custom__' || (Boolean(assignedTech) && !techList.some((t) => t.name === assignedTech))) && (
             <input
               value={assignedTech === '__custom__' ? '' : assignedTech}
-              onChange={(e) => setAssignedTech(e.target.value)}
+              onChange={(e) => setAssignedTech(e.target.value || '__custom__')}
               placeholder="พิมพ์ชื่อช่างผู้รับผิดชอบ..."
               style={{ ...inputStyle, marginTop: 4, border: '1.5px solid #10b981' }}
             />

@@ -172,8 +172,13 @@ export function RepairStatusBadge({ status }) {
     PENDING: { label: 'รอการอนุมัติ', bg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' },
     IN_PROGRESS: { label: 'กำลังซ่อม', bg: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20' },
     WAIT_PARTS: { label: 'รออะไหล่', bg: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20' },
+    WAITING_PARTS: { label: 'รออะไหล่', bg: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20' },
+    WAITING_TECH: { label: 'รอช่าง', bg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' },
+    WAITING_SUMMARY: { label: 'รอสรุปงาน', bg: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20' },
+    WAITING_DYE_TEST: { label: 'รอผลเทสย้อม', bg: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20' },
     COMPLETED: { label: 'ซ่อมเสร็จ', bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' },
     REJECTED: { label: 'ไม่อนุมัติ', bg: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20' },
+    CANCELLED: { label: 'ยกเลิก', bg: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20' },
     APPROVED: { label: 'อนุมัติแล้ว', bg: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20' },
   }[status] || { label: status || '—', bg: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20' }
 

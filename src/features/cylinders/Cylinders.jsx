@@ -177,7 +177,7 @@ export default function Cylinders() {
   }
 
   const defaultCols = useMemo(() => [
-    { key: 'ITEM', label: t('cyl_th_item'), render: (c, i) => <span className="font-mono text-slate-500">{c.ITEM || i + 1}</span> },
+    { key: 'ITEM', label: t('cyl_th_item'), render: (c, i) => <span className="font-mono text-slate-500">{c.ITEM ?? i + 1}</span> },
     { key: 'Location', label: t('cyl_th_loc'), render: (c) => <span className="font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md text-[11px]">{c.Location || '—'}</span> },
     { key: 'Standard', label: t('cyl_th_standard'), render: (c) => <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{c.Standard || '—'}</span> },
     { key: 'NewMC', label: t('cyl_th_newmc'), render: (c) => <span className="font-mono text-slate-700 dark:text-slate-300">{c.NewMC || '—'}</span> },
@@ -187,10 +187,13 @@ export default function Cylinders() {
       key: 'Status_Now',
       label: t('cyl_th_status_now'),
       render: (c) => {
-        const display = (c.Serial_OLD && c.Serial_NOW && c.Serial_OLD === c.Serial_NOW)
-          ? 'STANDARD'
-          : (c.Serial_NOW || '—')
-        const clean = ['STANDARD', 'SCRAP', 'REPAIR', 'RESERVE'].includes(display)
+        const rawStatus = String(c.Status_Now || '').trim().toUpperCase()
+        const display = ['REPAIR', 'WAIT_SERVICE', 'SCRAP', 'RESERVE'].includes(rawStatus)
+          ? rawStatus
+          : ((c.Serial_OLD && c.Serial_NOW && c.Serial_OLD === c.Serial_NOW)
+              ? 'STANDARD'
+              : (c.Serial_NOW || rawStatus || '—'))
+        const clean = ['STANDARD', 'SCRAP', 'REPAIR', 'WAIT_SERVICE', 'RESERVE'].includes(display)
         return clean
           ? <StatusBadge value={display} />
           : <span className="font-mono text-xs text-slate-500">{display}</span>
@@ -757,14 +760,19 @@ export default function Cylinders() {
 
   const updateCylinderWithImageFallback = async (id, payload) => {
     try {
-      await CylinderAPI.update(id, payload)
+      const res = await CylinderAPI.update(id, payload)
+      if (res?.error) throw new Error(res.error?.message || String(res.error))
+      return res
     } catch (error) {
       if (getMissingCylinderColumn(error) === 'ImageUrl') {
-        await CylinderAPI.update(id, {
+        const resFallback = await CylinderAPI.update(id, {
           ...omitKeys(payload, ['ImageUrl']),
           Comment: appendCylinderImageMeta(payload.Comment, payload.ImageUrl),
         })
-        return
+        if (resFallback?.error) {
+          throw new Error(resFallback.error?.message || String(resFallback.error), { cause: error })
+        }
+        return resFallback
       }
       throw error
     }
@@ -910,12 +918,14 @@ export default function Cylinders() {
   }
 
   const del = async (id) => {
-    if (!confirm(t('cyl_del_confirm'))) return
+    if (!confirm(t('cyl_del_confirm'))) return false
     try {
       await remove(id)
       toast.success('ลบข้อมูลสำเร็จ')
+      return true
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
+      return false
     }
   }
 
@@ -937,6 +947,15 @@ export default function Cylinders() {
         CylinderAPI.get(meta.inId),
         CylinderAPI.get(meta.outId),
       ])
+      if (!latestIn || !latestOut) {
+        throw new Error('ไม่พบข้อมูลกระบอกล่าสุดในระบบ (อาจถูกลบไปแล้ว) กรุณารีเฟรชและลองใหม่')
+      }
+      if (
+        (meta.inUpdatedAt && latestIn.updated_at && meta.inUpdatedAt !== latestIn.updated_at) ||
+        (meta.outUpdatedAt && latestOut.updated_at && meta.outUpdatedAt !== latestOut.updated_at)
+      ) {
+        throw new Error('ข้อมูลกระบอกถูกแก้ไขโดยผู้ใช้อื่นระหว่างกำลังสลับ กรุณาเปิดสลับกระบอกใหม่')
+      }
       origIn = latestIn
       origOut = latestOut
       payload = buildCylinderSwapPayload(latestIn, latestOut, meta.swapCols) || payload
@@ -950,7 +969,13 @@ export default function Cylinders() {
       await updateCylinderWithImageFallback(outId, payload.newOut)
     } catch (err) {
       if (origIn) {
-        try { await updateCylinderWithImageFallback(inId, origIn) } catch {}
+        try {
+          await updateCylinderWithImageFallback(inId, origIn)
+        } catch (rollbackErr) {
+          console.error('[handleSwap] Rollback of cylIn failed:', rollbackErr)
+          toast.error('สลับกระบอกล้มเหลว (กรุณาตรวจสอบข้อมูลกระบอก)', `คืนค่ากระบอก ${origIn.Serial_NOW || inId} ไม่สำเร็จ: ${rollbackErr.message}`)
+          throw rollbackErr
+        }
       }
       throw err
     }
@@ -1644,9 +1669,9 @@ export default function Cylinders() {
         canDelete={canDelete}
         onPdf={() => setPdfItem(detailRec)}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => {
-          del(detailRec._id || detailRec.id)
-          setDetailRec(null)
+        onDelete={async () => {
+          const deleted = await del(detailRec._id || detailRec.id)
+          if (deleted) setDetailRec(null)
         }}
         extraActions={detailRec && (
           <div className="flex items-center gap-1.5">

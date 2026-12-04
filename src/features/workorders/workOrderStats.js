@@ -145,13 +145,18 @@ export function computeKpiStats(allJobs, kpiTargets) {
   }
 }
 
+export function normalizePositiveKpi(val, fallback = 1.0) {
+  const parsed = parseFloat(val)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+
 // Was `const handleSaveKpiSettings = async () => {...}` in the component.
 export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast }) {
   const normalizedKpi = {
-    REPAIR: parseFloat(draftKpi?.REPAIR) || 1.0,
-    DESIGN: parseFloat(draftKpi?.DESIGN) || 3.0,
-    PM: parseFloat(draftKpi?.PM) || 2.0,
-    SETUP: parseFloat(draftKpi?.SETUP) || 1.0,
+    REPAIR: normalizePositiveKpi(draftKpi?.REPAIR, 1.0),
+    DESIGN: normalizePositiveKpi(draftKpi?.DESIGN, 3.0),
+    PM: normalizePositiveKpi(draftKpi?.PM, 2.0),
+    SETUP: normalizePositiveKpi(draftKpi?.SETUP, 1.0),
   }
   try {
     await Promise.all([
@@ -160,6 +165,7 @@ export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen
       KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_pm',     Value: String(normalizedKpi.PM) }),
       KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_setup',  Value: String(normalizedKpi.SETUP) }),
     ])
+    try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
     setKpiTargets({ ...normalizedKpi })
     toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
     setKpiModalOpen(false)

@@ -245,4 +245,31 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
       })
     )
   })
+
+  it('hides row delete button on active interruptions and keeps it only on completed interruptions (Option A)', () => {
+    renderModal({
+      canDelete: true,
+      getJobInterruptions: () => [
+        {
+          id: 'INT-ACTIVE',
+          task_name: 'งานแทรกกำลังทำ',
+          technicians: ['ช่างสมชาย'],
+          start_time: new Date(Date.now() - 10 * 60000).toISOString(),
+          is_active: true,
+        },
+        {
+          id: 'INT-DONE',
+          task_name: 'งานแทรกที่จบแล้ว',
+          technicians: ['ช่างวิชัย'],
+          start_time: new Date(Date.now() - 40 * 60000).toISOString(),
+          end_time: new Date(Date.now() - 20 * 60000).toISOString(),
+          duration_minutes: 20,
+          is_active: false,
+        },
+      ],
+    })
+
+    expect(screen.getByText('ใช้ปุ่มคืนช่างด้านบน')).toBeInTheDocument()
+    expect(screen.getAllByTitle('ลบรายการนี้')).toHaveLength(1)
+  })
 })

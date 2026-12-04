@@ -80,4 +80,21 @@ describe('workOrderStats characterization', () => {
     expect(setKpiModalOpen).toHaveBeenCalledWith(false)
     expect(toast.success).toHaveBeenCalled()
   })
+
+  it('saveKpiSettings: rejects negative and zero KPI targets by falling back to positive defaults', async () => {
+    const setKpiTargets = vi.fn()
+    const setKpiModalOpen = vi.fn()
+    await saveKpiSettings({
+      draftKpi: { REPAIR: '-2', DESIGN: '0', PM: '0.5', SETUP: '-1' },
+      setKpiTargets,
+      setKpiModalOpen,
+      toast: { success: vi.fn(), warning: vi.fn() },
+    })
+    expect(setKpiTargets).toHaveBeenCalledWith({
+      REPAIR: 1.0,
+      DESIGN: 3.0,
+      PM: 0.5,
+      SETUP: 1.0,
+    })
+  })
 })

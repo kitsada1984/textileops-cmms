@@ -88,12 +88,29 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({ ...body, sheetName: payload.sheetName, values: payload.values }),
     })
     const text = await response.text()
-    let json = {}
-    try {
-      json = text ? JSON.parse(text) : {}
-    } catch {}
+    let json = null
+    if (text) {
+      try {
+        json = JSON.parse(text)
+      } catch {
+        json = null
+      }
+    }
 
-    if (!response.ok) throw new Error(json?.error || text || 'Google Sheets webhook sync failed')
+    if (!response.ok || json === null || typeof json !== 'object') {
+      const msg = (json && json.error) || (text ? String(text).slice(0, 200) : '') || 'Google Sheets webhook sync failed'
+      return new Response(JSON.stringify({ ok: false, error: msg }), {
+        status: 502,
+        headers: jsonHeaders,
+      })
+    }
+
+    if (json.ok === false || json.status === 'error' || json.error) {
+      return new Response(JSON.stringify({ ok: false, error: json.error || 'Google Sheets webhook rejected update' }), {
+        status: 502,
+        headers: jsonHeaders,
+      })
+    }
 
     return new Response(JSON.stringify({ ...payload, ...json, ok: true }), {
       status: 200,

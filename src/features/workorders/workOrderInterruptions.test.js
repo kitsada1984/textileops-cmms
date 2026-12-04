@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions'
+import { getJobInterruptions, computeCompleteDuration, closeActiveInterruptionsAt } from './workOrderInterruptions'
 
 // Characterization: lock the moved interruption helpers exactly as the
 // WorkOrders versions behaved (moved verbatim, params only).
@@ -32,5 +32,15 @@ describe('workOrderInterruptions characterization', () => {
     const d = computeCompleteDuration(job, '2026-11-06', '16:00')
 
     expect(d.netHoursDecimal).toBeGreaterThan(0)
+  })
+
+  it('closeActiveInterruptionsAt preserves legacy closed logs with duration_minutes and no end_time', () => {
+    const legacyClosed = { id: 'INT-LEG', is_active: false, duration_minutes: 45 }
+    const activeEntry = { id: 'INT-ACT', is_active: true, start_time: '2026-11-06T08:00:00.000Z' }
+    const out = closeActiveInterruptionsAt([legacyClosed, activeEntry], '2026-11-06T08:30:00.000Z')
+    expect(out[0]).toBe(legacyClosed)
+    expect(out[0].duration_minutes).toBe(45)
+    expect(out[1].is_active).toBe(false)
+    expect(out[1].duration_minutes).toBe(30)
   })
 })

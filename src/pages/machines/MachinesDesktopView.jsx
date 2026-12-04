@@ -31,6 +31,7 @@ export default function MachinesDesktopView({ logic }) {
     activeLocationFilters,
     quickStatus = 'ALL',
     setQuickStatus,
+    clearCategoryFilter,
     toggleStatusFilter,
   } = logic
 
@@ -66,7 +67,7 @@ export default function MachinesDesktopView({ logic }) {
               {/* Card 1: All Machines (Interactive) */}
               <button
                 type="button"
-                onClick={() => setQuickStatus('ALL')}
+                onClick={() => (clearCategoryFilter ? clearCategoryFilter('Status') : setQuickStatus('ALL'))}
                 className={`card p-2 sm:p-2.5 flex flex-col justify-between text-left transition-all cursor-pointer hover:-translate-y-0.5 ${
                   quickStatus === 'ALL'
                     ? 'border-2 border-blue-500 bg-gradient-to-br from-blue-50/50 to-white dark:from-blue-950/30 dark:to-slate-900 shadow-sm ring-1.5 ring-blue-400/20'

@@ -69,7 +69,9 @@ function buildObservationFromJob(job) {
 }
 
 function buildObservationFromRepair(repair) {
-  if (!repair || repair.IsDeleted || repair.is_deleted) return null
+  if (!repair || repair.IsDeleted || repair.is_deleted || repair.deleted_at) return null
+  const st = String(repair.status || '').trim().toUpperCase()
+  if (st === 'REJECTED' || st === 'CANCELLED') return null
   const norm = normalizeRepairRecord(repair) || repair
   const kiRaw = norm.KI ?? repair.KI ?? repair.ki ?? ''
   const kiKey = normalizeKiKey(kiRaw)

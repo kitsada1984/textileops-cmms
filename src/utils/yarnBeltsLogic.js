@@ -33,7 +33,10 @@ export function getMachineTapes(m = {}) {
   const t2 = normalizeBeltNo(m.Tape2_No ?? m.tape2_no)
   const t3 = normalizeBeltNo(m.Tape3_No ?? m.tape3_no)
   const t4 = normalizeBeltNo(m.Tape4_No ?? m.tape4_no)
-  const t5 = normalizeBeltNo(m.Tape5_No ?? m.tape5_no ?? extractTape5FromRemark(m.Remark))
+  const t5 =
+    normalizeBeltNo(m.Tape5_No) ||
+    normalizeBeltNo(m.tape5_no) ||
+    normalizeBeltNo(extractTape5FromRemark(m.Remark))
   return { 1: t1, 2: t2, 3: t3, 4: t4, 5: t5 }
 }
 

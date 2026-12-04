@@ -30,7 +30,8 @@ export async function onRequestGet(context) {
   const url = new URL(request.url)
   const isSSE = request.headers.get('accept')?.includes('text/event-stream') || url.searchParams.get('stream') === 'true'
   const filterTable = url.searchParams.get('table')
-  const lastEventId = parseInt(request.headers.get('Last-Event-ID') || url.searchParams.get('since_id') || '0', 10)
+  const rawLastEventId = parseInt(request.headers.get('Last-Event-ID') || url.searchParams.get('since_id') || '0', 10)
+  const lastEventId = Number.isFinite(rawLastEventId) && rawLastEventId > 0 ? rawLastEventId : 0
 
   // Mode 1: Server-Sent Events (Streaming)
   if (isSSE) {

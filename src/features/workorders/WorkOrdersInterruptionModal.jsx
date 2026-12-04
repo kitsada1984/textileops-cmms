@@ -6,6 +6,7 @@ import { calculateDuration, calculateInterruptionTotal, formatMinutesToThai, Rep
 import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining, parseInterruptionTargetFromTitle } from './workOrderPendingMachines'
 import { resolveDailyLogJob } from './workOrderDailyLogHandlers'
 import { approveRepairRequest } from '../../modules/repair/repairLifecycle'
+import { isPrivilegedStaff } from './workOrderPermissions'
 import { InterruptionTechSelector } from './InterruptionTechSelector'
 import { InterruptionPendingMachinesList } from './InterruptionPendingMachinesList'
 import { InterruptionCreateNewCard } from './InterruptionCreateNewCard'
@@ -34,6 +35,9 @@ export function WorkOrdersInterruptionModal({
   canEdit = true,
   canDelete = true,
   canAdd = true,
+  user = null,
+  onRepairChanged = null,
+  onCloseModal = null,
 }) {
   const [activeTab, setActiveTab] = useState('presets')
   const [repairRequests, setRepairRequests] = useState([])
@@ -55,26 +59,30 @@ export function WorkOrdersInterruptionModal({
     return interruptionJob
   }, [allJobs, interruptionJob, getJobInterruptions])
 
+  const canApproveRepair = Boolean(canEdit && (!user?.role || isPrivilegedStaff(user)))
+
   const handleManualApprove = async (req, techs = []) => {
-    if (!req || approvingId) return
+    if (!req || approvingId || !canApproveRepair) return
     const idToApprove = req.id || req.request_no
     setApprovingId(idToApprove)
     try {
       const techName = techs[0] || req.technician_name || 'ช่างประจำกะ'
-      await approveRepairRequest(idToApprove, {
+      const res = await approveRepairRequest(idToApprove, {
         status: 'APPROVED',
         technician_name: techName,
         approval_notes: `[งานแทรก] อนุมัติงานแทรกสำหรับช่าง ${techs.join(', ')}`,
-        approved_by: 'หัวหน้างาน (งานแทรก)',
+        approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
         approved_at: new Date().toISOString(),
       })
+      const updatedReq = res?.data || { ...req, status: 'APPROVED', technician_name: techName }
       setRepairRequests((prev) =>
         prev.map((r) =>
           r.id === req.id || r.request_no === req.request_no
-            ? { ...r, status: 'APPROVED', technician_name: techName }
+            ? { ...r, ...updatedReq }
             : r
         )
       )
+      onRepairChanged?.({ type: 'update', record: updatedReq, woSyncAction: 'none' })
     } catch (err) {
       console.warn('Manual approve error:', err)
     } finally {
@@ -92,7 +100,7 @@ export function WorkOrdersInterruptionModal({
     if (interruptionModalOpen && liveJob) {
       setSelectedTechs(parseJobTechnicians(liveJob))
     }
-  }, [interruptionModalOpen, liveJob?.id, liveJob?.Job_ID])
+  }, [interruptionModalOpen, liveJob?.id, liveJob?.Job_ID, liveJob?.Technicians, liveJob?.Tech])
 
   // Evaluate whether no technicians remain working at the machine
   const noTechRemaining = useMemo(() => {
@@ -152,14 +160,15 @@ export function WorkOrdersInterruptionModal({
         const activeElapsedMins = Math.max(0, Math.floor((Date.now() - activeStart.getTime()) / 60000))
         const activeTechs = activeInt?.technicians || activeInt?.pulled_techs || []
 
-        const triggerStart = (name, extraOptions = {}) => {
+        const triggerStart = async (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
           if (handleStartInterruption) {
             const explicitType = extraOptions?.targetJobType || (presetJobType !== 'AUTO' ? presetJobType : undefined)
-            handleStartInterruption(title, {
+            const resolvedTargetTask = extraOptions && 'targetTask' in extraOptions ? extraOptions.targetTask : selectedPendingTask
+            return await handleStartInterruption(title, {
               selectedTechs,
               noTechRemaining,
-              targetTask: extraOptions?.targetTask || selectedPendingTask,
+              targetTask: resolvedTargetTask,
               ...(explicitType ? { targetJobType: explicitType } : {}),
               ...extraOptions,
             })
@@ -175,7 +184,10 @@ export function WorkOrdersInterruptionModal({
         return (
           <Modal
             open={interruptionModalOpen}
-            onClose={() => setInterruptionModalOpen(false)}
+            onClose={() => {
+              setInterruptionModalOpen(false)
+              onCloseModal?.()
+            }}
             title="⏸️ บันทึกงานแทรก & เวลาที่สูญเสียไป (Interruption Tracking)"
           >
             <div className="space-y-4 text-xs">
@@ -347,7 +359,10 @@ export function WorkOrdersInterruptionModal({
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('create_new')}
+                      onClick={() => {
+                        setActiveTab('create_new')
+                        setSelectedPendingTask(null)
+                      }}
                       style={{ height: 40, minHeight: 40, maxHeight: 40 }}
                       className={`w-full px-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                         activeTab === 'create_new'
@@ -610,16 +625,18 @@ export function WorkOrdersInterruptionModal({
                                   <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
                                     ⚠️ รออนุมัติงานซ่อม
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleManualApprove(linkedReq, itemTechs)}
-                                    disabled={approvingId === (linkedReq.id || linkedReq.request_no)}
-                                    className="px-2 py-0.5 rounded text-[9.5px] font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1 shadow-xs"
-                                    title="กดอนุมัติงานแทรกนี้ทันที"
-                                  >
-                                    <Check size={10} />
-                                    <span>{approvingId === (linkedReq.id || linkedReq.request_no) ? 'กำลังอนุมัติ...' : '⚡ กดอนุมัติงานแทรกทันที'}</span>
-                                  </button>
+                                  {canApproveRepair && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleManualApprove(linkedReq, itemTechs)}
+                                      disabled={approvingId === (linkedReq.id || linkedReq.request_no)}
+                                      className="px-2 py-0.5 rounded text-[9.5px] font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1 shadow-xs"
+                                      title="กดอนุมัติงานแทรกนี้ทันที"
+                                    >
+                                      <Check size={10} />
+                                      <span>{approvingId === (linkedReq.id || linkedReq.request_no) ? 'กำลังอนุมัติ...' : '⚡ กดอนุมัติงานแทรกทันที'}</span>
+                                    </button>
+                                  )}
                                 </div>
                               )}
 
@@ -648,7 +665,14 @@ export function WorkOrdersInterruptionModal({
                             <span className="font-mono font-bold text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900">
                               หยุดไป {formatMinutesToThai(durationMins)}
                             </span>
-                            {canDelete && (
+                            {canDelete && (item.is_active && !item.end_time ? (
+                              <span
+                                className="px-2 py-0.5 rounded-lg text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60"
+                                title="กรุณาใช้ปุ่ม 'คืนช่างเข้างานเดิม' หรือ 'ส่งช่างคืนส่วนกลาง' ด้านบนแทนการลบรายการที่กำลังใช้งานอยู่"
+                              >
+                                ใช้ปุ่มคืนช่างด้านบน
+                              </span>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteInterruption(item.id)}
@@ -657,7 +681,7 @@ export function WorkOrdersInterruptionModal({
                               >
                                 <Trash2 size={13} />
                               </button>
-                            )}
+                            ))}
                           </div>
                         </div>
                       )

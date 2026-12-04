@@ -20,13 +20,21 @@ import {
 import { format, parseISO, isValid } from 'date-fns'
 import { th } from 'date-fns/locale'
 import { MachineAPI, WorkOrderAPI, PMPlanAPI, SparePartAPI, isSystemWorkOrder } from '../../api/entities'
+import { isDeletedRecord, normalizeWorkOrderRow } from '../workorders/workOrderNormalize'
+import { resolvePmEffectiveStatus } from '../pm/pmHelpers.jsx'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useT } from '../../contexts/LanguageContext'
 
 /* ─────────────────────────────────────────────────────────────
    SEMANTIC STATUS SYSTEM & TOKENS (Standard CMMS Color Protocol)
    ───────────────────────────────────────────────────────────── */
-import { getStatusMeta, matchesTimeFilter, StatusAnalyticsCard, DrilldownModal } from './reportParts.jsx'
+import {
+  buildWorkOrderSlices,
+  getStatusMeta,
+  matchesTimeFilter,
+  StatusAnalyticsCard,
+  DrilldownModal,
+} from './reportParts.jsx'
 import { buildReportFilename } from '../../components/ui/reportTheme'
 import { ReportHeader } from './reportHeader.jsx'
 import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
@@ -72,7 +80,9 @@ export default function Reports() {
 
       const machines = m.status === 'fulfilled' ? (m.value?.data || m.value || []) : []
       const rawWO = w.status === 'fulfilled' ? (w.value?.data || w.value || []) : []
-      const workorders = rawWO.filter((x) => !isSystemWorkOrder(x))
+      const workorders = rawWO
+        .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
+        .map(normalizeWorkOrderRow)
       const pmplans = p.status === 'fulfilled' ? (p.value?.data || p.value || []) : []
       const spareparts = s.status === 'fulfilled' ? (s.value?.data || s.value || []) : []
 
@@ -96,13 +106,13 @@ export default function Reports() {
   // Filtered Work Orders & PM Plans by selected time frame
   const filteredWorkOrders = useMemo(() => {
     return rawData.workorders.filter((w) =>
-      matchesTimeFilter(w.Date || w.created_at || w.CreatedAt, timeFilter)
+      matchesTimeFilter(w.StartDate || w.DateStart || w.Order_Date || w.Date || w.created_at || w.CreatedAt, timeFilter)
     )
   }, [rawData.workorders, timeFilter])
 
   const filteredPMPLans = useMemo(() => {
     return rawData.pmplans.filter((p) =>
-      matchesTimeFilter(p.PlanDate || p.DueDate || p.created_at, timeFilter)
+      matchesTimeFilter(p.Next_PM_Date || p.Last_PM_Date || p.PlanDate || p.DueDate || p.created_at, timeFilter)
     )
   }, [rawData.pmplans, timeFilter])
 
@@ -123,21 +133,9 @@ export default function Reports() {
       .filter((d) => d.value > 0)
   }, [rawData.machines])
 
-  const woSlices = useMemo(() => {
-    const list = filteredWorkOrders
-    const statuses = ['COMPLETED', 'IN_PROGRESS', 'OPEN', 'CANCELLED']
-    return statuses
-      .map((st) => {
-        const meta = getStatusMeta(st)
-        return {
-          key: st,
-          label: meta.label,
-          color: meta.color,
-          value: list.filter((w) => w.Status === st).length,
-        }
-      })
-      .filter((d) => d.value > 0)
-  }, [filteredWorkOrders])
+  const woSlices = useMemo(() => buildWorkOrderSlices(filteredWorkOrders), [filteredWorkOrders])
+
+  const todayStr = format(new Date(), 'yyyy-MM-dd')
 
   const pmSlices = useMemo(() => {
     const list = filteredPMPLans
@@ -149,11 +147,11 @@ export default function Reports() {
           key: st,
           label: meta.label,
           color: meta.color,
-          value: list.filter((p) => p.Status === st).length,
+          value: list.filter((p) => resolvePmEffectiveStatus(p, todayStr) === st).length,
         }
       })
       .filter((d) => d.value > 0)
-  }, [filteredPMPLans])
+  }, [filteredPMPLans, todayStr])
 
   const partSlices = useMemo(() => {
     const list = rawData.spareparts
@@ -181,7 +179,10 @@ export default function Reports() {
   const woDoneRate = totalWO > 0 ? ((doneWO / totalWO) * 100).toFixed(0) : '0'
 
   const totalPM = filteredPMPLans.length
-  const onTimePM = filteredPMPLans.filter((p) => p.Status === 'COMPLETED' || p.Status === 'SCHEDULED').length
+  const onTimePM = filteredPMPLans.filter((p) => {
+    const eff = resolvePmEffectiveStatus(p, todayStr)
+    return eff === 'COMPLETED' || eff === 'SCHEDULED'
+  }).length
   const pmRate = totalPM > 0 ? ((onTimePM / totalPM) * 100).toFixed(0) : '0'
 
   const totalParts = rawData.spareparts.length
@@ -190,7 +191,7 @@ export default function Reports() {
 
   // Critical Attention Items
   const breakdownCount = rawData.machines.filter((m) => m.Status === 'BREAKDOWN').length
-  const overduePMCount = filteredPMPLans.filter((p) => p.Status === 'OVERDUE').length
+  const overduePMCount = filteredPMPLans.filter((p) => resolvePmEffectiveStatus(p, todayStr) === 'OVERDUE').length
   const outOfStockCount = rawData.spareparts.filter((s) => s.Status === 'OUT_OF_STOCK').length
   const hasCriticalItems = breakdownCount > 0 || overduePMCount > 0 || outOfStockCount > 0
 
@@ -202,7 +203,7 @@ export default function Reports() {
     } else if (category === 'workorders') {
       items = filteredWorkOrders.filter((w) => w.Status === statusKey)
     } else if (category === 'pmplans') {
-      items = filteredPMPLans.filter((p) => p.Status === statusKey)
+      items = filteredPMPLans.filter((p) => resolvePmEffectiveStatus(p, todayStr) === statusKey)
     } else if (category === 'spareparts') {
       items = rawData.spareparts.filter((s) => s.Status === statusKey)
     }

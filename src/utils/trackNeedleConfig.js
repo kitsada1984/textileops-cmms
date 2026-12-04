@@ -657,7 +657,7 @@ export function findMatchingTrackNeedleRule(rules = DEFAULT_TRACK_NEEDLE_RULES, 
   const tKey = normalizeTypeKey(type)
   const mKey = normalizeManufacturerKey(manufacturer).toLowerCase()
 
-  const list = Array.isArray(rules) && rules.length > 0 ? rules : DEFAULT_TRACK_NEEDLE_RULES
+  const list = Array.isArray(rules) ? rules : DEFAULT_TRACK_NEEDLE_RULES
 
   // 1. Exact match on (Gauge + Type + Manufacturer)
   const exact = list.find((r) => {

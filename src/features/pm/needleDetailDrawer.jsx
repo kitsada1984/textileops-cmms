@@ -3,8 +3,8 @@ import StatusBadge from '../../components/ui/StatusBadge'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatSafeDate } from '../../utils/safeDate'
 import { Sparkles } from 'lucide-react'
-import { computeCounterDiff } from '../../utils/counterDiff'
 import { normalizeCylinderType } from '../../utils/needleConditionSync'
+import { parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
 
 export function NeedleDetailDrawer({ detailItem, setDetailItem, canEdit, canDelete, handleEdit, handleDelete, setPdfItem, setPreviewImageModal, renderStatusBadge, t }) {
   return (
@@ -38,17 +38,20 @@ export function NeedleDetailDrawer({ detailItem, setDetailItem, canEdit, canDele
                 { label: 'ตำแหน่ง (Location)', value: detailItem.location },
                 { label: 'ประเภท (Type)', value: normalizeCylinderType(detailItem.type) },
                 { label: 'Counter ล่าสุด', value: detailItem.counter ? `${Number(detailItem.counter).toLocaleString()} รอบ` : '—', mono: true },
-                { label: 'Counter ครั้งก่อน', value: (detailItem.counter_prev ?? detailItem.counter_total) ? `${Number(detailItem.counter_prev ?? 0).toLocaleString()} รอบ` : '—', mono: true },
-                { label: 'ผลต่างรอบ', value: computeCounterDiff(detailItem.counter, detailItem.counter_prev ?? detailItem.counter_total) > 0 ? `+${computeCounterDiff(detailItem.counter, detailItem.counter_prev ?? detailItem.counter_total).toLocaleString()} รอบ` : '—', mono: true },
+                { label: 'Counter ครั้งก่อน', value: Number(detailItem.counter_prev) > 0 ? `${Number(detailItem.counter_prev).toLocaleString()} รอบ` : '—', mono: true },
+                { label: 'ผลต่างรอบ', value: resolveNeedleCounterDiff(detailItem) > 0 ? `+${resolveNeedleCounterDiff(detailItem).toLocaleString()} รอบ` : '—', mono: true },
                 { label: 'วันที่ตรวจล่าสุด', value: formatSafeDate(detailItem.doc_date, 'dd/MM/yyyy'), mono: true },
                 { label: 'ช่างผู้ตรวจ', value: detailItem.inspector },
                 { label: 'สถานะสภาพเข็ม', value: detailItem.status },
-                ...((Array.isArray(detailItem.images) && detailItem.images.length > 0) ? [{
-                  label: `รูปถ่ายสภาพเข็ม (${detailItem.images.length} รูป)`,
-                  full: true,
-                  node: (
-                    <div className="flex items-center gap-2 flex-wrap pt-1">
-                      {detailItem.images.map((img, idx) => (
+                ...((() => {
+                  const detailImages = parseNeedleImages(detailItem.images)
+                  if (detailImages.length === 0) return []
+                  return [{
+                    label: `รูปถ่ายสภาพเข็ม (${detailImages.length} รูป)`,
+                    full: true,
+                    node: (
+                      <div className="flex items-center gap-2 flex-wrap pt-1">
+                        {detailImages.map((img, idx) => (
                         <ImageThumbnail
                           key={idx}
                           url={img}
@@ -64,7 +67,7 @@ export function NeedleDetailDrawer({ detailItem, setDetailItem, canEdit, canDele
                       ))}
                     </div>
                   ),
-                }] : []),
+                }]})()),
               ].filter((f) => f && (f.node || f.value)),
             },
             {

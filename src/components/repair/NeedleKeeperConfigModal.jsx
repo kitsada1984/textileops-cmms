@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   X,
@@ -28,6 +28,10 @@ import {
 import { TechnicianAPI } from '../../api/entities'
 
 export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) {
+  const closeTimerRef = useRef(null)
+  useEffect(() => () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+  }, [])
   const [activeSubTab, setActiveSubTab] = useState('line') // 'line' | 'telegram'
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -254,7 +258,8 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
 
       setMsg({ text: 'บันทึกการตั้งค่าคนคัดเข็มเรียบร้อยแล้ว!', type: 'success' })
       if (onSuccess) onSuccess()
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = setTimeout(() => {
         onClose()
       }, 700)
     } catch (e) {
@@ -281,7 +286,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
         padding: '16px',
         boxSizing: 'border-box',
       }}
-      onClick={onClose}
+      onClick={() => { if (!saving) onClose() }}
     >
       <div
         style={{
@@ -323,7 +328,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => { if (!saving) onClose() }}
             style={{
               background: 'rgba(255,255,255,0.1)',
               border: 'none',
@@ -991,7 +996,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
         >
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => { if (!saving) onClose() }}
             style={{
               padding: '9px 16px',
               borderRadius: 10,

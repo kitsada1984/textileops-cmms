@@ -10,6 +10,7 @@ import {
   generateRepairRequestPdfProps,
   generateCenterCheckPdfProps,
   generateNeedleConditionPdfProps,
+  generatePMPlanPdfProps,
   generateSparePartPdfProps,
   generatePurchasingPdfProps,
   resolveDocumentContext,
@@ -340,6 +341,41 @@ describe('Document Generation Deep Module', () => {
       }
       const outResult = generateSparePartPdfProps(outOfStockPart)
       expect(outResult.status).toBe('สินค้าหมดสต็อก (Out of Stock)')
+
+      const canonicalPart = {
+        id: 'sp-can',
+        Part_Code: 'SP-999',
+        Part_Name_EN: 'Timing Belt GT2',
+        Stock_Qty: 8,
+        Min_Qty: 2,
+        Unit_Price: 200,
+        Location_Store: 'GMK3',
+      }
+      const canonicalResult = generateSparePartPdfProps(canonicalPart)
+      expect(canonicalResult.docNo).toBe('SP-999')
+      expect(canonicalResult.sections[0].fields.find((f) => f.label.includes('Part Name')).value).toBe('Timing Belt GT2')
+      expect(canonicalResult.sections[0].fields.find((f) => f.label.includes('Location')).value).toBe('GMK3')
+      expect(canonicalResult.sections[1].fields.find((f) => f.label.includes('On Hand')).value).toContain('8')
+    })
+
+    it('generatePMPlanPdfProps reads canonical PM plan schema keys', () => {
+      const pm = {
+        id: 'pm-1',
+        Machine_MC: 'DA-301M',
+        Machine_KI: '13407',
+        Frequency_Value: 90,
+        Last_PM_Date: '2026-09-01',
+        Next_PM_Date: '2026-11-30',
+        Assigned_Tech: 'ช.หนึ่ง',
+        Status: 'SCHEDULED',
+      }
+      const result = generatePMPlanPdfProps(pm)
+      expect(result.docType).toBe('pmplan')
+      expect(result.sections[0].fields.find((f) => f.label.includes('Machine ID')).value).toBe('DA-301M')
+      expect(result.sections[0].fields.find((f) => f.label.includes('Interval')).value).toBe('90 วัน')
+      expect(result.sections[0].fields.find((f) => f.label.includes('Last PM')).value).toBe('01/09/2026')
+      expect(result.sections[0].fields.find((f) => f.label.includes('Next Due')).value).toBe('30/11/2026')
+      expect(result.sections[0].fields.find((f) => f.label.includes('Mechanic')).value).toBe('ช.หนึ่ง')
     })
 
     it('generatePurchasingPdfProps calculates totals and handles null gracefully', () => {

@@ -154,14 +154,18 @@ export function applyReciprocalLocation(cylOut, cylIn, swapCols) {
   }
 }
 
-export function buildAfterSwapSide(after, self, other, swapCols) {
-  return {
-    ...self,
-    Location: after.Location || after.loc || (swapCols.includes('Location') ? other.Location : self.Location),
-    Machine_Ref: after.Machine_Ref || after.machineRef || (swapCols.includes('Machine_Ref') ? other.Machine_Ref : self.Machine_Ref),
-    Feeder: after.Feeder || after.feeder || (swapCols.includes('Feeder') ? other.Feeder : self.Feeder),
-    NewMC: after.NewMC || after.mc || self.NewMC,
+export function buildAfterSwapSide(after, self, other, swapCols = []) {
+  const result = { ...self }
+  for (const col of swapCols) {
+    if (col && col in other && other[col] !== undefined) {
+      result[col] = other[col]
+    }
   }
+  result.Location = after.Location || after.loc || (swapCols.includes('Location') ? other.Location : self.Location)
+  result.Machine_Ref = after.Machine_Ref || after.machineRef || (swapCols.includes('Machine_Ref') ? other.Machine_Ref : self.Machine_Ref)
+  result.Feeder = after.Feeder || after.feeder || (swapCols.includes('Feeder') ? other.Feeder : self.Feeder)
+  result.NewMC = after.NewMC || after.mc || (swapCols.includes('NewMC') ? other.NewMC : self.NewMC)
+  return result
 }
 
 export function buildAfterSwap(cylOut, cylIn, afterOut, afterIn, swapCols) {

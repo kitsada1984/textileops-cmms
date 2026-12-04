@@ -166,10 +166,11 @@ export async function saveSystemConfig(configKey, value, options = {}) {
 
   // 2. Primary Cloud Save: `appconfigs` table
   try {
+    let res = null
     if (value === null || value === undefined) {
-      await db.from('appconfigs').delete().eq('key', configKey)
+      res = await db.from('appconfigs').delete().eq('key', configKey)
     } else {
-      await db.from('appconfigs').upsert(
+      res = await db.from('appconfigs').upsert(
         {
           key: configKey,
           value: serialized,
@@ -178,7 +179,23 @@ export async function saveSystemConfig(configKey, value, options = {}) {
         { onConflict: 'key' }
       )
     }
+    const cloudErr = res?.error
+    if (cloudErr) {
+      const errMsg = String(cloudErr.message || cloudErr || 'AppConfig write failed')
+      const isMissingTable =
+        cloudErr.status === 404 ||
+        /no such table|does not exist|relation .* not found|failed to parse url/i.test(errMsg)
+      if (!isMissingTable) {
+        throw new Error(errMsg)
+      }
+      console.warn(`[SystemConfig] Table appconfigs unavailable (${configKey}):`, errMsg)
+    }
   } catch (err) {
+    const errMsg = String(err?.message || err || '')
+    const isMissingTable = /no such table|does not exist|relation .* not found|failed to parse url/i.test(errMsg)
+    if (!isMissingTable) {
+      throw err
+    }
     console.warn(`[SystemConfig] Error saving to appconfigs (${configKey}):`, err)
   }
 
@@ -235,8 +252,23 @@ export async function deleteSystemConfig(configKey, options = {}) {
   }
 
   try {
-    await db.from('appconfigs').delete().eq('key', configKey)
+    const res = await db.from('appconfigs').delete().eq('key', configKey)
+    const cloudErr = res?.error
+    if (cloudErr) {
+      const errMsg = String(cloudErr.message || cloudErr || 'AppConfig delete failed')
+      const isMissingTable =
+        cloudErr.status === 404 ||
+        /no such table|does not exist|relation .* not found|failed to parse url/i.test(errMsg)
+      if (!isMissingTable) {
+        throw new Error(errMsg)
+      }
+    }
   } catch (err) {
+    const errMsg = String(err?.message || err || '')
+    const isMissingTable = /no such table|does not exist|relation .* not found|failed to parse url/i.test(errMsg)
+    if (!isMissingTable) {
+      throw err
+    }
     console.warn(`[SystemConfig] Error deleting from appconfigs (${configKey}):`, err)
   }
 

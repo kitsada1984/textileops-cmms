@@ -13,7 +13,7 @@ export function WorkOrdersCompleteModal({
       {completeModalOpen && compJob && (
         <Modal
           open={completeModalOpen}
-          onClose={() => setCompleteModalOpen(false)}
+          onClose={() => !compSubmitting && setCompleteModalOpen(false)}
           title="บันทึกจบงานซ่อม (Complete Job)"
         >
           <div className="space-y-4 text-xs">
@@ -134,7 +134,8 @@ export function WorkOrdersCompleteModal({
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setCompleteModalOpen(false)}
+                onClick={() => !compSubmitting && setCompleteModalOpen(false)}
+                disabled={compSubmitting}
                 className="btn-outline"
               >
                 ยกเลิก

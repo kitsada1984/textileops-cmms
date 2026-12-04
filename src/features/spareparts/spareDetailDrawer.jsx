@@ -9,6 +9,7 @@ import { stripSparePartImageMeta } from '../../utils/sparePartImage'
 export function SpareDetailDrawer({
   detailRec,
   setDetailRec,
+  canAdd,
   canEdit,
   canDelete,
   openEdit,
@@ -45,7 +46,7 @@ export function SpareDetailDrawer({
         extraActions={
           detailRec ? (
             <div className="flex items-center gap-1.5 flex-wrap">
-              {onQuickIssue && (
+              {canEdit && onQuickIssue && (
                 <button
                   type="button"
                   onClick={() => {
@@ -65,7 +66,7 @@ export function SpareDetailDrawer({
                 </button>
               )}
 
-              {onQuickReturn && (
+              {canEdit && onQuickReturn && (
                 <button
                   type="button"
                   onClick={() => {
@@ -95,7 +96,7 @@ export function SpareDetailDrawer({
                 </button>
               )}
 
-              {handle1ClickPR && (
+              {(canAdd ?? canEdit) && handle1ClickPR && (
                 <button
                   type="button"
                   onClick={() => {

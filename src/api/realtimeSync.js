@@ -92,6 +92,16 @@ export function subscribeToTables(tables, callback, { debounceMs = 250 } = {}) {
   return () => {
     subscriber.cleanup()
     subscribers.delete(subscriber)
+    if (subscribers.size === 0 && globalChannel) {
+      const ch = globalChannel
+      globalChannel = null
+      channelSubscribed = false
+      if (typeof db?.removeChannel === 'function') {
+        try { db.removeChannel(ch) } catch {}
+      } else if (typeof ch?.unsubscribe === 'function') {
+        try { ch.unsubscribe() } catch {}
+      }
+    }
   }
 }
 

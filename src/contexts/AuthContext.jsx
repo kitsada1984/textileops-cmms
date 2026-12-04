@@ -11,6 +11,14 @@ export async function hashPassword(password) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+export async function hashSaltedPassword(password) {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  const salt = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+  const hash = await hashPassword(salt + password)
+  return { salt, hash }
+}
+
 // permissions = { menuKey: ["view","add","edit","delete"] }
 export const PERM_ACTIONS = ['view', 'add', 'edit', 'delete']
 
@@ -183,12 +191,14 @@ export function AuthProvider({ children }) {
         refreshUser()
       }
     }
-    window.addEventListener('focus', handleFocus)
-    document.addEventListener('visibilitychange', () => {
+    const handleVisibility = () => {
       if (document.visibilityState === 'visible') handleFocus()
-    })
+    }
+    window.addEventListener('focus', handleFocus)
+    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.removeEventListener('focus', handleFocus)
+      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [refreshUser])
 

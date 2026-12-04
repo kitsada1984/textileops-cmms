@@ -1,4 +1,5 @@
 import { ClipboardList, Settings as SettingsIcon, Target, UserCheck, Wrench } from 'lucide-react'
+import { isDeletedRecord } from './workOrderNormalize.js'
 
 // Top header + sub-tabs navigation moved verbatim from WorkOrders (props only).
 export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicians }) {
@@ -21,7 +22,7 @@ export function WorkOrdersHeader({ currentTab, setCurrentTab, allJobs, technicia
           <ClipboardList size={16} className="shrink-0" />
           <span className="whitespace-nowrap">ใบสั่งงาน</span>
           <span className={`tab-pill-badge shrink-0 ${currentTab === 'records' ? 'bg-white/20 text-white' : ''}`}>
-            {allJobs.filter((j) => !j.IsDeleted).length}
+            {allJobs.filter((j) => !isDeletedRecord(j)).length}
           </span>
         </button>
 

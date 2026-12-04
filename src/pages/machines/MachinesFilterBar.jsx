@@ -22,6 +22,7 @@ export default function MachinesFilterBar({ logic }) {
     filterSort,
     setFilterSort,
     FS_COLS,
+    cols = [],
     displayRows = [],
     data = [],
     openNew,
@@ -31,6 +32,9 @@ export default function MachinesFilterBar({ logic }) {
     setQuickStatus,
     quickType = 'ALL',
     setQuickType,
+    clearCategoryFilter,
+    getMachineImageUrl,
+    stripMachineMeta,
     hasActiveFilters,
     clearAllFilters,
   } = logic
@@ -95,7 +99,10 @@ export default function MachinesFilterBar({ logic }) {
               สถานะ: {quickStatus === 'RUNNING' ? 'ปกติ (Running)' : 'ซ่อมบำรุง/หยุด'}
               <button
                 type="button"
-                onClick={() => setQuickStatus('ALL')}
+                onClick={() => {
+                  setQuickStatus('ALL')
+                  clearCategoryFilter?.('Status')
+                }}
                 className="hover:text-rose-600 font-black ml-0.5"
                 title="ล้างตัวกรองสถานะ"
               >
@@ -128,7 +135,10 @@ export default function MachinesFilterBar({ logic }) {
               🧶 ประเภท: {quickType}
               <button
                 type="button"
-                onClick={() => setQuickType('ALL')}
+                onClick={() => {
+                  setQuickType('ALL')
+                  clearCategoryFilter?.('Type')
+                }}
                 className="hover:text-rose-600 font-black ml-0.5"
                 title="ยกเลิกกรองประเภทเครื่อง"
               >
@@ -271,9 +281,18 @@ export default function MachinesFilterBar({ logic }) {
 
             <div className="flex items-center gap-2">
               <GoogleSheetSyncButton
-                type="machines"
-                data={displayRows}
-                label={t('sync_sheets') || 'Google Sheets'}
+                sheetName="เครื่องจักร"
+                columns={cols}
+                rows={displayRows}
+                totalCount={data.length}
+                valueGetters={
+                  getMachineImageUrl
+                    ? {
+                        ImageUrl: getMachineImageUrl,
+                        Remark: (row) => (stripMachineMeta ? stripMachineMeta(row.Remark) : row.Remark),
+                      }
+                    : undefined
+                }
               />
               <button
                 type="button"

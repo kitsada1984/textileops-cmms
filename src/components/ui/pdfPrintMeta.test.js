@@ -33,9 +33,12 @@ describe('pdfPrintMeta characterization', () => {
     expect(items.map((i) => i.key)).toEqual(['sec-0', 'table', 'images', 'remarks', 'sign'])
   })
 
-  it('resolves header dates with today fallback', () => {
+  it('resolves header dates with today fallback and guards invalid docDate values', () => {
     const h = resolvePrintHeader({ docType: 'machine', docDate: '2026-05-17', docNo: 'D-1' })
     expect(h.formattedDocDate).toBe('17/05/2026')
     expect(h.qrValue).toContain('?doc=D-1')
+
+    const bad = resolvePrintHeader({ docType: 'repair_request', docDate: 'N/A', docNo: 'R-1' })
+    expect(bad.formattedDocDate).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
   })
 })

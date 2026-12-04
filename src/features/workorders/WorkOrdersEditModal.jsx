@@ -117,7 +117,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
       {editModalOpen && editJob && (
         <Modal
           open={editModalOpen}
-          onClose={() => setEditModalOpen(false)}
+          onClose={() => !editSubmitting && setEditModalOpen(false)}
           title={`แก้ไขใบสั่งงาน ${editJob.Job_ID || editJob['Job ID']}`}
         >
           <div className="space-y-4 text-xs">
@@ -394,7 +394,8 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setEditModalOpen(false)}
+                onClick={() => !editSubmitting && setEditModalOpen(false)}
+                disabled={editSubmitting}
                 className="btn-outline"
               >
                 ยกเลิก

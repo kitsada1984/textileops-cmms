@@ -2,7 +2,7 @@ import Modal from '../../components/ui/Modal'
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatSafeDate } from '../../utils/safeDate'
 import { FileText } from 'lucide-react'
-import { computeCounterDiff } from '../../utils/counterDiff'
+import { parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
 
 export function NeedleHistoryDrawer({ historyDrawerItem, setHistoryDrawerItem, renderStatusBadge, setPreviewImageModal, setPdfItem }) {
   return (
@@ -19,7 +19,8 @@ export function NeedleHistoryDrawer({ historyDrawerItem, setHistoryDrawerItem, r
 
           <div className="space-y-3">
             {(historyDrawerItem?.list || []).map((hRec, hIdx) => {
-              const hImages = Array.isArray(hRec.images) ? hRec.images : (hRec.images ? [hRec.images] : [])
+              const hImages = parseNeedleImages(hRec.images)
+              const hDiff = resolveNeedleCounterDiff(hRec)
               return (
                 <div
                   key={hRec.id || hIdx}
@@ -58,9 +59,7 @@ export function NeedleHistoryDrawer({ historyDrawerItem, setHistoryDrawerItem, r
                     <div>
                       <span className="text-slate-400 text-[10px]">ผลต่างรอบ:</span>
                       <div className="font-mono font-bold text-emerald-600">
-                        {computeCounterDiff(hRec.counter, hRec.counter_prev ?? hRec.counter_total) > 0
-                          ? `+${computeCounterDiff(hRec.counter, hRec.counter_prev ?? hRec.counter_total).toLocaleString()} รอบ`
-                          : '—'}
+                        {hDiff > 0 ? `+${hDiff.toLocaleString()} รอบ` : '—'}
                       </div>
                     </div>
                     <div>

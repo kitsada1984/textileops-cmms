@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { MachineAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { resolveLatestPartRecord, toNumber } from '../../utils/inventory'
+import { resolveLatestPartRecord, rollbackSparePartMutation, toNumber } from '../../utils/inventory'
 import { WAREHOUSE_OPTIONS } from '../../features/stock/stockMovementHelpers.jsx'
 import {
   buildAuditReconciliationPayloads,
@@ -39,6 +39,15 @@ function getRowKey(part, idx) {
   return String(part?.id || part?._id || part?.Part_Code || idx)
 }
 
+function escapeHtml(value = '') {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function printMonthEndAuditSummary(rows, periodLabel, summary) {
   if (typeof window === 'undefined' || typeof window.print !== 'function') return
   const discrepantRows = rows.filter((r) => r.hasCount && r.diff !== 0)
@@ -53,21 +62,21 @@ function printMonthEndAuditSummary(rows, periodLabel, summary) {
       (r, idx) => `
       <tr>
         <td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">${idx + 1}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;font-family:monospace;">${r.part.Part_Code || ''}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;">${r.part.Part_Name_EN || r.part.Part_Name_TH || ''}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;">${r.part.Location_Store || 'คลังหลัก'}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;">${r.systemStock}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;font-weight:bold;">${r.countedQty}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;color:${r.diff < 0 ? '#dc2626' : '#2563eb'};font-weight:bold;">${r.diff > 0 ? `+${r.diff}` : r.diff}</td>
-        <td style="padding:6px;border:1px solid #cbd5e1;">${r.strategyLabel || r.entry.strategy} ${r.entry.note ? `(${r.entry.note})` : ''}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;font-family:monospace;">${escapeHtml(r.part.Part_Code || '')}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHtml(r.part.Part_Name_EN || r.part.Part_Name_TH || '')}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHtml(r.part.Location_Store || 'คลังหลัก')}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;">${escapeHtml(r.systemStock)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;font-weight:bold;">${escapeHtml(r.countedQty)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;text-align:right;color:${r.diff < 0 ? '#dc2626' : '#2563eb'};font-weight:bold;">${r.diff > 0 ? `+${escapeHtml(r.diff)}` : escapeHtml(r.diff)}</td>
+        <td style="padding:6px;border:1px solid #cbd5e1;">${escapeHtml(r.strategyLabel || r.entry.strategy)} ${r.entry.note ? `(${escapeHtml(r.entry.note)})` : ''}</td>
       </tr>`
     )
     .join('')
 
   popup.document.write(`
-    <html><head><title>สรุปตรวจนับสต๊อกสิ้นเดือน ${periodLabel}</title></head>
+    <html><head><title>สรุปตรวจนับสต๊อกสิ้นเดือน ${escapeHtml(periodLabel)}</title></head>
     <body style="font-family:sans-serif;padding:20px;color:#0f172a;">
-      <h2 style="margin:0 0 6px;">ใบสรุปผลตรวจนับสต๊อกสิ้นเดือน (${periodLabel})</h2>
+      <h2 style="margin:0 0 6px;">ใบสรุปผลตรวจนับสต๊อกสิ้นเดือน (${escapeHtml(periodLabel)})</h2>
       <p style="font-size:12px;color:#475569;margin:0 0 12px;">
         ตรวจนับแล้ว: ${summary.checkedCount}/${summary.totalItems} รายการ · ตรงระบบ: ${summary.matchedCount} · ขาด: ${summary.shortageCount} · เกิน: ${summary.surplusCount} · มูลค่าผลต่างสุทธิ: ฿${summary.totalVarianceValue.toLocaleString()}
       </p>
@@ -94,6 +103,16 @@ function printMonthEndAuditSummary(rows, periodLabel, summary) {
 
 async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
   const latestPart = await resolveLatestPartRecord(row.part, SparePartAPI)
+  if (!latestPart) {
+    throw new Error(`ไม่พบอะไหล่ ${row.part?.Part_Code || ''} ในระบบ`)
+  }
+  const expectedSystemStock = toNumber(row.systemStock)
+  const actualSystemStock = toNumber(latestPart?.Stock_Qty)
+  if (actualSystemStock !== expectedSystemStock) {
+    throw new Error(
+      `ยอดระบบของ ${row.part?.Part_Code || 'อะไหล่'} เปลี่ยนจาก ${expectedSystemStock} เป็น ${actualSystemStock} กรุณาเปิดตรวจนับใหม่`
+    )
+  }
   const plan = buildAuditReconciliationPayloads({
     part: latestPart,
     countedQty: row.countedQty,
@@ -106,7 +125,16 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
   })
   if (!plan) return false
   await SparePartAPI.update(plan.partId, plan.partUpdatePayload)
-  await StockTxnAPI.create(plan.stockTxnPayload)
+  try {
+    await StockTxnAPI.create(plan.stockTxnPayload)
+  } catch (txnErr) {
+    await rollbackSparePartMutation({
+      sparePartApi: SparePartAPI,
+      stockTxnApi: StockTxnAPI,
+      previousPart: latestPart,
+    }).catch(() => {})
+    throw txnErr
+  }
   return true
 }
 
@@ -215,16 +243,32 @@ export default function MonthEndStockAuditModal({ open, onClose, parts = [], onS
     try {
       const now = new Date()
       const auditorName = performedBy.trim() || userName || 'ผู้ตรวจนับ'
-      const results = await Promise.all(
-        toAdjust.map((row, idx) =>
-          commitSingleAuditRow(row, {
+      const settled = []
+      for (let idx = 0; idx < toAdjust.length; idx++) {
+        try {
+          const applied = await commitSingleAuditRow(toAdjust[idx], {
             performedBy: auditorName,
             periodLabel,
             date: new Date(now.getTime() + idx),
           })
+          settled.push({ status: 'fulfilled', value: applied })
+        } catch (rowErr) {
+          settled.push({ status: 'rejected', reason: rowErr })
+        }
+      }
+      const appliedCount = settled.filter((r) => r.status === 'fulfilled' && r.value).length
+      const failedRows = settled
+        .map((r, idx) => (r.status === 'rejected' ? toAdjust[idx]?.part?.Part_Code || `#${idx + 1}` : null))
+        .filter(Boolean)
+
+      if (failedRows.length > 0) {
+        toast.warning(
+          `ปรับยอดสำเร็จ ${appliedCount} รายการ, ล้มเหลว ${failedRows.length} รายการ`,
+          `รายการที่ล้มเหลว: ${failedRows.join(', ')}`
         )
-      )
-      const appliedCount = results.filter(Boolean).length
+        if (appliedCount > 0) onSuccess?.({ appliedCount, periodLabel })
+        return
+      }
 
       toast.success(
         'บันทึกตรวจนับสต๊อกสิ้นเดือนสำเร็จ',

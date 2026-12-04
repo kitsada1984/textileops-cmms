@@ -388,12 +388,15 @@ export default function MachinesMobileView({ logic }) {
                 ? 'ไม่พบข้อมูลเครื่องจักรที่ตรงกับเงื่อนไข'
                 : t('no_data')}
             </p>
-            {(quickStatus !== 'ALL' || search) && (
+            {(hasActiveFilters || quickStatus !== 'ALL' || search) && (
               <button
                 type="button"
                 onClick={() => {
-                  setQuickStatus('ALL')
-                  setSearch('')
+                  if (clearAllFilters) clearAllFilters()
+                  else {
+                    setQuickStatus('ALL')
+                    setSearch('')
+                  }
                 }}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold active:scale-95 transition-transform"
               >

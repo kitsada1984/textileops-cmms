@@ -8,12 +8,20 @@
  * Normalizes repair records to ensure Design, KI, and roll_no
  * are always extracted from any column casing or embedded metadata tags.
  */
+const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== ''
+const firstPresent = (...vals) => {
+  for (const v of vals) {
+    if (hasVal(v)) return v
+  }
+  return ''
+}
+
 export function normalizeRepairRecord(row) {
   if (!row) return row
 
   let design = row.Design || row.design || ''
-  let ki = row.KI !== undefined && row.KI !== null && row.KI !== '' ? row.KI : (row.ki !== undefined && row.ki !== null && row.ki !== '' ? row.ki : '')
-  let roll = row.roll_no || row.RollNo || row.roll_number || ''
+  let ki = firstPresent(row.KI, row.ki)
+  let roll = firstPresent(row.roll_no, row.RollNo, row.roll_number)
   let priority = row.priority || row.urgency || 'ปกติ'
   let repair_type = row.repair_type || ''
   let cause = row.problem_cause || row.ProblemCause || ''
@@ -27,8 +35,10 @@ export function normalizeRepairRecord(row) {
     try {
       const parsed = JSON.parse(jsonMatch[1])
       if (!design && parsed.Design) design = parsed.Design
-      if ((ki === '' || ki === undefined || ki === null) && parsed.KI !== undefined && parsed.KI !== null && parsed.KI !== '') ki = parsed.KI
-      if (!roll && (parsed.roll_no || parsed.RollNo || parsed.roll_number)) roll = parsed.roll_no || parsed.RollNo || parsed.roll_number
+      if (!hasVal(ki) && hasVal(parsed.KI)) ki = parsed.KI
+      if (!hasVal(roll)) {
+        roll = firstPresent(parsed.roll_no, parsed.RollNo, parsed.roll_number)
+      }
       if (!row.priority && parsed.priority) priority = parsed.priority
       if (!repair_type && parsed.repair_type) repair_type = parsed.repair_type
       if (!cause && parsed.problem_cause) cause = parsed.problem_cause
@@ -41,8 +51,8 @@ export function normalizeRepairRecord(row) {
   const textMatch = rawProb.match(/\[ข้อมูลผลิต\s*\|\s*Design:\s*(.*?)\s*\|\s*KI:\s*(.*?)\s*\|\s*เลขม้วน:\s*(.*?)\](?=\r?\n|$)/)
   if (textMatch) {
     if (!design && textMatch[1] && textMatch[1] !== '—') design = textMatch[1].trim()
-    if ((ki === '' || ki === undefined || ki === null) && textMatch[2] && textMatch[2] !== '—') ki = textMatch[2].trim()
-    if (!roll && textMatch[3] && textMatch[3] !== '—') roll = textMatch[3].trim()
+    if (!hasVal(ki) && textMatch[2] && textMatch[2] !== '—') ki = textMatch[2].trim()
+    if (!hasVal(roll) && textMatch[3] && textMatch[3] !== '—') roll = textMatch[3].trim()
     cleanProb = cleanProb.replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\r\n]*?\](?=\r?\n|$)\r?\n?/, '').trim()
   }
 
@@ -76,8 +86,8 @@ export function encodeRepairProblemDescription(problemText, { Design, KI, roll_n
 
   const metaObj = {
     Design: Design || '',
-    KI: KI !== undefined && KI !== null && KI !== '' ? KI : '',
-    roll_no: roll_no || '',
+    KI: hasVal(KI) ? KI : '',
+    roll_no: hasVal(roll_no) ? roll_no : '',
     priority: priority || 'ปกติ',
     ...(repair_type ? { repair_type } : {}),
   }
@@ -89,8 +99,8 @@ export function encodeRepairProblemDescription(problemText, { Design, KI, roll_n
   }
 
   const jsonTag = `<!--PROD:${JSON.stringify(metaObj)}-->`
-  const textTag = (Design || KI || roll_no)
-    ? `[ข้อมูลผลิต | Design: ${Design || '—'} | KI: ${KI ?? '—'} | เลขม้วน: ${roll_no || '—'}]`
+  const textTag = (hasVal(Design) || hasVal(KI) || hasVal(roll_no))
+    ? `[ข้อมูลผลิต | Design: ${Design || '—'} | KI: ${hasVal(KI) ? KI : '—'} | เลขม้วน: ${hasVal(roll_no) ? roll_no : '—'}]`
     : ''
 
   return [jsonTag, textTag, cleanText].filter(Boolean).join('\n\n')

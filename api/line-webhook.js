@@ -2,6 +2,34 @@
 // Vercel Serverless Function: LINE Webhook to automatically capture Users/Contacts and Group IDs
 
 import { createClient } from '@supabase/supabase-js'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { getNodeBearerToken, verifyBearerPayload } from './_nodeAuth.js'
+
+async function readVercelRawBody(req) {
+  if (typeof req?.rawBody === 'string') return req.rawBody
+  if (Buffer.isBuffer(req?.rawBody)) return req.rawBody.toString('utf8')
+  if (typeof req?.body === 'string') return req.body
+  if (req && typeof req.on === 'function' && !req.readableEnded) {
+    try {
+      const chunks = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+      if (chunks.length > 0) return Buffer.concat(chunks).toString('utf8')
+    } catch {}
+  }
+  return JSON.stringify(req?.body || {})
+}
+
+function verifyVercelLineSignature(rawBody, signature, secret) {
+  if (!rawBody || !signature || !secret) return false
+  try {
+    const expected = createHmac('sha256', secret).update(rawBody).digest('base64')
+    const a = Buffer.from(signature)
+    const b = Buffer.from(expected)
+    return a.length === b.length && timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
+}
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://fyulqejkzuhwppstezko.supabase.co"
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || "SET_FROM_ENV__SEE_ENV_EXAMPLE"
@@ -17,8 +45,11 @@ export default async function handler(req, res) {
     return res.status(204).end()
   }
 
-  // GET: Healthcheck or fetch saved contacts
+  // GET: Fetch saved contacts (admin only)
   if (req.method === 'GET') {
+    const authPayload = verifyBearerPayload(getNodeBearerToken(req))
+    if (!authPayload) return res.status(401).json({ ok: false, error: 'Unauthorized' })
+    if (authPayload.role !== 'admin') return res.status(403).json({ ok: false, error: 'Forbidden' })
     try {
       const { data } = await supabase.from('appconfigs').select('value').eq('key', 'line_contacts').maybeSingle()
       const contacts = data?.value ? JSON.parse(data.value) : []
@@ -33,9 +64,12 @@ export default async function handler(req, res) {
   }
 
   try {
+    const rawBody = await readVercelRawBody(req)
     let body = req.body || {}
     if (typeof body === 'string') {
       try { body = JSON.parse(body) } catch {}
+    } else if ((!body || Object.keys(body).length === 0) && rawBody) {
+      try { body = JSON.parse(rawBody) } catch {}
     }
 
     const events = body.events || []
@@ -43,15 +77,22 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, message: 'No events to process' })
     }
 
-    // Load active token from line_settings
+    // Load active token & secret from line_settings
     let channelToken = process.env.LINE_CHANNEL_ACCESS_TOKEN || ''
+    let channelSecret = process.env.LINE_CHANNEL_SECRET || ''
     try {
       const { data: settingData } = await supabase.from('appconfigs').select('value').eq('key', 'line_settings').maybeSingle()
       if (settingData?.value) {
         const parsed = JSON.parse(settingData.value)
         if (parsed.channel_access_token) channelToken = parsed.channel_access_token
+        if (!channelSecret) channelSecret = parsed.channel_secret || parsed.login_channel_secret || ''
       }
     } catch {}
+
+    const sig = String(req.headers?.['x-line-signature'] || '')
+    if (!verifyVercelLineSignature(rawBody, sig, channelSecret)) {
+      return res.status(403).json({ ok: false, error: 'Invalid or missing LINE signature' })
+    }
 
     // Load existing contacts
     let contacts = []

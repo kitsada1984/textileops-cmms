@@ -5,9 +5,16 @@ import { format, addDays } from 'date-fns'
  */
 export function parseValidDate(rawValue) {
   if (rawValue === null || rawValue === undefined) return null
+  if (rawValue instanceof Date) {
+    return Number.isNaN(rawValue.getTime()) ? null : rawValue
+  }
   const text = String(rawValue).trim()
   if (!text || text === '-' || text === '—' || text === 'N/A') return null
-  const parsed = rawValue instanceof Date ? rawValue : new Date(rawValue)
+  // SQLite CURRENT_TIMESTAMP produces "YYYY-MM-DD HH:MM:SS" in UTC without TZ suffix
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text
+  const parsed = new Date(normalized)
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 

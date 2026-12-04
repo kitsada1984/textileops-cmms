@@ -7,6 +7,7 @@ import SearchInput from '../../components/ui/SearchInput'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import StatusBadge from '../../components/ui/StatusBadge'
 import { useT } from '../../contexts/LanguageContext'
+import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
 
@@ -23,10 +24,24 @@ function getLogTime(row) {
   return row.created_date || row.created_at || ''
 }
 
-const ACTIONS = ['CREATE_PLAN', 'UPDATE_PLAN', 'CHECK_PLAN', 'EDIT_PLAN', 'MERGE_DUPLICATE', 'BACKFILL_PM_LAST_DATE']
+const ACTIONS = [
+  'CHECK_PLAN',
+  'CenterCheck',
+  'Last_PM_Date',
+  'LOG_PM',
+  'CREATE',
+  'UPDATE',
+  'DELETE',
+  'CREATE_PLAN',
+  'UPDATE_PLAN',
+  'EDIT_PLAN',
+  'MERGE_DUPLICATE',
+  'BACKFILL_PM_LAST_DATE',
+]
 
 export default function PMLog() {
   const { t } = useT()
+  const { canDelete } = usePagePerms('pm')
   const toast = useToast()
   const { data, loading, load, remove } = useEntity(AuditLogAPI)
   const [search, setSearch] = useState('')
@@ -89,6 +104,7 @@ export default function PMLog() {
   const formatDate = (value) => formatSafeDate(value, 'dd/MM/yyyy', value || '—')
 
   const deleteLog = async (row) => {
+    if (!canDelete) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const id = row.id || row._id
     if (!id) return toast.error('ลบ Log PM ไม่สำเร็จ', 'ไม่พบ ID ของรายการ')
     if (!confirm(`ลบ Log PM ของ ${row.Machine_KI || row.RecordID || 'รายการนี้'}?`)) return
@@ -144,9 +160,11 @@ export default function PMLog() {
                 <td>{row.User || '—'}</td>
                 <td className="text-xs max-w-[220px] truncate" style={{color:'var(--text-400)'}}>{row.Comment || '—'}</td>
                 <td>
-                  <button className="btn-danger py-1 px-2 text-xs" onClick={() => deleteLog(row)} title="ลบ Log PM">
-                    <Trash2 size={12}/>
-                  </button>
+                  {canDelete && (
+                    <button className="btn-danger py-1 px-2 text-xs" onClick={() => deleteLog(row)} title="ลบ Log PM">
+                      <Trash2 size={12}/>
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}

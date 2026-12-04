@@ -162,11 +162,44 @@ export function calculatePOTotals(items = []) {
   return { totalQty, totalAmount }
 }
 
+export function getPOItemApplyKey(item = {}, po = {}) {
+  const code = String(item?.Part_Code || '').trim()
+  if (!code) return ''
+  const loc = String(item?.Location_Store || item?.Warehouse || po?.Location_Store || po?.Warehouse || '').trim()
+  return loc ? `${code}::${loc}` : code
+}
+
+export function parsePOAppliedKey(key = '') {
+  const raw = String(key || '').trim()
+  const sep = raw.indexOf('::')
+  if (sep >= 0) {
+    return {
+      partCode: raw.slice(0, sep).trim(),
+      locationStore: raw.slice(sep + 2).trim(),
+    }
+  }
+  return { partCode: raw, locationStore: '' }
+}
+
+export function getItemAppliedInfo(appliedItems = {}, item = {}, po = {}) {
+  const compositeKey = getPOItemApplyKey(item, po)
+  const legacyKey = String(item?.Part_Code || '').trim()
+  if (compositeKey && appliedItems[compositeKey] !== undefined) {
+    return { key: compositeKey, qty: toNumber(appliedItems[compositeKey]) }
+  }
+  if (legacyKey && appliedItems[legacyKey] !== undefined) {
+    return { key: legacyKey, qty: toNumber(appliedItems[legacyKey]) }
+  }
+  return { key: compositeKey || legacyKey, qty: 0 }
+}
+
 export function StatusPill({ value, row }) {
   const cfg = STATUS_CFG[value] || {}
   const appliedItems = row ? getPOAppliedItems(row) : {}
   const items = row ? parsePOItems(row) : []
-  const appliedCount = Object.keys(appliedItems).filter((k) => toNumber(appliedItems[k]) > 0).length
+  const appliedCount = items.length > 0
+    ? items.filter((it) => getItemAppliedInfo(appliedItems, it, row).qty > 0).length
+    : Object.keys(appliedItems).filter((k) => toNumber(appliedItems[k]) > 0).length
   const totalCount = items.length
 
   const isPartial = value === 'ORDERED' && totalCount > 0 && appliedCount > 0 && appliedCount < totalCount
@@ -393,18 +426,32 @@ export function buildQuickReceivePayload({ po, receivedDate, note = '', selected
   const cleanNote = stripHiddenNoteMeta(po.Note || '')
   const previouslyApplied = getPOAppliedItems(po)
 
-  const allCodes = items.map((it) => String(it.Part_Code || '').trim()).filter(Boolean)
+  const itemKeys = items
+    .map((it) => ({
+      applyKey: getPOItemApplyKey(it, po),
+      code: String(it.Part_Code || '').trim(),
+      appliedQty: getItemAppliedInfo(previouslyApplied, it, po).qty,
+    }))
+    .filter((entry) => Boolean(entry.applyKey))
 
-  const effectiveSelectedCodes = Array.isArray(selectedItemCodes)
-    ? selectedItemCodes.map((c) => String(c).trim()).filter(Boolean)
-    : allCodes.filter((c) => !previouslyApplied[c] || previouslyApplied[c] <= 0)
+  const allCodes = itemKeys.map((entry) => entry.applyKey)
 
-  const combinedReceivedCodes = new Set([
-    ...Object.keys(previouslyApplied).filter((k) => previouslyApplied[k] > 0),
-    ...effectiveSelectedCodes,
-  ])
+  let effectiveSelectedCodes
+  if (Array.isArray(selectedItemCodes)) {
+    const selectedSet = new Set(selectedItemCodes.map((c) => String(c).trim()).filter(Boolean))
+    effectiveSelectedCodes = itemKeys
+      .filter((entry) => selectedSet.has(entry.applyKey) || selectedSet.has(entry.code))
+      .map((entry) => entry.applyKey)
+  } else {
+    effectiveSelectedCodes = itemKeys
+      .filter((entry) => !entry.appliedQty || entry.appliedQty <= 0)
+      .map((entry) => entry.applyKey)
+  }
 
-  const isAllReceived = allCodes.length > 0 && allCodes.every((c) => combinedReceivedCodes.has(c))
+  const effectiveSet = new Set(effectiveSelectedCodes)
+  const isAllReceived =
+    itemKeys.length > 0 &&
+    itemKeys.every((entry) => entry.appliedQty > 0 || effectiveSet.has(entry.applyKey))
   const isPartial = !isAllReceived && effectiveSelectedCodes.length > 0
 
   let summaryText = ''
@@ -499,6 +546,7 @@ export async function ensureMissingSparePartsForPO({
   sparePartApi,
   existingParts = [],
   poImageUrl = '',
+  operations = null,
 } = {}) {
   const catalogList = [...(Array.isArray(existingParts) ? existingParts : [])]
   const resolvedItems = []
@@ -517,6 +565,10 @@ export async function ensureMissingSparePartsForPO({
     if (code && sparePartApi && isNewCatalogPOItem(normalizedItem, catalogList)) {
       const payload = buildAutoSparePartFromPOItem(normalizedItem, form, { imageUrl: poImageUrl })
       const created = await sparePartApi.create(payload)
+      const createdId = created?.id || created?._id
+      if (Array.isArray(operations) && createdId) {
+        operations.push({ kind: 'createPart', id: createdId })
+      }
       catalogList.push(created || payload)
       createdCount += 1
     }

@@ -5,6 +5,8 @@ import {
   normalizeSerial,
   normalizeMachine,
   NEEDLE_IMAGE_FOLDER,
+  parseNeedleImages,
+  resolveNeedleCounterDiff,
 } from './needleConditionParts.jsx'
 
 // Characterization tests (plan Task 7): lock the extracted parts exactly
@@ -54,5 +56,18 @@ describe('needle condition parts', () => {
     )
 
     expect(screen.getByText('คลิกดูรูป')).toBeInTheDocument()
+  })
+
+  it('parses D1 serialized JSON array images and handles string/object/empty inputs uniformly', () => {
+    expect(parseNeedleImages('["https://a.jpg","https://b.jpg"]')).toEqual(['https://a.jpg', 'https://b.jpg'])
+    expect(parseNeedleImages(['https://a.jpg'])).toEqual(['https://a.jpg'])
+    expect(parseNeedleImages('https://solo.jpg')).toEqual(['https://solo.jpg'])
+    expect(parseNeedleImages('')).toEqual([])
+  })
+
+  it('prefers counter_diff over legacy counter_total when computing cycle difference', () => {
+    expect(resolveNeedleCounterDiff({ counter: 2000, counter_prev: 1500, counter_diff: 500, counter_total: 0 })).toBe(500)
+    expect(resolveNeedleCounterDiff({ counter: 2000, counter_prev: 1500 })).toBe(500)
+    expect(resolveNeedleCounterDiff({ counter: 500, counter_total: 500 })).toBe(500)
   })
 })

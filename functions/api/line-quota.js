@@ -3,24 +3,23 @@
 // Directly retrieves channel_access_token from D1 (appconfigs: line_settings)
 // Guarantees zero credential leaks and calculates real-time usage metrics.
 import {
+  corsHeaders,
+  getBearerToken,
+  verifyAuthToken,
+} from './_auth.js'
+import {
   sendLinePush,
   resolveSupervisorPersonalLineIdServer,
 } from './line-dispatch.js'
-
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-}
 
 const LINE_QUOTA_API = 'https://api.line.me/v2/bot/message/quota'
 const LINE_CONSUMPTION_API = 'https://api.line.me/v2/bot/message/quota/consumption'
 const LINE_BOT_INFO_API = 'https://api.line.me/v2/bot/info'
 
-export async function onRequestOptions() {
+export async function onRequestOptions(context) {
   return new Response(null, {
     status: 204,
-    headers: CORS_HEADERS,
+    headers: corsHeaders(context?.request),
   })
 }
 
@@ -213,8 +212,22 @@ export function buildQuotaAlertFlexMessage({ stats, appBaseUrl = '', isTest = fa
  */
 export async function onRequestGet({ request, env }) {
   const jsonHeaders = {
-    ...CORS_HEADERS,
+    ...corsHeaders(request),
     'Content-Type': 'application/json',
+  }
+
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }),
+      { status: 401, headers: jsonHeaders }
+    )
+  }
+  if (auth.role !== 'admin') {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Forbidden: admin access required' }),
+      { status: 403, headers: jsonHeaders }
+    )
   }
 
   try {
@@ -312,8 +325,22 @@ export async function onRequestGet({ request, env }) {
  */
 export async function onRequestPost({ request, env }) {
   const jsonHeaders = {
-    ...CORS_HEADERS,
+    ...corsHeaders(request),
     'Content-Type': 'application/json',
+  }
+
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }),
+      { status: 401, headers: jsonHeaders }
+    )
+  }
+  if (auth.role !== 'admin') {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Forbidden: admin access required' }),
+      { status: 403, headers: jsonHeaders }
+    )
   }
 
   try {

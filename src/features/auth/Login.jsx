@@ -54,6 +54,20 @@ export default function Login() {
       try {
         const res = await fetch(`/api/auth/line/login?check_session=${encodeURIComponent(qrSessionCode)}`)
         const data = await res.json().catch(() => ({}))
+        if (!active) return
+
+        if (res.status === 410 || res.status === 404 || data?.status === 'expired') {
+          clearInterval(timer)
+          setQrSessionCode('')
+          setQrError('QR Code หมดอายุแล้ว กรุณากด "สร้าง QR Code ใหม่"')
+          return
+        }
+        if (res.status === 403 || data?.status === 'inactive') {
+          clearInterval(timer)
+          setQrSessionCode('')
+          setQrError(data?.error || 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+          return
+        }
         if (data?.ok && data.status === 'authenticated' && data.token && data.user) {
           clearInterval(timer)
           if (typeof loginWithToken === 'function') {

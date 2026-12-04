@@ -104,13 +104,18 @@ function matchFilter(row, col, value) {
   const type = col.filter?.type || 'text'
 
   if (type === 'select') {
+    const rawStr = normalizeText(raw)
+    const rawTokens = rawStr.split(/[,;|/]+/).map((t) => t.trim()).filter(Boolean)
     if (Array.isArray(value)) {
       if (value.length === 0) return true
-      return value.some((v) => normalizeText(raw).includes(normalizeText(v)))
+      return value.some((v) => {
+        const target = normalizeText(v)
+        return rawStr === target || rawTokens.includes(target)
+      })
     }
     const valStr = normalizeText(value)
     if (!valStr) return true
-    return normalizeText(raw).includes(valStr)
+    return rawStr.includes(valStr)
   }
 
   if (type === 'number') {

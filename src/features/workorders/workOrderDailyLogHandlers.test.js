@@ -238,7 +238,14 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(afterDelete.EndTime).toBe('')
     expect(afterDelete.EndTimestamp).toBe('')
     expect(afterDelete.DateEnd).toBe('')
+    expect(afterDelete.WorkingDurationText).toBe('')
+    expect(afterDelete.WorkingHoursDecimal).toBeNull()
+    expect(afterDelete.Duration).toBeNull()
     expect(Array.isArray(afterDelete.StatusHistory)).toBe(true)
+
+    // Backdated completion aligns EndTimestamp/DateEnd with dailyLogDate instead of wall-clock today
+    expect(afterSave.EndDate).toBe('2026-11-12')
+    expect(new Date(afterSave.EndTimestamp).toISOString().slice(0, 10)).toMatch(/^2026-11-1[12]$/)
   })
 
   it('save: enforces canEdit and canUserCompleteJob RBAC locks cleanly', async () => {

@@ -991,15 +991,18 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
               status_history: nextHist,
             })
           : undefined
-        const { data } = await updateRepairRequest(targetId, {
+        if (cancelled || submitLockRef.current) return
+        const autoPayload = {
           status: 'IN_PROGRESS',
           technician_name: techName,
           ...(encodedProblem ? { problem_description: encodedProblem } : {}),
           updated_at: nowIso,
-        })
-        if (cancelled) return
-        if (!String(tech || '').trim() && techName) {
-          setTech(techName)
+        }
+        Object.defineProperty(autoPayload, '__expectedStatus', { value: 'APPROVED', enumerable: false })
+        const { data } = await updateRepairRequest(targetId, autoPayload)
+        if (cancelled || submitLockRef.current) return
+        if (techName) {
+          setTech((prev) => (String(prev || '').trim() ? prev : techName))
         }
         const nextRecord = {
           ...request,
@@ -1177,6 +1180,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         parts_used: partsSummary,
         completed_at: nowIso,
         completed_by: tech.trim(),
+        ...(tech.trim() ? { technician_name: tech.trim() } : {}),
         interruption_logs: closedInterruptions,
         gross_duration_hours: grossHours,
         sunday_duration_hours: submitDuration.sundayHoursDecimal,

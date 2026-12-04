@@ -16,6 +16,7 @@ import {
   generateNextUniquePartCode,
   getPartStockStatus,
   resolveLatestPartRecord,
+  rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
 import {
@@ -23,6 +24,7 @@ import {
   buildPurchasePayload,
   createEmptyPOItem,
   ensureMissingSparePartsForPO,
+  getPOItemApplyKey,
   isNewCatalogPOItem,
 } from '../../features/purchasing/purchaseOrderUtils.jsx'
 import { WAREHOUSE_OPTIONS } from '../../features/stock/stockMovementHelpers.jsx'
@@ -61,6 +63,7 @@ async function applyImmediateReceiptToSparePart({
   supplier,
   catalogList,
   performedBy,
+  operations = null,
 }) {
   const targetLoc = String(item?.Location_Store || '').trim()
   const matched =
@@ -85,8 +88,11 @@ async function applyImmediateReceiptToSparePart({
     Stock_Qty: after,
     Status: nextStatus,
   })
+  if (Array.isArray(operations)) {
+    operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...latestPart, id: targetId } })
+  }
 
-  await StockTxnAPI.create(
+  const createdTxn = await StockTxnAPI.create(
     buildStockTxnRecord({
       txnType: 'RECEIVE',
       part: latestPart,
@@ -101,9 +107,13 @@ async function applyImmediateReceiptToSparePart({
       date: new Date(),
     })
   )
+  const createdTxnId = createdTxn?.id || createdTxn?._id
+  if (Array.isArray(operations) && createdTxnId) {
+    operations.push({ kind: 'createTxn', id: createdTxnId })
+  }
 }
 
-async function persistQuickPurchaseOrder({
+export async function persistQuickPurchaseOrder({
   formState,
   existingParts,
   totalAmount,
@@ -133,49 +143,63 @@ async function persistQuickPurchaseOrder({
     Category: formState.category || 'อะไหล่',
   }
 
-  const { updatedItems, createdCount, catalogList } = await ensureMissingSparePartsForPO({
-    items: [poItem],
-    form: poFormMeta,
-    sparePartApi: SparePartAPI,
-    existingParts: liveParts,
-  })
-
-  const finalItem = updatedItems[0]
-  const isImmediateReceive = formState.status === 'RECEIVED'
-
-  if (isImmediateReceive) {
-    await applyImmediateReceiptToSparePart({
-      item: finalItem,
-      poNumber: poFormMeta.PO_Number,
-      supplier: poFormMeta.Supplier,
-      catalogList,
-      performedBy,
+  const rollbackOps = []
+  try {
+    const { updatedItems, createdCount, catalogList } = await ensureMissingSparePartsForPO({
+      items: [poItem],
+      form: poFormMeta,
+      sparePartApi: SparePartAPI,
+      existingParts: liveParts,
+      operations: rollbackOps,
     })
+
+    const finalItem = updatedItems[0]
+    const isImmediateReceive = formState.status === 'RECEIVED'
+
+    if (isImmediateReceive) {
+      await applyImmediateReceiptToSparePart({
+        item: finalItem,
+        poNumber: poFormMeta.PO_Number,
+        supplier: poFormMeta.Supplier,
+        catalogList,
+        performedBy,
+        operations: rollbackOps,
+      })
+    }
+
+    const poPayload = buildPurchasePayload({
+      PO_Number: poFormMeta.PO_Number,
+      Status: isImmediateReceive ? 'RECEIVED' : 'ORDERED',
+      Order_Date: todayStr,
+      Received_Date: isImmediateReceive ? todayStr : '',
+      LastUpdated: todayStr,
+      Supplier: poFormMeta.Supplier,
+      Category: finalItem.Category,
+      Part_Code: finalItem.Part_Code,
+      Part_Name_EN: finalItem.Part_Name_EN,
+      Items: [finalItem],
+      Note: appendPOMetaToNote(formState.note.trim(), {
+        category: finalItem.Category,
+        partCode: finalItem.Part_Code,
+        partName: finalItem.Part_Name_EN,
+        appliedQty: isImmediateReceive ? qtyNum : 0,
+        appliedPartCode: isImmediateReceive ? finalItem.Part_Code : '',
+        appliedItems: isImmediateReceive
+          ? JSON.stringify({ [getPOItemApplyKey(finalItem, poFormMeta) || finalItem.Part_Code]: qtyNum })
+          : '',
+      }),
+    })
+
+    const savedPO = await PurchaseOrderAPI.create(poPayload)
+    return { savedPO, finalItem, poNumber: poFormMeta.PO_Number, qtyNum, createdCount, isImmediateReceive }
+  } catch (err) {
+    await rollbackInventoryOperations({
+      sparePartApi: SparePartAPI,
+      stockTxnApi: StockTxnAPI,
+      operations: rollbackOps,
+    })
+    throw err
   }
-
-  const poPayload = buildPurchasePayload({
-    PO_Number: poFormMeta.PO_Number,
-    Status: isImmediateReceive ? 'RECEIVED' : 'ORDERED',
-    Order_Date: todayStr,
-    Received_Date: isImmediateReceive ? todayStr : '',
-    LastUpdated: todayStr,
-    Supplier: poFormMeta.Supplier,
-    Category: finalItem.Category,
-    Part_Code: finalItem.Part_Code,
-    Part_Name_EN: finalItem.Part_Name_EN,
-    Items: [finalItem],
-    Note: appendPOMetaToNote(formState.note.trim(), {
-      category: finalItem.Category,
-      partCode: finalItem.Part_Code,
-      partName: finalItem.Part_Name_EN,
-      appliedQty: isImmediateReceive ? qtyNum : 0,
-      appliedPartCode: isImmediateReceive ? finalItem.Part_Code : '',
-      appliedItems: isImmediateReceive ? JSON.stringify({ [finalItem.Part_Code]: qtyNum }) : '',
-    }),
-  })
-
-  const savedPO = await PurchaseOrderAPI.create(poPayload)
-  return { savedPO, finalItem, poNumber: poFormMeta.PO_Number, qtyNum, createdCount, isImmediateReceive }
 }
 
 export default function QuickSparePartPurchaseModal({
@@ -202,9 +226,10 @@ export default function QuickSparePartPurchaseModal({
     return (Array.isArray(existingParts) ? existingParts : []).map((p) => {
       const code = p.Part_Code || ''
       const name = p.Part_Name_EN || p.Part_Name_TH || ''
-      const loc = p.Location_Store ? ` [${p.Location_Store}]` : ''
+      const rawLoc = String(p.Location_Store || '').trim()
+      const loc = rawLoc ? ` [${rawLoc}]` : ''
       return {
-        value: name || code,
+        value: code ? `${code}::${rawLoc}` : (name || ''),
         label: `${code} · ${name}${loc} (เหลือ ${toNumber(p.Stock_Qty)} ${p.Unit || ''})`,
       }
     })
@@ -226,12 +251,28 @@ export default function QuickSparePartPurchaseModal({
   const totalAmount = toNumber(formState.qty) * toNumber(formState.unitPrice)
 
   const handleSelectOrTypePartName = (rawName) => {
-    const name = String(rawName || '').trim()
-    const matched = name ? findMatchingSparePart(existingParts, name, formState.locationStore) : null
+    const rawStr = String(rawName || '').trim()
+    let matched = null
+    let displayName = rawStr
+    if (rawStr.includes('::')) {
+      const sep = rawStr.indexOf('::')
+      const selCode = rawStr.slice(0, sep).trim().toLowerCase()
+      const selLoc = rawStr.slice(sep + 2).trim().toLowerCase()
+      matched = (Array.isArray(existingParts) ? existingParts : []).find(
+        (p) =>
+          String(p.Part_Code || '').trim().toLowerCase() === selCode &&
+          String(p.Location_Store || '').trim().toLowerCase() === selLoc
+      ) || null
+      if (matched) {
+        displayName = matched.Part_Name_EN || matched.Part_Name_TH || matched.Part_Code || rawStr
+      }
+    } else if (rawStr) {
+      matched = findMatchingSparePart(existingParts, rawStr, formState.locationStore)
+    }
     if (matched) {
       setFormState((prev) => ({
         ...prev,
-        partName: matched.Part_Name_EN || matched.Part_Name_TH || name,
+        partName: matched.Part_Name_EN || matched.Part_Name_TH || displayName,
         partCode: matched.Part_Code || prev.partCode,
         category: matched.Category || prev.category,
         unit: matched.Unit || prev.unit,
@@ -245,7 +286,7 @@ export default function QuickSparePartPurchaseModal({
     setFormState((prev) => ({
       ...prev,
       partName: rawName,
-      partCode: prev.partCode || (name ? generateNextUniquePartCode(existingParts, []) : ''),
+      partCode: prev.partCode || (rawStr ? generateNextUniquePartCode(existingParts, []) : ''),
     }))
   }
 

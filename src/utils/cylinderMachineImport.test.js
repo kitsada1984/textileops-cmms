@@ -201,6 +201,17 @@ describe('cylinderMachineImport utility', () => {
       expect(analysis.totalCandidates).toBe(2)
     })
 
+    it('does not hijack swapped cylinders matched only by temporary NewMC', () => {
+      const machines = [{ id: 'm1', Mc: 'MC-TARGET', Serial_OLD: '99999' }]
+      const cylinders = [
+        { id: 'c-swapped', Standard: 'MC-ORIG', NewMC: 'MC-TARGET', Status_Now: 'SWAPPED', Serial_OLD: '11111' },
+      ]
+      const analysis = analyzeMachinesForCylinderImport(machines, cylinders)
+      expect(analysis.toUpdate).toHaveLength(0)
+      expect(analysis.toInsert).toHaveLength(1)
+      expect(analysis.toInsert[0].payload.Serial_OLD).toBe('99999')
+    })
+
     it('returns empty analysis for invalid inputs', () => {
       expect(analyzeMachinesForCylinderImport(null, null)).toEqual({
         toInsert: [],

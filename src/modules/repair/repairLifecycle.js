@@ -143,10 +143,10 @@ function emitRepairTableChange(eventType, payload = {}) {
 export async function createRepairRequest(rawPayload, options = {}) {
   const { cylinder = null, skipNotification = false } = options
   const isEasy = rawPayload.repair_type === 'EASY' || rawPayload.status === 'APPROVED'
-  const preparedPayload = isEasy && (!rawPayload.status || rawPayload.status === 'PENDING')
+  const preparedPayload = isEasy
     ? {
         ...rawPayload,
-        status: 'APPROVED',
+        status: !rawPayload.status || rawPayload.status === 'PENDING' ? 'APPROVED' : rawPayload.status,
         approved_by: rawPayload.approved_by || 'ผู้แจ้งซ่อม (งานง่าย)',
         approved_at: rawPayload.approved_at || new Date().toISOString(),
       }
@@ -160,9 +160,9 @@ export async function createRepairRequest(rawPayload, options = {}) {
     ...(insertedData || {}),
     repair_type: rawPayload.repair_type || (isEasy ? 'EASY' : 'COMPLEX'),
     Design: rawPayload.Design || insertedData?.Design,
-    KI: rawPayload.KI || insertedData?.KI,
-    roll_no: rawPayload.roll_no || insertedData?.roll_no,
-    machine_mc: cylinder?.NewMC || rawPayload.machine_mc || insertedData?.machine_mc,
+    KI: rawPayload.KI ?? insertedData?.KI,
+    roll_no: rawPayload.roll_no ?? insertedData?.roll_no,
+    machine_mc: rawPayload.machine_mc || insertedData?.machine_mc || cylinder?.NewMC,
     cylinder_serial: rawPayload.cylinder_serial || cylinder?.Serial_NOW || insertedData?.cylinder_serial,
     technician_name: isEasy ? (rawPayload.technician_name || insertedData?.technician_name) : insertedData?.technician_name,
     status: insertedData?.status || preparedPayload.status || (isEasy ? 'APPROVED' : 'PENDING'),
@@ -179,6 +179,31 @@ export async function createRepairRequest(rawPayload, options = {}) {
   }
 
   return { ok: true, data: normalized, effectivePayload }
+}
+
+async function persistEncodedStatusHistory(updatedData, idField, id, targetStatus, { nowIso, techNames }) {
+  if (!updatedData?.problem_description && !updatedData?.raw_problem_description) return undefined
+  const existingNorm = normalizeRepairRecord(updatedData)
+  const nextHist = appendStatusHistoryEntry(parseStatusHistory(updatedData), targetStatus, {
+    nowIso,
+    techNames,
+  })
+  const encoded = encodeRepairProblemDescription(existingNorm.problem_description || '', {
+    Design: existingNorm.Design,
+    KI: existingNorm.KI,
+    roll_no: existingNorm.roll_no,
+    priority: existingNorm.priority,
+    repair_type: existingNorm.repair_type,
+    problem_cause: existingNorm.problem_cause,
+    status_history: nextHist,
+  })
+  try {
+    await runWithSchemaRetry({ problem_description: encoded }, (p) => {
+      const q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id).select()
+      return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+    })
+  } catch {}
+  return encoded
 }
 
 /**
@@ -204,13 +229,23 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
   const idField = isReqNo ? 'request_no' : 'id'
 
   const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
-    const q = db.from('repair_requests').update(p).eq(idField, id).select()
+    const q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id).select()
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
+  if (!updatedData) {
+    throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
+  }
+
+  const resolvedProblemDesc = await persistEncodedStatusHistory(updatedData, idField, id, status, {
+    nowIso: payload.approved_at,
+    techNames: payload.technician_name || '',
+  })
+
   const normalized = normalizeRepairRecord({
-    ...(updatedData || {}),
+    ...updatedData,
     ...payload,
+    ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
 
   emitRepairTableChange('UPDATE', { new: normalized })
@@ -252,6 +287,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     net_working_hours: isCompleted ? (completionPayload.net_working_hours ?? null) : null,
     ...(completionPayload.machine_mc ? { machine_mc: completionPayload.machine_mc } : {}),
     ...(completionPayload.cylinder_serial ? { cylinder_serial: completionPayload.cylinder_serial } : {}),
+    ...(completionPayload.technician_name !== undefined ? { technician_name: String(completionPayload.technician_name || '').trim() } : {}),
     ...(completionPayload.problem_description ? { problem_description: completionPayload.problem_description } : {}),
     ...(isClosed ? {} : { updated_at: new Date().toISOString() }),
   }
@@ -260,30 +296,24 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   const idField = isReqNo ? 'request_no' : 'id'
 
   const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
-    const q = db.from('repair_requests').update(p).eq(idField, id).select()
+    const q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id).select()
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
+  if (!updatedData) {
+    throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
+  }
+
   let resolvedProblemDesc = completionPayload.problem_description
-  if (!resolvedProblemDesc && (updatedData?.problem_description || updatedData?.raw_problem_description)) {
-    const existingNorm = normalizeRepairRecord(updatedData)
-    const nextHist = appendStatusHistoryEntry(parseStatusHistory(updatedData), targetRepairStatus, {
+  if (!resolvedProblemDesc) {
+    resolvedProblemDesc = await persistEncodedStatusHistory(updatedData, idField, id, targetRepairStatus, {
       nowIso,
       techNames: payload.completed_by || updatedData.technician_name || '',
-    })
-    resolvedProblemDesc = encodeRepairProblemDescription(existingNorm.problem_description || '', {
-      Design: existingNorm.Design,
-      KI: existingNorm.KI,
-      roll_no: existingNorm.roll_no,
-      priority: existingNorm.priority,
-      repair_type: existingNorm.repair_type,
-      problem_cause: existingNorm.problem_cause,
-      status_history: nextHist,
     })
   }
 
   const normalized = normalizeRepairRecord({
-    ...(updatedData || {}),
+    ...updatedData,
     ...payload,
     ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
@@ -305,19 +335,27 @@ export async function completeRepairRequest(id, completionPayload, options = {})
  * @param {object} updatePayload Update fields
  * @returns {Promise<{ ok: boolean, data: object }>}
  */
-export async function updateRepairRequest(id, updatePayload) {
+export async function updateRepairRequest(id, updatePayload, options = {}) {
+  const { skipNotification = false, expectedStatus = updatePayload?.__expectedStatus || null } = options
   const cleanPayload = sanitizeRepairRequestPayload(updatePayload)
   delete cleanPayload.id
 
   const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
   const idField = isReqNo ? 'request_no' : 'id'
 
-  const { data: updatedData } = await runWithSchemaRetry(cleanPayload, (p) =>
-    db.from('repair_requests').update(p).eq(idField, id).select().single()
-  )
+  const { data: updatedData } = await runWithSchemaRetry(cleanPayload, (p) => {
+    let q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id)
+    if (expectedStatus) q = q.eq('status', expectedStatus)
+    q = q.select()
+    return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+  })
+
+  if (!updatedData) {
+    throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
+  }
 
   const normalized = normalizeRepairRecord({
-    ...(updatedData || {}),
+    ...updatedData,
     ...updatePayload,
   })
 
@@ -465,8 +503,10 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
       ? savedRecord.technician_name
       : (fallback.technician_name || (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : ''))
   const cleanTechName = techName || (targetStatus === 'COMPLETED' ? (savedRecord.completed_by || fallback.completed_by || 'ช่างซ่อมบำรุง') : '')
-  const startIso = savedRecord.approved_at || savedRecord.created_at || existingWo?.StartTime || existingWo?.DateStart || new Date().toISOString()
-  const endIso = isClosed ? (savedRecord.completed_at || existingWo?.EndTime || existingWo?.DateEnd || new Date().toISOString()) : ''
+  const existingStartTime = existingWo?.StartTime && !/^\d{1,2}:\d{2}(:\d{2})?$/.test(String(existingWo.StartTime).trim()) ? existingWo.StartTime : ''
+  const existingEndTime = existingWo?.EndTime && !/^\d{1,2}:\d{2}(:\d{2})?$/.test(String(existingWo.EndTime).trim()) ? existingWo.EndTime : ''
+  const startIso = savedRecord.approved_at || savedRecord.created_at || existingWo?.StartTimestamp || existingWo?.DateStart || existingStartTime || new Date().toISOString()
+  const endIso = isClosed ? (savedRecord.completed_at || existingWo?.EndTimestamp || existingWo?.DateEnd || existingEndTime || new Date().toISOString()) : ''
   const existingMeta = existingWo ? parseCommentJson(existingWo.Comment) : null
   const computedDuration = durationHoursBetween(startIso, endIso)
   const rawNetHours = savedRecord.net_working_hours ?? existingMeta?.net_working_hours ?? (Number.isFinite(computedDuration) ? computedDuration : 0)
@@ -673,11 +713,27 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
     if (!targetRepair.completed_at) patch.completed_at = endIso
     const compBy = workOrder.CompletedBy || workOrder.UpdatedBy || 'ช่างประจำกะ'
     if (!targetRepair.completed_by) patch.completed_by = compBy
-    if (workOrder.WorkingHoursDecimal != null && !targetRepair.net_working_hours) {
-      patch.net_working_hours = parseFloat(workOrder.WorkingHoursDecimal) || 0
+    if (workOrder.WorkingHoursDecimal != null) {
+      const nextHours = parseFloat(workOrder.WorkingHoursDecimal) || 0
+      if (targetRepair.net_working_hours !== nextHours) {
+        patch.net_working_hours = nextHours
+      }
     }
-  } else if (wasCompleted && nextStatus && !nextIsFinished && targetRepair.completed_at) {
+  } else if (
+    wasCompleted &&
+    nextStatus &&
+    !nextIsFinished &&
+    (targetRepair.completed_at ||
+      targetRepair.completed_by ||
+      targetRepair.gross_duration_hours != null ||
+      targetRepair.net_working_hours != null)
+  ) {
     patch.completed_at = null
+    patch.completed_by = null
+    patch.gross_duration_hours = null
+    patch.sunday_duration_hours = null
+    patch.lost_duration_hours = null
+    patch.net_working_hours = null
   }
 
   // Loop guard: exit early if no effective field changed

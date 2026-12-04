@@ -2,7 +2,13 @@
 // Cloudflare Pages Function: LINE Webhook for Instant QR/LINE Login, Auto User Provisioning, and Contact Sync
 // Storage: Cloudflare D1 (users & appconfigs tables)
 
-import { createAuthToken, verifyLineSignature } from './_auth.js'
+import {
+  corsHeaders,
+  createAuthToken,
+  getBearerToken,
+  verifyAuthToken,
+  verifyLineSignature,
+} from './_auth.js'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -219,12 +225,27 @@ export async function onRequestOptions() {
   })
 }
 
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ request, env }) {
+  const reqHeaders = { ...corsHeaders(request), 'Content-Type': 'application/json' }
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) {
+    return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+      status: 401,
+      headers: reqHeaders,
+    })
+  }
+  if (auth.role !== 'admin') {
+    return new Response(JSON.stringify({ ok: false, error: 'Forbidden: admin access required' }), {
+      status: 403,
+      headers: reqHeaders,
+    })
+  }
+
   const db = getDb(env)
   if (!db) {
     return new Response(JSON.stringify({ ok: true, contacts: [] }), {
       status: 200,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: reqHeaders,
     })
   }
 
@@ -261,12 +282,12 @@ export async function onRequestGet({ env }) {
     const mergedContacts = Array.from(contactMap.values())
     return new Response(JSON.stringify({ ok: true, contacts: mergedContacts }), {
       status: 200,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: reqHeaders,
     })
   } catch {
     return new Response(JSON.stringify({ ok: true, contacts: [] }), {
       status: 200,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: reqHeaders,
     })
   }
 }
@@ -426,35 +447,23 @@ export async function onRequestPost({ request, env }) {
 
           if (matchedCode) {
             const existingSession = await getConfigValue(db, `line_login_session_${matchedCode}`)
-            await saveConfigValue(db, `line_login_session_${matchedCode}`, {
-              ...(existingSession || {}),
-              code: matchedCode,
-              status: 'authenticated',
-              token: authToken,
-              user: appUser,
-              created_at: existingSession?.created_at || Date.now(),
-              updated_at: Date.now(),
-            })
-          }
-
-          // Also resolve the latest pending QR session if created within the last 5 minutes
-          const latestPending = await getConfigValue(db, 'line_latest_pending_session')
-          if (
-            latestPending?.code &&
-            latestPending.status === 'pending' &&
-            Date.now() - (latestPending.created_at || 0) < 5 * 60 * 1000
-          ) {
-            await saveConfigValue(db, `line_login_session_${latestPending.code}`, {
-              ...latestPending,
-              status: 'authenticated',
-              token: authToken,
-              user: appUser,
-              updated_at: Date.now(),
-            })
-            await saveConfigValue(db, 'line_latest_pending_session', {
-              ...latestPending,
-              status: 'authenticated',
-            })
+            const isExistingExpired =
+              Boolean(existingSession?.created_at) &&
+              Date.now() - Number(existingSession.created_at) > 10 * 60 * 1000
+            const canBindSession = Boolean(
+              existingSession && existingSession.status === 'pending' && !isExistingExpired
+            )
+            if (canBindSession) {
+              await saveConfigValue(db, `line_login_session_${matchedCode}`, {
+                ...(existingSession || {}),
+                code: matchedCode,
+                status: 'authenticated',
+                token: authToken,
+                user: appUser,
+                created_at: existingSession?.created_at || Date.now(),
+                updated_at: Date.now(),
+              })
+            }
           }
 
           // Create a 1-click Magic Link token for mobile direct login

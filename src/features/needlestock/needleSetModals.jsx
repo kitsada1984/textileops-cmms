@@ -154,6 +154,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submitting) return
     if (!needleModel.trim()) {
       alert('กรุณาระบุรหัสรุ่นเข็ม')
       return
@@ -180,7 +181,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
         conditionDetail: conditionDetail.trim(),
         status: qtyNum === 0 ? 'หมดสต็อก' : qtyNum <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน',
         quantity: qtyNum,
-        dateRecorded: new Date().toISOString().split('T')[0],
+        dateRecorded: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`,
         inspector: inspector.trim(),
         remarks: remarks.trim(),
         images: uploadedImages,
@@ -600,6 +601,7 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submitting || uploadingImage) return
     if (!currentSet) return
     const qtyNum = parseInt(quantity, 10)
     if (isNaN(qtyNum) || qtyNum < 0) {
@@ -611,14 +613,20 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       setSubmitting(true)
       onLearnValues({ conditionDetail, technician })
 
-      const mergedImages = [...(currentSet.images || []), ...uploadedImages]
+      let latestSet = currentSet
+      try {
+        const fetched = await NeedleSetAPI.getById(currentSet.id || currentSet.setId)
+        if (fetched) latestSet = fetched
+      } catch {}
 
-      const nextRemarks = remarks.trim() || currentSet.remarks
+      const mergedImages = [...(latestSet.images || []), ...uploadedImages]
+
+      const nextRemarks = remarks.trim() || latestSet.remarks
       const nextStatus = qtyNum === 0 ? 'หมดสต็อก' : qtyNum <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
       const nextCond = conditionDetail.trim()
 
       const updatedSet = {
-        ...currentSet,
+        ...latestSet,
         grade,
         Grade: grade,
         conditionDetail: nextCond,
@@ -638,25 +646,29 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       const newLog = {
         id: `LOG-${Date.now()}`,
         logId: `LOG-${Date.now()}`,
-        setId: currentSet.setId,
+        setId: latestSet.setId,
         actionType,
-        oldGrade: currentSet.grade,
+        oldGrade: latestSet.grade,
         newGrade: grade,
         conditionDetail: conditionDetail.trim(),
         quantity: qtyNum,
-        qtyChange: qtyNum - (parseInt(currentSet.quantity, 10) || 0),
+        qtyChange: qtyNum - (parseInt(latestSet.quantity, 10) || 0),
         balanceAfter: qtyNum,
-        dateAction: new Date().toISOString().split('T')[0],
+        dateAction: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`,
         technician: technician.trim(),
         remarks: remarks.trim(),
         images: uploadedImages,
         createdAt: new Date().toISOString(),
       }
 
-      await Promise.all([
-        NeedleSetAPI.update(currentSet.id || currentSet.setId, updatedSet),
-        NeedleHistoryAPI.create(newLog),
-      ])
+      const targetSetId = currentSet.id || currentSet.setId
+      await NeedleSetAPI.update(targetSetId, updatedSet)
+      try {
+        await NeedleHistoryAPI.create(newLog)
+      } catch (histErr) {
+        await NeedleSetAPI.update(targetSetId, latestSet).catch(() => {})
+        throw histErr
+      }
 
       try {
         if (typeof onSuccess === 'function') {

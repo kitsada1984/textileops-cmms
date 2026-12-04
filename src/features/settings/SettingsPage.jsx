@@ -4,14 +4,15 @@ import { LineSettings } from './lineSettings.jsx'
 import { AiVisionSettings } from './aiVisionSettings.jsx'
 import { RepairIssueSettings } from './repairIssueSettings.jsx'
 import { AdminSecurityModal } from './adminSecurityModal.jsx'
-import { db } from '../../api/dbClient'
+import { db, getActiveDbProvider } from '../../api/dbClient'
+import { getAuthToken } from '../../api/d1Client'
 import {
   Save, Database, User, Shield,
   Smartphone, Download, Bell,
   AlertTriangle, KeyRound, Sparkles, ExternalLink, BookOpen
 } from 'lucide-react'
 import { useT } from '../../contexts/LanguageContext'
-import { useAuth, hashPassword } from '../../contexts/AuthContext'
+import { useAuth, hashPassword, hashSaltedPassword } from '../../contexts/AuthContext'
 import { APP_VERSION, APP_BUILD_DATE } from '../../version'
 import { fetchTelegramContacts, loadTelegramSettings, saveTelegramSettings, saveTelegramSettingsDB, loadTelegramSettingsDB, testTelegram } from '../../utils/telegram'
 import { fetchLineContacts, loadLineSettings, saveLineSettingsDB, loadLineSettingsDB, testLineNotification, DEFAULT_LINE_SETTINGS } from '../../utils/line'
@@ -31,6 +32,7 @@ export default function SettingsPage() {
   const { canEdit, canDelete } = usePagePerms('settings')
   const toast = useToast()
   const [counts,     setCounts]     = useState({})
+  const [currentPwd, setCurrentPwd] = useState('')
   const [newPwd,     setNewPwd]     = useState('')
   const [confirmPwd, setConfirmPwd] = useState('')
   const [pwdMsg,     setPwdMsg]     = useState('')
@@ -117,7 +119,11 @@ export default function SettingsPage() {
 
   useEffect(() => {
     ;(async () => {
-      const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+      const { data, error: tgReadErr } = await db
+        .from('appconfigs')
+        .select('value')
+        .eq('key', 'telegram_settings')
+        .maybeSingle()
       if (data?.value) {
         // DB has data — load it
         const cfg = JSON.parse(data.value)
@@ -125,14 +131,14 @@ export default function SettingsPage() {
         if (!cfg.supervisors) cfg.supervisors = []
         if (!cfg.technicians) cfg.technicians = []
         setTg(cfg)
-      } else {
-        // DB empty — sync localStorage → DB immediately
+      } else if (!tgReadErr) {
+        // DB genuinely empty (not read error) — populate state and only seed DB if privileged
         const local = loadTelegramSettings()
         if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
         if (!local.supervisors) local.supervisors = []
         if (!local.technicians) local.technicians = []
         setTg(local)
-        saveTelegramSettingsDB(local)
+        if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
       }
 
       // Load LINE settings from DB
@@ -163,22 +169,65 @@ export default function SettingsPage() {
     reloadCounts()
   })
 
+  const verifySupabasePassword = async (plain, storedHash, storedSalt) => {
+    if (!storedHash) return false
+    const expected = await hashPassword(storedSalt ? `${storedSalt}${plain}` : plain)
+    return expected === storedHash
+  }
+
   const changePassword = async () => {
     setPwdMsg('')
     if (!newPwd) { setPwdMsg(t('set_pwd_req')); return }
     if (newPwd.length < 6) { setPwdMsg(t('set_pwd_short')); return }
     if (newPwd !== confirmPwd) { setPwdMsg('รหัสผ่านไม่ตรงกัน'); return }
+    if (!currentPwd) {
+      setPwdMsg('กรุณาระบุรหัสผ่านปัจจุบัน')
+      return
+    }
 
+    const isD1 = getActiveDbProvider() === 'd1'
     setPwdLoading(true)
     try {
-      const hash = await hashPassword(newPwd)
-      const { error } = await db
-        .from('users')
-        .update({ password_hash: hash })
-        .eq('id', user.id)
+      if (isD1) {
+        const token = getAuthToken()
+        const res = await fetch('/api/d1/auth/change-password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd }),
+        })
+        const result = await res.json().catch(() => ({}))
+        if (!res.ok || !result.ok) {
+          throw new Error(result.error || 'เปลี่ยนรหัสผ่านไม่สำเร็จ')
+        }
+      } else {
+        const { data: userRow, error: readErr } = await db
+          .from('users')
+          .select('id, password_hash, password_salt')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (readErr) throw new Error(readErr.message)
+        const currentOk = await verifySupabasePassword(currentPwd, userRow?.password_hash, userRow?.password_salt)
+        if (!currentOk) throw new Error('รหัสผ่านปัจจุบันไม่ถูกต้อง')
 
-      if (error) throw new Error(error.message)
+        const nextCreds = typeof hashSaltedPassword === 'function'
+          ? await hashSaltedPassword(newPwd)
+          : { salt: null, hash: await hashPassword(newPwd) }
+        const { error } = await db
+          .from('users')
+          .update({
+            password_hash: nextCreds.hash,
+            password_salt: nextCreds.salt,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', user.id)
+
+        if (error) throw new Error(error.message)
+      }
       setPwdMsg(t('set_pwd_ok'))
+      setCurrentPwd('')
       setNewPwd('')
       setConfirmPwd('')
     } catch (e) {
@@ -213,9 +262,13 @@ export default function SettingsPage() {
   }
 
   const handleTestTg = async () => {
-    await saveTelegramSettingsDB(tg)   // save current state first before testing
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
     setTgTesting(true); setTgMsg('')
     try {
+      await saveTelegramSettingsDB(tg)   // save current state first before testing
       const r = await testTelegram()
       setTgMsg(r.ok ? '✓ ส่งข้อความทดสอบสำเร็จ' : `ผิดพลาด: ${r.description || r.error || 'unknown'}`)
     } catch (e) {
@@ -250,10 +303,14 @@ export default function SettingsPage() {
   }
 
   const handleTestLine = async () => {
-    await saveLineSettingsDB(line)
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
     setLineTesting(true)
     setLineMsg('')
     try {
+      await saveLineSettingsDB(line)
       const r = await testLineNotification()
       if (r.ok) {
         setLineIsOk(true)
@@ -293,6 +350,10 @@ export default function SettingsPage() {
   }
 
   const handleSaveGemini = async () => {
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
     setGeminiSaving(true)
     try {
       await saveGeminiConfig({
@@ -387,18 +448,31 @@ export default function SettingsPage() {
 
     setAdminSubmitting(true)
     try {
-      const hash = await hashPassword(adminAuthPwd)
-      const { data, error } = await db
-        .from('users')
-        .select('id, role')
-        .eq('id', user?.id)
-        .eq('password_hash', hash)
-        .maybeSingle()
+      if (getActiveDbProvider() === 'd1') {
+        const res = await fetch('/api/d1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: user?.username, password: adminAuthPwd }),
+        })
+        const result = await res.json().catch(() => ({}))
+        if (!res.ok || !result.ok) {
+          setAdminAuthError('รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง')
+          setAdminSubmitting(false)
+          return
+        }
+      } else {
+        const { data, error } = await db
+          .from('users')
+          .select('id, role, password_hash, password_salt')
+          .eq('id', user?.id)
+          .maybeSingle()
 
-      if (error || !data) {
-        setAdminAuthError('รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง')
-        setAdminSubmitting(false)
-        return
+        const validPwd = data && (await verifySupabasePassword(adminAuthPwd, data.password_hash, data.password_salt))
+        if (error || !validPwd) {
+          setAdminAuthError('รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง')
+          setAdminSubmitting(false)
+          return
+        }
       }
 
       setAdminStep(2)
@@ -553,7 +627,13 @@ export default function SettingsPage() {
       {/* Change password */}
       <SectionCard icon={Shield} title={t('set_change_pwd')}>
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="label">รหัสผ่านปัจจุบัน</label>
+              <input className="input" type="password" value={currentPwd}
+                onChange={e => setCurrentPwd(e.target.value)}
+                placeholder="กรอกรหัสผ่านปัจจุบัน" />
+            </div>
             <div>
               <label className="label">{t('set_pwd_label')}</label>
               <input className="input" type="password" value={newPwd}

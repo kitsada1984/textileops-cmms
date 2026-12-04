@@ -22,6 +22,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { format, isToday, subDays, parseISO } from 'date-fns'
+import { formatSafeDate, parseValidDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { AuditLogAPI } from '../../api/entities'
 import SearchInput from '../../components/ui/SearchInput'
@@ -45,8 +46,8 @@ export default function Logs() {
   // Sort logs: newest first
   const sortedLogs = useMemo(() => {
     return [...data].sort((a, b) => {
-      const dateA = new Date(a.created_date || a.created_at || 0).getTime()
-      const dateB = new Date(b.created_date || b.created_at || 0).getTime()
+      const dateA = parseValidDate(a.created_date || a.created_at)?.getTime() ?? 0
+      const dateB = parseValidDate(b.created_date || b.created_at)?.getTime() ?? 0
       return dateB - dateA
     })
   }, [data])
@@ -83,9 +84,10 @@ export default function Logs() {
         if (!match) return false
       }
 
-      // 2. Module Filter
+      // 2. Module Filter (normalize plural alias CYLINDERS -> CYLINDER)
       if (selectedModule !== 'ALL') {
-        const mod = (l.Module || '').toUpperCase()
+        const rawMod = (l.Module || '').trim().toUpperCase()
+        const mod = rawMod === 'CYLINDERS' ? 'CYLINDER' : rawMod
         if (mod !== selectedModule) return false
       }
 
@@ -104,14 +106,11 @@ export default function Logs() {
       if (dateRange !== 'all') {
         const dateStr = l.created_date || l.created_at
         if (!dateStr) return false
-        try {
-          const logDate = new Date(dateStr)
-          if (dateRange === 'today' && !isToday(logDate)) return false
-          if (dateRange === '7d' && logDate < sevenDaysAgo) return false
-          if (dateRange === '30d' && logDate < thirtyDaysAgo) return false
-        } catch {
-          return false
-        }
+        const logDate = parseValidDate(dateStr)
+        if (!logDate) return false
+        if (dateRange === 'today' && !isToday(logDate)) return false
+        if (dateRange === '7d' && logDate < sevenDaysAgo) return false
+        if (dateRange === '30d' && logDate < thirtyDaysAgo) return false
       }
 
       return true
@@ -150,7 +149,7 @@ export default function Logs() {
     const csvRows = [headers.join(',')]
 
     displayRows.forEach((r) => {
-      const dt = (r.created_date || r.created_at) ? format(new Date(r.created_date || r.created_at), 'yyyy-MM-dd HH:mm:ss') : ''
+      const dt = (r.created_date || r.created_at) ? formatSafeDate(r.created_date || r.created_at, 'yyyy-MM-dd HH:mm:ss', '') : ''
       const escape = (str) => `"${String(str || '').replace(/"/g, '""')}"`
 
       csvRows.push([
@@ -413,7 +412,7 @@ export default function Logs() {
                   border: 'rgba(100,116,139,0.3)',
                 }
                 const rawDate = l.created_date || l.created_at
-                const formattedDate = rawDate ? format(new Date(rawDate), 'dd/MM/yy HH:mm:ss') : '—'
+                const formattedDate = rawDate ? formatSafeDate(rawDate, 'dd/MM/yy HH:mm:ss', '—') : '—'
 
                 return (
                   <tr
@@ -549,7 +548,7 @@ export default function Logs() {
                   </span>
                   <span className="text-xs font-bold font-mono text-slate-800 dark:text-slate-100 mt-1 block">
                     {(inspectLog.created_date || inspectLog.created_at)
-                      ? format(new Date(inspectLog.created_date || inspectLog.created_at), 'dd/MM/yyyy HH:mm:ss')
+                      ? formatSafeDate(inspectLog.created_date || inspectLog.created_at, 'dd/MM/yyyy HH:mm:ss', '—')
                       : '—'}
                   </span>
                 </div>

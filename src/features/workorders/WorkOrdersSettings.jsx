@@ -1,4 +1,5 @@
 import { Check, Target } from 'lucide-react'
+import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Settings tab content moved verbatim from WorkOrders (props only).
 export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSettings, user, canEdit = true }) {
@@ -6,8 +7,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
     setDraftKpi({ ...draftKpi, [key]: e.target.value })
   }
   const normalizeKpiBlur = (key, fallback) => (e) => {
-    const parsed = parseFloat(e.target.value)
-    setDraftKpi({ ...draftKpi, [key]: Number.isFinite(parsed) && parsed > 0 ? parsed : fallback })
+    setDraftKpi({ ...draftKpi, [key]: normalizePositiveKpi(e.target.value, fallback) })
   }
   return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

@@ -114,7 +114,7 @@ export function buildCylinderPayloadFromMachine(machine = {}, existingCylinder =
   return {
     ...base,
     Serial_OLD: serialOld,
-    Serial_NOW: serialOld,
+    Serial_NOW: existingCylinder?.Serial_NOW || serialOld,
     Location: location,
     Type: machine.Type || base.Type || '',
     Manufacturer: machine.Manufacturer || base.Manufacturer || '',
@@ -152,11 +152,15 @@ export function analyzeMachinesForCylinderImport(machines = [], cylinders = []) 
     const sOld = normalizeSerialKey(c?.Serial_OLD)
     if (sOld) cylBySerial.set(sOld, c)
 
+    const cylStatus = String(c?.Status_Now || '').trim().toUpperCase()
+    const isInactiveOrRelocated = ['SWAPPED', 'SCRAP', 'REPAIR'].includes(cylStatus)
+
     const std = normalizeMcKey(c?.Standard)
-    if (std && !cylByMc.has(std)) cylByMc.set(std, c)
+    if (std && !isInactiveOrRelocated && !cylByMc.has(std)) cylByMc.set(std, c)
 
     const newMc = normalizeMcKey(c?.NewMC)
-    if (newMc && !cylByMc.has(newMc)) cylByMc.set(newMc, c)
+    const isSwappedElsewhere = isInactiveOrRelocated || (std && newMc && std !== newMc)
+    if (newMc && !isSwappedElsewhere && !cylByMc.has(newMc)) cylByMc.set(newMc, c)
   })
 
   const toInsert = []

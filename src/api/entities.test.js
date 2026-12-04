@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   normalizeNeedleSet,
   generateCenterCheckDocNo,
@@ -12,6 +12,8 @@ import {
   calculateSlaPerformance,
   normalizeSpareNeedleRequest,
   SpareNeedleRequestAPI,
+  NeedleSetAPI,
+  NeedleHistoryAPI,
 } from './entities'
 
 describe('CenterCheck Entities & Helpers', () => {
@@ -438,5 +440,35 @@ describe('normalizeNeedleSet quantity precedence', () => {
     const located = normalizeNeedleSet({ id: 'NS-7', location: 'GMK1' })
     expect(located.location).toBe('GMK1')
     expect(located.Location).toBe('GMK1')
+  })
+})
+
+describe('SpareNeedleRequestAPI error propagation', () => {
+  it('rethrows 403/429 API errors instead of silently falling back to saveAll', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }))
+    )
+    try {
+      await expect(SpareNeedleRequestAPI.delete('SNR-1')).rejects.toThrow(/Forbidden/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('NeedleSetAPI & NeedleHistoryAPI error propagation', () => {
+  it('throws 403 API errors on create/delete instead of silently succeeding with local mock data', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: '403 Forbidden' }), { status: 403 }))
+    )
+    try {
+      await expect(NeedleSetAPI.create({ code: 'NS-ERR' })).rejects.toThrow(/403|Forbidden/)
+      await expect(NeedleSetAPI.delete('NS-ERR')).rejects.toThrow(/403|Forbidden/)
+      await expect(NeedleHistoryAPI.create({ action: 'ADD' })).rejects.toThrow(/403|Forbidden/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -136,9 +136,17 @@ export function buildSelectableItems(sections, tableData, historyTable, images, 
 export function resolvePrintHeader({ docType, docDate, docNo }) {
   const theme = DOC_THEMES[docType] || DOC_THEMES.general
   const currentDateStr = format(new Date(), 'dd/MM/yyyy HH:mm')
-  const formattedDocDate = docDate
-    ? (String(docDate).includes('/') ? docDate : format(new Date(docDate), 'dd/MM/yyyy'))
-    : format(new Date(), 'dd/MM/yyyy')
+  let formattedDocDate = format(new Date(), 'dd/MM/yyyy')
+  if (docDate) {
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(String(docDate).trim())) {
+      formattedDocDate = docDate
+    } else {
+      const parsed = new Date(docDate)
+      if (!Number.isNaN(parsed.getTime())) {
+        formattedDocDate = format(parsed, 'dd/MM/yyyy')
+      }
+    }
+  }
   const qrValue = typeof window !== 'undefined'
     ? window.location.origin + (docNo ? `?doc=${encodeURIComponent(docNo)}` : '')
     : ''

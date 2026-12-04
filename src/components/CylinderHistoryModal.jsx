@@ -670,6 +670,8 @@ export default function CylinderHistoryModal({
   useEffect(() => {
     if (open) {
       setSelectedItem(null)
+      setSearch('')
+      setActiveTab('auto')
     }
   }, [open, cylinder, machineCode])
 

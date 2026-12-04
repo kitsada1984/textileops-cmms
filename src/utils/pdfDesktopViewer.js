@@ -51,6 +51,15 @@ export function extractCurrentDocumentStyles() {
  * @param {string} [params.customCss=''] - Additional custom CSS
  * @returns {string} Full HTML document string
  */
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 export function buildDesktopViewerHtml({
   title = 'รายงานระบบ CMMS',
   contentHtml = '',
@@ -60,6 +69,10 @@ export function buildDesktopViewerHtml({
   customCss = '',
 }) {
   const isLandscape = orientation === 'landscape'
+  const safeOrientation = isLandscape ? 'landscape' : 'portrait'
+  const safePageSize = pageSize === 'Letter' ? 'Letter' : 'A4'
+  const safeTitle = escapeHtml(title)
+  const safeDocNo = escapeHtml(docNo)
   const targetWidth = isLandscape ? '297mm' : '210mm'
   const targetMinHeight = isLandscape ? '210mm' : '297mm'
   const extractedStyles = extractCurrentDocumentStyles()
@@ -69,7 +82,7 @@ export function buildDesktopViewerHtml({
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=1200, initial-scale=0.85, maximum-scale=3.0, user-scalable=yes">
-  <title>${title}${docNo ? ` [${docNo}]` : ''} - TextileOps CMMS</title>
+  <title>${safeTitle}${safeDocNo ? ` [${safeDocNo}]` : ''} - TextileOps CMMS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;600;700;800;900&display=swap" rel="stylesheet">
@@ -661,7 +674,7 @@ export function buildDesktopViewerHtml({
         display: table-header-group;
       }
       @page {
-        size: ${pageSize} ${orientation};
+        size: ${safePageSize} ${safeOrientation};
         margin: 12mm 10mm;
       }
     }
@@ -672,8 +685,8 @@ export function buildDesktopViewerHtml({
   <header id="desktop-viewer-toolbar">
     <div class="toolbar-brand">
       <span class="toolbar-badge">🖥️ Desktop Layout</span>
-      <h1 class="toolbar-title">${title}</h1>
-      ${docNo ? `<span class="doc-badge">${docNo}</span>` : ''}
+      <h1 class="toolbar-title">${safeTitle}</h1>
+      ${safeDocNo ? `<span class="doc-badge">${safeDocNo}</span>` : ''}
     </div>
 
     <div class="toolbar-actions">
@@ -702,7 +715,7 @@ export function buildDesktopViewerHtml({
       <div class="toolbar-divider"></div>
 
       <button type="button" class="btn-action btn-print" onclick="window.print()">
-        🖨️ พิมพ์เอกสาร / บันทึก PDF (<span id="toolbar-page-size">${pageSize}</span>)
+        🖨️ พิมพ์เอกสาร / บันทึก PDF (<span id="toolbar-page-size">${safePageSize}</span>)
       </button>
       <button type="button" class="btn-action btn-close" onclick="window.close()">
         ✕ ปิดหน้าต่าง
@@ -1255,7 +1268,7 @@ export function buildDesktopViewerHtml({
       var marginCss = currentMargin === 'compact' ? '6mm 6mm' : currentMargin === 'wide' ? '20mm 15mm' : '12mm 10mm';
       var orientCss = currentOrientation;
 
-      styleEl.innerHTML = '@media print { @page { size: ${pageSize} ' + orientCss + ' !important; margin: ' + marginCss + ' !important; } }';
+      styleEl.innerHTML = '@media print { @page { size: ${safePageSize} ' + orientCss + ' !important; margin: ' + marginCss + ' !important; } }';
     }
 
     if (document.readyState === 'loading') {

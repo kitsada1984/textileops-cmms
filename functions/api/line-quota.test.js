@@ -1,5 +1,7 @@
 // functions/api/line-quota.test.js
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import * as authModule from './_auth.js'
+import { ALLOWED_ORIGINS } from './_auth.js'
 import {
   computeLineQuotaStats,
   buildQuotaAlertFlexMessage,
@@ -119,6 +121,7 @@ describe('LINE Quota API Endpoint (onRequestGet)', () => {
   beforeEach(() => {
     mockFetch = vi.fn()
     globalThis.fetch = mockFetch
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u1', role: 'admin' })
   })
 
   afterEach(() => {
@@ -128,7 +131,7 @@ describe('LINE Quota API Endpoint (onRequestGet)', () => {
   it('handles CORS options request', async () => {
     const res = await onRequestOptions()
     expect(res.status).toBe(204)
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*')
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ALLOWED_ORIGINS[0])
   })
 
   it('returns not_configured when no token is set in DB or env', async () => {
@@ -226,6 +229,7 @@ describe('LINE Quota API Endpoint (onRequestPost)', () => {
   beforeEach(() => {
     mockFetch = vi.fn()
     globalThis.fetch = mockFetch
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u1', role: 'admin' })
   })
 
   afterEach(() => {
@@ -281,5 +285,25 @@ describe('LINE Quota API Endpoint (onRequestPost)', () => {
         }),
       })
     )
+  })
+
+  it('rejects unauthenticated and non-admin requests', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce(null)
+    const unauthRes = await onRequestGet({
+      request: new Request('http://localhost/api/line-quota'),
+      env: { DB: {} },
+    })
+    expect(unauthRes.status).toBe(401)
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u2', role: 'technician' })
+    const nonAdminPost = await onRequestPost({
+      request: new Request('http://localhost/api/line-quota', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok' },
+        body: JSON.stringify({ action: 'test_alert' }),
+      }),
+      env: { DB: {} },
+    })
+    expect(nonAdminPost.status).toBe(403)
   })
 })

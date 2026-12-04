@@ -33,9 +33,13 @@ async function executeCountQuery(apiUrl, headers, payload) {
     headers,
     body: JSON.stringify(payload)
   })
+  if (!res.ok) {
+    const { error } = await parseErrorBody(res)
+    return { data: null, count: null, error }
+  }
   const result = await res.json()
-  if (!res.ok || result.error) {
-    return { data: null, count: null, error: { message: result.error || `${res.status} ${res.statusText}` } }
+  if (result.error) {
+    return { data: null, count: null, error: { message: result.error } }
   }
   return { data: null, count: result.count ?? 0, error: null }
 }
@@ -93,6 +97,7 @@ class D1QueryBuilder {
     this.limitCount = null
     this.offsetCount = null
     this.mutationData = null
+    this.mutationOptions = null
     this.onConflictCol = null
     this.isSingle = false
     this.emptyResult = false
@@ -107,15 +112,17 @@ class D1QueryBuilder {
     return this
   }
 
-  insert(data) {
+  insert(data, options = null) {
     this.action = 'insert'
     this.mutationData = data
+    this.mutationOptions = options || null
     return this
   }
 
-  update(data) {
+  update(data, options = null) {
     this.action = 'update'
     this.mutationData = data
+    this.mutationOptions = options || null
     return this
   }
 
@@ -233,7 +240,8 @@ class D1QueryBuilder {
         limit: this.limitCount,
         offset: this.offsetCount,
         data: this.mutationData,
-        onConflict: this.onConflictCol
+        onConflict: this.onConflictCol,
+        ...(this.mutationOptions?.skipNotification ? { skipNotification: true } : {}),
       }
 
       // Supabase-style head count: only the number of rows is needed

@@ -37,6 +37,7 @@ describe('classifyNeedleAction', () => {
 
   it('treats grade inspection as an adjustment', () => {
     expect(classifyNeedleAction('คัดแยก/เปลี่ยนเกรดเข็ม')).toBe('adjust')
+    expect(classifyNeedleAction('เบิกเข็มไปใช้งาน')).toBe('out')
   })
 
   it('falls back to other for unknown or empty values', () => {
@@ -275,5 +276,19 @@ describe('QR spare needle ledger helpers', () => {
         req
       )
     ).toBe(false)
+  })
+
+  it('keeps void ledger qtyChange aligned with clamped balanceAfter', () => {
+    const voidEntry = buildVoidLedgerEntry({
+      log: { id: 'l10', setId: 'NS-1', actionType: 'รับเข้า (Stock In)', qtyChange: 100 },
+      set: { setId: 'NS-1', grade: 'เกรด A', quantity: 40 },
+      technician: 'Tester',
+      reason: 'แก้ยอด',
+      now: new Date(2026, 11, 3, 1, 30, 0),
+    })
+    expect(voidEntry.balanceAfter).toBe(0)
+    expect(voidEntry.qtyChange).toBe(-40)
+    expect(voidEntry.quantity).toBe(40)
+    expect(voidEntry.dateAction).toBe('2026-12-03')
   })
 })

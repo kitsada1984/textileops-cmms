@@ -13,6 +13,8 @@ export function getRepairRequestDate(r) {
 
 export function getRepairRequestYear(r) {
   if (!r) return ''
+  const localDate = getRepairRequestDate(r)
+  if (/^\d{4}/.test(localDate)) return localDate.slice(0, 4)
   const d = r.created_at || r.approved_at || r.completed_at || r.date || ''
   const m = String(d || '').match(/\b(20\d{2}|19\d{2})\b/)
   return m ? m[1] : ''

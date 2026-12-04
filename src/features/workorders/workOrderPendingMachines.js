@@ -175,7 +175,7 @@ export function parseInterruptionTargetFromTitle(taskName = '') {
   if (!taskName) return { reqNo: null, mc: null }
   const reqMatch = String(taskName).match(/RR\d{6}-\d{4}|REQ-[\w-]+/i)
   const mcMatch =
-    String(taskName).match(/\[งานแทรก\]\s*([^:\s]+)/i) ||
+    String(taskName).match(/\[งานแทรก\]\s*([^:\s]+)\s*:/i) ||
     String(taskName).match(/(?:เครื่อง|M\/C|MC)\s*[:\s]*([A-Za-z0-9_-]+)/i)
   return {
     reqNo: reqMatch ? reqMatch[0] : null,

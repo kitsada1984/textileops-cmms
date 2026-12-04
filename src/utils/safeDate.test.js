@@ -24,4 +24,10 @@ describe('safeDate helpers', () => {
     expect(addDaysFormattedSafe('—', 7, 'yyyy-MM-dd', '')).toBe('')
     expect(addDaysFormattedSafe(null, 7, 'yyyy-MM-dd', 'fallback')).toBe('fallback')
   })
+
+  it('parses SQLite CURRENT_TIMESTAMP UTC strings as UTC instead of local time', () => {
+    const parsed = parseValidDate('2026-12-01 01:30:00')
+    expect(parsed).toBeInstanceOf(Date)
+    expect(parsed.toISOString()).toBe('2026-12-01T01:30:00.000Z')
+  })
 })

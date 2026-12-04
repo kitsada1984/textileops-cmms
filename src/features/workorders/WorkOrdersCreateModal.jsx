@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, Plus, Send, Wrench, X } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { WORK_ORDER_STATUS_OPTIONS, isAdminUser } from './workOrderNormalize.js'
+import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { getTechnicianBadgeInfo, getAvailableTechniciansCount } from './workOrderTechAvailability.js'
 import { evaluateKiIntegrity, resolveKiAutofillUpdate } from './kiHistoryLookup.js'
@@ -290,11 +291,17 @@ export function WorkOrdersCreateModal({
                       onChange={(e) => handleStatusChange(e.target.value)}
                       className="select font-semibold"
                     >
-                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.icon} {opt.label}
-                        </option>
-                      ))}
+                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                        const lockComplete =
+                          opt.value === 'COMPLETED' &&
+                          user &&
+                          !canUserCompleteJob({ Technicians: selectedTechs.join(', ') }, user)
+                        return (
+                          <option key={opt.value} value={opt.value} disabled={lockComplete}>
+                            {opt.icon} {opt.label}{lockComplete ? ' (ไม่มีสิทธิ์)' : ''}
+                          </option>
+                        )
+                      })}
                     </select>
                   </div>
                 </div>

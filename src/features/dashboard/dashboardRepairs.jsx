@@ -112,7 +112,7 @@ export function DashboardRepairs({ stats, t, setSelectedRepair, baseUrl }) {
               ))}
               {!stats.pendingRepairsList?.length && (
                 <tr>
-                  <td colSpan={10} className="text-center py-10 text-slate-400">
+                  <td colSpan={13} className="text-center py-10 text-slate-400">
                     <CheckCircle2 size={32} className="mx-auto mb-2 text-emerald-500 opacity-80" />
                     <p className="font-semibold text-slate-600 dark:text-slate-400">ไม่มีงานแจ้งซ่อมค้างในระบบ</p>
                     <p className="text-[11px] mt-0.5 text-slate-400">ทุกรายการได้รับการซ่อมเสร็จสิ้นเรียบร้อยแล้ว</p>

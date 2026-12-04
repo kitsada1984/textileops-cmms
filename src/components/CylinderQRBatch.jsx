@@ -23,12 +23,21 @@ export async function downloadAllQRZip(cylinders, onProgress) {
   const zip = new JSZip()
   const folder = zip.folder('CylinderQR')
   const baseUrl = getAppBaseUrl()
+  const usedNames = new Set()
   for (let i = 0; i < cylinders.length; i++) {
     const c = cylinders[i]
-    const serial = c.Serial_NOW || `CYL_${i + 1}`
-    const qrValue = cfg.useUrl ? `${baseUrl}/repair/${serial}` : serial
+    const serial = c.Serial_NOW || c.Serial_OLD || c.NewMC || `CYL_${i + 1}`
+    const qrValue = cfg.useUrl ? `${baseUrl}/repair/${encodeURIComponent(serial)}` : serial
     const svg = await genSVG(qrValue, cfg.qrSize)
-    folder.file(`${serial.replace(/[^a-zA-Z0-9_-]/g, '_')}.svg`, svg)
+    const safeBase = serial.replace(/[^a-zA-Z0-9_-]/g, '_') || `CYL_${i + 1}`
+    let fileName = `${safeBase}.svg`
+    let suffix = 2
+    while (usedNames.has(fileName)) {
+      fileName = `${safeBase}_${suffix}.svg`
+      suffix++
+    }
+    usedNames.add(fileName)
+    folder.file(fileName, svg)
     onProgress?.(i + 1, cylinders.length)
   }
   const blob = await zip.generateAsync({ type: 'blob' })
@@ -51,8 +60,8 @@ export async function printAllQR(cylinders, onProgress) {
   const items   = []
   for (let i = 0; i < cylinders.length; i++) {
     const c = cylinders[i]
-    const serial  = c.Serial_NOW || `—`
-    const qrValue = cfg.useUrl ? `${baseUrl}/repair/${serial}` : serial
+    const serial  = c.Serial_NOW || c.Serial_OLD || c.NewMC || `—`
+    const qrValue = cfg.useUrl ? `${baseUrl}/repair/${encodeURIComponent(serial)}` : serial
     const svg = await genSVG(qrValue, size)
     const b64 = btoa(unescape(encodeURIComponent(svg)))
     items.push({ ...c, _b64: b64 })
@@ -80,6 +89,9 @@ export async function printAllQR(cylinders, onProgress) {
   }).join('')
 
   const w = window.open('', '_blank', 'width=960,height=700')
+  if (!w) {
+    throw new Error('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาต Pop-up แล้วลองใหม่อีกครั้ง')
+  }
   w.document.write(`<!DOCTYPE html>
 <html>
 <head>
@@ -187,12 +199,14 @@ export default function BatchQRModal({ open, onClose, cylinders }) {
   const handleZip = async () => {
     setBusy(true); setMode('zip'); setProgress(0); setTotal(cylinders.length)
     try { await downloadAllQRZip(cylinders, onProg) }
+    catch (err) { window.alert?.(err?.message || 'สร้างไฟล์ ZIP ไม่สำเร็จ') }
     finally { setBusy(false); setMode('') }
   }
 
   const handlePrint = async () => {
     setBusy(true); setMode('print'); setProgress(0); setTotal(cylinders.length)
     try { await printAllQR(cylinders, onProg) }
+    catch (err) { window.alert?.(err?.message || 'ไม่สามารถเปิดหน้าพิมพ์ได้') }
     finally { setBusy(false); setMode('') }
   }
 

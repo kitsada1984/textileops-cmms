@@ -30,9 +30,13 @@ export async function onRequestPost(context) {
 
   try {
     const row = await db
-      .prepare('SELECT id, password_hash, password_salt FROM users WHERE id = ?')
+      .prepare('SELECT id, status, password_hash, password_salt FROM users WHERE id = ?')
       .bind(payload.uid)
       .first()
+
+    if (row?.status === 'inactive') {
+      return jr({ ok: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน' }, 403)
+    }
 
     const currentValid = row && await verifyPasswordHash(currentPassword, row.password_hash, row.password_salt)
     if (!currentValid) return jr({ ok: false, error: 'รหัสผ่านปัจจุบันไม่ถูกต้อง' }, 401)

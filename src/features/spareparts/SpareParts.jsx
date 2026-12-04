@@ -34,6 +34,8 @@ import {
   getOtherWarehousesForPart,
   findBasePartInfo,
   getTotalStockAcrossWarehouses,
+  resolveLatestPartRecord,
+  rollbackSparePartMutation,
   toNumber,
 } from '../../utils/inventory'
 import { uploadMedia } from '../../modules/media'
@@ -198,6 +200,10 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
   const handleAddCategory = async (e) => {
     e?.preventDefault?.()
+    if (!canEdit && !canAdd) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์เพิ่มหมวดหมู่อะไหล่')
+      return
+    }
     const trimmed = String(newCategoryInput || '').trim()
     if (!trimmed) {
       toast.warning('กรุณากรอกชื่อหมวดหมู่', 'ชื่อหมวดหมู่ต้องไม่เป็นค่าว่าง')
@@ -234,6 +240,10 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }
 
   const handleSaveEditCategory = async (oldName) => {
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขหมวดหมู่อะไหล่')
+      return
+    }
     const trimmed = String(editingCategoryValue || '').trim()
     if (!trimmed) {
       toast.warning('กรุณากรอกชื่อหมวดหมู่', 'ชื่อหมวดหมู่ต้องไม่เป็นค่าว่าง')
@@ -698,6 +708,10 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       toast.warning('กรุณากรอกข้อมูล', t('sp_req'))
       return
     }
+    if (toNumber(form.Stock_Qty) < 0 || toNumber(form.Min_Qty) < 0 || toNumber(form.Unit_Price) < 0) {
+      toast.warning('ค่าตัวเลขไม่ถูกต้อง', 'จำนวนคงเหลือ จุดสั่งซื้อขั้นต่ำ และราคาต่อหน่วยต้องไม่ติดลบ')
+      return
+    }
 
     // Check if the exact same Part_Code already exists in the same warehouse/location
     const duplicate = findDuplicatePartInWarehouse(
@@ -722,11 +736,17 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],
     })
     setSaving(true)
-    const isEdit = !!(form._id || form.id)
-    const existingBeforeSave = isEdit
-      ? data.find((p) => (p._id || p.id) === (form._id || form.id))
-      : null
+    const editId = form._id || form.id
+    const isEdit = Boolean(editId)
     try {
+      let existingBeforeSave = isEdit
+        ? (data.find((p) => (p._id || p.id) === editId) || null)
+        : null
+      if (isEdit && typeof SparePartAPI?.get === 'function') {
+        const snapshot = existingBeforeSave || { id: editId, _id: editId, Part_Code: form.Part_Code }
+        const livePart = await resolveLatestPartRecord(snapshot, SparePartAPI).catch(() => null)
+        if (livePart) existingBeforeSave = livePart
+      }
       const saveOutcome = await saveWithColumnFallback(payload)
       const savedPart = saveOutcome?.savedRecord || payload
       const removedColumns = saveOutcome?.removedColumns || []
@@ -758,7 +778,14 @@ export default function SpareParts({ defaultTab = 'parts' }) {
             })
           )
         } catch (txnErr) {
-          console.warn('Auto stock ledger transaction notice:', txnErr)
+          await rollbackSparePartMutation({
+            sparePartApi: SparePartAPI,
+            stockTxnApi: StockTxnAPI,
+            previousPart: isEdit ? existingBeforeSave : null,
+            createdPartId: !isEdit ? (savedPart?.id || savedPart?._id || null) : null,
+          }).catch(() => {})
+          await load().catch(() => {})
+          throw new Error(`บันทึกประวัติสต็อกไม่สำเร็จ (คืนยอดเดิมแล้ว): ${txnErr?.message || txnErr}`, { cause: txnErr })
         }
       }
 
@@ -1082,6 +1109,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       <SpareDetailDrawer
         detailRec={detailRec}
         setDetailRec={setDetailRec}
+        canAdd={canAdd}
         canEdit={canEdit}
         canDelete={canDelete}
         openEdit={openEdit}

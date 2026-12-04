@@ -99,4 +99,33 @@ describe('SpareDetailDrawer 4-Action Cluster', () => {
     const issueBtn = screen.getByRole('button', { name: /⚡ เบิก/ })
     expect(issueBtn).toBeDisabled()
   })
+
+  it('hides quick mutation buttons when user lacks edit/add permissions', () => {
+    render(
+      <SpareDetailDrawer
+        detailRec={samplePart}
+        setDetailRec={vi.fn()}
+        canAdd={false}
+        canEdit={false}
+        canDelete={false}
+        openEdit={vi.fn()}
+        del={vi.fn()}
+        setPdfItem={vi.fn()}
+        getSparePartImageUrl={vi.fn()}
+        setPreviewImageModal={vi.fn()}
+        getSparePartName={() => 'Bearing B-01'}
+        getSparePartStatus={() => 'IN_STOCK'}
+        handle1ClickPR={vi.fn()}
+        onQuickIssue={vi.fn()}
+        onQuickReturn={vi.fn()}
+        onQuickStockCheck={vi.fn()}
+        data={[samplePart]}
+        t={dummyT}
+      />
+    )
+    expect(screen.queryByRole('button', { name: /⚡ เบิก/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /↩️ คืน/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /🛒 สั่งซื้อ/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /สต็อก|สต๊อก/ })).toBeInTheDocument()
+  })
 })

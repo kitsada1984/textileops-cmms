@@ -33,6 +33,9 @@ function makeDb(over = {}) {
     if (sql.includes('FROM appconfigs') && args[0] === 'line_settings') {
       return over.settings !== undefined ? over.settings : null
     }
+    if (sql.includes('FROM appconfigs') && String(args[0] || '').startsWith('line_login_session_')) {
+      return over.session !== undefined ? over.session : null
+    }
     if (sql.includes('FROM appconfigs')) return null
     if (sql.includes('FROM users')) return over.userRow !== undefined ? over.userRow : null
     return null
@@ -127,6 +130,7 @@ describe('webhook QR session flow', () => {
   it('marks the matched session authenticated on a valid message', async () => {
     const { db, calls } = makeDb({
       settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
+      session: { value: JSON.stringify({ status: 'pending', created_at: new Date().toISOString() }) },
     })
     const fetchCalls = stubFetch()
     const raw = JSON.stringify({ events: [qrEvent()] })
@@ -179,5 +183,38 @@ describe('webhook QR session flow', () => {
       (args) => String(args[1]).startsWith('line_login_session_') && JSON.parse(args[2]).status === 'authenticated'
     )
     expect(authed).toHaveLength(0)
+  })
+
+  it('does not resolve other pending QR sessions when message has no #CODE', async () => {
+    const { db, calls } = makeDb({
+      settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
+    })
+    stubFetch()
+    const raw = JSON.stringify({ events: [qrEvent('สวัสดีบอท')] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    const sessionSaves = calls.saves.filter((args) => String(args[1]).startsWith('line_login_session_'))
+    expect(sessionSaves).toHaveLength(0)
+  })
+
+  it('rejects #CODE binding when no pending QR session exists (prevents session fixation)', async () => {
+    const { db, calls } = makeDb({
+      settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
+      session: null,
+    })
+    stubFetch()
+    const raw = JSON.stringify({ events: [qrEvent('#XYZ999')] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    const sessionSaves = calls.saves.filter((args) => String(args[1]).startsWith('line_login_session_'))
+    expect(sessionSaves).toHaveLength(0)
   })
 })

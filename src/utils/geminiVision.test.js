@@ -11,14 +11,21 @@ import {
 } from './geminiVision'
 
 describe('geminiVision - Google Gemini Vision AI Integration', () => {
+  const originalFetch = global.fetch
+
   beforeEach(() => {
     vi.restoreAllMocks()
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, data: [] }),
+    })
     if (typeof localStorage !== 'undefined') {
       localStorage.clear()
     }
   })
 
   afterEach(() => {
+    global.fetch = originalFetch
     if (typeof localStorage !== 'undefined') {
       localStorage.clear()
     }

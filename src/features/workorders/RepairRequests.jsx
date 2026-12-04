@@ -112,11 +112,25 @@ function toDateTimeLocalInput(dt) {
   }
 }
 
+function fromDateTimeLocalInput(val) {
+  if (!val) return val
+  const trimmed = String(val).trim()
+  if (!trimmed) return ''
+  // Already has timezone info (Z or +/-HH:MM) — preserve as normalized ISO if valid
+  if (/(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed)) {
+    const parsed = new Date(trimmed)
+    return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toISOString()
+  }
+  const parsed = new Date(trimmed)
+  return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toISOString()
+}
+
 export function calculateRepairDaysDuration(row) {
   if (!row) return '0 วัน'
   const start = row.approved_at || row.created_at
   if (!start) return '0 วัน'
-  const end = row.completed_at || (row.status === 'COMPLETED' ? (row.updated_at || new Date().toISOString()) : new Date().toISOString())
+  const isTerminalClosed = row.status === 'COMPLETED' || row.status === 'REJECTED' || row.status === 'CANCELLED'
+  const end = row.completed_at || (isTerminalClosed ? (row.updated_at || row.approved_at || start) : new Date().toISOString())
   const diffMs = Math.max(0, new Date(end) - new Date(start))
   const days = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)))
   return `${days} วัน`
@@ -151,6 +165,8 @@ export default function RepairRequests({
   const [qrModalCylinder, setQrModalCylinder] = useState(null)
   const [pendingKiConfirm, setPendingKiConfirm] = useState(false)
   const lastAutoRef = useRef({ mc: '', design: '', serial: '' })
+  const submitLockRef = useRef(false)
+  const modalSessionRef = useRef(0)
 
   // Availability & Unified Tech Pool synchronization
   const [internalTechs, setInternalTechs] = useState(passedTechnicians || [])
@@ -332,6 +348,7 @@ export default function RepairRequests({
       ...EMPTY,
       reported_by: userName,
     })
+    modalSessionRef.current += 1
     setModal(true)
     setDetailRec(null)
   }
@@ -345,12 +362,13 @@ export default function RepairRequests({
       status:          r.status === 'WAIT_PARTS' ? 'WAITING_PARTS' : (r.status || 'PENDING'),
       Design:          r.Design || r.design || '',
       KI:              r.KI !== undefined && r.KI !== null ? r.KI : (r.ki !== undefined && r.ki !== null ? r.ki : ''),
-      roll_no:         r.roll_no || r.RollNo || r.roll_number || '',
+      roll_no:         r.roll_no ?? r.RollNo ?? r.roll_number ?? '',
       technician_name: r.technician_name || '',
       approved_by:     r.approved_by     || '',
       approved_at:     toDateTimeLocalInput(r.approved_at),
       completed_at:    toDateTimeLocalInput(r.completed_at),
     })
+    modalSessionRef.current += 1
     setModal(true)
     setDetailRec(null)
   }
@@ -377,7 +395,8 @@ export default function RepairRequests({
   }
 
   const submit = async ({ bypassKiConfirm = false } = {}) => {
-    if (saving) return
+    if (saving || submitLockRef.current) return
+    const mySession = modalSessionRef.current
     const isEdit = !!(form._id || form.id)
     const existing = isEdit
       ? data.find((r) => (r._id || r.id) === (form._id || form.id))
@@ -390,6 +409,7 @@ export default function RepairRequests({
       return
     }
     setPendingKiConfirm(false)
+    submitLockRef.current = true
     setSaving(true)
     try {
       // New records get a running monthly number automatically (the field
@@ -406,11 +426,11 @@ export default function RepairRequests({
       const wasCompleted = existing?.status === 'COMPLETED'
       const rawStatus = form.status || 'PENDING'
       const isPendingExit = (existing ? ['PENDING', 'REJECTED', 'CANCELLED'].includes(existing.status) : true) && rawStatus !== (existing?.status || 'PENDING')
+      const isEasyAutoApprove = !isEdit && form.repair_type === 'EASY' && ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'PENDING'].includes(rawStatus)
       const isEasyCreate = !isEdit && form.repair_type === 'EASY'
-      const isApprovalStep = isPendingExit && !isEasyCreate && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED', 'COMPLETED', 'WAIT_PARTS', 'WAITING_TECH', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(rawStatus)
+      const isApprovalStep = isPendingExit && !isEasyAutoApprove && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED', 'COMPLETED', 'WAIT_PARTS', 'WAITING_TECH', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(rawStatus)
       if (isApprovalStep && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
-        setSaving(false)
         return
       }
       const statusBeforeHistory = isEasyCreate && rawStatus === 'PENDING' ? 'APPROVED' : rawStatus
@@ -419,7 +439,9 @@ export default function RepairRequests({
         : resolveAutoWaitingStatus({
             currentStatus: statusBeforeHistory,
             technicians: form.technician_name || '',
-            wasExplicitWaiting: statusBeforeHistory === 'WAITING_TECH' && !String(form.technician_name || '').trim(),
+            wasExplicitWaiting:
+              statusBeforeHistory === 'WAITING_TECH' &&
+              (!String(form.technician_name || '').trim() || existing?.status !== 'WAITING_TECH'),
           })
       if (effectiveStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(existing || form, user)) {
@@ -428,7 +450,7 @@ export default function RepairRequests({
           return
         }
       }
-      let completedAt = form.completed_at
+      let completedAt = form.completed_at ? fromDateTimeLocalInput(form.completed_at) : form.completed_at
       let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
@@ -452,9 +474,13 @@ export default function RepairRequests({
         ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus) &&
         Boolean(String(form.technician_name || '').trim())
       const resolvedApprovedBy =
-        form.approved_by || (isApprovingFromPending ? (user?.full_name || user?.username || 'Supervisor') : undefined)
+        form.approved_by ||
+        (isEasyAutoApprove ? 'งานง่าย (ไม่ต้องรออนุมัติ)' : undefined) ||
+        (isApprovingFromPending ? (user?.full_name || user?.username || 'Supervisor') : undefined)
+      const formattedApprovedAt = form.approved_at ? fromDateTimeLocalInput(form.approved_at) : form.approved_at
       const resolvedApprovedAt =
-        form.approved_at || (isApprovingFromPending ? new Date().toISOString() : undefined)
+        formattedApprovedAt ||
+        (isEasyAutoApprove || isApprovingFromPending ? new Date().toISOString() : undefined)
 
       let payload = sanitizeRepairRequestPayload({
         ...form,
@@ -468,7 +494,7 @@ export default function RepairRequests({
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           Design: form.Design,
           KI: form.KI,
-          roll_no: form.roll_no || form.RollNo,
+          roll_no: form.roll_no ?? form.RollNo,
           priority: form.priority || 'ปกติ',
           repair_type: form.repair_type || (effectiveStatus === 'APPROVED' ? 'EASY' : 'COMPLEX'),
           problem_cause: form.problem_cause,
@@ -497,13 +523,18 @@ export default function RepairRequests({
       onRepairChanged?.({ type: isEdit ? 'update' : 'create', record: savedRecord, woSyncAction: woSyncRes?.action })
 
       toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `${savedRecord?.request_no || form.request_no || serialForSave}`)
-      setModal(false)
+      if (mySession === modalSessionRef.current) {
+        setModal(false)
+      }
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
-    setSaving(false)
+    finally {
+      submitLockRef.current = false
+      setSaving(false)
+    }
   }
 
   const del = async (id) => {
-    if (!confirm('ยืนยันการลบรายการนี้?')) return
+    if (!confirm('ยืนยันการลบรายการนี้?')) return false
     try {
       const target = (Array.isArray(data) ? data : []).find((r) => (r._id || r.id) === id) || null
       const result = await deleteRepairRequestCascade(id, {
@@ -517,7 +548,11 @@ export default function RepairRequests({
         onRepairDeleted?.(result)
       }
       toast.success('ลบข้อมูลสำเร็จ')
-    } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
+      return true
+    } catch (e) {
+      toast.error('เกิดข้อผิดพลาด', e.message)
+      return false
+    }
   }
 
   const [statusSaving, setStatusSaving] = useState(false)
@@ -582,7 +617,7 @@ export default function RepairRequests({
         })
       }
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, rec)
-      setDetailRec(savedRecord)
+      setDetailRec((prev) => (prev && (prev._id || prev.id) === id ? savedRecord : prev))
       await load()
       onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
       toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[nextStatus] || nextStatus)
@@ -618,6 +653,12 @@ export default function RepairRequests({
   ]
 
   const normalizedData = useMemo(() => (Array.isArray(data) ? data.map(normalizeRepairRecord) : []), [data])
+  const activeDetailRec = useMemo(() => {
+    if (!detailRec) return null
+    const targetId = detailRec._id || detailRec.id
+    if (!targetId) return detailRec
+    return normalizedData.find((r) => (r._id || r.id) === targetId) || detailRec
+  }, [detailRec, normalizedData])
   const byStatus = REPAIR_STATUS.reduce((acc, s) => {
     acc[s.value] = normalizedData.filter(
       r => r.status === s.value || (s.value === 'WAIT_PARTS' && r.status === 'WAITING_PARTS')
@@ -739,8 +780,8 @@ export default function RepairRequests({
       return (k !== '' && k !== undefined && k !== null) ? <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#2563eb' }}>{String(k)}</span> : <span style={{ color: 'var(--text-400)' }}>-</span>
     }
     if (col.field === 'roll_no' || col.field === 'RollNo' || col.field === 'roll_number') {
-      const r = val || row.roll_no || row.RollNo || row.roll_number
-      return r ? <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#059669' }}>{String(r)}</span> : <span style={{ color: 'var(--text-400)' }}>-</span>
+      const r = (val !== undefined && val !== null && val !== '') ? val : (row.roll_no ?? row.RollNo ?? row.roll_number ?? '')
+      return (r !== '' && r !== undefined && r !== null) ? <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#059669' }}>{String(r)}</span> : <span style={{ color: 'var(--text-400)' }}>-</span>
     }
     if (col.field === 'working_duration' || col.field === 'duration') {
       const daysText = calculateRepairDaysDuration(row)
@@ -774,68 +815,69 @@ export default function RepairRequests({
 
   const openDetail = (r) => setDetailRec(r)
 
-  const drawerGroups = detailRec ? [
+  const hasFieldVal = (v) => v !== undefined && v !== null && String(v).trim() !== ''
+  const drawerGroups = activeDetailRec ? [
     {
       label: t('dr_request_info'),
       fields: [
-        { label: t('rr_field_no'),         value: detailRec.request_no },
+        { label: t('rr_field_no'),         value: activeDetailRec.request_no },
         {
           label: 'ประเภทงาน',
-          value: (detailRec.repair_type === 'EASY' || (!detailRec.repair_type && (detailRec.approved_by?.includes('งานง่าย') || (detailRec.status === 'APPROVED' && detailRec.technician_name))))
+          value: (activeDetailRec.repair_type === 'EASY' || (!activeDetailRec.repair_type && (activeDetailRec.approved_by?.includes('งานง่าย') || (activeDetailRec.status === 'APPROVED' && activeDetailRec.technician_name))))
             ? '⚡ งานทั่วไป / งานง่าย (เลือกช่างตรง / อนุมัติอัตโนมัติ)'
             : '🛡️ งานยาก / งานซ่อมใหญ่ (รอหัวหน้าอนุมัติ)'
         },
-        { label: t('status'),              value: STATUS_TH[detailRec.status] || detailRec.status },
-        { label: t('rr_field_created_at'), value: fmt(detailRec.created_at) },
+        { label: t('status'),              value: STATUS_TH[activeDetailRec.status] || activeDetailRec.status },
+        { label: t('rr_field_created_at'), value: fmt(activeDetailRec.created_at) },
       ],
     },
     {
       label: t('dr_cylinder_info'),
       fields: [
-        { label: 'ซีเรียล',           value: detailRec.cylinder_serial },
-        { label: 'เครื่องปัจจุบัน',   value: detailRec.machine_mc },
-        { label: 'Design',            value: detailRec.Design },
-        { label: 'KI',                value: detailRec.KI },
-        { label: 'เลขม้วน',           value: detailRec.roll_no || detailRec.RollNo },
-        { label: t('cyl_th_loc'),     value: detailRec.cylinder_location },
-        { label: t('cyl_th_standard'),value: detailRec.cylinder_standard },
-      ].filter(f => f.value),
+        { label: 'ซีเรียล',           value: activeDetailRec.cylinder_serial },
+        { label: 'เครื่องปัจจุบัน',   value: activeDetailRec.machine_mc },
+        { label: 'Design',            value: activeDetailRec.Design },
+        { label: 'KI',                value: activeDetailRec.KI },
+        { label: 'เลขม้วน',           value: activeDetailRec.roll_no ?? activeDetailRec.RollNo },
+        { label: t('cyl_th_loc'),     value: activeDetailRec.cylinder_location },
+        { label: t('cyl_th_standard'),value: activeDetailRec.cylinder_standard },
+      ].filter(f => hasFieldVal(f.value)),
     },
     {
       label: t('dr_problem'),
       fields: [
-        { label: 'สาเหตุปัญหา', value: detailRec.problem_cause },
-        { label: t('rr_field_problem'),     value: detailRec.problem_description },
-        { label: t('rr_field_reported_by'), value: detailRec.reported_by },
+        { label: 'สาเหตุปัญหา', value: activeDetailRec.problem_cause },
+        { label: t('rr_field_problem'),     value: activeDetailRec.problem_description },
+        { label: t('rr_field_reported_by'), value: activeDetailRec.reported_by },
       ],
     },
     {
       label: t('dr_assignment'),
       fields: [
-        { label: t('wo_th_tech'),               value: detailRec.technician_name },
-        { label: t('rr_field_approved_by'),     value: detailRec.approved_by },
-        { label: t('rr_field_approved_at'),     value: fmt(detailRec.approved_at) },
-        { label: t('rr_field_approval_notes'),  value: detailRec.approval_notes },
-      ].filter(f => f.value),
+        { label: t('wo_th_tech'),               value: activeDetailRec.technician_name },
+        { label: t('rr_field_approved_by'),     value: activeDetailRec.approved_by },
+        { label: t('rr_field_approved_at'),     value: fmt(activeDetailRec.approved_at) },
+        { label: t('rr_field_approval_notes'),  value: activeDetailRec.approval_notes },
+      ].filter(f => hasFieldVal(f.value)),
     },
     {
       label: t('dr_repair_result'),
       fields: [
-        { label: t('rr_field_repair_details'), value: detailRec.repair_details },
-        { label: t('rr_field_parts_used'),     value: detailRec.parts_used },
-        { label: t('rr_field_completed_by'),   value: detailRec.completed_by },
-        { label: t('rr_field_completed_at'),   value: fmt(detailRec.completed_at) },
-        { label: 'ระยะเวลาทำงาน (Duration)',   value: calculateRepairDaysDuration(detailRec) },
+        { label: t('rr_field_repair_details'), value: activeDetailRec.repair_details },
+        { label: t('rr_field_parts_used'),     value: activeDetailRec.parts_used },
+        { label: t('rr_field_completed_by'),   value: activeDetailRec.completed_by },
+        { label: t('rr_field_completed_at'),   value: fmt(activeDetailRec.completed_at) },
+        { label: 'ระยะเวลาทำงาน (Duration)',   value: calculateRepairDaysDuration(activeDetailRec) },
         {
           label: 'เวลาแยกตามสถานะ',
           value: formatStatusDurationsText(
-            computeStatusDurations(detailRec, {
-              currentStatus: detailRec.status,
-              fallbackStartIso: detailRec.created_at || detailRec.approved_at,
+            computeStatusDurations(activeDetailRec, {
+              currentStatus: activeDetailRec.status,
+              fallbackStartIso: activeDetailRec.created_at || activeDetailRec.approved_at,
             })
           ),
         },
-      ].filter(f => f.value),
+      ].filter(f => hasFieldVal(f.value)),
     },
   ].filter(g => g.fields.length > 0) : []
 
@@ -1110,10 +1152,10 @@ export default function RepairRequests({
                     <span>🧾 KI: <strong className="text-slate-900 dark:text-white font-mono">{r.KI}</strong></span>
                   </>
                 )}
-                {(r.roll_no || r.RollNo) && (
+                {((r.roll_no !== undefined && r.roll_no !== null && String(r.roll_no).trim() !== '') || (r.RollNo !== undefined && r.RollNo !== null && String(r.RollNo).trim() !== '')) && (
                   <>
                     <span>•</span>
-                    <span>📦 เลขม้วน: <strong className="text-amber-600 dark:text-amber-400 font-mono">{r.roll_no || r.RollNo}</strong></span>
+                    <span>📦 เลขม้วน: <strong className="text-amber-600 dark:text-amber-400 font-mono">{r.roll_no ?? r.RollNo}</strong></span>
                   </>
                 )}
                 {r.cylinder_location && (
@@ -1311,32 +1353,35 @@ export default function RepairRequests({
 
       {/* Detail Drawer */}
       <DetailDrawer
-        open={!!detailRec}
+        open={!!activeDetailRec}
         onClose={() => setDetailRec(null)}
-        title={detailRec?.request_no || t('dr_repair_result')}
-        subtitle={detailRec?.cylinder_serial}
+        title={activeDetailRec?.request_no || t('dr_repair_result')}
+        subtitle={activeDetailRec?.cylinder_serial}
         icon={Wrench}
         iconBg="rgba(99,102,241,0.12)"
         iconColor="#6366f1"
-        badge={detailRec ? (() => { const cfg = STATUS_CFG[detailRec.status] || {}; return (
+        badge={activeDetailRec ? (() => { const cfg = STATUS_CFG[activeDetailRec.status] || {}; return (
           <span style={{ display:'inline-flex', alignItems:'center', gap:5, padding:'3px 9px', borderRadius:20, fontSize:11, fontWeight:700, background:cfg.bg||'var(--bg-card)', border:`1px solid ${cfg.border||'var(--border)'}`, color:cfg.color||'var(--text-500)' }}>
             <span style={{ width:5, height:5, borderRadius:'50%', background:cfg.dot||'currentColor', flexShrink:0 }} />
-            {STATUS_TH[detailRec.status] || detailRec.status}
+            {STATUS_TH[activeDetailRec.status] || activeDetailRec.status}
           </span>
         )})() : null}
         accentColor="#6366f1"
         canEdit={canEdit} canDelete={canDelete}
-        onPdf={() => setPdfItem(detailRec)}
-        onEdit={() => openEdit(detailRec)}
-        onDelete={() => { del(detailRec._id || detailRec.id); setDetailRec(null) }}
+        onPdf={() => setPdfItem(activeDetailRec)}
+        onEdit={() => openEdit(activeDetailRec)}
+        onDelete={async () => {
+          const deleted = await del(activeDetailRec._id || activeDetailRec.id)
+          if (deleted) setDetailRec(null)
+        }}
         groups={drawerGroups}
-        extraActions={detailRec ? (
+        extraActions={activeDetailRec ? (
           <>
-          {canEdit && detailRec.status === 'PENDING' && isPrivilegedStaff(user) && (
+          {canEdit && activeDetailRec.status === 'PENDING' && isPrivilegedStaff(user) && (
             <>
               <button
                 type="button"
-                onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(detailRec.cylinder_serial || detailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(detailRec._id || detailRec.id || detailRec.request_no || '')}&step=approve`, '_blank')}
+                onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(activeDetailRec.cylinder_serial || activeDetailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(activeDetailRec._id || activeDetailRec.id || activeDetailRec.request_no || '')}&step=approve`, '_blank')}
                 className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer transition-colors"
                 title="เปิดหน้าอนุมัติและเลือกช่าง"
               >
@@ -1346,8 +1391,8 @@ export default function RepairRequests({
                 type="button"
                 disabled={statusSaving}
                 onClick={() => {
-                  if (confirm(`ยืนยันยกเลิก/ไม่อนุมัติใบแจ้งซ่อม ${detailRec.request_no || detailRec.cylinder_serial} หรือไม่?`)) {
-                    quickRepairStatus(detailRec, 'CANCELLED')
+                  if (confirm(`ยืนยันยกเลิก/ไม่อนุมัติใบแจ้งซ่อม ${activeDetailRec.request_no || activeDetailRec.cylinder_serial} หรือไม่?`)) {
+                    quickRepairStatus(activeDetailRec, 'CANCELLED')
                   }
                 }}
                 className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 cursor-pointer transition-colors"
@@ -1358,9 +1403,9 @@ export default function RepairRequests({
             </>
           )}
           <select
-            value={detailRec.status === 'WAIT_PARTS' ? 'WAITING_PARTS' : (detailRec.status || 'PENDING')}
+            value={activeDetailRec.status === 'WAIT_PARTS' ? 'WAITING_PARTS' : (activeDetailRec.status || 'PENDING')}
             disabled={statusSaving || !canEdit}
-            onChange={(e) => quickRepairStatus(detailRec, e.target.value)}
+            onChange={(e) => quickRepairStatus(activeDetailRec, e.target.value)}
             title="เปลี่ยนสถานะใบแจ้งซ่อมด่วน"
             aria-label="เปลี่ยนสถานะใบแจ้งซ่อม"
             style={{
@@ -1374,7 +1419,7 @@ export default function RepairRequests({
             ))}
           </select>
           <button
-            onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(detailRec.cylinder_serial || detailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(detailRec._id || detailRec.id || detailRec.request_no || '')}&step=view`, '_blank')}
+            onClick={() => window.open(`${baseUrl}/repair/${encodeURIComponent(activeDetailRec.cylinder_serial || activeDetailRec.machine_mc || 'unknown')}?req=${encodeURIComponent(activeDetailRec._id || activeDetailRec.id || activeDetailRec.request_no || '')}&step=view`, '_blank')}
             style={{
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '9px 14px', borderRadius: 11, fontSize: 12, fontWeight: 700,
@@ -1391,10 +1436,10 @@ export default function RepairRequests({
       />
 
       {/* Edit / Create Modal */}
-      <Modal open={modal} onClose={() => { setPendingKiConfirm(false); setModal(false) }}
+      <Modal open={modal} onClose={() => { if (saving) return; setPendingKiConfirm(false); setModal(false) }}
         title={form._id || form.id ? 'แก้ไขใบแจ้งซ่อม' : 'สร้างใบแจ้งซ่อมใหม่'} size="lg"
         footer={<>
-          <button className="btn-outline" onClick={() => { setPendingKiConfirm(false); setModal(false) }}>{t('cancel')}</button>
+          <button className="btn-outline" disabled={saving} onClick={() => { setPendingKiConfirm(false); setModal(false) }}>{t('cancel')}</button>
           <button className="btn-primary" onClick={() => submit()} disabled={saving}>{saving ? t('saving') : t('save')}</button>
         </>}
       >
@@ -1466,9 +1511,15 @@ export default function RepairRequests({
                       const busyJob = busyTech ? availabilityMap[busyTech.Name]?.jobRecord : null
                       if (busyJob) {
                         onOpenInterruptionModal(busyJob)
-                      } else if (internalJobs && internalJobs.length > 0) {
-                        const anyActive = internalJobs.find((j) => String(j.Status || j.status).toUpperCase() === 'IN_PROGRESS')
-                        if (anyActive) onOpenInterruptionModal(anyActive)
+                      } else {
+                        const anyActive = Array.isArray(internalJobs)
+                          ? internalJobs.find((j) => String(j.Status || j.status).toUpperCase() === 'IN_PROGRESS')
+                          : null
+                        if (anyActive) {
+                          onOpenInterruptionModal(anyActive)
+                        } else {
+                          toast.info('ยังไม่มีงานกำลังซ่อม', 'ไม่พบใบสั่งงาน (Work Order) สถานะกำลังซ่อมสำหรับดึงช่างแทรกงาน')
+                        }
                       }
                     }}
                     className="text-[11px] font-bold text-amber-600 hover:text-amber-700 dark:text-amber-400 underline cursor-pointer"

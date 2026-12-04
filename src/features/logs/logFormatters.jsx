@@ -1,5 +1,6 @@
 import { Activity, Check, Edit, FileText, LogIn, PlusCircle, Trash2, User } from 'lucide-react'
 import { format } from 'date-fns'
+import { parseValidDate } from '../../utils/safeDate'
 
 export const MODULE_DEFINITIONS = {
   ALL: { label: 'ทุกโมดูล', color: '#64748b' },
@@ -202,11 +203,11 @@ export function formatLogValue(val, key = '') {
     }
   }
 
-  // Check if string is an ISO timestamp (e.g. 2026-10-23T06:32:29.695Z)
-  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(val)) {
+  // Check if string is an ISO or SQLite UTC timestamp (e.g. 2026-10-23T06:32:29.695Z or 2026-10-23 06:32:29)
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(val.trim())) {
     try {
-      const d = new Date(val)
-      if (!isNaN(d.getTime())) {
+      const d = parseValidDate(val)
+      if (d) {
         const thaiDate = format(d, 'dd/MM/yyyy HH:mm:ss')
         return {
           type: 'date',

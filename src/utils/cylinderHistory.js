@@ -7,6 +7,7 @@
  */
 
 import { format } from 'date-fns'
+import { parseValidDate } from './safeDate'
 import { parseSwapLog, parseUpdateLog } from './swapAuditParse'
 import {
   HISTORY_COMPARE_COLUMNS,
@@ -35,10 +36,10 @@ export function parseJsonSafe(val, fallback = {}) {
  * Safely formats timestamp for history displays.
  */
 export function formatHistoryDate(dateVal, fmt = 'dd/MM/yyyy HH:mm') {
-  if (!dateVal) return '—'
+  const d = parseValidDate(dateVal)
+  if (!d) return '—'
   try {
-    const d = new Date(dateVal)
-    return isNaN(d.getTime()) ? '—' : format(d, fmt)
+    return format(d, fmt)
   } catch {
     return '—'
   }
@@ -219,9 +220,9 @@ export function filterCylinderHistory(logs = [], { serial = '', mc = '', cylinde
 
   // Sort newest first
   return matched.sort((a, b) => {
-    const tA = new Date(a.date || 0).getTime()
-    const tB = new Date(b.date || 0).getTime()
-    return (isNaN(tB) ? 0 : tB) - (isNaN(tA) ? 0 : tA)
+    const tA = parseValidDate(a.date)?.getTime() ?? 0
+    const tB = parseValidDate(b.date)?.getTime() ?? 0
+    return tB - tA
   })
 }
 

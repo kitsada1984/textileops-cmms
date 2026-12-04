@@ -53,13 +53,18 @@ export const COMMON_ISSUES = [
  */
 export function normalizeIssueItem(item, idx = 0) {
   if (!item) return { id: `issue_${idx}_${Date.now()}`, label: '', icon: '🔧' }
+  const toAsciiSlug = (text) =>
+    String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
   if (typeof item === 'string') {
     const trimmed = item.trim()
-    const safeId = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '_') || `issue_${idx}`
+    const safeId = toAsciiSlug(trimmed) || `issue_${idx}`
     return { id: safeId, label: trimmed, icon: '🔧' }
   }
   const label = typeof item.label === 'string' ? item.label.trim() : String(item.name || '').trim()
-  const id = item.id || (label ? label.toLowerCase().replace(/[^a-z0-9]/g, '_') : `issue_${idx}`)
+  const id = item.id || toAsciiSlug(label) || `issue_${idx}`
   const icon = item.icon || '🔧'
   return { id, label, icon }
 }

@@ -1,9 +1,8 @@
 import ImageThumbnail from '../../components/ui/ImageThumbnail'
 import { formatSafeDate } from '../../utils/safeDate'
 import { FileText, History, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
-import { normalizeSerial, normalizeMachine } from './needleConditionParts.jsx'
+import { normalizeSerial, normalizeMachine, parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
 import { normalizeCylinderType } from '../../utils/needleConditionSync'
-import { computeCounterDiff } from '../../utils/counterDiff'
 
 export function NeedleConditionTable({ displayRows, loading, canEdit, canDelete, historyMap, setDetailItem, setHistoryDrawerItem, setPdfItem, setPreviewImageModal, handleEdit, handleDelete, renderStatusBadge }) {
   return (
@@ -37,7 +36,7 @@ export function NeedleConditionTable({ displayRows, loading, canEdit, canDelete,
               {!loading && displayRows.map((row, idx) => {
                 const key = normalizeSerial(row.serial) || normalizeMachine(row.machine_mc) || row.id
                 const historyList = historyMap.get(key) || []
-                const imagesList = Array.isArray(row.images) ? row.images : (row.images ? [row.images] : [])
+                const imagesList = parseNeedleImages(row.images)
                 const firstImage = imagesList[0] || ''
 
                 return (
@@ -77,9 +76,10 @@ export function NeedleConditionTable({ displayRows, loading, canEdit, canDelete,
 
                     {/* ผลต่างรอบ (counter diff vs previous visit) */}
                     <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                      {computeCounterDiff(row.counter, row.counter_prev ?? row.counter_total) > 0
-                        ? `+${computeCounterDiff(row.counter, row.counter_prev ?? row.counter_total).toLocaleString()}`
-                        : '—'}
+                      {(() => {
+                        const diffVal = resolveNeedleCounterDiff(row)
+                        return diffVal > 0 ? `+${diffVal.toLocaleString()}` : '—'
+                      })()}
                     </td>
 
                     {/* Status */}

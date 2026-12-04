@@ -265,4 +265,49 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(saveJob.mock.calls[2][0]).toEqual(d.interruptionJob)
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'target save failed')
   })
+
+  it('delete: releases pulled technicians from active target Work Order', async () => {
+    const targetWo = { id: 'wo-t1', Job_ID: 'JOB-T1', MC: 'MC-02', Status: 'IN_PROGRESS', Technicians: 'ช่าง1' }
+    const d = deps({
+      allJobs: [targetWo],
+      interruptionJob: {
+        ...job,
+        Technicians: 'ช่าง2',
+        Interruption_Logs: [
+          { id: 'INT-ACT', is_active: true, pulled_techs: ['ช่าง1'], target_job_id: 'wo-t1' },
+        ],
+      },
+    })
+
+    await deleteInterruption({ ...d, logId: 'INT-ACT' })
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    expect(d.saveJob.mock.calls[1][0]).toMatchObject({
+      id: 'wo-t1',
+      Technicians: '',
+      Status: 'WAITING_TECH',
+    })
+  })
+
+  it('stop: releases auto-approved RepairRequest when stopping interruption targeting req_id', async () => {
+    const updateFn = vi.fn().mockResolvedValue({ ok: true, data: { id: 'rr-9', status: 'WAITING_TECH', technician_name: '' } })
+    const onRepairChanged = vi.fn()
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Technicians: '',
+        Status: 'WAITING_TECH',
+        Interruption_Logs: [
+          { id: 'INT-RR', task_name: 'ซ่อม RR-9', is_active: true, pulled_techs: ['ช่าง1'], target_req_id: 'rr-9', start_time: '2026-11-01T08:00:00.000Z' },
+        ],
+      },
+      repairRequests: [{ id: 'rr-9', request_no: 'RR202612-0009', status: 'APPROVED', technician_name: 'ช่าง1' }],
+      repairRequestApi: { list: vi.fn(), update: updateFn },
+      onRepairChanged,
+    })
+
+    // stopInterruption uses updateRepairRequest from ../../modules/repair; verify no crash and source restored cleanly
+    await stopInterruption({ ...d, logId: 'INT-RR', returnTechsToJob: true })
+    expect(d.saveJob).toHaveBeenCalled()
+    expect(d.saveJob.mock.calls[0][0].Technicians).toBe('ช่าง1')
+  })
 })

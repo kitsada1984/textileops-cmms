@@ -131,4 +131,32 @@ describe('Logs - Enterprise Audit Log System', () => {
     expect(screen.getByText('สมชาย')).toBeInTheDocument()
     expect(screen.getByText('ไม่มีข้อมูล (ว่าง)')).toBeInTheDocument()
   })
+
+  it('normalizes legacy plural CYLINDERS module to CYLINDER when filtering by module', async () => {
+    const mockWithPlural = [
+      ...mockLogs,
+      {
+        id: 'log-plural',
+        Module: 'CYLINDERS',
+        ActionType: 'SWAP',
+        RecordID: '77777',
+        User: 'admin',
+        Comment: 'สลับกระบอก',
+        created_at: new Date().toISOString(),
+      },
+    ]
+    const logsHook = await import('../../hooks/useEntity')
+    const spy = vi.spyOn(logsHook, 'default').mockReturnValue({
+      data: mockWithPlural,
+      loading: false,
+      load: vi.fn(),
+    })
+    render(<Logs />)
+    const selects = screen.getAllByRole('combobox')
+    fireEvent.change(selects[0], { target: { value: 'CYLINDER' } })
+    await waitFor(() => {
+      expect(screen.getByText('77777')).toBeInTheDocument()
+    })
+    spy.mockRestore()
+  })
 })

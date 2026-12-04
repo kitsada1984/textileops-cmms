@@ -3,6 +3,7 @@
 
 import { useState, useMemo, useCallback } from 'react'
 import {
+  getRepairRequestYear,
   filterRepairRequests,
   computeRepairFilterCounts,
   nextMultiFilter,
@@ -40,9 +41,8 @@ export function useRepairRequestFilters(data = []) {
   const availableYears = useMemo(() => {
     const s = new Set()
     data.forEach((r) => {
-      const d = r.created_at || r.approved_at || r.completed_at || r.date
-      const m = String(d || '').match(/\b(20\d{2}|19\d{2})\b/)
-      if (m) s.add(m[1])
+      const y = getRepairRequestYear(r)
+      if (y) s.add(y)
     })
     return Array.from(s).sort().reverse()
   }, [data])

@@ -1,5 +1,6 @@
 import { startOfDay } from 'date-fns'
 import { countWorkingDaysExcludingSundays } from '../../api/entities'
+import { parseValidDate } from '../../utils/safeDate'
 
 export const PM_IMAGE_FOLDER = 'ประวัติเช็คศูนย์'
 const IMAGE_NOTE_PREFIX = 'ImageUrl:'
@@ -240,4 +241,128 @@ export function getPMCycleValue(row) {
   if (row.PM_Type === 'QUARTERLY') return '90'
   if (['30', '60', '90', 'CUSTOM'].includes(String(row.PM_Type))) return String(row.PM_Type)
   return 'CUSTOM'
+}
+
+const SYNTHETIC_PM_FIELDS = [
+  '__hasPMPlan',
+  '__latestCenterCheck',
+  'Countdown_Days',
+  'PM_Type_DB',
+  'PM_Cycle_Select',
+  'Custom_PM_Days',
+  'Center_Check',
+]
+
+export function normalizeCcType(val, docNo) {
+  const t = String(val || '').trim().toLowerCase()
+  if (t.startsWith('d')) return 'Double'
+  if (t.startsWith('s')) return 'Single'
+  const doc = String(docNo || '')
+  if (doc.startsWith('CS-D-')) return 'Double'
+  if (doc.startsWith('CS-S-')) return 'Single'
+  return ''
+}
+
+export function cylTypeToCcType(raw) {
+  const s = String(raw || '').trim().toUpperCase()
+  if (s === 'S' || s.includes('SINGLE')) return 'Single'
+  if (s === 'D' || s.includes('DOUBLE')) return 'Double'
+  return ''
+}
+
+function pickNewerCenterCheck(prev, candidate) {
+  if (!prev) return candidate
+  const prevDate = parseValidDate(prev.doc_date)
+  const nextDate = parseValidDate(candidate.doc_date)
+  if (!prevDate && nextDate) return candidate
+  if (!nextDate) return prev
+  return nextDate > prevDate ? candidate : prev
+}
+
+function setIfNewer(map, key, item) {
+  if (!key) return
+  map.set(key, pickNewerCenterCheck(map.get(key), item))
+}
+
+export function buildCenterCheckLookup(centerChecksList = []) {
+  const bySerial = new Map()
+  const byMachine = new Map()
+  const bySerialTyped = new Map()
+  const byMachineTyped = new Map()
+
+  for (const cc of Array.isArray(centerChecksList) ? centerChecksList : []) {
+    const docDate = cc.doc_date || cc.timestamp?.slice(0, 10)
+    if (!docDate) continue
+
+    const mcKey = normalizeMachineCode(cc.mc || cc.MC)
+    const serialKey = normalizeSerial(cc.serial || cc.Serial)
+    const ccType = normalizeCcType(cc.type, cc.doc_no)
+    const item = {
+      doc_no: cc.doc_no || 'CC-CHECK',
+      doc_date: docDate,
+      mechanic: cc.mechanic || cc.inspector || 'ช.หนึ่ง',
+      status: cc.status || 'PASS',
+      mc: cc.mc || '',
+      serial: cc.serial || '',
+      location: cc.location || '',
+      type: ccType || 'Single',
+    }
+
+    setIfNewer(byMachine, mcKey, item)
+    setIfNewer(bySerial, serialKey, item)
+    if (ccType) {
+      setIfNewer(byMachineTyped, mcKey ? `${mcKey}__${ccType}` : '', item)
+      setIfNewer(bySerialTyped, serialKey ? `${serialKey}__${ccType}` : '', item)
+    }
+  }
+
+  return { bySerial, byMachine, bySerialTyped, byMachineTyped }
+}
+
+export function resolveCenterCheckForPlan({ serial = '', machine = '', type = '', lookup } = {}) {
+  if (!lookup) return null
+  const serialKey = normalizeSerial(serial)
+  const machineKey = normalizeMachineCode(machine)
+  const rowCcType = cylTypeToCcType(type)
+
+  if (serialKey) {
+    const match = rowCcType
+      ? lookup.bySerialTyped?.get(`${serialKey}__${rowCcType}`)
+      : lookup.bySerial?.get(serialKey)
+    if (match) return match
+  }
+  if (machineKey) {
+    const match = rowCcType
+      ? lookup.byMachineTyped?.get(`${machineKey}__${rowCcType}`)
+      : lookup.byMachine?.get(machineKey)
+    if (match) return match
+  }
+  return null
+}
+
+export function shouldOverrideLastPMWithCenterCheck(existingLastDate, ccDocDate) {
+  const ccDateObj = parseValidDate(ccDocDate)
+  if (!ccDateObj) return false
+  const existingLastObj = parseValidDate(existingLastDate)
+  if (!existingLastObj) return true
+  return ccDateObj > existingLastObj
+}
+
+export function stripSyntheticPMFields(row = {}) {
+  return omitKeys(row, SYNTHETIC_PM_FIELDS)
+}
+
+/**
+ * Resolves effective PM status dynamically so past-due SCHEDULED plans count as OVERDUE.
+ */
+export function resolvePmEffectiveStatus(plan, todayStr = new Date().toISOString().slice(0, 10)) {
+  const rawStatus = String(plan?.Status || '').trim().toUpperCase() || 'SCHEDULED'
+  if (rawStatus === 'COMPLETED' || rawStatus === 'IN_PROGRESS' || rawStatus === 'CANCELLED') {
+    return rawStatus
+  }
+  const dueStr = String(plan?.Next_PM_Date || plan?.DueDate || plan?.PlanDate || '').slice(0, 10)
+  if ((rawStatus === 'SCHEDULED' || rawStatus === 'PENDING') && dueStr && dueStr < todayStr) {
+    return 'OVERDUE'
+  }
+  return rawStatus
 }

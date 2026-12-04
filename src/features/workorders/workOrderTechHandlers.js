@@ -74,8 +74,12 @@ let isSavingTechInFlight = false
 // Was `const handleSaveTech = async () => {...}`.
 export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
-  setTechModalOpen, reloadFn, toast,
+  setTechModalOpen, reloadFn, toast, canAdd = true, canEdit = true,
 }) {
+  if (editingTechId ? !canEdit : !canAdd) {
+    toast?.warning?.('ไม่มีสิทธิ์', editingTechId ? 'บัญชีนี้ไม่สามารถแก้ไขข้อมูลช่างได้' : 'บัญชีนี้ไม่สามารถเพิ่มช่างได้')
+    return
+  }
   if (isSavingTechInFlight) return
   const cleanName = String(techForm?.Name || '').trim()
   if (!cleanName) { toast.error('กรุณาระบุชื่อช่าง'); return }
@@ -115,8 +119,12 @@ export async function saveTech({
 
 // Was `const handleDeleteTech = async (tech) => {...}`.
 export async function deleteTech({
-  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast,
+  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true,
 }) {
+  if (!canDelete) {
+    toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถลบข้อมูลช่างได้')
+    return
+  }
   const techId = tech.id || tech.Technician_ID
   if (!confirmFn(`ยืนยันการลบช่าง "${tech.Name}" ออกจากระบบหรือไม่?`)) return
   try {
@@ -190,14 +198,45 @@ export async function loadTechData({
       }
     }
 
+    const map = { ...defaultKpiTargets }
+    let hasKpiUpdate = false
     if (kpiRes.status === 'fulfilled' && Array.isArray(kpiRes.value)) {
-      const map = { ...defaultKpiTargets }
+      hasKpiUpdate = true
       kpiRes.value.forEach((item) => {
-        if (item.Key === 'kpi_target_repair') map.REPAIR = parseFloat(item.Value) || 1.0
-        if (item.Key === 'kpi_target_design') map.DESIGN = parseFloat(item.Value) || 3.0
-        if (item.Key === 'kpi_target_pm')     map.PM = parseFloat(item.Value) || 2.0
-        if (item.Key === 'kpi_target_setup')  map.SETUP = parseFloat(item.Value) || 1.0
+        if (item.Key === 'kpi_target_repair') {
+          const v = parseFloat(item.Value)
+          if (Number.isFinite(v) && v > 0) map.REPAIR = v
+        }
+        if (item.Key === 'kpi_target_design') {
+          const v = parseFloat(item.Value)
+          if (Number.isFinite(v) && v > 0) map.DESIGN = v
+        }
+        if (item.Key === 'kpi_target_pm') {
+          const v = parseFloat(item.Value)
+          if (Number.isFinite(v) && v > 0) map.PM = v
+        }
+        if (item.Key === 'kpi_target_setup') {
+          const v = parseFloat(item.Value)
+          if (Number.isFinite(v) && v > 0) map.SETUP = v
+        }
       })
+    }
+    if ((!hasKpiUpdate || (Array.isArray(kpiRes.value) && kpiRes.value.length === 0)) && typeof localStorage !== 'undefined') {
+      try {
+        const localRaw = localStorage.getItem('txops_kpi_targets')
+        if (localRaw) {
+          const parsed = JSON.parse(localRaw)
+          if (parsed && typeof parsed === 'object') {
+            if (Number.isFinite(parseFloat(parsed.REPAIR)) && parseFloat(parsed.REPAIR) > 0) map.REPAIR = parseFloat(parsed.REPAIR)
+            if (Number.isFinite(parseFloat(parsed.DESIGN)) && parseFloat(parsed.DESIGN) > 0) map.DESIGN = parseFloat(parsed.DESIGN)
+            if (Number.isFinite(parseFloat(parsed.PM)) && parseFloat(parsed.PM) > 0) map.PM = parseFloat(parsed.PM)
+            if (Number.isFinite(parseFloat(parsed.SETUP)) && parseFloat(parsed.SETUP) > 0) map.SETUP = parseFloat(parsed.SETUP)
+            hasKpiUpdate = true
+          }
+        }
+      } catch {}
+    }
+    if (hasKpiUpdate) {
       setKpiTargets(map)
       setDraftKpi(map)
     }

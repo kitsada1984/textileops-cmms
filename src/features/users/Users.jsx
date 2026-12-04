@@ -6,7 +6,7 @@ import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { useT } from '../../contexts/LanguageContext'
-import { hashPassword, PERM_ACTIONS, parsePermissions, useAuth } from '../../contexts/AuthContext'
+import { hashSaltedPassword, PERM_ACTIONS, parsePermissions, useAuth } from '../../contexts/AuthContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
@@ -84,7 +84,11 @@ export default function UsersPage() {
         line_display_name: form.line_display_name || null,
         line_picture_url: form.line_picture_url || null,
       }
-      if (form.password) payload.password_hash = await hashPassword(form.password)
+      if (form.password) {
+        const { salt, hash } = await hashSaltedPassword(form.password)
+        payload.password_hash = hash
+        payload.password_salt = salt
+      }
       delete payload.password
       // Guard: permissions must always be a plain object — if it ever arrives
       // as a JSON string, spreading/stringifying garbage keys breaks the save.

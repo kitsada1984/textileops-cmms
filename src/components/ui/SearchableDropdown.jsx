@@ -42,7 +42,7 @@ export default function SearchableDropdown({
       if (containerRef.current && !containerRef.current.contains(event.target)) {
         setOpen(false)
         setIsSearching(false)
-        setSearch('')
+        setSearch(allowCustom ? '' : (value || ''))
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -51,7 +51,7 @@ export default function SearchableDropdown({
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('touchstart', handleClickOutside)
     }
-  }, [])
+  }, [allowCustom, value])
 
   // Filter options based on typed search query only when actively searching
   const query = String(open && isSearching ? search : '').trim().toLowerCase()
@@ -72,7 +72,9 @@ export default function SearchableDropdown({
     const nextVal = e.target.value
     setIsSearching(true)
     setSearch(nextVal)
-    onChange?.(nextVal)
+    if (allowCustom || nextVal === '') {
+      onChange?.(nextVal)
+    }
     if (!open) setOpen(true)
   }
 

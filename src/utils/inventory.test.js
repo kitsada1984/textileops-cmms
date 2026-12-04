@@ -9,6 +9,8 @@ import {
   getTotalStockAcrossWarehouses,
   computeValidatedStockTransition,
   buildStockTxnRecord,
+  rollbackInventoryOperations,
+  rollbackSparePartMutation,
 } from './inventory'
 
 describe('getPartStockStatus', () => {
@@ -196,6 +198,45 @@ describe('Stock safety & ledger helpers', () => {
     expect(txn.Qty_After).toBe(6)
     expect(txn.created_at).toBe('2026-11-25T03:00:00.000Z')
     expect(txn.created_date).toBe('2026-11-25T03:00:00.000Z')
+  })
+
+  it('rolls back inventory mutations in reverse LIFO order and tolerates individual cleanup errors', async () => {
+    const callOrder = []
+    const sparePartApi = {
+      update: async (id, prev) => {
+        callOrder.push(`updatePart:${id}:${prev.Stock_Qty}`)
+      },
+      delete: async (id) => {
+        callOrder.push(`deletePart:${id}`)
+      },
+    }
+    const stockTxnApi = {
+      delete: async (id) => {
+        callOrder.push(`deleteTxn:${id}`)
+        throw new Error('cleanup timeout')
+      },
+    }
+
+    await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi,
+      operations: [
+        { kind: 'createPart', id: 'sp-new' },
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 } },
+        { kind: 'createTxn', id: 'txn-1' },
+      ],
+    })
+
+    expect(callOrder).toEqual(['deleteTxn:txn-1', 'updatePart:sp-1:8', 'deletePart:sp-new'])
+
+    callOrder.length = 0
+    await rollbackSparePartMutation({
+      sparePartApi,
+      stockTxnApi,
+      previousPart: { id: 'sp-2', Stock_Qty: 4 },
+      createdTxnId: 'txn-2',
+    })
+    expect(callOrder).toEqual(['deleteTxn:txn-2', 'updatePart:sp-2:4'])
   })
 })
 

@@ -57,6 +57,10 @@ import {
   PMCountdownBadge,
   formatPMCycle,
   getPMCycleValue,
+  buildCenterCheckLookup,
+  resolveCenterCheckForPlan,
+  shouldOverrideLastPMWithCenterCheck,
+  stripSyntheticPMFields,
 } from './pmHelpers.jsx'
 import { PMTabNav } from './pmTabNav.jsx'
 import PMPlanActionButtons from './PMPlanActionButtons.jsx'
@@ -226,79 +230,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     )
   ), [cylCurrentMachineField, cylinderPMSource, syncForm.Location, syncForm.Machine_KI, syncForm.Machine_MC])
 
-  // Machine type normalization shared by center-check ↔ PM-plan matching.
-  // Center check type: prefer the stored type, else derive from doc number prefix.
-  const normalizeCcType = (val, docNo) => {
-    const t = String(val || '').trim().toLowerCase()
-    if (t.startsWith('d')) return 'Double'
-    if (t.startsWith('s')) return 'Single'
-    const doc = String(docNo || '')
-    if (doc.startsWith('CS-D-')) return 'Double'
-    if (doc.startsWith('CS-S-')) return 'Single'
-    return ''
-  }
-  // Cylinder Type ('S'/'D'/'Single'/'Double'/...) → center check type vocabulary
-  const cylTypeToCcType = (raw) => {
-    const s = String(raw || '').trim().toUpperCase()
-    if (s === 'S' || s.includes('SINGLE')) return 'Single'
-    if (s === 'D' || s.includes('DOUBLE')) return 'Double'
-    return ''
-  }
-
-  const latestCenterCheckMap = useMemo(() => {
-    const bySerial = new Map()
-    const byMachine = new Map()
-    const bySerialTyped = new Map()
-    const byMachineTyped = new Map()
-    if (Array.isArray(centerChecksList)) {
-      centerChecksList.forEach((cc) => {
-        const mcKey = normalizeMachineCode(cc.mc || cc.MC)
-        const serialKey = normalizeSerial(cc.serial || cc.Serial)
-        const docDate = cc.doc_date || cc.timestamp?.slice(0, 10)
-        if (!docDate) return
-
-        const ccType = normalizeCcType(cc.type, cc.doc_no)
-        const item = {
-          doc_no: cc.doc_no || 'CC-CHECK',
-          doc_date: docDate,
-          mechanic: cc.mechanic || cc.inspector || 'ช.หนึ่ง',
-          status: cc.status || 'PASS',
-          mc: cc.mc || '',
-          serial: cc.serial || '',
-          location: cc.location || '',
-          type: ccType || 'Single',
-        }
-
-        if (mcKey) {
-          const prev = byMachine.get(mcKey)
-          if (!prev || new Date(docDate) > new Date(prev.doc_date)) {
-            byMachine.set(mcKey, item)
-          }
-          if (ccType) {
-            const typedKey = `${mcKey}__${ccType}`
-            const prevTyped = byMachineTyped.get(typedKey)
-            if (!prevTyped || new Date(docDate) > new Date(prevTyped.doc_date)) {
-              byMachineTyped.set(typedKey, item)
-            }
-          }
-        }
-        if (serialKey) {
-          const prev = bySerial.get(serialKey)
-          if (!prev || new Date(docDate) > new Date(prev.doc_date)) {
-            bySerial.set(serialKey, item)
-          }
-          if (ccType) {
-            const typedKey = `${serialKey}__${ccType}`
-            const prevTyped = bySerialTyped.get(typedKey)
-            if (!prevTyped || new Date(docDate) > new Date(prevTyped.doc_date)) {
-              bySerialTyped.set(typedKey, item)
-            }
-          }
-        }
-      })
-    }
-    return { bySerial, byMachine, bySerialTyped, byMachineTyped }
-  }, [centerChecksList])
+  const latestCenterCheckMap = useMemo(
+    () => buildCenterCheckLookup(centerChecksList),
+    [centerChecksList]
+  )
 
   const cylinderDrivenPMRows = useMemo(() => {
     return cylinderPMSource.map((cyl) => {
@@ -308,31 +243,28 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       const type = String(cyl?.Type || '').trim()
       const existing = pmBySerial.get(normalizeSerial(serialOld))?.keeper
 
-      // Auto-resolve latest Center Check inspection date — matched per machine type
-      // (Single checks feed Single plans, Double checks feed Double plans). When the
-      // cylinder's own type is unknown, fall back to the legacy untyped lookup.
-      const rowCcType = cylTypeToCcType(cyl?.Type)
-      const serialLookup = normalizeSerial(serialOld)
-      const machineLookup = normalizeMachineCode(machine)
-      const latestCC = (serialOld && (rowCcType
-        ? latestCenterCheckMap.bySerialTyped.get(`${serialLookup}__${rowCcType}`)
-        : latestCenterCheckMap.bySerial.get(serialLookup))) ||
-                       (machine && (rowCcType
-        ? latestCenterCheckMap.byMachineTyped.get(`${machineLookup}__${rowCcType}`)
-        : latestCenterCheckMap.byMachine.get(machineLookup))) ||
-                       null
+      const latestCC = resolveCenterCheckForPlan({
+        serial: serialOld,
+        machine,
+        type,
+        lookup: latestCenterCheckMap,
+      })
 
       const rawFrequency = Number(existing?.Frequency_Value) || Number(existing?.PM_Type) || 90
       const frequencyValue = rawFrequency > 0 ? rawFrequency : 90
       const pmType = existing?.PM_Type || 'RUNTIME'
 
-      // Always prioritize the latest Center Check inspection date!
-      const resolvedLastDate = latestCC?.doc_date || existing?.Last_PM_Date || ''
-      const resolvedNextDate = resolvedLastDate
+      const useLatestCC = Boolean(
+        latestCC && shouldOverrideLastPMWithCenterCheck(existing?.Last_PM_Date, latestCC.doc_date)
+      )
+      const resolvedLastDate = useLatestCC
+        ? latestCC.doc_date
+        : (existing?.Last_PM_Date || latestCC?.doc_date || '')
+      const resolvedNextDate = useLatestCC
         ? addDaysFormattedSafe(resolvedLastDate, frequencyValue, 'yyyy-MM-dd', existing?.Next_PM_Date || '')
-        : (existing?.Next_PM_Date || '')
+        : (existing?.Next_PM_Date || (resolvedLastDate ? addDaysFormattedSafe(resolvedLastDate, frequencyValue, 'yyyy-MM-dd', '') : ''))
 
-      const resolvedTech = latestCC?.mechanic || existing?.Assigned_Tech || 'ช.หนึ่ง'
+      const resolvedTech = existing?.Assigned_Tech || latestCC?.mechanic || 'ช.หนึ่ง'
       const cleanRemark = stripImageUrlMeta(existing?.Remark || '')
       const resolvedRemark = latestCC
         ? [
@@ -613,56 +545,34 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         return
       }
 
-      // 2. Find latest check per machine / serial
-      const latestByMachine = new Map()
-      const latestBySerial = new Map()
+      // 2. Find latest check per machine / serial (type-aware, serial preferred)
+      const lookup = buildCenterCheckLookup(ccList)
 
-      ccList.forEach((cc) => {
-        const mcKey = normalizeMachineCode(cc.mc || cc.MC)
-        const serialKey = normalizeSerial(cc.serial || cc.Serial)
-        const docDate = cc.doc_date || cc.timestamp?.slice(0, 10)
-        if (!docDate) return
-
-        const item = {
-          doc_no: cc.doc_no || 'CC-CHECK',
-          doc_date: docDate,
-          mechanic: cc.mechanic || cc.inspector || 'ช.หนึ่ง',
-          status: cc.status || 'PASS',
-          mc: cc.mc || '',
-          serial: cc.serial || '',
-          location: cc.location || '',
-          type: cc.type || 'Single',
-        }
-
-        if (mcKey) {
-          const prev = latestByMachine.get(mcKey)
-          if (!prev || new Date(docDate) > new Date(prev.doc_date)) {
-            latestByMachine.set(mcKey, item)
-          }
-        }
-        if (serialKey) {
-          const prev = latestBySerial.get(serialKey)
-          if (!prev || new Date(docDate) > new Date(prev.doc_date)) {
-            latestBySerial.set(serialKey, item)
-          }
-        }
-      })
-
-      // 3. Update existing PM Plans
+      // 3. Update existing PM Plans (only advance to newer checks; never overwrite backwards)
       const pmList = Array.isArray(data) ? [...data] : []
       let updatedCount = 0
 
       for (const plan of pmList) {
-        const mcKey = normalizeMachineCode(plan.Machine_MC)
-        const serialKey = normalizeSerial(plan.Machine_KI)
-        const latestCC = (mcKey && latestByMachine.get(mcKey)) || (serialKey && latestBySerial.get(serialKey))
+        const cylType = cylinderBySerial.get(normalizeSerial(plan.Machine_KI))?.Type || plan.Type || ''
+        const latestCC = resolveCenterCheckForPlan({
+          serial: plan.Machine_KI,
+          machine: plan.Machine_MC,
+          type: cylType,
+          lookup,
+        })
 
         if (latestCC) {
           const currentLastDate = plan.Last_PM_Date || ''
           const cycleDays = Number(plan.Frequency_Value) || Number(plan.PM_Type) || 30
           const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', plan.Next_PM_Date || '')
+          const shouldAdvanceDate = shouldOverrideLastPMWithCenterCheck(currentLastDate, latestCC.doc_date)
+          const currentDateObj = parseValidDate(currentLastDate)
+          const ccDateObj = parseValidDate(latestCC.doc_date)
+          const isSameDateMissingNext = Boolean(
+            !plan.Next_PM_Date && currentDateObj && ccDateObj && currentDateObj.getTime() === ccDateObj.getTime()
+          )
 
-          if (currentLastDate !== latestCC.doc_date || plan.Next_PM_Date !== computedNextDate) {
+          if (shouldAdvanceDate || isSameDateMissingNext) {
             const planId = plan.id || plan._id
             const cleanRemark = stripImageUrlMeta(plan.Remark || '')
               .split('\n')
@@ -1056,14 +966,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
 
     const oldRow = row
-    const payload = {
+    const payload = stripSyntheticPMFields({
       ...row,
       Frequency_Type: 'CALENDAR',
       Frequency_Value: newDays,
       PM_Type: 'RUNTIME',
       Next_PM_Date: newNextDate,
       Remark: appendPMImageMeta(row.Remark, getPMImageUrl(row)),
-    }
+    })
 
     try {
       await saveWithImageFallback(payload)
@@ -1140,8 +1050,8 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     const sourceMachine = String(cyl?.[cylCurrentMachineField] || form.Machine_MC || '').trim()
     const sourceLocation = String(cyl?.Location || form.Location || '').trim()
     const oldRow = data.find((row) => (row.id || row._id) === (form.id || form._id)) || null
-    const { PM_Type_DB, PM_Cycle_Select, Custom_PM_Days, ...cleanForm } = form
-    const payload = {
+    const cleanForm = stripSyntheticPMFields(form)
+    const payload = stripSyntheticPMFields({
       ...cleanForm,
       Machine_MC: sourceMachine,
       Machine_KI: form.Machine_KI,
@@ -1150,7 +1060,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       Frequency_Type: 'CALENDAR',
       Frequency_Value: cycleDays,
       Remark: appendPMImageMeta(cleanForm.Remark, cleanForm.ImageUrl),
-    }
+    })
     try {
       await saveWithImageFallback(payload)
       await createPMLog({

@@ -216,10 +216,13 @@ export function CylinderCard({
   onPrintMachineTag,
 }) {
   const imageUrl = getCylinderImageUrl(c)
-  const display = (c.Serial_OLD && c.Serial_NOW && c.Serial_OLD === c.Serial_NOW)
-    ? 'STANDARD'
-    : (c.Serial_NOW || '—')
-  const clean = ['STANDARD', 'SCRAP', 'REPAIR', 'RESERVE'].includes(display)
+  const rawStatus = String(c.Status_Now || '').trim().toUpperCase()
+  const display = ['REPAIR', 'WAIT_SERVICE', 'SCRAP', 'RESERVE'].includes(rawStatus)
+    ? rawStatus
+    : ((c.Serial_OLD && c.Serial_NOW && c.Serial_OLD === c.Serial_NOW)
+        ? 'STANDARD'
+        : (c.Serial_NOW || rawStatus || '—'))
+  const clean = ['STANDARD', 'SCRAP', 'REPAIR', 'WAIT_SERVICE', 'RESERVE'].includes(display)
   const isInUse = c.Machine_Ref && String(c.Machine_Ref).startsWith('In-use')
   const currentMachine = String(c.NewMC || '').trim()
 

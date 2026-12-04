@@ -190,4 +190,51 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(openCompleteModal).not.toHaveBeenCalled()
     expect(saveJob).not.toHaveBeenCalled()
   })
+
+  it('quickStatusChange: clears duration stats on reopen, clears techs on WAITING_TECH, and blocks WAITING_TECH -> IN_PROGRESS with 0 techs', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+
+    // 1. Reopen clears cached duration/hours/CompletedBy
+    await quickStatusChange({
+      job: {
+        id: 'r1', Job_ID: 'JOB-R1', Status: 'COMPLETED', Technicians: 'ช่างเอ',
+        EndDate: '2026-11-10', WorkingDurationText: '2 วัน', WorkingHoursDecimal: 24, Duration: 24, CompletedBy: 'ช่างเอ',
+      },
+      nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+    })
+    expect(saveJob.mock.calls[0][0]).toMatchObject({
+      Status: 'IN_PROGRESS', WorkingDurationText: '', WorkingHoursDecimal: null, Duration: null, CompletedBy: '',
+    })
+
+    // 2. Switching to WAITING_TECH clears assigned techs
+    await quickStatusChange({
+      job: { id: 'r2', Job_ID: 'JOB-R2', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ', Tech: 'ช่างเอ' },
+      nextStatusCode: 'WAITING_TECH', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+    })
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ Status: 'WAITING_TECH', Technicians: '', Tech: '' })
+
+    // 3. Blocking WAITING_TECH -> IN_PROGRESS when 0 techs assigned
+    saveJob.mockClear()
+    await quickStatusChange({
+      job: { id: 'r3', Job_ID: 'JOB-R3', Status: 'WAITING_TECH', Technicians: '' },
+      nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+    })
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalled()
+  })
+
+  it('start: blocks non-assigned regular user from direct-creating COMPLETED job', async () => {
+    const d = startDeps({
+      status: 'COMPLETED',
+      selectedTechs: ['ช่างกริช'],
+      user: { role: 'technician', full_name: 'ช่างสมชาย' },
+    })
+    await startJob(d)
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+  })
 })

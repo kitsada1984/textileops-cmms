@@ -10,6 +10,21 @@ export function getJobInterruptions(job) {
   return parseInterruptionLogs(job)
 }
 
+export const REOPEN_CLEAR_FIELDS = {
+  EndDate: '',
+  EndTime: '',
+  EndTimestamp: '',
+  DateEnd: '',
+  WorkingDurationText: '',
+  WorkingHoursDecimal: null,
+  Duration: null,
+  GrossDurationHours: null,
+  OffShiftDurationHours: null,
+  SundayDurationHours: null,
+  LostDurationHours: null,
+  CompletedBy: '',
+}
+
 export function normalizeEndTimeString(timeStr = '') {
   const s = String(timeStr || '').trim()
   if (!s) return '00:00:00'
@@ -20,9 +35,7 @@ export function closeActiveInterruptionsAt(logs = [], endIso = new Date().toISOS
   if (!Array.isArray(logs) || logs.length === 0) return logs
   const endMs = new Date(endIso).getTime()
   return logs.map((log) => {
-    if (!log || (!log.is_active && (log.end_time || log.EndTime))) return log
-    if (log.is_active !== true && (log.end_time || log.EndTime)) return log
-    if (log.end_time || log.EndTime) return log
+    if (!log || log.is_active === false || log.end_time || log.EndTime) return log
     const startRaw = log.start_time || log.StartTime || log.created_at
     const startMs = startRaw ? new Date(startRaw).getTime() : NaN
     const diffMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0

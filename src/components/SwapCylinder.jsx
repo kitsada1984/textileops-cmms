@@ -429,13 +429,19 @@ export function buildCylinderSwapPayload(cylIn, cylOut, swapCols = []) {
   const newIn  = { ...cylIn }
   const newOut = { ...cylOut }
   const actualSwapKeys = getActualSwapKeys(swapCols)
+  const swapsImage = actualSwapKeys.includes('ImageUrl')
 
   actualSwapKeys.filter((key) => key !== 'ImageUrl').forEach(key => {
+    if (key === 'Comment' && !swapsImage) {
+      newIn.Comment = appendCylinderImageMeta(stripCylinderImageMeta(cylOut.Comment), getCylinderImageUrl(cylIn))
+      newOut.Comment = appendCylinderImageMeta(stripCylinderImageMeta(cylIn.Comment), getCylinderImageUrl(cylOut))
+      return
+    }
     newIn[key]  = cylOut[key] ?? null
     newOut[key] = cylIn[key] ?? null
   })
 
-  if (actualSwapKeys.includes('ImageUrl')) {
+  if (swapsImage) {
     const inImageUrl = getCylinderImageUrl(cylOut)
     const outImageUrl = getCylinderImageUrl(cylIn)
     newIn.ImageUrl = inImageUrl
@@ -450,6 +456,10 @@ export function buildCylinderSwapPayload(cylIn, cylOut, swapCols = []) {
 export function SwapSettingsModal({ open, onClose }) {
   const { t } = useT()
   const [cfg, setCfg] = useState(loadCfg)
+
+  useEffect(() => {
+    if (open) setCfg(loadCfg())
+  }, [open])
 
   const colDefs = COL_DEFS.map(c => ({ ...c, label: c.label || t(c.tKey) || c.key }))
 
@@ -499,7 +509,7 @@ export function SwapSettingsModal({ open, onClose }) {
           <div style={{ fontSize: 10, color: 'var(--text-500)', marginTop: 3 }}>สลับข้อมูล</div>
         </div>
         <div style={{ flex: 1, padding: '8px 12px', borderRadius: 10, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)', textAlign: 'center' }}>
-          <div style={{ fontSize: 18, fontWeight: 800, color: '#10b981', lineHeight: 1 }}>{displayCount - swapCount < 0 ? 0 : displayCount}</div>
+          <div style={{ fontSize: 18, fontWeight: 800, color: '#10b981', lineHeight: 1 }}>{Math.max(0, displayCount - swapCount)}</div>
           <div style={{ fontSize: 10, color: 'var(--text-500)', marginTop: 3 }}>คงที่</div>
         </div>
       </div>
@@ -587,7 +597,11 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
     setInMachine(''); setOutMachine('')
     setSaving(false)
   }
-  const handleClose = () => { reset(); onClose() }
+  const handleClose = () => {
+    if (saving) return
+    reset()
+    onClose()
+  }
 
   const filteredIn = data.filter(c => {
     if ((c._id || c.id) === outId) return false
@@ -606,7 +620,13 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
     if (!afterSwap) return
     setSaving(true)
     try {
-      await onSwap(afterSwap.newIn, afterSwap.newOut, { inId, outId, swapCols: cfg.swapCols })
+      await onSwap(afterSwap.newIn, afterSwap.newOut, {
+        inId,
+        outId,
+        swapCols: cfg.swapCols,
+        inUpdatedAt: cylIn?.updated_at || null,
+        outUpdatedAt: cylOut?.updated_at || null,
+      })
       handleClose()
     } catch (e) {
       alert(e.message)

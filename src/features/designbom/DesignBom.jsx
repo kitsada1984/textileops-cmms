@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { DesignBomStats } from './designBomStats.jsx'
 import {
   Plus,
@@ -22,6 +22,7 @@ import {
   Copy,
 } from 'lucide-react'
 import { format } from 'date-fns'
+import { formatSafeDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { DesignBomAPI, MachineAPI } from '../../api/entities'
@@ -230,7 +231,7 @@ export default function DesignBom() {
 
   const mcOptions = useMemo(() => {
     const fromData = data.map((r) => String(r.MC || '').trim()).filter(Boolean)
-    const fromMachines = machineList.map((m) => String(m.MC || m.Machine_ID || '').trim()).filter(Boolean)
+    const fromMachines = machineList.map((m) => String(m.Mc || m.MC || m.Machine_ID || '').trim()).filter(Boolean)
     const values = Array.from(new Set([...fromData, ...fromMachines])).sort()
     return values.map((v) => ({ value: v, label: v }))
   }, [data, machineList])
@@ -275,6 +276,8 @@ export default function DesignBom() {
             ? getDesignCoverImageUrl
             : key === 'AppImage'
             ? getDesignAppImageUrl
+            : key === 'MasterImage'
+            ? getDesignMasterImageUrl
             : key === 'Comment'
             ? (row) => stripDesignImagesMeta(row.Comment)
             : undefined,
@@ -308,15 +311,22 @@ export default function DesignBom() {
     master: { folder: DESIGN_BOM_MASTER_FOLDER, field: 'MasterImageUrl', label: 'รูป Master' },
   }
 
+  const uploadGenRef = useRef(0)
+  useEffect(() => {
+    uploadGenRef.current += 1
+  }, [modal, form?.id, form?._id])
+
   const onPickImageFile = async (file, type = 'cover') => {
     if (!file) return
     const kind = IMAGE_KINDS[type] || IMAGE_KINDS.cover
+    const activeGen = uploadGenRef.current
     if (type === 'cover') setUploadingCover(true)
     else if (type === 'master') setUploadingMaster(true)
     else setUploadingApp(true)
 
     try {
       const { imageUrl } = await uploadMedia(file, { folderName: kind.folder })
+      if (uploadGenRef.current !== activeGen) return
       setForm((prev) => ({ ...prev, [kind.field]: imageUrl }))
       toast.success(`อัปโหลด${kind.label}สำเร็จ`, `บันทึกไว้ในโฟลเดอร์ ${kind.folder}`)
     } catch (e) {
@@ -345,7 +355,10 @@ export default function DesignBom() {
     }
   }
 
+  const anyUploading = uploadingCover || uploadingApp || uploadingMaster
+
   const submit = async () => {
+    if (saving || anyUploading) return
     if (!form.MC && !form.Design && !form.KI) {
       toast.warning('กรุณากรอกข้อมูล', 'ระบุ MC หรือแบบงานหรือ KI อย่างน้อย 1 ช่อง')
       return
@@ -371,12 +384,14 @@ export default function DesignBom() {
   }
 
   const del = async (id) => {
-    if (!confirm('ยืนยันการลบรายการ Design/BOM นี้?')) return
+    if (!confirm('ยืนยันการลบรายการ Design/BOM นี้?')) return false
     try {
       await remove(id)
       toast.success('ลบรายการสำเร็จ')
+      return true
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
+      return false
     }
   }
 
@@ -572,6 +587,7 @@ export default function DesignBom() {
             valueGetters={{
               CoverImage: getDesignCoverImageUrl,
               AppImage: getDesignAppImageUrl,
+              MasterImage: getDesignMasterImageUrl,
               ImageUrl: getDesignCoverImageUrl,
               ImagePreview: getDesignCoverImageUrl,
               Comment: (row) => stripDesignImagesMeta(row.Comment),
@@ -663,7 +679,10 @@ export default function DesignBom() {
         canEdit={canEdit}
         canDelete={canDelete}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => { del(detailRec._id || detailRec.id); setDetailRec(null) }}
+        onDelete={async () => {
+          const deleted = await del(detailRec._id || detailRec.id)
+          if (deleted) setDetailRec(null)
+        }}
         groups={detailRec ? [
           {
             label: 'ข้อมูลเครื่องจักรและแบบงาน',
@@ -744,7 +763,7 @@ export default function DesignBom() {
             label: 'ข้อมูลเพิ่มเติม',
             fields: [
               { label: 'หมายเหตุ', value: stripDesignImagesMeta(detailRec.Comment), full: true },
-              { label: 'อัปเดตล่าสุด', value: detailRec.LastUpdated ? format(new Date(detailRec.LastUpdated), 'dd/MM/yyyy') : null },
+              { label: 'อัปเดตล่าสุด', value: detailRec.LastUpdated ? formatSafeDate(detailRec.LastUpdated, 'dd/MM/yyyy', null) : null },
             ].filter((f) => f.value),
           },
         ].filter((g) => g.fields.length > 0) : []}
@@ -761,7 +780,7 @@ export default function DesignBom() {
             <button type="button" className="btn-outline px-4" onClick={() => setModal(false)}>
               {t('cancel')}
             </button>
-            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving}>
+            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving || anyUploading}>
               {saving ? (
                 <>
                   <RefreshCw size={14} className="animate-spin" />

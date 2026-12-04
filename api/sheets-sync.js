@@ -1,4 +1,7 @@
 import { google } from 'googleapis'
+import { verifyBearerJwt } from './_nodeAuth.js'
+
+export { verifyBearerJwt }
 
 function buildServiceAccount() {
   const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON
@@ -152,7 +155,7 @@ async function syncViaServiceAccount(payload) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') return res.status(204).end()
   if (req.method === 'GET') {
@@ -168,6 +171,12 @@ export default async function handler(req, res) {
     })
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+
+  const authHeader = String(req.headers?.authorization || '')
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+  if (!verifyBearerJwt(bearer)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: missing or invalid token' })
+  }
 
   try {
     const payload = normalizePayload(req.body || {})

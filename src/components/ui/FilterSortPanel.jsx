@@ -381,7 +381,7 @@ function FilterField({ col, value, onChange, onToggle }) {
               <input
                 className="input text-xs"
                 type="text"
-                value={Array.isArray(value) ? value.join(', ') : (value || '')}
+                value={Array.isArray(value) ? '' : (value || '')}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={`หรือพิมพ์ระบุคำค้นหา ${col.label}...`}
                 style={{ fontSize: 12, minHeight: 34 }}

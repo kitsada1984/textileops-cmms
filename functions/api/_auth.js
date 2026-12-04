@@ -137,11 +137,13 @@ export async function createAuthToken(env, payload) {
 }
 
 export async function verifyAuthToken(env, token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return null
-  const [data, sig] = token.split('.')
-  const expected = await hmacSign(getSecret(env), data)
-  if (sig !== expected) return null
+  if (!token || typeof token !== 'string') return null
+  const parts = token.split('.')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null
+  const [data, sig] = parts
   try {
+    const expected = await hmacSign(getSecret(env), data)
+    if (sig !== expected) return null
     const payload = JSON.parse(new TextDecoder().decode(b64UrlToBytes(data)))
     if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null
     return payload
@@ -151,10 +153,16 @@ export async function verifyAuthToken(env, token) {
 }
 
 export function getBearerToken(request) {
-  const header = request.headers.get('Authorization') || ''
+  if (!request) return ''
+  const header = request.headers?.get?.('Authorization') || ''
   if (header.toLowerCase().startsWith('bearer ')) return header.slice(7).trim()
   // Fallback for EventSource (cannot set custom headers)
-  return new URL(request.url).searchParams.get('token') || ''
+  if (!request.url) return ''
+  try {
+    return new URL(request.url).searchParams.get('token') || ''
+  } catch {
+    return ''
+  }
 }
 
 export function jsonResponse(data, status = 200, request = null) {

@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: Cloudflare Quota & Resource Usage Monitor API
 // Returns 24h usage metrics, limits, percentages, and alert levels for D1 and Pages Functions.
 
-import { corsHeaders, jsonResponse } from '../_auth.js'
+import { corsHeaders, getBearerToken, jsonResponse, verifyAuthToken } from '../_auth.js'
 
 // Cloudflare account/database IDs must come from env; no real IDs in source.
 export const DEFAULT_ACCOUNT_ID = ''
@@ -45,6 +45,9 @@ export async function onRequestOptions(context) {
 export async function onRequestGet(context) {
   const { request, env } = context
   const jr = (d, s) => jsonResponse(d, s, request)
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
+  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
   const db = env?.DB || env?.textileops_db
 
   const accountId = env?.CLOUDFLARE_ACCOUNT_ID || DEFAULT_ACCOUNT_ID || 'not-configured'
@@ -236,22 +239,26 @@ export async function onRequestGet(context) {
     } catch {}
   }
 
-  // Estimated stats based on local D1 state
+  const hasCloudflareIds = accountId !== 'not-configured' && databaseId !== 'not-configured'
+
+  // Estimated stats based on local D1 state (storage/functions metrics unavailable without CF IDs + token)
   const quotaRowsRead = computeQuotaItem(changeLogCount * 10, QUOTA_LIMITS.rows_read_daily, 'แถว/วัน')
   const quotaRowsWritten = computeQuotaItem(changeLogCount, QUOTA_LIMITS.rows_written_daily, 'แถว/วัน')
-  const quotaStorage = computeQuotaItem(2351104, QUOTA_LIMITS.storage_bytes, 'ไบต์')
-  const quotaFunctions = computeQuotaItem(500, QUOTA_LIMITS.functions_requests_daily, 'ครั้ง/วัน')
+  const quotaStorage = computeQuotaItem(0, QUOTA_LIMITS.storage_bytes, 'ไบต์')
+  const quotaFunctions = computeQuotaItem(0, QUOTA_LIMITS.functions_requests_daily, 'ครั้ง/วัน')
 
   return jr({
     ok: true,
     source: 'd1_direct',
-    needs_token: !apiToken,
+    needs_token: !apiToken || !hasCloudflareIds,
     plan: 'Cloudflare Free Plan',
     account_id: accountId,
     database_name: 'textileops-db',
     database_id: databaseId,
-    has_warning: false,
-    message: 'เชื่อมต่อ Cloudflare API Token เพื่อดึงสถิติกราฟิก 24 ชั่วโมงจาก Cloudflare Edge สด',
+    has_warning: !hasCloudflareIds,
+    message: hasCloudflareIds
+      ? 'เชื่อมต่อ Cloudflare API Token เพื่อดึงสถิติกราฟิก 24 ชั่วโมงจาก Cloudflare Edge สด'
+      : 'ยังไม่ได้ตั้งค่า CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_DATABASE_ID สำหรับดึงสถิติ Edge สด',
     reset_schedule: {
       time_utc: '00:00 UTC',
       time_th: '07:00 น. (เวลาไทย)',
@@ -297,6 +304,9 @@ export async function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context
   const jr = (d, s) => jsonResponse(d, s, request)
+  const auth = await verifyAuthToken(env, getBearerToken(request))
+  if (!auth) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
+  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
   const db = env?.DB || env?.textileops_db
 
   if (!db) {

@@ -143,7 +143,7 @@ export function WorkOrdersRecords({
     setShowDeleted?.(false)
   }
 
-  const effectiveTotal = allJobs?.length || filteredJobs.length
+  const effectiveTotal = yearCounts?.ALL ?? typeCounts?.ALL ?? allJobs?.length ?? filteredJobs.length
   return (
     <div className="space-y-3">
       {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet) ── */}

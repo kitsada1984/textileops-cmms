@@ -32,7 +32,7 @@ import {
 } from '../../utils/needleConditionSync'
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
 
-import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine } from './needleConditionParts.jsx'
+import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine, parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
 import NeedleConditionActionButtons from './NeedleConditionActionButtons.jsx'
 import { NeedleConditionStats } from './needleConditionStats.jsx'
 import { NeedleConditionTable } from './needleConditionTable.jsx'
@@ -302,6 +302,7 @@ export default function NeedleCondition() {
       matches: (r) => normalizeSerial(r.serial) === key || normalizeMachine(r.machine_mc) === key,
       excludeId: formData.id || undefined,
       getCounter: (r) => r.counter,
+      beforeDate: formData.doc_date,
     })
 
     const serialOld = cyl?.Serial_OLD || cyl?.Serial_NOW || cleanCode
@@ -350,6 +351,7 @@ export default function NeedleCondition() {
       matches: (r) => normalizeMachine(r.machine_mc) === key || (serialOld && normalizeSerial(r.serial) === normalizeSerial(serialOld)),
       excludeId: formData.id || undefined,
       getCounter: (r) => r.counter,
+      beforeDate: formData.doc_date,
     })
 
     setFormData((prev) => ({
@@ -649,12 +651,12 @@ export default function NeedleCondition() {
       counter: item.counter ? String(item.counter) : '',
       counter_prev: item.counter_prev ? String(item.counter_prev) : '',
       counter_prev_date: item.counter_prev_date || '',
-      counter_diff: Number(item.counter_diff ?? item.counter_total ?? 0) || 0,
+      counter_diff: resolveNeedleCounterDiff(item),
       status: isStandard ? rawStatus : 'ระบุเอง',
       custom_status: isStandard ? '' : rawStatus,
       needle_condition: item.needle_condition || '',
       remark: item.remark || '',
-      images: Array.isArray(item.images) ? item.images : (item.images ? [item.images] : []),
+      images: parseNeedleImages(item.images),
       inspector: item.inspector || user?.full_name || user?.username || 'ช่างประจำกะ',
     })
     setFormModalOpen(true)

@@ -88,15 +88,17 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                   คุณสามารถเพิ่มรายชื่อช่าง (เช่น ช.ต๋อง, ช.หนุ่ม) พร้อมระบุ LINE ID และ Telegram ID เพื่อรับการแจ้งเตือนงานซ่อมโดยตรง
                 </p>
               </div>
-              <div>
-                <button
-                  onClick={() => openAddTech()}
-                  className="btn-primary inline-flex items-center gap-2 px-6 py-2.5 shadow-md text-sm font-bold"
-                >
-                  <UserPlus size={16} />
-                  <span>+ เพิ่มช่างคนแรก</span>
-                </button>
-              </div>
+              {canAdd && (
+                <div>
+                  <button
+                    onClick={() => openAddTech()}
+                    className="btn-primary inline-flex items-center gap-2 px-6 py-2.5 shadow-md text-sm font-bold"
+                  >
+                    <UserPlus size={16} />
+                    <span>+ เพิ่มช่างคนแรก</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

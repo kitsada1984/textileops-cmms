@@ -14,6 +14,9 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(isSecretAppConfigKey('cfg_cloudflare_api_token')).toBe(true)
     expect(isSecretAppConfigKey('LINE_CHANNEL_SECRET')).toBe(true)
     expect(isSecretAppConfigKey('google_api_key')).toBe(true)
+    expect(isSecretAppConfigKey('line_login_session_abc')).toBe(true)
+    expect(isSecretAppConfigKey('line_magic_xyz')).toBe(true)
+    expect(isSecretAppConfigKey('cfg_line_login_session_123')).toBe(true)
     expect(isSecretAppConfigKey('technicians')).toBe(false)
     expect(isSecretAppConfigKey('center_checks')).toBe(false)
     expect(isSecretAppConfigKey('kpi_settings')).toBe(false)
@@ -56,5 +59,25 @@ describe('query.js server-side data guards (TDD)', () => {
   it('redactAppConfigValue is a pure redactor', () => {
     expect(redactAppConfigValue('technicians', '[]')).toBe('[]')
     expect(redactAppConfigValue('cfg_cloudflare_api_token', 'tok')).toBeNull()
+  })
+
+  it('enforces table and column guards case-insensitively (USERS / AppConfigs / Key)', () => {
+    const userRow = { id: 'u1', username: 'a', password_hash: 'H', password_salt: 'S', role: 'viewer' }
+    expect(sanitizeRowForRole('USERS', { ...userRow }, 'viewer')).toEqual({ id: 'u1', username: 'a', role: 'viewer' })
+    const secretCfg = { Key: 'line_settings', value: JSON.stringify({ channel_secret: 's', technicians: [] }) }
+    const redacted = JSON.parse(sanitizeRowForRole('AppConfigs', secretCfg, 'viewer').value)
+    expect(redacted.channel_secret).toBeUndefined()
+    expect(canWriteTable('technician', 'Users', 'update')).toBe(false)
+    expect(canWriteTable('technician', 'AppConfigs', 'upsert', { Key: 'line_settings', value: '{}' })).toBe(false)
+    expect(canWriteTable('technician', 'AppConfigs', 'update', {}, [{ column: 'KEY', op: 'eq', value: 'telegram_settings' }])).toBe(false)
+  })
+
+  it('strips uppercase hash projections and redacts uppercase VALUE aliases', () => {
+    const upperUser = { ID: 'u1', PASSWORD_HASH: 'H', PASSWORD_SALT: 'S', ROLE: 'viewer' }
+    expect(sanitizeRowForRole('users', upperUser, 'viewer')).toEqual({ ID: 'u1', ROLE: 'viewer' })
+    const upperCfg = { KEY: 'line_settings', VALUE: JSON.stringify({ channel_secret: 'sec', technicians: [] }) }
+    const out = sanitizeRowForRole('appconfigs', upperCfg, 'viewer')
+    expect(JSON.parse(out.VALUE).channel_secret).toBeUndefined()
+    expect(sanitizeRowForRole('appconfigs', { KEY: 'cfg_cloudflare_api_token', VALUE: 'tok' }, 'viewer')).toBeNull()
   })
 })

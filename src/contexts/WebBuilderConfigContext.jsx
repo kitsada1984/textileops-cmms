@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { AppConfigAPI } from '../api/entities'
 import { useRealtimeTables } from '../api/realtimeSync'
+import { useAuth } from './AuthContext'
 
 const CONFIG_KEY = 'web_builder_config'
 
@@ -155,27 +156,39 @@ const Ctx = createContext({
 })
 
 export function WebBuilderConfigProvider({ children }) {
+  const auth = useAuth()
+  const user = auth?.user
   const [menus,          setMenus]          = useState([])
   const [configRecordId, setConfigRecordId] = useState(null)
 
   const reload = useCallback(async () => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : null;
-    if (!token) return;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : null
+    if (!token && !user) return
     try {
       const rows = await AppConfigAPI.list()
       const row  = rows.find(r => r.key === CONFIG_KEY)
       if (row) {
         setConfigRecordId(row.id)
         const parsed = normalizeMenus(JSON.parse(row.value || '[]'))
-        if (parsed.length) setMenus(parsed)
+        setMenus(Array.isArray(parsed) ? parsed : [])
       }
     } catch {}
-  }, [])
+  }, [user])
 
-  useEffect(() => { reload() }, [reload])
+  useEffect(() => {
+    if (!user) {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : null
+      if (!token) {
+        setMenus([])
+        setConfigRecordId(null)
+        return
+      }
+    }
+    reload()
+  }, [user, reload])
 
-  const hasToken = typeof window !== 'undefined' ? Boolean(localStorage.getItem('textileops_auth_token')) : false;
-  useRealtimeTables(hasToken ? ['appconfigs'] : [], () => {
+  const hasAuth = Boolean(user) || (typeof window !== 'undefined' ? Boolean(localStorage.getItem('textileops_auth_token')) : false)
+  useRealtimeTables(hasAuth ? ['appconfigs'] : [], () => {
     reload()
   })
 

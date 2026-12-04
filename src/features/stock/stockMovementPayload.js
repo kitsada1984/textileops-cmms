@@ -94,8 +94,18 @@ export function resolveStockTxnTargetPart(allParts, txnRow = {}, { strictLocatio
   return findExistingSparePart(list, txnRow?.Part_Code, targetLoc, { strictLocation })
 }
 
-function planSamePartEdit({ targetPart, nextForm, prevDelta, nextDelta, getStatus }) {
+function planSamePartEdit({ targetPart, nextForm, originalTxn, prevDelta, nextDelta, getStatus }) {
   const netDelta = nextDelta - prevDelta
+  if (netDelta === 0) {
+    const partId = targetPart.id || targetPart._id
+    const preservedBefore = originalTxn?.Qty_Before !== undefined && originalTxn?.Qty_Before !== null
+      ? toNumber(originalTxn.Qty_Before)
+      : toNumber(targetPart.Stock_Qty) - prevDelta
+    const preservedAfter = originalTxn?.Qty_After !== undefined && originalTxn?.Qty_After !== null
+      ? toNumber(originalTxn.Qty_After)
+      : preservedBefore + nextDelta
+    return { partUpdates: [], partCreate: null, before: preservedBefore, after: preservedAfter, partId }
+  }
   const { after } = computeValidatedStockTransition({
     before: targetPart.Stock_Qty,
     delta: netDelta,
@@ -103,9 +113,7 @@ function planSamePartEdit({ targetPart, nextForm, prevDelta, nextDelta, getStatu
   })
   const partId = targetPart.id || targetPart._id
   const logicalBefore = toNumber(targetPart.Stock_Qty) - prevDelta
-  const partUpdates = netDelta === 0
-    ? []
-    : [{ id: partId, payload: buildSparePartPayloadFromMovement(targetPart, nextForm, after, getStatus) }]
+  const partUpdates = [{ id: partId, payload: buildSparePartPayloadFromMovement(targetPart, nextForm, after, getStatus) }]
 
   return { partUpdates, partCreate: null, before: logicalBefore, after, partId }
 }
@@ -167,7 +175,7 @@ export function planStockTxnEditReconciliation({ originalTxn, nextForm, allParts
   const prevId = String(prevPart?.id || prevPart?._id || '')
   const nextId = String(nextPart?.id || nextPart?._id || '')
   if (prevPart && nextPart && prevId && prevId === nextId) {
-    return planSamePartEdit({ targetPart: nextPart, nextForm, prevDelta, nextDelta, getStatus })
+    return planSamePartEdit({ targetPart: nextPart, nextForm, originalTxn, prevDelta, nextDelta, getStatus })
   }
 
   return planDistinctPartEdit({ prevPart, nextPart, nextForm, prevDelta, nextDelta, allParts: list, getStatus })

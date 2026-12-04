@@ -43,6 +43,83 @@ export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: CORS_HEADERS })
 }
 
+const SESSION_TTL_MS = 10 * 60 * 1000
+const USER_SESSION_COLS = 'id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url'
+
+async function deleteConfigValue(db, key) {
+  if (!db || typeof db.prepare !== 'function') return
+  try {
+    await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(key).run()
+  } catch {}
+}
+
+async function resolveSessionUser(db, sessionUser) {
+  if (!db || !sessionUser) return sessionUser || null
+  let activeUser = null
+  if (sessionUser.id) {
+    activeUser = await db.prepare(`SELECT ${USER_SESSION_COLS} FROM users WHERE id = ?`).bind(sessionUser.id).first()
+  }
+  if (!activeUser && sessionUser.line_user_id) {
+    activeUser = await db.prepare(`SELECT ${USER_SESSION_COLS} FROM users WHERE line_user_id = ?`).bind(sessionUser.line_user_id).first()
+  }
+  if (!activeUser && sessionUser.line_user_id) {
+    const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+    activeUser = await upsertLineUserInDb(
+      db,
+      {
+        userId: sessionUser.line_user_id,
+        displayName: sessionUser.full_name || sessionUser.line_display_name || sessionUser.username,
+        pictureUrl: sessionUser.line_picture_url || null,
+      },
+      lineSettings
+    )
+  }
+  if (activeUser && typeof activeUser.permissions === 'string') {
+    try { activeUser.permissions = JSON.parse(activeUser.permissions) } catch {}
+  }
+  return activeUser || sessionUser
+}
+
+async function handleCheckSession(db, checkSession) {
+  const sessionKey = `line_login_session_${checkSession}`
+  const sessionData = await getConfigValue(db, sessionKey)
+  if (!sessionData) {
+    return jsonResponse({ ok: false, status: 'expired' }, 404)
+  }
+  if (Date.now() - (sessionData.created_at || 0) > SESSION_TTL_MS) {
+    await deleteConfigValue(db, sessionKey)
+    return jsonResponse({ ok: false, status: 'expired' }, 410)
+  }
+  if (sessionData.status !== 'authenticated' || !sessionData.token || !sessionData.user) {
+    return jsonResponse({ ok: true, status: 'pending' })
+  }
+
+  let finalUser = sessionData.user
+  try {
+    finalUser = await resolveSessionUser(db, sessionData.user)
+  } catch (checkErr) {
+    console.warn('Session user verification error:', checkErr?.message)
+  }
+
+  // Consume once authenticated so the bearer token is never re-fetchable for 10 minutes
+  await deleteConfigValue(db, sessionKey)
+
+  if (finalUser?.status === 'inactive') {
+    return jsonResponse(
+      { ok: false, status: 'inactive', error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' },
+      403
+    )
+  }
+
+  return jsonResponse({
+    ok: true,
+    status: 'authenticated',
+    token: sessionData.token,
+    user: finalUser,
+    returnTo: sessionData.returnTo || '/',
+  })
+}
+
 export async function onRequestGet(context) {
   const { request, env } = context
   const db = getDb(env)
@@ -51,70 +128,28 @@ export async function onRequestGet(context) {
   // 1. Poll session status for QR Code auto-login on PC / Browser
   const checkSession = urlObj.searchParams.get('check_session')?.trim()?.toUpperCase()
   if (checkSession) {
-    const sessionData = await getConfigValue(db, `line_login_session_${checkSession}`)
-    if (!sessionData) {
-      return jsonResponse({ ok: false, status: 'expired' }, 404)
-    }
-    // Expire after 10 minutes
-    if (Date.now() - (sessionData.created_at || 0) > 10 * 60 * 1000) {
-      return jsonResponse({ ok: false, status: 'expired' }, 410)
-    }
-    if (sessionData.status === 'authenticated' && sessionData.token && sessionData.user) {
-      let activeUser = null
-      try {
-        if (sessionData.user.id) {
-          activeUser = await db
-            .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE id = ?')
-            .bind(sessionData.user.id)
-            .first()
-        }
-        if (!activeUser && sessionData.user.line_user_id) {
-          activeUser = await db
-            .prepare('SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE line_user_id = ?')
-            .bind(sessionData.user.line_user_id)
-            .first()
-        }
-        if (!activeUser && sessionData.user.line_user_id) {
-          // User was deleted - auto re-provision on re-login!
-          const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
-          activeUser = await upsertLineUserInDb(
-            db,
-            {
-              userId: sessionData.user.line_user_id,
-              displayName: sessionData.user.full_name || sessionData.user.line_display_name || sessionData.user.username,
-              pictureUrl: sessionData.user.line_picture_url || null,
-            },
-            lineSettings
-          )
-        }
-      } catch (checkErr) {
-        console.warn('Session user verification error:', checkErr?.message)
-      }
-
-      if (activeUser && typeof activeUser.permissions === 'string') {
-        try { activeUser.permissions = JSON.parse(activeUser.permissions) } catch {}
-      }
-
-      const finalUser = activeUser || sessionData.user
-      return jsonResponse({
-        ok: true,
-        status: 'authenticated',
-        token: sessionData.token,
-        user: finalUser,
-        returnTo: sessionData.returnTo || '/',
-      })
-    }
-    return jsonResponse({ ok: true, status: 'pending' })
+    return handleCheckSession(db, checkSession)
   }
 
   // 2. Magic Link exchange (when user taps "เข้าสู่ระบบทันที" button inside LINE chat on mobile)
   const magicToken = urlObj.searchParams.get('magic_token')?.trim()
   if (magicToken) {
-    const magicData = await getConfigValue(db, `line_magic_${magicToken}`)
-    if (!magicData || !magicData.token || !magicData.user) {
+    const magicKey = `line_magic_${magicToken}`
+    const magicData = await getConfigValue(db, magicKey)
+    const isExpired =
+      Boolean(magicData?.created_at) &&
+      Date.now() - Number(magicData.created_at) > 15 * 60 * 1000
+    if (!magicData || magicData.consumed || isExpired || !magicData.token || !magicData.user) {
       const errUrl = new URL('/', urlObj.origin)
       errUrl.searchParams.set('line_error', 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง')
       return Response.redirect(errUrl.toString(), 302)
+    }
+
+    // Single-use: invalidate immediately so replay attempts fail.
+    if (db && typeof db.prepare === 'function') {
+      try {
+        await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(magicKey).run()
+      } catch {}
     }
 
     let activeUser = null
@@ -202,7 +237,6 @@ export async function onRequestGet(context) {
     created_at: Date.now(),
   }
   await saveConfigValue(db, `line_login_session_${sessionCode}`, sessionPayload)
-  await saveConfigValue(db, 'line_latest_pending_session', sessionPayload)
 
   // Determine if we should use LINE OA Bot QR/Deep-link login (works immediately with Messaging API Channel 2010027205 / @418mmtcs)
   const botBasicId = lineSettings.bot_basic_id || '@418mmtcs'

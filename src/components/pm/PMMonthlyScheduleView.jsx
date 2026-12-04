@@ -302,18 +302,18 @@ export function syncWorkOrdersToMonthlyPlan(
 
     const { effectiveMC, effectiveKI } = resolveSyncEffectiveKeys(matchedMachine, woMC, woKI)
 
-    // Find existing item in plan
-    const existingIndex = matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC)
-
     const { sDate, rawEndDate, eDate, progressDate, latestLog } = resolveSyncWoDates(wo, targetPrefix, options)
     const mappedStatus = mapSyncWoStatus(wo)
     const { techName, woNotes, woId } = resolveSyncWoMeta(wo)
     const woFields = { sDate, rawEndDate, eDate, mappedStatus, techName, woNotes, woId, progressDate, latestLog }
 
+    // Find existing item in plan (workOrderId first, fallback KI/MC)
+    const existingIndex = matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId)
+
     if (existingIndex >= 0) {
       const item = updatedItems[existingIndex]
       updatedItems[existingIndex] = applySyncWoToItem(item, woFields)
-    } else {
+    } else if (mappedStatus !== 'CANCELLED') {
       // Append unplanned PM work order
       const newItem = buildUnplannedSyncItem({
         wo,
@@ -400,7 +400,7 @@ export function removePMWorkOrderFromMonthlyPlan(
 
     // It is a match! Check if it's unplanned or in-plan
     if (item.isUnplanned) {
-      const altWO = findAlternativeWO(remainingWorkOrders, delWoId, itemMC, itemKI)
+      const altWO = findAlternativeWO(remainingWorkOrders, delWoId, itemMC, itemKI, year, month)
       if (altWO) {
         // Re-link to the other PM work order
         updatedItems.push(buildRelinkedItem(item, altWO, { notesFallback: 'ใบสั่งงาน PM นอกแผน', trackOnTime: false }))
@@ -409,7 +409,7 @@ export function removePMWorkOrderFromMonthlyPlan(
       }
     } else {
       // In-plan machine: DO NOT delete the row, but reset its actual execution progress
-      const altWO = findAlternativeWO(remainingWorkOrders, delWoId, itemMC, itemKI)
+      const altWO = findAlternativeWO(remainingWorkOrders, delWoId, itemMC, itemKI, year, month)
       if (altWO) {
         // Re-link to the other PM work order
         updatedItems.push(buildRelinkedItem(item, altWO, { notesFallback: item.notes, trackOnTime: true }))
@@ -523,7 +523,7 @@ export function calculateMonthlyStats(items = []) {
   items.forEach(item => {
     if (item.status === 'COMPLETED') {
       completed++
-      if (item.isOnTime !== false) onTimeCount++
+      if (!item.isUnplanned && item.isOnTime !== false) onTimeCount++
     } else if (item.status === 'IN_PROGRESS') {
       inProgress++
     } else if (item.status === 'DELAYED') {
@@ -1125,6 +1125,10 @@ export default function PMMonthlyScheduleView({
     if (editItemForm.id) {
       updatedItems = currentItems.map(item => {
         if (item.id === editItemForm.id) {
+          const nextIsOnTime =
+            editItemForm.status === 'COMPLETED' && item.actualEndDate && editItemForm.plannedEndDate
+              ? item.actualEndDate <= editItemForm.plannedEndDate
+              : (editItemForm.status === 'COMPLETED' ? item.isOnTime : null)
           return {
             ...item,
             mc: editItemForm.mc,
@@ -1136,6 +1140,7 @@ export default function PMMonthlyScheduleView({
             assignedTech: editItemForm.assignedTech,
             workingDays: editItemForm.workingDays || 3,
             status: editItemForm.status,
+            isOnTime: nextIsOnTime,
             updatedAt: new Date().toISOString(),
           }
         }
@@ -1783,7 +1788,11 @@ export default function PMMonthlyScheduleView({
                             </td>
                             <td className="py-2.5 px-3">
                               {isCompleted ? (
-                                item.isOnTime !== false ? (
+                                item.isUnplanned ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/20">
+                                    นอกแผน
+                                  </span>
+                                ) : item.isOnTime !== false ? (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                                     ✓ ทันกำหนด
                                   </span>
@@ -1906,8 +1915,8 @@ export default function PMMonthlyScheduleView({
         onClose={() => setPrintModalOpen(false)}
         year={selectedYear}
         month={selectedMonth}
-        items={currentItems}
-        stats={monthlyStats}
+        items={filteredItems}
+        stats={calculateMonthlyStats(filteredItems)}
         daysPerMachine={daysPerMachine}
         locationFilter={selectedLocations.includes('ALL') ? 'ALL' : selectedLocations.join(', ')}
       />

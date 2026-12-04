@@ -6,6 +6,7 @@ import {
   buildStockTxnRecord,
   getPartStockStatus,
   resolveLatestPartRecord,
+  rollbackSparePartMutation,
   toNumber,
 } from '../../utils/inventory'
 import { appendMCMetaToNote } from '../../utils/stockMovementMC'
@@ -101,6 +102,7 @@ export default function QuickSparePartReturnModal({
     }
 
     setSubmitting(true)
+    let updatedPartSnapshot = null
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
       const targetPartId = latestPart?.id || latestPart?._id || part.id || part._id
@@ -114,6 +116,7 @@ export default function QuickSparePartReturnModal({
         Stock_Qty: latestNextStock,
         Status: nextStatus,
       })
+      updatedPartSnapshot = { ...latestPart, id: targetPartId }
 
       // 2. Record Stock Transaction (RETURN)
       const dateObj = new Date()
@@ -140,6 +143,13 @@ export default function QuickSparePartReturnModal({
       onSuccess?.({ partId: targetPartId, nextStock: latestNextStock, txn: txnPayload })
       onClose()
     } catch (err) {
+      if (updatedPartSnapshot) {
+        await rollbackSparePartMutation({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          previousPart: updatedPartSnapshot,
+        })
+      }
       toast.error('คืนอะไหล่ไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล')
     } finally {
       setSubmitting(false)

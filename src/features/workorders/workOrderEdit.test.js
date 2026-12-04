@@ -481,4 +481,49 @@ describe('workOrderEdit characterization', () => {
     expect(typeof p.WorkingHoursDecimal).toBe('number')
     expect(p.WorkingDurationText).toBeTruthy()
   })
+
+  it('clears stale duration/hours on reopen and recomputes + stamps EndTime/EndTimestamp when completing with EndDate only', () => {
+    const reopened = buildEditJobPayload(
+      {
+        Job_ID: 'JOB-REOPEN',
+        _prevStatus: 'COMPLETED',
+        Status: 'IN_PROGRESS',
+        EndDate: '2026-11-10',
+        EndTimestamp: '2026-11-10T10:00:00.000Z',
+        WorkingDurationText: '3 วัน',
+        WorkingHoursDecimal: 36,
+        Duration: 36,
+        CompletedBy: 'ช่างเอ',
+      },
+      ['ช่างเอ'],
+      { username: 'admin1', role: 'admin' }
+    )
+    expect(reopened.EndDate).toBe('')
+    expect(reopened.WorkingDurationText).toBe('')
+    expect(reopened.WorkingHoursDecimal).toBeNull()
+    expect(reopened.Duration).toBeNull()
+    expect(reopened.CompletedBy).toBe('')
+
+    // Transition back to COMPLETED with only EndDate set (even if stale WorkingHoursDecimal happened to exist)
+    const reCompleted = buildEditJobPayload(
+      {
+        Job_ID: 'JOB-REOPEN',
+        _prevStatus: 'IN_PROGRESS',
+        Status: 'COMPLETED',
+        StartDate: '2026-11-01',
+        StartTime: '08:00:00',
+        StartTimestamp: '2026-11-01T01:00:00.000Z',
+        EndDate: '2026-11-05',
+        WorkingHoursDecimal: 12,
+      },
+      ['ช่างเอ'],
+      { username: 'admin1', role: 'admin' }
+    )
+    expect(reCompleted.EndDate).toBe('2026-11-05')
+    expect(reCompleted.EndTime).toBeTruthy()
+    expect(reCompleted.EndTimestamp).toBeTruthy()
+    expect(reCompleted.DateEnd).toBeTruthy()
+    expect(reCompleted.CompletedBy).toBe('admin1')
+    expect(reCompleted.WorkingHoursDecimal).toBeGreaterThan(12)
+  })
 })

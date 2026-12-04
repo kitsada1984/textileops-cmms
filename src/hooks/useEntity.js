@@ -6,8 +6,17 @@ export default function useEntity(api) {
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState(null)
   const isMountedRef = useRef(true)
+  const dataRef = useRef([])
+  const loadSeqRef = useRef(0)
+
+  const commitData = useCallback((nextRows) => {
+    const safeRows = Array.isArray(nextRows) ? nextRows : []
+    dataRef.current = safeRows
+    setData(safeRows)
+  }, [])
 
   const load = useCallback(async (filtersOrOptions = {}) => {
+    const reqSeq = ++loadSeqRef.current
     const isSilent = Boolean(filtersOrOptions && filtersOrOptions.silent)
     let queryFilters = filtersOrOptions
     if (isSilent && typeof filtersOrOptions === 'object') {
@@ -19,15 +28,15 @@ export default function useEntity(api) {
     setError(null)
     try {
       const res = await api.list(queryFilters)
-      if (isMountedRef.current) {
-        setData(Array.isArray(res) ? res : res.data || res.items || [])
+      if (isMountedRef.current && reqSeq === loadSeqRef.current) {
+        commitData(Array.isArray(res) ? res : res.data || res.items || [])
       }
     } catch(e) {
-      if (isMountedRef.current) setError(e.message)
+      if (isMountedRef.current && reqSeq === loadSeqRef.current) setError(e.message)
     } finally {
-      if (!isSilent && isMountedRef.current) setLoading(false)
+      if (!isSilent && isMountedRef.current && reqSeq === loadSeqRef.current) setLoading(false)
     }
-  }, [api])
+  }, [api, commitData])
 
   const realtimeTables = api?.realtimeTables || (api?.tableName ? [api.tableName] : [])
 
@@ -50,28 +59,37 @@ export default function useEntity(api) {
   const save = async (item) => {
     const isUpdate = Boolean(item._id || item.id)
     const targetId = item._id || item.id
+    const previousSnapshot = isUpdate && Array.isArray(dataRef.current) ? [...dataRef.current] : null
 
-    // Optimistic local update so UI reflects immediately without lag
-    if (isUpdate && targetId) {
-      setData((prev) => {
-        if (!Array.isArray(prev)) return prev
-        return prev.map((r) => {
-          if (
-            (r.id && r.id === targetId) ||
-            (r._id && r._id === targetId) ||
-            (r.WO_ID && r.WO_ID === targetId) ||
-            (r.Job_ID && r.Job_ID === targetId)
-          ) {
-            return { ...r, ...item }
-          }
-          return r
-        })
+    // Optimistic local update so UI reflects immediately without lag (captured synchronously for React 18 batching)
+    if (isUpdate && targetId && Array.isArray(previousSnapshot)) {
+      const optimisticRows = previousSnapshot.map((r) => {
+        if (
+          (r.id && r.id === targetId) ||
+          (r._id && r._id === targetId) ||
+          (r.WO_ID && r.WO_ID === targetId) ||
+          (r.Job_ID && r.Job_ID === targetId)
+        ) {
+          return { ...r, ...item }
+        }
+        return r
       })
+      commitData(optimisticRows)
     }
 
-    const res = isUpdate
-      ? await api.update(targetId, item)
-      : await api.create(item)
+    let res
+    try {
+      res = isUpdate
+        ? await api.update(targetId, item)
+        : await api.create(item)
+    } catch (err) {
+      // Revert optimistic mutation so failed edits never stay shown as saved
+      if (isUpdate && Array.isArray(previousSnapshot) && isMountedRef.current) {
+        commitData(previousSnapshot)
+      }
+      throw err
+    }
+
     await load({ silent: true })
     const targetTable = api?.tableName || (Array.isArray(realtimeTables) ? realtimeTables[0] : null)
     if (targetTable) {

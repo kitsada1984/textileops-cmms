@@ -1,7 +1,8 @@
 import { format } from 'date-fns'
 import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { combineDateTimeInput } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
@@ -40,12 +41,14 @@ function buildDailyLogSavePayload({
   })
   const nextMeta = getWorkOrderStatusMeta(resolvedStatus)
   const nowIso = new Date().toISOString()
+  const previousTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
   const newEntry = {
     id: `DLOG-${Date.now()}`,
     date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
     timestamp: nowIso,
     status: nextMeta.value,
     previousStatus: currentMeta.value,
+    previousTechs,
     details: dailyLogDetails.trim(),
     hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
     techs: effectiveTechs,
@@ -58,8 +61,9 @@ function buildDailyLogSavePayload({
     const now = new Date()
     const endDate = dailyLogDate || format(now, 'yyyy-MM-dd')
     const endTime = format(now, 'HH:mm:ss')
+    const effectiveEndIso = combineDateTimeInput(endDate, endTime) || nowIso
     const existingInterruptions = getJobInterruptions(currentJob)
-    const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, nowIso)
+    const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, effectiveEndIso)
     const jobForDuration = closedInterruptions !== existingInterruptions
       ? { ...currentJob, Interruption_Logs: closedInterruptions }
       : currentJob
@@ -68,8 +72,8 @@ function buildDailyLogSavePayload({
       ...(closedInterruptions.length > 0 ? { Interruption_Logs: closedInterruptions } : {}),
       EndDate: endDate,
       EndTime: endTime,
-      EndTimestamp: nowIso,
-      DateEnd: nowIso,
+      EndTimestamp: effectiveEndIso,
+      DateEnd: effectiveEndIso,
       CompletedBy: currentJob.CompletedBy || user?.username || user?.full_name || 'ผู้บันทึกรายวัน',
       ...(d ? {
         Duration: d.netHoursDecimal,
@@ -81,8 +85,9 @@ function buildDailyLogSavePayload({
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const techStr = effectiveTechs.join(', ')
+  const statusHistoryIso = completionPatch.EndTimestamp || nowIso
   const nextHistory = appendStatusHistoryEntry(parseStatusHistory(currentJob), nextMeta.value, {
-    nowIso,
+    nowIso: statusHistoryIso,
     techNames: effectiveTechs,
   })
 
@@ -91,7 +96,7 @@ function buildDailyLogSavePayload({
     nextMeta,
     payload: {
       ...currentJob,
-      ...(isReopening ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
+      ...(isReopening ? REOPEN_CLEAR_FIELDS : {}),
       ...completionPatch,
       ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
       DailyLogs: logsJson,
@@ -270,22 +275,38 @@ export async function deleteDailyLog({
   const updatedLogs = existingLogs.filter((l, idx) => !matchesEntry(l, idx))
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
+  const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
+  const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry?.id) || latestBefore === deletedEntry
+  const restoredTechs = isLatestEntry && Array.isArray(deletedEntry?.previousTechs) ? deletedEntry.previousTechs : null
+  const effectiveNextTechs = restoredTechs !== null ? restoredTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
   const statusPatch = reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry })
+  const baseStatusAfterDelete = statusPatch.Status || getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
+  const effectiveNextStatus = restoredTechs !== null
+    ? resolveAutoWaitingStatus({
+        currentStatus: baseStatusAfterDelete,
+        technicians: effectiveNextTechs,
+        wasExplicitWaiting: baseStatusAfterDelete === 'WAITING_TECH' && effectiveNextTechs.length === 0,
+      })
+    : baseStatusAfterDelete
+  const finalStatusPatch = effectiveNextStatus !== getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
+    ? { Status: effectiveNextStatus }
+    : statusPatch
   const wasCompleted = getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value === 'COMPLETED'
-  const revertedFromCompleted = wasCompleted && statusPatch.Status && statusPatch.Status !== 'COMPLETED'
+  const revertedFromCompleted = wasCompleted && finalStatusPatch.Status && finalStatusPatch.Status !== 'COMPLETED'
   const nowIso = new Date().toISOString()
-  const nextHistory = statusPatch.Status
-    ? appendStatusHistoryEntry(parseStatusHistory(currentJob), statusPatch.Status, {
+  const nextHistory = finalStatusPatch.Status
+    ? appendStatusHistoryEntry(parseStatusHistory(currentJob), finalStatusPatch.Status, {
         nowIso,
-        techNames: parseAssignedTechList(currentJob.Technicians || currentJob.Tech || ''),
+        techNames: effectiveNextTechs,
       })
     : parseStatusHistory(currentJob)
 
   const payload = {
     ...currentJob,
-    ...statusPatch,
-    ...(statusPatch.Status ? { StatusHistory: nextHistory } : {}),
-    ...(revertedFromCompleted ? { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' } : {}),
+    ...finalStatusPatch,
+    ...(restoredTechs !== null ? { Technicians: effectiveNextTechs.join(', '), Tech: effectiveNextTechs.join(', ') } : {}),
+    ...(finalStatusPatch.Status ? { StatusHistory: nextHistory } : {}),
+    ...(revertedFromCompleted ? REOPEN_CLEAR_FIELDS : {}),
     ...(syncedComment !== currentJob.Comment ? { Comment: syncedComment } : {}),
     DailyLogs: logsJson,
     daily_logs: logsJson,

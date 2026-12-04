@@ -493,13 +493,19 @@ export default function WebBuilder() {
 
   // ── Reset to app defaults ────────────────────────────────
   const resetToDefaults = async () => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!confirm('รีเซ็ตเมนูทั้งหมดเป็นค่าเริ่มต้นของแอป? การเปลี่ยนแปลงปัจจุบันจะหายไป')) return
-    await saveConfig(DEFAULT_APP_MENUS)
-    setSelectedId(null)
+    const ok = await saveConfig(DEFAULT_APP_MENUS)
+    if (ok) setSelectedId(null)
   }
 
   // ── Save config (upsert — no unique-key conflict) ────────
   const saveConfig = async (updatedMenus) => {
+    if (!canEdit && !canAdd && !canDelete) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ')
+      return false
+    }
+    const prevMenus = menus
     setMenus(updatedMenus)   // optimistic: update UI + all pages instantly
     setSaving(true)
     try {
@@ -508,37 +514,47 @@ export default function WebBuilder() {
       await reloadCtx()   // sync all pages with normalized DB data
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
-    } catch(e) { toast.error('บันทึกไม่สำเร็จ', e.message) }
-    finally { setSaving(false) }
+      return true
+    } catch(e) {
+      setMenus(prevMenus)
+      toast.error('บันทึกไม่สำเร็จ', e.message)
+      return false
+    } finally {
+      setSaving(false)
+    }
   }
 
   // ── Menu CRUD ────────────────────────────────────────────
-  const openAddMenu  = () => { setMenuForm({ ...EMPTY_MENU, id: uid(), order: menus.length }); setMenuModal(true) }
-  const openEditMenu = (m) => { setMenuForm({ ...m }); setMenuModal(true) }
+  const openAddMenu  = () => { if (!canAdd) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setMenuForm({ ...EMPTY_MENU, id: uid(), order: menus.length }); setMenuModal(true) }
+  const openEditMenu = (m) => { if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setMenuForm({ ...m }); setMenuModal(true) }
 
   const submitMenu = async () => {
+    const isEdit = menus.some(m => m.id === menuForm.id)
+    if (isEdit ? !canEdit : !canAdd) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const err = validateMenu(menuForm)
     if (err) return toast.warning('กรุณากรอกข้อมูล', err)
-    const isEdit = menus.some(m => m.id === menuForm.id)
     let updated
     if (isEdit) {
       updated = menus.map(m => m.id === menuForm.id ? menuForm : m)
     } else {
       updated = [...menus, menuForm]
     }
-    await saveConfig(updated)
+    const ok = await saveConfig(updated)
+    if (!ok) return
     toast.success(isEdit ? 'แก้ไขเมนูสำเร็จ' : 'เพิ่มเมนูสำเร็จ', menuForm.label)
     setMenuModal(false)
   }
 
-  const deleteMenu = (id) => {
+  const deleteMenu = async (id) => {
+    if (!canDelete) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!confirm('ลบเมนูนี้?')) return
     const updated = menus.filter(m => m.id !== id)
     if (selectedId === id) setSelectedId(null)
-    saveConfig(updated)
+    await saveConfig(updated)
   }
 
   const moveMenu = (id, dir) => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const i   = menus.findIndex(m => m.id === id)
     const arr = moveItem(menus, i, dir)
     arr.forEach((m, idx) => { m.order = idx })
@@ -547,27 +563,31 @@ export default function WebBuilder() {
 
   // ── Column CRUD ──────────────────────────────────────────
   const openAddCol  = () => {
+    if (!canAdd && !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!selectedMenu) return
     setColForm({ ...EMPTY_COL, id: uid(), order: selectedMenu.columns.length })
     setColModal(true)
   }
-  const openEditCol = (col) => { setColForm({ ...col }); setColModal(true) }
+  const openEditCol = (col) => { if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setColForm({ ...col }); setColModal(true) }
 
   const submitCol = async () => {
     const cols = selectedMenu.columns
+    const isNew = !cols.find(c => c.id === colForm.id)
+    if (isNew ? (!canAdd && !canEdit) : !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const err  = validateCol(colForm, cols)
     if (err) return toast.warning('กรุณากรอกข้อมูล', err)
-    const isNew = !cols.find(c => c.id === colForm.id)
     const updatedCols = isNew
       ? [...cols, colForm]
       : cols.map(c => c.id === colForm.id ? colForm : c)
     const updated = menus.map(m => m.id === selectedId ? { ...m, columns: updatedCols } : m)
-    await saveConfig(updated)
+    const ok = await saveConfig(updated)
+    if (!ok) return
     toast.success(isNew ? 'เพิ่มคอลัมน์สำเร็จ' : 'แก้ไขคอลัมน์สำเร็จ', colForm.label)
     setColModal(false)
   }
 
   const deleteCol = (colId) => {
+    if (!canDelete && !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!confirm('ลบคอลัมน์นี้?')) return
     const updatedCols = selectedMenu.columns.filter(c => c.id !== colId)
     const updated     = menus.map(m => m.id === selectedId ? { ...m, columns: updatedCols } : m)
@@ -576,6 +596,7 @@ export default function WebBuilder() {
 
   // ── Options Modal (standalone) ───────────────────────────
   const openOptModal = (col) => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     setOptColId(col.id)
     setOptList(col.options ? col.options.map(o => ({ ...o })) : [])
     setOptNewLabel(''); setOptNewValue(''); setOptNewColor('')
@@ -598,17 +619,20 @@ export default function WebBuilder() {
   }
 
   const saveOptions = async () => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const updatedCols = selectedMenu.columns.map(c =>
       c.id === optColId ? { ...c, options: optList } : c
     )
     const updated = menus.map(m => m.id === selectedId ? { ...m, columns: updatedCols } : m)
-    await saveConfig(updated)
+    const ok = await saveConfig(updated)
+    if (!ok) return
     toast.success('บันทึก Options สำเร็จ', `${optList.length} ตัวเลือก`)
     setOptModal(false)
   }
 
   // ── Inline update single col field ──────────────────────
   const updateColField = (colId, field, value) => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const updatedCols = selectedMenu.columns.map(c =>
       c.id === colId ? { ...c, [field]: value } : c
     )
@@ -617,6 +641,7 @@ export default function WebBuilder() {
   }
 
   const moveCol = (colId, dir) => {
+    if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const i   = selectedMenu.columns.findIndex(c => c.id === colId)
     const arr = moveItem(selectedMenu.columns, i, dir)
     arr.forEach((c, idx) => { c.order = idx })

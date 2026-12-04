@@ -109,7 +109,10 @@ export function extractRepairMetadata(rawProb) {
       if (parsed.priority) priority = String(parsed.priority)
       if (parsed.repair_type) repairType = String(parsed.repair_type)
     } catch {}
-    cleanProblem = probStr.replace(/<!--PROD:\{.*?\}-->\n?/, '').trim()
+    cleanProblem = probStr
+      .replace(/<!--PROD:\{.*?\}-->\n?/, '')
+      .replace(/\[ข้อมูลผลิต\s*\|[^\]]*\]\s*\n?/g, '')
+      .trim()
   }
 
   return {
@@ -705,6 +708,11 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
       }
+      const userIdRef = String(t?.User_ID || t?.user_id || '').trim()
+      if (userIdRef) {
+        const matchById = dbUsers.find((u) => u.id === userIdRef && isValidLineTargetId(u.line_user_id))
+        if (matchById) return matchById.line_user_id.trim()
+      }
     }
   }
 
@@ -742,7 +750,7 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
       }
-      if (t?.User_ID || t?.user_id) {
+      if (!matchedTechUserId && (t?.User_ID || t?.user_id)) {
         matchedTechUserId = String(t.User_ID || t.user_id).trim()
       }
     }
@@ -792,15 +800,18 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
 
   const token = (env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
   const notifyToken = (env?.LINE_NOTIFY_TOKEN || cfg.notify_token || '').trim()
-  const appBaseUrl = (env?.APP_BASE_URL || cfg.app_base_url || 'https://ps-cmms.pages.dev').trim().replace(/\/+$/, '')
+  const appBaseUrl = resolveSpareAppBaseUrl(
+    env?.APP_BASE_URL || cfg.app_base_url,
+    'https://textileops-cmms.pages.dev'
+  )
 
   const meta = extractRepairMetadata(record.problem_description)
   const isEasy =
     record.repair_type === 'EASY' ||
-    meta.repair_type === 'EASY' ||
+    meta.repairType === 'EASY' ||
     record.status === 'APPROVED' ||
     (record.approved_by && String(record.approved_by).includes('งานง่าย')) ||
-    (Boolean(record.technician_name) && record.status !== 'PENDING' && record.repair_type !== 'COMPLEX')
+    (Boolean(record.technician_name) && record.status !== 'PENDING' && record.repair_type !== 'COMPLEX' && meta.repairType !== 'COMPLEX')
   const results = { ok: true, sent: { supervisors: 0, technician: 0 }, errors: [] }
 
   // Mode 1: LINE Messaging API (Flex Messages)
@@ -823,6 +834,17 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
             }
           } else {
             console.warn(`[LINE Dispatch] Technician LINE ID not found for: ${record.technician_name}`)
+          }
+        } else if (cfg.notify_on_new_request !== false) {
+          const supervisorTargetId = resolveSupervisorPersonalLineIdServer(cfg)
+          if (supervisorTargetId) {
+            const supervisorFlex = buildServerRepairFlexMessage(record, cylinder, appBaseUrl, true)
+            const pushRes = await sendLinePush(token, supervisorTargetId, supervisorFlex)
+            if (pushRes.ok) {
+              results.sent.supervisors++
+            } else {
+              results.errors.push({ target: 'supervisor', targetId: supervisorTargetId, error: pushRes.error })
+            }
           }
         }
       } else {
@@ -945,7 +967,11 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
 const LINE_NOTIFY_API = 'https://notify-api.line.me/api/notify'
 const LEGACY_APP_HOST_RE = /textileops-cmms\.vercel\.app/i
 const SPARE_NEEDLE_EVENTS = ['spare_needle_new', 'spare_needle_prepared', 'spare_needle_received']
-const SPARE_NEEDLE_REQUIRED_STATUS = { spare_needle_prepared: 'PREPARED', spare_needle_received: 'COMPLETED' }
+const SPARE_NEEDLE_REQUIRED_STATUS = {
+  spare_needle_new: 'PENDING',
+  spare_needle_prepared: 'PREPARED',
+  spare_needle_received: 'COMPLETED',
+}
 
 export function resolveSpareAppBaseUrl(configured = '', origin = '') {
   const clean = String(configured || '').trim().replace(/\/$/, '')
@@ -1442,12 +1468,18 @@ function buildSpareNeedleText(eventType, snr = {}, appBaseUrl = '') {
   ].filter(Boolean).join('\n')
 }
 
+function extractSpareTargetId(entry) {
+  return String(entry?.user_id || entry?.Line_ID || entry?.line_id || '').trim()
+}
+
 function listSpareSupervisorIds(cfg = {}) {
   if (Array.isArray(cfg.supervisors) && cfg.supervisors.length > 0) {
-    return cfg.supervisors.map((s) => String(s?.user_id || '').trim()).filter((id) => isValidLineTargetId(id))
+    const supIds = cfg.supervisors.map(extractSpareTargetId).filter((id) => isValidLineTargetId(id))
+    if (supIds.length > 0) return supIds
   }
   const group = String(cfg.target_group_id || '').trim()
-  return isValidLineTargetId(group) ? [group] : []
+  if (isValidLineTargetId(group)) return [group]
+  return [DEFAULT_SUPERVISOR_ID]
 }
 
 function listSpareNeedleKeeperIds(cfg = {}) {
@@ -1457,7 +1489,9 @@ function listSpareNeedleKeeperIds(cfg = {}) {
     if (isValidLineTargetId(id) && !ids.includes(id)) ids.push(id)
   }
   add(cfg.needle_keeper_user_id)
-  if (Array.isArray(cfg.needle_keepers)) cfg.needle_keepers.forEach((keeper) => add(keeper?.user_id))
+  if (Array.isArray(cfg.needle_keepers)) {
+    cfg.needle_keepers.forEach((keeper) => add(extractSpareTargetId(keeper)))
+  }
   return ids.length > 0 ? ids : listSpareSupervisorIds(cfg)
 }
 
@@ -1717,7 +1751,10 @@ export async function dispatchServerPMNotification(db, env, pmRecord = {}) {
   }
 
   const token = (env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
-  const appBaseUrl = (env?.APP_BASE_URL || cfg.app_base_url || 'https://ps-cmms.pages.dev').trim().replace(/\/+$/, '')
+  const appBaseUrl = resolveSpareAppBaseUrl(
+    env?.APP_BASE_URL || cfg.app_base_url,
+    'https://textileops-cmms.pages.dev'
+  )
 
   if (!token) {
     return { ok: false, skipped: true, reason: 'No token configured' }

@@ -546,5 +546,34 @@ describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
       expect(createdPayloads).toHaveLength(2)
       expect(createdPayloads[1].Unit).toBe('ชิ้น')
     })
+
+    it('tracks multi-warehouse duplicate Part_Code lines independently via Location_Store composite key', () => {
+      const po = {
+        PO_Number: 'PO-MULTI-WH',
+        Status: 'ORDERED',
+        Items: [
+          { id: 'i1', Part_Code: 'SP-001', Location_Store: 'GMK1', Qty: 2 },
+          { id: 'i2', Part_Code: 'SP-001', Location_Store: 'GMK3', Qty: 3 },
+        ],
+      }
+      const firstPartial = buildQuickReceivePayload({
+        po,
+        receivedDate: '2026-12-03',
+        selectedItemCodes: ['SP-001::GMK1'],
+      })
+      expect(firstPartial.Status).toBe('ORDERED')
+      expect(firstPartial.Note).toContain('(1/2 รายการ)')
+
+      const poWithApplied = {
+        ...firstPartial,
+        Note: `${firstPartial.Note}\nInventoryAppliedItems: {"SP-001::GMK1":2}`,
+      }
+      const secondComplete = buildQuickReceivePayload({
+        po: poWithApplied,
+        receivedDate: '2026-12-03',
+        selectedItemCodes: ['SP-001::GMK3'],
+      })
+      expect(secondComplete.Status).toBe('RECEIVED')
+    })
   })
 })

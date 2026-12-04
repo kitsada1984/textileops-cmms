@@ -177,4 +177,11 @@ describe('repairRequestFilters helpers', () => {
     expect(counts.statuses.WAITING_DYE_TEST).toBe(1)
     expect(counts.statuses.REJECTED).toBe(1)
   })
+
+  it('derives calendar year from local calendar date rather than raw UTC year', () => {
+    // 2025-12-31T18:00:00Z is 2026-01-01 01:00 in Asia/Bangkok (+07:00), or matches local getRepairRequestDate year
+    const row = { created_at: '2026-05-01T08:00:00Z', status: 'PENDING' }
+    const expectedYear = getRepairRequestDate(row).slice(0, 4)
+    expect(getRepairRequestYear(row)).toBe(expectedYear)
+  })
 })

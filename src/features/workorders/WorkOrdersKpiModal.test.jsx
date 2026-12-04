@@ -40,4 +40,15 @@ describe('WorkOrdersKpiModal characterization', () => {
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setKpiModalOpen).toHaveBeenCalledWith(false)
   })
+
+  it('allows typing sub-day fractional values (< 1.0) onChange and clamps negative values onBlur', () => {
+    const h = renderModal()
+    const repairInput = screen.getAllByDisplayValue('1')[0]
+
+    fireEvent.change(repairInput, { target: { value: '0.5' } })
+    expect(h.setDraftKpi).toHaveBeenCalledWith(expect.objectContaining({ REPAIR: '0.5' }))
+
+    fireEvent.blur(repairInput, { target: { value: '-2' } })
+    expect(h.setDraftKpi).toHaveBeenLastCalledWith(expect.objectContaining({ REPAIR: 1.0 }))
+  })
 })

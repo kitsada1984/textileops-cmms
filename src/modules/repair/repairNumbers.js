@@ -22,6 +22,14 @@ export function buildMonthlyRequestNo(existingRows, now = new Date()) {
   return `${monthPrefix}${pad(maxSeq + 1)}`
 }
 
+/** Builds a spare-needle requisition number using the Bangkok (+07:00) calendar date. */
+export function buildSpareNeedleRequestNo(now = new Date()) {
+  const bkk = new Date(now.getTime() + 7 * 60 * 60 * 1000)
+  const dateSlug = bkk.toISOString().slice(2, 10).replace(/-/g, '')
+  const suffix = Math.floor(1000 + Math.random() * 9000)
+  return `SNR-${dateSlug}-${suffix}`
+}
+
 export const REPAIR_PRIORITY_OPTIONS = [
   { value: 'ปกติ', label: '🟢 ปกติ' },
   { value: 'ด่วน', label: '🟡 ด่วน' },

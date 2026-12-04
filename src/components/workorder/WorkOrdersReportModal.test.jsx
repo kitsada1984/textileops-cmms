@@ -362,4 +362,17 @@ describe('WorkOrdersReportModal Component', () => {
     URL.revokeObjectURL = originalRevokeObjectURL
     clickSpy.mockRestore()
   })
+
+  it('reports 0% SLA when evaluatedSlaCount is 0 (empty or all-cancelled items)', () => {
+    render(
+      <WorkOrdersReportModal
+        open={true}
+        onClose={vi.fn()}
+        items={[{ id: 'c1', Job_ID: 'JOB-C1', MC: 'MC-01', JobType: 'REPAIR', Status: 'CANCELLED' }]}
+        kpiTargets={{ REPAIR: 1.0 }}
+      />
+    )
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  })
 })

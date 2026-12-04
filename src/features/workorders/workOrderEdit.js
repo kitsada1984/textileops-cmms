@@ -8,11 +8,13 @@ import {
   canonicalizeTimelineStatus,
   appendStatusHistoryEntry,
   parseStatusHistory,
+  normalizeRepairRecord,
+  encodeRepairProblemDescription,
 } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
@@ -81,7 +83,10 @@ function syncEditedDateFields(editJob) {
     const hasIsoStartTime = typeof editJob.StartTime === 'string' && editJob.StartTime.includes('T')
     if (editJob.StartTimestamp || hasIsoStartTime || (prevStartVal && prevStartVal !== startDateVal)) {
       const startIso = combineDateTimeInput(startDateVal, toTimeInputValue(editJob.StartTime) || '08:00')
-      if (startIso) patch.StartTimestamp = startIso
+      if (startIso) {
+        patch.StartTimestamp = startIso
+        patch.StartTime = startIso
+      }
     }
   }
   const endDateVal = toDateInputValue(editJob.EndDate)
@@ -89,11 +94,12 @@ function syncEditedDateFields(editJob) {
     patch.EndDate = endDateVal
     const prevEndVal = toDateInputValue(editJob.EndTimestamp || editJob.DateEnd)
     const hasIsoEndTime = typeof editJob.EndTime === 'string' && editJob.EndTime.includes('T')
-    if (editJob.EndTimestamp || hasIsoEndTime || (editJob.DateEnd && prevEndVal !== endDateVal)) {
+    if (editJob.EndTimestamp || hasIsoEndTime || (editJob.DateEnd && prevEndVal !== endDateVal) || (prevEndVal && prevEndVal !== endDateVal)) {
       const endIso = combineDateTimeInput(endDateVal, toTimeInputValue(editJob.EndTime) || '17:00')
       if (endIso) {
         patch.EndTimestamp = endIso
-        if (editJob.DateEnd) patch.DateEnd = endIso
+        patch.EndTime = endIso
+        patch.DateEnd = endIso
       }
     }
   } else if (editJob.EndDate === '') {
@@ -133,7 +139,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     })
   }
 
-  const { _rawRepairCommentMeta, _originalComment, ...cleanJob } = editJob
+  const { _rawRepairCommentMeta, _originalComment, _prevStatus, ...cleanJob } = editJob
   const syncedDates = syncEditedDateFields(editJob)
   const syncedJob = { ...cleanJob, ...syncedDates }
 
@@ -148,20 +154,28 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     const jobForDuration = closedInterruptions !== existingInterruptions
       ? { ...syncedJob, Interruption_Logs: closedInterruptions }
       : syncedJob
-    const needsEndStamp = !editJob.EndDate
-    const needsDurationCalc = needsEndStamp || !editJob.WorkingHoursDecimal
+    const prevMeta = getWorkOrderStatusMeta(editJob._prevStatus ?? ((editJob.EndTimestamp || editJob.EndDate) ? 'COMPLETED' : ''))
+    const wasTransitioningToCompleted = Boolean(editJob._prevStatus) && !prevMeta.isCompleted
+    const datesChanged = Boolean(syncedDates.StartDate || syncedDates.StartTimestamp || syncedDates.EndDate || syncedDates.EndTimestamp || syncedDates.DateEnd)
+    const needsEndStamp = !toDateInputValue(syncedJob.EndDate)
+    const needsEndTimeStamp = !toTimeInputValue(syncedJob.EndTime)
+    const needsEndIsoStamp = !syncedJob.EndTimestamp || !syncedJob.DateEnd
+    const needsCompletedByStamp = (needsEndStamp || wasTransitioningToCompleted) && !editJob.CompletedBy
+    const needsDurationCalc =
+      wasTransitioningToCompleted ||
+      datesChanged ||
+      needsEndStamp ||
+      !syncedJob.WorkingHoursDecimal
     const d = needsDurationCalc
       ? computeCompleteDuration(jobForDuration, effectiveEndDate, effectiveEndTime.slice(0, 5))
       : null
+    const formattedEndTime = effectiveEndTime.length === 5 ? `${effectiveEndTime}:00` : effectiveEndTime
     autoCompPatch = {
       ...(closedInterruptions.length > 0 ? { Interruption_Logs: closedInterruptions } : {}),
-      ...(needsEndStamp ? {
-        EndDate: effectiveEndDate,
-        EndTime: effectiveEndTime.length === 5 ? `${effectiveEndTime}:00` : effectiveEndTime,
-        EndTimestamp: effectiveEndIso,
-        DateEnd: effectiveEndIso,
-        CompletedBy: editJob.CompletedBy || user?.username || user?.full_name || 'ผู้แก้ไข',
-      } : {}),
+      ...(needsEndStamp ? { EndDate: effectiveEndDate } : {}),
+      ...(needsEndStamp || needsEndTimeStamp ? { EndTime: formattedEndTime } : {}),
+      ...(needsEndStamp || needsEndIsoStamp ? { EndTimestamp: effectiveEndIso, DateEnd: effectiveEndIso } : {}),
+      ...(needsCompletedByStamp ? { CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข' } : {}),
       ...(d ? {
         Duration: d.netHoursDecimal,
         WorkingHoursDecimal: d.netHoursDecimal,
@@ -176,12 +190,12 @@ export function buildEditJobPayload(editJob, editTechs, user) {
         LostDurationText: d.lostDurationText,
       } : {}),
     }
-  } else if (editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd) {
-    // Reopening from COMPLETED back to active clears stale completion timestamps
+  } else if (editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd || editJob.WorkingDurationText || editJob.WorkingHoursDecimal) {
+    // Reopening from COMPLETED back to active clears stale completion timestamps and cached duration stats
     const prevMeta = getWorkOrderStatusMeta(editJob._prevStatus || (editJob.EndTimestamp ? 'COMPLETED' : ''))
     const nextMeta = getWorkOrderStatusMeta(nextStatus)
     if (prevMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled) {
-      autoCompPatch = { EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '' }
+      autoCompPatch = { ...REOPEN_CLEAR_FIELDS }
     }
   }
 
@@ -388,9 +402,23 @@ async function releaseSourceRepair({
     techNames: remainingTechs,
   })
 
+  const normSource = normalizeRepairRecord(sourceRepair) || sourceRepair
+  const encodedProblem = (sourceRepair.raw_problem_description || sourceRepair.problem_description)
+    ? encodeRepairProblemDescription(normSource.problem_description || '', {
+        Design: normSource.Design,
+        KI: normSource.KI,
+        roll_no: normSource.roll_no,
+        priority: normSource.priority || 'ปกติ',
+        repair_type: normSource.repair_type || 'COMPLEX',
+        problem_cause: normSource.problem_cause,
+        status_history: nextHistory,
+      })
+    : undefined
+
   const patch = {
     status: nextStatus,
     technician_name: remainingStr,
+    ...(encodedProblem ? { problem_description: encodedProblem } : {}),
     updated_at: nowIso,
   }
 
@@ -697,8 +725,14 @@ export async function saveEditJob({
             status: tr.sourceRepair.status,
             technician_name: tr.sourceRepair.technician_name || '',
             approval_notes: tr.sourceRepair.approval_notes || '',
+            ...(tr.sourceRepair.problem_description !== undefined
+              ? { problem_description: tr.sourceRepair.problem_description }
+              : {}),
           }
           await (updateRepairFn || updateRepairRequest)(tr.sourceRepair.id, origPatch, { skipNotification: true }).catch(() => {})
+          if (typeof onRepairChanged === 'function') {
+            onRepairChanged({ type: 'update', record: tr.sourceRepair, woSyncAction: 'none' })
+          }
         }
       }
     }

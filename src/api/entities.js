@@ -18,6 +18,72 @@ import {
 
 export const DEFAULT_TECHS = []
 
+function shouldFallbackSpareTableError(error) {
+  if (!error) return false
+  if (error.status === 404 || error.code === '42P01' || error.code === 'PGRST205') return true
+  const msg = String(error.message || '')
+  return /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(msg)
+}
+
+function isAuthOrPermError(err) {
+  if (!err) return false
+  if (err.status === 401 || err.status === 403) return true
+  const msg = String(err.message || err || '')
+  return /unauthorized|forbidden|401|403|ไม่อนุญาต|view only/i.test(msg)
+}
+
+function isMissingSchemaOrTableError(err) {
+  if (!err) return false
+  if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
+  const msg = String(err.message || err || '')
+  return /no such table|does not exist|relation .* not found|could not find|no such column|has no column|failed to parse url/i.test(msg)
+}
+
+function assertCloudMutationResult(res, { allowSchemaFallback = false } = {}) {
+  const err = res?.error
+  if (!err) return true
+  const msg = String(err.message || err || 'Database operation failed')
+  if (isAuthOrPermError(err)) throw new Error(msg)
+  if (allowSchemaFallback && isMissingSchemaOrTableError(err)) return false
+  throw new Error(msg)
+}
+
+function rethrowUnlessSchemaFallback(err, allowSchemaFallback = true) {
+  if (!err) return
+  if (isAuthOrPermError(err)) throw err
+  if (allowSchemaFallback && isMissingSchemaOrTableError(err)) return
+  throw err
+}
+
+async function syncEntityListRows({ client, recordsList, getKey }) {
+  const existingList = await client.list()
+  const existingByKey = new Map()
+  for (const row of Array.isArray(existingList) ? existingList : []) {
+    const key = getKey(row)
+    if (key) existingByKey.set(key, row)
+  }
+
+  const retainedKeys = new Set()
+  for (const item of Array.isArray(recordsList) ? recordsList : []) {
+    const key = getKey(item)
+    if (key && existingByKey.has(key)) {
+      const prev = existingByKey.get(key)
+      const prevKey = getKey(prev)
+      retainedKeys.add(prevKey)
+      await client.update(prevKey, item)
+    } else {
+      await client.create(item)
+    }
+  }
+
+  for (const row of Array.isArray(existingList) ? existingList : []) {
+    const key = getKey(row)
+    if (key && !retainedKeys.has(key)) {
+      await client.delete(key)
+    }
+  }
+}
+
 export const MachineAPI         = createEntityClient('machines')
 export const CylinderAPI        = createEntityClient('cylinders')
 
@@ -182,19 +248,38 @@ export const CenterCheckAPI = {
     return fallback
   },
   saveAll: async (checksList) => {
-    // Replace all rows in the dedicated table
+    // Diff-sync rows in the dedicated table so a mid-loop error never leaves deleted rows lost
     if (!Array.isArray(checksList)) return
     try {
       const existing = await rawCenterCheckClient.list()
-      for (const row of Array.isArray(existing) ? existing : []) {
-        if (row?.id) await rawCenterCheckClient.delete(row.id)
-        else if (row?.doc_no) await rawCenterCheckClient.delete(row.doc_no)
+      const existingList = Array.isArray(existing) ? existing : []
+      const existingByKey = new Map()
+      for (const row of existingList) {
+        const key = row?.id || row?.doc_no
+        if (key) existingByKey.set(key, row)
       }
+
+      const retainedKeys = new Set()
       for (const item of checksList) {
-        await rawCenterCheckClient.create(item)
+        const key = item?.id || item?.doc_no
+        if (key && existingByKey.has(key)) {
+          const prev = existingByKey.get(key)
+          retainedKeys.add(prev.id || prev.doc_no)
+          await rawCenterCheckClient.update(prev.id || prev.doc_no, item)
+        } else {
+          await rawCenterCheckClient.create(item)
+        }
+      }
+
+      for (const row of existingList) {
+        const key = row?.id || row?.doc_no
+        if (key && !retainedKeys.has(key)) {
+          await rawCenterCheckClient.delete(row.id || row.doc_no)
+        }
       }
       return
     } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
       console.warn('CenterCheck saveAll table write failed, falling back to sys config:', e)
     }
 
@@ -215,7 +300,9 @@ export const CenterCheckAPI = {
     const newItem = { ...item, id: item.id || `cc_${Date.now()}` }
     try {
       return await rawCenterCheckClient.create(newItem)
-    } catch {}
+    } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
+    }
 
     const list = await CenterCheckAPI.list()
     const updated = [newItem, ...list]
@@ -225,7 +312,9 @@ export const CenterCheckAPI = {
   update: async (id, item) => {
     try {
       return await rawCenterCheckClient.update(id, item)
-    } catch {}
+    } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
+    }
 
     const list = await CenterCheckAPI.list()
     let mergedRecord = null
@@ -251,7 +340,9 @@ export const CenterCheckAPI = {
         }).catch(() => {})
       }
       return true
-    } catch {}
+    } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
+    }
     const list = await CenterCheckAPI.list()
     await CenterCheckAPI.saveAll(list.filter((c) => c.id !== id && c.doc_no !== id))
     return true
@@ -306,15 +397,14 @@ export const NeedleConditionAPI = {
     const list = Array.isArray(recordsList) ? recordsList : []
     if (await needleConditionTableReady()) {
       try {
-        const existing = await rawNeedleConditionClient.list()
-        for (const row of Array.isArray(existing) ? existing : []) {
-          if (row?.id) await rawNeedleConditionClient.delete(row.id)
-        }
-        for (const item of list) {
-          await rawNeedleConditionClient.create(item)
-        }
+        await syncEntityListRows({
+          client: rawNeedleConditionClient,
+          recordsList: list,
+          getKey: (r) => r?.id,
+        })
         return
       } catch (e) {
+        rethrowUnlessSchemaFallback(e, true)
         console.warn('NeedleCondition saveAll table write failed, falling back to sys config:', e)
       }
     }
@@ -342,6 +432,7 @@ export const NeedleConditionAPI = {
       try {
         return await rawNeedleConditionClient.create(newItem)
       } catch (e) {
+        rethrowUnlessSchemaFallback(e, true)
         console.warn('NeedleCondition row insert failed, falling back to sys config:', e)
       }
     }
@@ -355,6 +446,7 @@ export const NeedleConditionAPI = {
       try {
         return await rawNeedleConditionClient.update(id, payload)
       } catch (e) {
+        rethrowUnlessSchemaFallback(e, true)
         console.warn('NeedleCondition row update failed, falling back to sys config:', e)
       }
     }
@@ -383,6 +475,7 @@ export const NeedleConditionAPI = {
         }
         return true
       } catch (e) {
+        rethrowUnlessSchemaFallback(e, true)
         console.warn('NeedleCondition row delete failed, falling back to sys config:', e)
       }
     }
@@ -550,8 +643,11 @@ export const NeedleSetAPI = {
     }
 
     try {
-      await db.from('needle_sets').insert([payload])
-    } catch {}
+      const res = await db.from('needle_sets').insert([payload])
+      assertCloudMutationResult(res, { allowSchemaFallback: true })
+    } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
+    }
 
     const list = await NeedleSetAPI.list()
     const updated = [norm, ...list.filter((s) => s.id !== norm.id)]
@@ -585,15 +681,17 @@ export const NeedleSetAPI = {
 
     try {
       const res = await db.from('needle_sets').update(payload).eq('id', id)
+      assertCloudMutationResult(res, { allowSchemaFallback: false })
       if (!res?.data || (Array.isArray(res?.data) && res.data.length === 0)) {
         const res2 = await db.from('needle_sets').update(payload).eq('Set_ID', id)
+        assertCloudMutationResult(res2, { allowSchemaFallback: false })
         if (!res2?.data || (Array.isArray(res2?.data) && res2.data.length === 0)) {
-          try {
-            await db.from('needle_sets').upsert([payload], { onConflict: 'id' })
-          } catch {}
+          const res3 = await db.from('needle_sets').upsert([payload], { onConflict: 'id' })
+          assertCloudMutationResult(res3, { allowSchemaFallback: false })
         }
       }
     } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
       console.warn('[NeedleSetAPI] Table update failed, falling back to sys config:', e)
     }
 
@@ -608,8 +706,11 @@ export const NeedleSetAPI = {
   },
   delete: async (id) => {
     try {
-      await db.from('needle_sets').delete().eq('id', id)
-    } catch {}
+      const res = await db.from('needle_sets').delete().eq('id', id)
+      assertCloudMutationResult(res, { allowSchemaFallback: true })
+    } catch (e) {
+      rethrowUnlessSchemaFallback(e, true)
+    }
 
     const list = await NeedleSetAPI.list()
     const updated = list.filter((s) => s.id !== id && s.setId !== id && s.Set_ID !== id)
@@ -651,6 +752,7 @@ export const NeedleHistoryAPI = {
       Log_ID: norm.id,
       Set_ID: norm.setId,
       Action_Type: norm.actionType,
+      Movement_Type: norm.movementType,
       Old_Grade: norm.oldGrade,
       New_Grade: norm.newGrade,
       Condition_Detail: norm.conditionDetail,
@@ -665,12 +767,49 @@ export const NeedleHistoryAPI = {
       Qty_Change: norm.qtyChange,
       Balance_After: norm.balanceAfter,
       Stock_Detail: norm.stockDetail,
+      Request_ID: norm.requestId,
+      Request_No: norm.requestNo,
+      Shift: norm.shift,
+      Issuer_Name: norm.issuerName,
+      Tracks_Requested: norm.tracksRequested,
     }
 
     try {
-      await db.from('needle_history_logs').insert([payload])
+      const res = await db.from('needle_history_logs').insert([payload])
+      assertCloudMutationResult(res, { allowSchemaFallback: false })
     } catch (e) {
-      console.warn('[NeedleHistoryAPI] Table insert failed, falling back to sys config:', e)
+      if (isMissingSchemaOrTableError(e)) {
+        try {
+          const corePayload = {
+            id: norm.id,
+            Log_ID: norm.id,
+            Set_ID: norm.setId,
+            Action_Type: norm.actionType,
+            Old_Grade: norm.oldGrade,
+            New_Grade: norm.newGrade,
+            Condition_Detail: norm.conditionDetail,
+            Quantity: norm.quantity,
+            Date_Action: norm.dateAction,
+            Technician: norm.technician,
+            Remarks: norm.remarks,
+            Image_URLs: norm.images,
+            Target_Machine: norm.targetMachine,
+            Source_From: norm.sourceFrom,
+            Scrap_Reason: norm.scrapReason,
+            Qty_Change: norm.qtyChange,
+            Balance_After: norm.balanceAfter,
+            Stock_Detail: norm.stockDetail,
+          }
+          const coreRes = await db.from('needle_history_logs').insert([corePayload])
+          assertCloudMutationResult(coreRes, { allowSchemaFallback: true })
+        } catch (fallbackErr) {
+          rethrowUnlessSchemaFallback(fallbackErr, true)
+          console.warn('[NeedleHistoryAPI] Fallback core insert failed:', fallbackErr)
+        }
+      } else {
+        rethrowUnlessSchemaFallback(e, true)
+        console.warn('[NeedleHistoryAPI] Table insert failed, falling back to sys config:', e)
+      }
     }
 
     const currentLogs = await NeedleHistoryAPI.list()
@@ -688,8 +827,11 @@ export const NeedleHistoryAPI = {
 
     for (const id of idSet) {
       try {
-        await db.from('needle_history_logs').delete().eq('id', id)
-      } catch {}
+        const res = await db.from('needle_history_logs').delete().eq('id', id)
+        assertCloudMutationResult(res, { allowSchemaFallback: true })
+      } catch (e) {
+        rethrowUnlessSchemaFallback(e, true)
+      }
     }
 
     const currentLogs = await NeedleHistoryAPI.list()
@@ -1384,17 +1526,16 @@ export const SpareNeedleRequestAPI = {
   },
   create: async (item) => {
     const norm = normalizeSpareNeedleRequest(item)
-    try {
-      const { data, error } = await db
-        .from('spare_needle_requests')
-        .insert([norm])
-        .select()
-        .maybeSingle()
-      if (!error && data) {
-        return normalizeSpareNeedleRequest(data)
-      }
-    } catch (e) {
-      console.warn('spare_needle_requests create fallback:', e)
+    const { data, error } = await db
+      .from('spare_needle_requests')
+      .insert([norm])
+      .select()
+      .maybeSingle()
+    if (!error && data) {
+      return normalizeSpareNeedleRequest(data)
+    }
+    if (error && !shouldFallbackSpareTableError(error)) {
+      throw new Error(error.message || 'บันทึกคำขอเบิกเข็มไม่สำเร็จ')
     }
 
     const list = await SpareNeedleRequestAPI.list()
@@ -1407,18 +1548,17 @@ export const SpareNeedleRequestAPI = {
       ...item,
       updated_at: new Date().toISOString(),
     }
-    try {
-      const { data, error } = await db
-        .from('spare_needle_requests')
-        .update(updatedFields)
-        .eq('id', id)
-        .select()
-        .maybeSingle()
-      if (!error && data) {
-        return normalizeSpareNeedleRequest(data)
-      }
-    } catch (e) {
-      console.warn('spare_needle_requests update fallback:', e)
+    const { data, error } = await db
+      .from('spare_needle_requests')
+      .update(updatedFields)
+      .eq('id', id)
+      .select()
+      .maybeSingle()
+    if (!error && data) {
+      return normalizeSpareNeedleRequest(data)
+    }
+    if (error && !shouldFallbackSpareTableError(error)) {
+      throw new Error(error.message || 'อัปเดตคำขอเบิกเข็มไม่สำเร็จ')
     }
 
     const list = await SpareNeedleRequestAPI.list()
@@ -1458,24 +1598,23 @@ export const SpareNeedleRequestAPI = {
     return list.find((r) => r.id === id) || null
   },
   delete: async (id) => {
-    try {
-      const { error } = await db
-        .from('spare_needle_requests')
-        .delete()
-        .eq('id', id)
-      if (!error) {
-        try {
-          const raw = localStorage.getItem('txops_tbl_spare_needle_requests')
-          if (raw) {
-            const parsed = JSON.parse(raw)
-            const filtered = parsed.filter((r) => r.id !== id)
-            localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(filtered))
-          }
-        } catch {}
-        return true
-      }
-    } catch (e) {
-      console.warn('spare_needle_requests delete error, falling back to sys config:', e)
+    const { error } = await db
+      .from('spare_needle_requests')
+      .delete()
+      .eq('id', id)
+    if (!error) {
+      try {
+        const raw = localStorage.getItem('txops_tbl_spare_needle_requests')
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          const filtered = parsed.filter((r) => r.id !== id)
+          localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(filtered))
+        }
+      } catch {}
+      return true
+    }
+    if (!shouldFallbackSpareTableError(error)) {
+      throw new Error(error.message || 'ลบคำขอเบิกเข็มไม่สำเร็จ')
     }
 
     const list = await SpareNeedleRequestAPI.list()

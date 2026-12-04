@@ -4,7 +4,7 @@
 // { username, password } here, the server hashes and queries Supabase via
 // REST, and only non-secret profile columns are returned.
 
-import { corsHeaders } from '../../_auth.js'
+import { corsHeaders, verifyPasswordHash } from '../../_auth.js'
 
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -45,17 +45,21 @@ export async function onRequestPost(context) {
     })
   }
 
-  const hash = await sha256Hex(password)
-  const url =
-    `${base.replace(/\/$/, '')}/rest/v1/users` +
-    `?username=eq.${encodeURIComponent(username)}` +
-    `&password_hash=eq.${encodeURIComponent(hash)}` +
-    `&select=${encodeURIComponent('id,username,full_name,role,status,permissions')}`
+  const baseClean = base.replace(/\/$/, '')
+  const baseQuery = `${baseClean}/rest/v1/users?username=eq.${encodeURIComponent(username)}`
+  const fullSelect = encodeURIComponent('id,username,full_name,role,status,permissions,password_hash,password_salt')
+  const legacySelect = encodeURIComponent('id,username,full_name,role,status,permissions,password_hash')
+
   let rows = null
   try {
-    const res = await fetch(url, {
+    let res = await fetch(`${baseQuery}&select=${fullSelect}`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
     })
+    if (res.status === 400) {
+      res = await fetch(`${baseQuery}&select=${legacySelect}`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+      })
+    }
     if (!res.ok) throw new Error(`Supabase responded ${res.status}`)
     rows = await res.json()
   } catch (err) {
@@ -65,13 +69,15 @@ export async function onRequestPost(context) {
     })
   }
 
-  const user = Array.isArray(rows) && rows.length > 0 ? rows[0] : null
-  if (!user) {
+  const candidate = Array.isArray(rows) && rows.length > 0 ? rows[0] : null
+  const valid = candidate && (await verifyPasswordHash(password, candidate.password_hash, candidate.password_salt))
+  if (!valid) {
     return new Response(JSON.stringify({ ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json', ...corsHeaders(request) },
     })
   }
+  const { password_hash: _ph, password_salt: _ps, ...user } = candidate
   if (user.status === 'inactive') {
     return new Response(JSON.stringify({ ok: false, error: 'บัญชีนี้ถูกปิดใช้งาน' }), {
       status: 403,
