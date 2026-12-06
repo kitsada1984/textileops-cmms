@@ -217,4 +217,34 @@ describe('webhook QR session flow', () => {
     const sessionSaves = calls.saves.filter((args) => String(args[1]).startsWith('line_login_session_'))
     expect(sessionSaves).toHaveLength(0)
   })
+
+  it('never mints magic_token or replies with login Flex inside LINE group/room messages', async () => {
+    const { db, calls } = makeDb({
+      settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
+      session: { value: JSON.stringify({ status: 'pending', created_at: Date.now() }) },
+      userRow: { id: 'u-admin', username: 'admin1', role: 'admin', status: 'active', line_user_id: 'U111' },
+    })
+    const fetchCalls = stubFetch({ displayName: 'Admin' })
+    const groupEvent = {
+      type: 'message',
+      replyToken: 'RT-GROUP',
+      source: { type: 'group', groupId: 'Cgroup1234567890abcdef', userId: 'U111' },
+      message: { type: 'text', text: 'OK #ABC123' },
+    }
+    const raw = JSON.stringify({ events: [groupEvent] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    // Must not mint magic links, bind QR sessions, or reply login cards into a group
+    expect(calls.saves.some((args) => String(args[1]).startsWith('line_magic_'))).toBe(false)
+    expect(calls.saves.some((args) => String(args[1]).startsWith('line_login_session_'))).toBe(false)
+    expect(fetchCalls.some((c) => String(c.url).includes('/message/reply'))).toBe(false)
+    // Group itself should still be registered in line_contacts
+    const contactsSave = calls.saves.find((args) => args[1] === 'line_contacts')
+    expect(contactsSave).toBeTruthy()
+    expect(JSON.parse(contactsSave[2]).some((c) => c.user_id === 'Cgroup1234567890abcdef')).toBe(true)
+  })
 })

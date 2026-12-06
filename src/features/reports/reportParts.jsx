@@ -1,5 +1,6 @@
 import { ChevronRight, ExternalLink, X } from 'lucide-react'
 import { format } from 'date-fns'
+import { parseValidDate } from '../../utils/safeDate'
 
 export const STATUS_CONFIG = {
   // Machine Statuses
@@ -222,8 +223,47 @@ export const REPORT_WO_STATUS_KEYS = [
   'OPEN',
   'PENDING',
   'WAITING_EXTERNAL',
+  'OVERDUE',
   'CANCELLED',
 ]
+
+const WO_STATUS_ALIASES = {
+  COMPLETED: 'COMPLETED',
+  DONE: 'COMPLETED',
+  CLOSED: 'COMPLETED',
+  'เสร็จสิ้น': 'COMPLETED',
+  'ซ่อมเสร็จ': 'COMPLETED',
+  IN_PROGRESS: 'IN_PROGRESS',
+  'กำลังทำ': 'IN_PROGRESS',
+  'กำลังดำเนินการ': 'IN_PROGRESS',
+  'กำลังซ่อม': 'IN_PROGRESS',
+  WAITING_TECH: 'WAITING_TECH',
+  'รอช่าง': 'WAITING_TECH',
+  WAITING_PARTS: 'WAITING_PARTS',
+  'รออะไหล่': 'WAITING_PARTS',
+  WAIT_PARTS: 'WAIT_PARTS',
+  WAITING_SUMMARY: 'WAITING_SUMMARY',
+  'รอสรุป': 'WAITING_SUMMARY',
+  WAITING_DYE_TEST: 'WAITING_DYE_TEST',
+  'รอเทส-ย้อม': 'WAITING_DYE_TEST',
+  WAITING_EXTERNAL: 'WAITING_EXTERNAL',
+  'รอผู้รับเหมา': 'WAITING_EXTERNAL',
+  OPEN: 'OPEN',
+  'เปิด': 'OPEN',
+  PENDING: 'PENDING',
+  'รอดำเนินการ': 'PENDING',
+  OVERDUE: 'OVERDUE',
+  'เกินกำหนด': 'OVERDUE',
+  CANCELLED: 'CANCELLED',
+  CANCELED: 'CANCELLED',
+  'ยกเลิก': 'CANCELLED',
+}
+
+export function normalizeReportWorkOrderStatus(wo) {
+  const raw = String(wo?.Status ?? wo?.status ?? '').trim()
+  if (!raw) return 'IN_PROGRESS'
+  return WO_STATUS_ALIASES[raw] || WO_STATUS_ALIASES[raw.toUpperCase()] || raw.toUpperCase()
+}
 
 export function buildWorkOrderSlices(list = []) {
   const safeList = Array.isArray(list) ? list : []
@@ -234,7 +274,7 @@ export function buildWorkOrderSlices(list = []) {
         key: st,
         label: meta.label,
         color: meta.color,
-        value: safeList.filter((w) => w.Status === st).length,
+        value: safeList.filter((w) => normalizeReportWorkOrderStatus(w) === st).length,
       }
     })
     .filter((d) => d.value > 0)
@@ -249,12 +289,12 @@ export function matchesTimeFilter(itemDateStr, filter) {
 
   let dateObj = null
   if (typeof itemDateStr === 'string') {
-    const raw = itemDateStr.trim().split('T')[0].split(' ')[0]
-    const ymdMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    const trimmed = itemDateStr.trim()
+    const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/)
     if (ymdMatch) {
       dateObj = new Date(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]))
     } else {
-      dateObj = new Date(itemDateStr)
+      dateObj = parseValidDate(trimmed)
     }
   } else if (itemDateStr instanceof Date) {
     dateObj = itemDateStr

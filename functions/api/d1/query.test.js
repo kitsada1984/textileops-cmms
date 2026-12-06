@@ -630,4 +630,45 @@ describe('functions/api/d1/query.js - D1 & Batch Operations', () => {
     })
     expect(response.status).toBe(401)
   })
+
+  it('rejects underscore-only wildcard serials (____%) and negative limit on public serial reads', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce(null)
+
+    const wildcardRes = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          table: 'cylinders',
+          action: 'select',
+          select: '*',
+          filters: [{ column: 'Serial_NOW', op: 'like', value: '____%' }],
+        }),
+      }),
+      env: { DB: {} },
+    })
+    expect(wildcardRes.status).toBe(401)
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce(null)
+    const { seen, DB } = mockSelectDb([{ id: 'c1', Serial_NOW: 'CYL-1234' }])
+    const negLimitRes = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          table: 'cylinders',
+          action: 'select',
+          select: '*',
+          filters: [{ column: 'Serial_NOW', op: 'eq', value: 'CYL-1234' }],
+          limit: -1,
+          offset: 50,
+        }),
+      }),
+      env: { DB },
+    })
+    expect(negLimitRes.status).toBe(200)
+    expect(seen.sql).toContain('LIMIT 1')
+    expect(seen.sql).not.toContain('LIMIT -1')
+    expect(seen.sql).not.toContain('OFFSET')
+  })
 })

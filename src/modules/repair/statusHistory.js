@@ -237,6 +237,76 @@ export function encodeInterruptionLogsIntoWorkOrderComment(rawComment, logs) {
   return baseText ? `${baseText}\n${tag}` : tag
 }
 
+const WO_META_TAG_RE = /<!--WO_META:(\{[\s\S]*?\})-->/g
+
+export function stripWoMetaTag(text) {
+  if (typeof text !== 'string') return text
+  return text.replace(WO_META_TAG_RE, '').trim()
+}
+
+export function extractWoMetaFromTag(text) {
+  if (typeof text !== 'string') return null
+  const match = text.match(/<!--WO_META:(\{[\s\S]*?\})-->/)
+  if (!match) return null
+  try {
+    const parsed = JSON.parse(match[1])
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function parseWoMeta(record) {
+  if (!record || typeof record !== 'object') return null
+  const rawComment = typeof record.Comment === 'string'
+    ? record.Comment.trim()
+    : (typeof record.comment === 'string' ? record.comment.trim() : '')
+  if (!rawComment) return null
+  if (rawComment.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawComment)
+      if (parsed?._wo_meta && typeof parsed._wo_meta === 'object' && !Array.isArray(parsed._wo_meta)) {
+        return parsed._wo_meta
+      }
+    } catch {}
+  }
+  return extractWoMetaFromTag(rawComment)
+}
+
+export function encodeWoMetaIntoWorkOrderComment(rawComment, meta) {
+  const str = typeof rawComment === 'string' ? rawComment : ''
+  const trimmed = str.trim()
+  const cleanMeta = {}
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    for (const [k, v] of Object.entries(meta)) {
+      if (v !== undefined && v !== null && v !== '') {
+        cleanMeta[k] = v
+      }
+    }
+  }
+  const hasKeys = Object.keys(cleanMeta).length > 0
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const next = { ...parsed }
+        if (hasKeys) {
+          next._wo_meta = cleanMeta
+        } else {
+          delete next._wo_meta
+        }
+        return JSON.stringify(next)
+      }
+    } catch {}
+  }
+
+  const baseText = stripWoMetaTag(str)
+  if (!hasKeys) return baseText
+  const tag = `<!--WO_META:${JSON.stringify(cleanMeta)}-->`
+  return baseText ? `${baseText}\n${tag}` : tag
+}
+
 /**
  * Appends a transition entry to a status timeline. Closes any open segment with `nowIso`.
  * No-ops if the latest segment already has the exact same canonical status and is still open.

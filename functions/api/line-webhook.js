@@ -362,10 +362,11 @@ export async function onRequestPost({ request, env }) {
       const source = event.source || {}
       const userId = source.userId
       const groupId = source.groupId || source.roomId
+      const isDirectUserChat = Boolean(userId && !groupId && (!source.type || source.type === 'user'))
       const replyToken = event.replyToken
       const msgText = (event.message?.text || '').trim()
 
-      if (userId) {
+      if (isDirectUserChat) {
         let displayName = 'ผู้ใช้ LINE'
         let pictureUrl = ''
 

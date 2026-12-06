@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeWorkOrderRow, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList, isDeletedRecord, syncCommentDailyLogs } from './workOrderNormalize'
+import { normalizeWorkOrderRow, getWorkOrderDetails, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList, isDeletedRecord, syncCommentDailyLogs } from './workOrderNormalize'
 
 // Characterization tests: lock the legacy-alias normalization exactly as
 // the in-component version behaved (moved verbatim, params only).
@@ -205,5 +205,29 @@ describe('isDeletedRecord & syncCommentDailyLogs', () => {
 
     const updated = JSON.parse(syncCommentDailyLogs(withMeta, [{ id: 'DLOG-2', details: 'new' }]))
     expect(updated.daily_logs).toEqual([{ id: 'DLOG-2', details: 'new' }])
+  })
+
+  it('strips WO_META tag in getWorkOrderDetails and hydrates CreatedBy/RollNo/WorkingDurationText in normalizeWorkOrderRow', () => {
+    const rawComment = 'เปลี่ยนลูกปืน\n<!--WO_META:{"created_by":"ผู้สร้างจากเมตา","roll_no":"RL-99","working_duration_text":"1 วัน","working_hours_decimal":7.5}-->'
+    expect(getWorkOrderDetails({ Comment: rawComment })).toBe('เปลี่ยนลูกปืน')
+
+    const row = normalizeWorkOrderRow({
+      id: 'd1-norm-1',
+      Job_ID: 'JOB-D1-N',
+      Comment: rawComment,
+      Requester: 'หัวหน้าสำรอง',
+    })
+    expect(row.Comment).toBe('เปลี่ยนลูกปืน')
+    expect(row.CreatedBy).toBe('หัวหน้าสำรอง')
+    expect(row.RollNo).toBe('RL-99')
+    expect(row.WorkingDurationText).toBe('1 วัน')
+    expect(row.WorkingHoursDecimal).toBe(7.5)
+
+    const fallbackRow = normalizeWorkOrderRow({
+      id: 'd1-norm-2',
+      Job_ID: 'JOB-D1-N2',
+      Comment: rawComment,
+    })
+    expect(fallbackRow.CreatedBy).toBe('ผู้สร้างจากเมตา')
   })
 })

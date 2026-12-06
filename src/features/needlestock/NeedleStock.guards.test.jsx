@@ -1,0 +1,140 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import NeedleStock from './NeedleStock'
+import { NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI } from '../../api/entities'
+
+const mocks = vi.hoisted(() => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  sets: [
+    { id: 's1', setId: 'SET-A-01', grade: 'เกรด A', machineId: 'MC-01', quantity: 100 },
+    { id: 's2', setId: 'SET-B-01', grade: 'เกรด B', machineId: 'MC-02', quantity: 50 },
+  ],
+  initialLogs: [
+    { id: 'l1', logId: 'LOG-1', actionType: 'รับเข้า (Stock In)', setId: 'SET-B-01', quantity: 50, qtyChange: 20, technician: 'ช่างA' },
+  ],
+  liveLogs: [],
+  spareReqs: [
+    {
+      id: 'req-del-1',
+      request_no: 'SNR-DEL-1',
+      machine_mc: 'MC-02',
+      gauge: '18G',
+      technician_name: 'ช่างเอก',
+      shift: 'กะเช้า',
+      status: 'PREPARED',
+      issued_items: [{ setId: 's2', quantity: 10, inSystem: true }],
+      tracks_requested: { dial: { t1: 10 }, cylinder: {} },
+      created_at: '2026-12-01T08:00:00Z',
+    },
+  ],
+}))
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' } }),
+}))
+
+vi.mock('../../contexts/LanguageContext', () => ({
+  useT: () => ({ t: (k) => k }),
+}))
+
+vi.mock('../../components/ui/Toast', () => ({
+  useToast: () => mocks.toast,
+}))
+
+vi.mock('../../hooks/usePagePerms', () => ({
+  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+}))
+
+vi.mock('../../api/realtimeSync', () => ({
+  useRealtimeTables: () => {},
+}))
+
+vi.mock('../../hooks/useWebBuilderMenu', () => ({
+  default: () => null,
+  useWebBuilderColumn: () => null,
+  useFieldOptions: (route, field, fallback) => fallback,
+}))
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const orig = await importOriginal()
+  return {
+    ...orig,
+    NeedleSetAPI: {
+      ...orig.NeedleSetAPI,
+      list: vi.fn(async () => mocks.sets),
+      getById: vi.fn(async (id) => mocks.sets.find((s) => s.id === id || s.setId === id) || null),
+      update: vi.fn(async (id, payload) => ({ id, ...payload })),
+    },
+    NeedleHistoryAPI: {
+      ...orig.NeedleHistoryAPI,
+      list: vi.fn(),
+      create: vi.fn(async (payload) => payload),
+    },
+    SpareNeedleRequestAPI: {
+      ...orig.SpareNeedleRequestAPI,
+      list: vi.fn(async () => mocks.spareReqs),
+      getById: vi.fn(),
+      delete: vi.fn(async () => ({ ok: true })),
+    },
+  }
+})
+
+describe('NeedleStock concurrent deletion and void guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.liveLogs = [...mocks.initialLogs]
+    NeedleHistoryAPI.list.mockImplementation(async () => mocks.liveLogs)
+    SpareNeedleRequestAPI.getById.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('aborts spare-request delete and stock refund when SpareNeedleRequestAPI.getById sees concurrent deletion', async () => {
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+
+    fireEvent.click(screen.getByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ'))
+    const confirmBtn = await screen.findByRole('button', { name: /ยืนยันลบ/ })
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('req-del-1')
+    })
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+    expect(NeedleSetAPI.update).not.toHaveBeenCalled()
+  })
+
+  it('re-checks live NeedleHistoryAPI.list during void so a concurrent void cannot double-reverse stock', async () => {
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    const voidBtn = await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม')
+    fireEvent.click(voidBtn)
+
+    // Another tab voids LOG-1 while our confirmation dialog is open
+    mocks.liveLogs = [
+      ...mocks.initialLogs,
+      {
+        id: 'l-void-other',
+        actionType: 'ยกเลิกรายการ (Void)',
+        setId: 'SET-B-01',
+        remarks: '[อ้างอิง LOG-1] ยกเลิกโดยแท็บอื่น',
+      },
+    ]
+
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(mocks.toast.warning).toHaveBeenCalledWith('รายการนี้ถูกยกเลิกไปแล้ว', expect.any(String))
+    })
+    expect(NeedleSetAPI.update).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
+  })
+})

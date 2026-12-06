@@ -237,4 +237,41 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(d.saveJob).not.toHaveBeenCalled()
     expect(d.toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
   })
+
+  it('complete: clamps same-minute completion so EndTimestamp is never before StartTimestamp', async () => {
+    const saveJob = vi.fn().mockResolvedValue({})
+    const t = toast()
+    const pad = (n) => String(n).padStart(2, '0')
+    const startUtc = '2026-06-01T10:00:45.000Z'
+    const startLocal = new Date(startUtc)
+    const endDate = `${startLocal.getFullYear()}-${pad(startLocal.getMonth() + 1)}-${pad(startLocal.getDate())}`
+    const endTime = `${pad(startLocal.getHours())}:${pad(startLocal.getMinutes())}`
+
+    await completeJob({
+      compJob: {
+        id: 'j-same-min',
+        Job_ID: 'JOB-SM',
+        Status: 'IN_PROGRESS',
+        Technicians: 'ช่างเอ',
+        StartTimestamp: startUtc,
+        created_at: startUtc,
+        ProblemCause: 'เครื่องจักร',
+      },
+      compEndDate: endDate,
+      compEndTime: endTime,
+      compSubmitting: false,
+      cylinders: [],
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', full_name: 'Admin' },
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(new Date(saved.EndTimestamp).getTime()).toBeGreaterThanOrEqual(new Date(saved.StartTimestamp).getTime())
+    expect(saved.WorkingHoursDecimal).toBeGreaterThanOrEqual(0)
+  })
 })

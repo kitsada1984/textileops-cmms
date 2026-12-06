@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import QuickSparePartIssueModal from './QuickSparePartIssueModal'
-import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+import { SparePartAPI, StockTxnAPI, MachineAPI } from '../../api/entities'
 
 vi.mock('../../api/entities', () => ({
   MachineAPI: {
@@ -162,6 +162,21 @@ describe('QuickSparePartIssueModal', () => {
         'sp-1',
         expect.objectContaining({ Stock_Qty: 5 })
       )
+    })
+  })
+
+  it('populates machine selector from D1 machines rows that only use lowercase Mc column', async () => {
+    MachineAPI.list.mockResolvedValue([{ id: 'm-d1', Mc: 'D1-MC-88' }])
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={{ ...mockPart, Compatible_Machines: [] }}
+        onSuccess={vi.fn()}
+      />
+    )
+    await waitFor(() => {
+      expect(document.querySelector('option[value="D1-MC-88"]')).not.toBeNull()
     })
   })
 })

@@ -7,7 +7,7 @@ import {
   dispatchServerSpareNeedleNotification,
 } from './line-dispatch.js'
 import { corsHeaders, verifyAuthToken, getBearerToken } from './_auth.js'
-import { enforcePublicSpareRateLimit } from './d1/rateLimit.js'
+import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './d1/rateLimit.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, {
@@ -95,7 +95,17 @@ export async function onRequestPost(context) {
       let targetRecord = body.request || body.record || null
       const auth = await verifyAuthToken(env, getBearerToken(request))
       if (!auth) {
-        // Public anonymous QR flow: verify against an actual D1 repair_requests row to prevent spoofed pushes
+        // Public anonymous QR flow: rate limit + verify against an open D1 repair_requests row to prevent spoofed/replay pushes
+        if (db) {
+          const limited = await enforcePublicRepairRateLimit({
+            context,
+            request,
+            env,
+            db,
+            policy: { scope: 'public_repair_notify', limit: 30, windowSeconds: 600 },
+          })
+          if (limited) return limited
+        }
         const reqId = targetRecord?.id
         const reqNo = targetRecord?.request_no
         if (!db || (!reqId && !reqNo)) {
@@ -110,6 +120,13 @@ export async function onRequestPost(context) {
         if (!verified) {
           return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: repair record not found' }), {
             status: 401,
+            headers: jsonHeaders,
+          })
+        }
+        const verifiedStatus = String(verified.status || '').trim().toUpperCase()
+        if (verifiedStatus === 'COMPLETED' || verifiedStatus === 'CANCELLED' || verifiedStatus === 'REJECTED' || verified.completed_at) {
+          return new Response(JSON.stringify({ ok: false, error: 'Repair request is already closed' }), {
+            status: 400,
             headers: jsonHeaders,
           })
         }

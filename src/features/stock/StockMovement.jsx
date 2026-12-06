@@ -140,7 +140,7 @@ export default function StockMovement() {
 
   const mcOptions = useMemo(() => {
     const fromData = data.map((tx) => getMovementMC(tx)).filter(Boolean)
-    const fromMachines = machineList.map((m) => String(m.MC || m.Machine_MC || m.Machine_ID || m.name || '').trim()).filter(Boolean)
+    const fromMachines = machineList.map((m) => String(m.MC || m.Mc || m.Machine_MC || m.Machine_ID || m.name || '').trim()).filter(Boolean)
     const values = Array.from(new Set([...fromData, ...fromMachines])).sort()
     return values.map((v) => ({ value: v, label: v }))
   }, [data, machineList])

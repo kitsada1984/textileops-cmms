@@ -97,4 +97,45 @@ describe('workOrderStats characterization', () => {
       SETUP: 1.0,
     })
   })
+
+  it('calcJobTypeKpi & computeKpiStats exclude CANCELLED jobs from SLA onTime/rate denominators', () => {
+    const kpiJobs = [
+      {
+        id: 'k1',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        WorkingHoursDecimal: 4,
+        StartTimestamp: '2026-06-01T08:00:00.000Z',
+        EndTimestamp: '2026-06-01T12:00:00.000Z',
+      },
+      {
+        id: 'k2',
+        JobType: 'REPAIR',
+        Status: 'COMPLETED',
+        WorkingHoursDecimal: 48,
+        StartTimestamp: '2026-06-01T08:00:00.000Z',
+        EndTimestamp: '2026-06-03T08:00:00.000Z',
+      },
+      {
+        id: 'k3',
+        JobType: 'REPAIR',
+        Status: 'CANCELLED',
+        WorkingHoursDecimal: 0,
+        StartTimestamp: '2026-06-01T08:00:00.000Z',
+        EndTimestamp: '2026-06-01T09:00:00.000Z',
+      },
+    ]
+
+    const repairKpi = calcJobTypeKpi(kpiJobs, 'REPAIR', { REPAIR: 1 })
+    expect(repairKpi.total).toBe(3)
+    expect(repairKpi.onTime).toBe(1)
+    expect(repairKpi.overdue).toBe(1)
+    expect(repairKpi.rate).toBe(50)
+
+    const summary = computeKpiStats(kpiJobs, { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 })
+    expect(summary.total).toBe(3)
+    expect(summary.repair.onTime).toBe(1)
+    expect(summary.cancelled).toBe(1)
+    expect(summary.overallRate).toBe(50)
+  })
 })

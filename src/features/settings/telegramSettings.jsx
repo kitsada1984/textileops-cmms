@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle, Pencil, Plus, RefreshCw, Save, Send, Shield, Trash2, UserPlus } from 'lucide-react'
 import { SectionCard } from './settingsComponents.jsx'
 
-export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTesting, tgIsOk, tgMsg, loadTgContacts, addTgContact, saveTg, handleTestTg, setAdminModalMode, setAdminModalIndex, setAdminFormName, setAdminFormChatId, setAdminAuthPwd, setAdminAuthError, setAdminStep, setAdminModalOpen }) {
+export function TelegramSettings({ canEdit = true, tg, setTg, tgContacts, tgContactLoading, tgTesting, tgIsOk, tgMsg, loadTgContacts, addTgContact, saveTg, handleTestTg, setAdminModalMode, setAdminModalIndex, setAdminFormName, setAdminFormChatId, setAdminAuthPwd, setAdminAuthError, setAdminStep, setAdminModalOpen }) {
   return (
       <SectionCard icon={Send} title="ตั้งค่า Telegram และ QR">
         <div className="space-y-5">
@@ -114,7 +114,9 @@ export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTe
               </div>
               <button
                 type="button"
+                disabled={!canEdit}
                 onClick={() => {
+                  if (!canEdit) return
                   setAdminModalMode('add')
                   setAdminModalIndex(-1)
                   setAdminFormName('')
@@ -124,7 +126,7 @@ export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTe
                   setAdminStep(1)
                   setAdminModalOpen(true)
                 }}
-                className="btn-primary text-xs px-2.5 py-1 flex items-center gap-1"
+                className="btn-primary text-xs px-2.5 py-1 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ fontSize: 11 }}
               >
                 <UserPlus size={12} />
@@ -162,7 +164,9 @@ export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTe
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <button
                         type="button"
+                        disabled={!canEdit}
                         onClick={() => {
+                          if (!canEdit) return
                           setAdminModalMode('edit')
                           setAdminModalIndex(i)
                           setAdminFormName(adm.name)
@@ -172,14 +176,16 @@ export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTe
                           setAdminStep(1)
                           setAdminModalOpen(true)
                         }}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 transition-colors"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                         title="แก้ไขข้อมูลแอดมิน (ต้องยืนยันรหัสผ่าน 2 ครั้ง)"
                       >
                         <Pencil size={13} />
                       </button>
                       <button
                         type="button"
+                        disabled={!canEdit}
                         onClick={() => {
+                          if (!canEdit) return
                           setAdminModalMode('delete')
                           setAdminModalIndex(i)
                           setAdminFormName(adm.name)
@@ -189,7 +195,7 @@ export function TelegramSettings({ tg, setTg, tgContacts, tgContactLoading, tgTe
                           setAdminStep(1)
                           setAdminModalOpen(true)
                         }}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 transition-colors"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                         title="ลบแอดมิน (ต้องยืนยันรหัสผ่าน 2 ครั้ง)"
                       >
                         <Trash2 size={13} />

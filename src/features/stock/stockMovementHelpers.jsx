@@ -174,6 +174,7 @@ export function buildStockPayload(form = {}) {
     ...omitKeys(form, ['ImageUrl', 'Category']),
     MC: form.MC || '',
     Machine_MC: form.MC || '',
+    created_at: dateObj.toISOString(),
     created_date: dateObj.toISOString(),
     Date: dateInput,
     Note: appendStockMetaToNote(form.Note, {

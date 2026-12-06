@@ -70,13 +70,17 @@ export function calcJobTypeKpi(activeNonDeleted, typeKey, kpiTargets) {
 
   let onTimeCount = 0
   let overdueCount = 0
+  let slaEligibleCount = 0
   let totalHours = 0
   let countWithDuration = 0
 
   jobsOfType.forEach((j) => {
     const sla = calculateSlaPerformance(j, kpiTargets, 12)
-    if (sla.isOnTime) onTimeCount += 1
-    else overdueCount += 1
+    if (!sla.isCancelled) {
+      slaEligibleCount += 1
+      if (sla.isOnTime) onTimeCount += 1
+      else overdueCount += 1
+    }
 
     const durationVal = parseFloat(j.WorkingHoursDecimal || j.Duration || sla.netHoursDecimal) || 0
     if (durationVal > 0) {
@@ -85,7 +89,7 @@ export function calcJobTypeKpi(activeNonDeleted, typeKey, kpiTargets) {
     }
   })
 
-  const rate = totalCount > 0 ? Math.round((onTimeCount / totalCount) * 100) : 0
+  const rate = slaEligibleCount > 0 ? Math.round((onTimeCount / slaEligibleCount) * 100) : 0
   const avgHours = countWithDuration > 0 ? (totalHours / countWithDuration).toFixed(1) : '—'
   const avgDurationText = avgHours !== '—' ? `${avgHours} ชม.` : '—'
 
@@ -93,6 +97,7 @@ export function calcJobTypeKpi(activeNonDeleted, typeKey, kpiTargets) {
     total: totalCount,
     onTime: onTimeCount,
     overdue: overdueCount,
+    slaEligible: slaEligibleCount,
     rate,
     avgDurationText,
     targetDays,
@@ -117,7 +122,8 @@ export function computeKpiStats(allJobs, kpiTargets) {
   const setupKpi  = calcJobTypeKpi(activeNonDeleted, 'SETUP', kpiTargets)
 
   const totalOnTime = repairKpi.onTime + designKpi.onTime + pmKpi.onTime + setupKpi.onTime
-  const overallRate = total > 0 ? Math.round((totalOnTime / total) * 100) : 0
+  const totalSlaEligible = repairKpi.slaEligible + designKpi.slaEligible + pmKpi.slaEligible + setupKpi.slaEligible
+  const overallRate = totalSlaEligible > 0 ? Math.round((totalOnTime / totalSlaEligible) * 100) : 0
 
   // Problem cause analytics calculation
   const causeStats = calculateProblemCauseStats(activeNonDeleted, kpiTargets)

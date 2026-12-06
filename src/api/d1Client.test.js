@@ -184,6 +184,7 @@ describe('d1Client - Realtime Channel & Page Visibility Quota Saver', () => {
   })
 
   it('cleans up visibility listeners and connections on unsubscribe', () => {
+    localStorage.setItem('textileops_auth_token', 'tok-test')
     channel.subscribe()
     const esInstance = mockEventSourceInstances[0]
 
@@ -191,5 +192,36 @@ describe('d1Client - Realtime Channel & Page Visibility Quota Saver', () => {
     expect(esInstance.close).toHaveBeenCalled()
     expect(channel.isSubscribed).toBe(false)
     expect(channel._visibilityHandler).toBeNull()
+    localStorage.removeItem('textileops_auth_token')
+  })
+
+  it('stops polling immediately on 401/403 and pauses _resumeStream until auth token changes', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem('textileops_auth_token', 'expired-tok')
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    const realFetch = global.fetch
+    global.fetch = fetchSpy
+    const statusCb = vi.fn()
+    channel.isSubscribed = true
+    channel.statusCallback = statusCb
+    try {
+      channel._startPolling()
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(channel.pollInterval).toBeNull()
+      expect(statusCb).toHaveBeenCalledWith('UNAUTHORIZED')
+
+      global.EventSource.mockClear()
+      channel._resumeStream()
+      expect(global.EventSource).not.toHaveBeenCalled()
+
+      localStorage.setItem('textileops_auth_token', 'fresh-tok')
+      channel._resumeStream()
+      expect(global.EventSource).toHaveBeenCalledTimes(1)
+    } finally {
+      global.fetch = realFetch
+      localStorage.removeItem('textileops_auth_token')
+      vi.useRealTimers()
+    }
   })
 })

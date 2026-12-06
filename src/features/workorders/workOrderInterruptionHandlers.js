@@ -9,6 +9,7 @@ import {
   syncWorkOrderToRepairRequest,
   appendStatusHistoryEntry,
   parseStatusHistory,
+  isFinishedStatusValue,
 } from '../../modules/repair'
 
 // Stateful interruption handlers moved verbatim out of the WorkOrders
@@ -206,34 +207,55 @@ export async function startInterruption({
       const isOpenReq = currentReqStatus && OPEN_REPAIR_STATUSES.has(currentReqStatus)
       const canAutoAssign = !user?.role || isPrivilegedStaff(user)
       if (isOpenReq && canAutoAssign && techList.length > 0) {
-        const assignedTech = techList.join(', ')
-        const nextReqStatus = currentReqStatus === 'PENDING' || currentReqStatus === 'WAITING_TECH'
-          ? 'APPROVED'
-          : currentReqStatus
-        const needsApprovalStamp = currentReqStatus === 'PENDING' || !matchedReq?.approved_by
-        approveRepairRequest(
-          matchedReq?.id || targetReqId,
-          {
-            status: nextReqStatus,
-            technician_name: assignedTech,
-            approval_notes: `[งานแทรก] ดึงช่าง ${assignedTech} จากเครื่อง ${interruptionJob.MC || '-'}`,
-            ...(needsApprovalStamp
-              ? {
-                  approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
-                  approved_at: new Date().toISOString(),
-                }
-              : {}),
-          },
-          { skipNotification: true }
-        )
-          .then((res) => {
-            if (res?.data && typeof onRepairChanged === 'function') {
-              onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
-            }
-          })
-          .catch((err) => {
-            console.warn('[startInterruption] Auto-approve repair request warning:', err)
-          })
+        if (currentReqStatus === 'PENDING') {
+          const assignedTech = techList.join(', ')
+          const needsApprovalStamp = !matchedReq?.approved_by
+          approveRepairRequest(
+            matchedReq?.id || targetReqId,
+            {
+              status: 'APPROVED',
+              technician_name: assignedTech,
+              approval_notes: `[งานแทรก] ดึงช่าง ${assignedTech} จากเครื่อง ${interruptionJob.MC || '-'}`,
+              ...(needsApprovalStamp
+                ? {
+                    approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
+                    approved_at: new Date().toISOString(),
+                  }
+                : {
+                    approved_by: matchedReq.approved_by,
+                    approved_at: matchedReq.approved_at || new Date().toISOString(),
+                  }),
+            },
+            { skipNotification: true }
+          )
+            .then((res) => {
+              if (res?.data && typeof onRepairChanged === 'function') {
+                onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
+              }
+            })
+            .catch((err) => {
+              console.warn('[startInterruption] Auto-approve repair request warning:', err)
+            })
+        } else {
+          const existingReqTechs = parseAssignedTechList(matchedReq?.technician_name || targetJob?.technicians || '')
+          const mergedReqTechs = restoreTechnicians(existingReqTechs, techList)
+          const nextReqStatus = currentReqStatus === 'WAITING_TECH' ? 'IN_PROGRESS' : currentReqStatus
+          const patch = {
+            technician_name: mergedReqTechs.join(', '),
+            ...(nextReqStatus !== currentReqStatus ? { status: nextReqStatus } : {}),
+            updated_at: new Date().toISOString(),
+          }
+          updateRepairRequest(matchedReq?.id || targetReqId, patch, { skipNotification: true })
+            .then((res) => {
+              const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
+              if (updatedRecord && typeof onRepairChanged === 'function') {
+                onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: 'none' })
+              }
+            })
+            .catch((err) => {
+              console.warn('[startInterruption] Auto-assign repair request warning:', err)
+            })
+        }
       }
     }
 
@@ -289,33 +311,35 @@ async function releaseInterruptionTargets({
           String(j['Job ID'] || '') === String(targetJobId) ||
           String(j.WO_ID || '') === String(targetJobId))
     )
-    if (targetWo) {
+    if (targetWo && !isFinishedStatusValue(targetWo.Status || targetWo.status)) {
       const targetTechs = parseJobTechnicians(targetWo)
       const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
-      const nextTargetStatus = resolveAutoWaitingStatus({
-        currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
-        technicians: remainingTargetTechs,
-      })
-      const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
-        nowIso,
-        techNames: remainingTargetTechs,
-      })
-      const updatedTargetWo = {
-        ...targetWo,
-        Status: nextTargetStatus,
-        StatusHistory: targetHistory,
-        Technicians: remainingTargetTechs.join(', '),
-        ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+      if (remainingTargetTechs.length !== targetTechs.length) {
+        const nextTargetStatus = resolveAutoWaitingStatus({
+          currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
+          technicians: remainingTargetTechs,
+        })
+        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
+          nowIso,
+          techNames: remainingTargetTechs,
+        })
+        const updatedTargetWo = {
+          ...targetWo,
+          Status: nextTargetStatus,
+          StatusHistory: targetHistory,
+          Technicians: remainingTargetTechs.join(', '),
+          ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+        }
+        await saveJob(updatedTargetWo)
+        syncWorkOrderToRepairRequest(updatedTargetWo, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        }).catch((err) => {
+          console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
+        })
       }
-      await saveJob(updatedTargetWo)
-      syncWorkOrderToRepairRequest(updatedTargetWo, {
-        repairRequests,
-        repairsLoaded,
-        repairRequestApi,
-        onRepairChanged,
-      }).catch((err) => {
-        console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
-      })
     }
   }
 

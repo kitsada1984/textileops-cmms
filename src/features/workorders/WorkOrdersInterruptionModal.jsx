@@ -66,7 +66,7 @@ export function WorkOrdersInterruptionModal({
     const idToApprove = req.id || req.request_no
     setApprovingId(idToApprove)
     try {
-      const techName = techs[0] || req.technician_name || 'ช่างประจำกะ'
+      const techName = techs.filter(Boolean).join(', ') || req.technician_name || 'ช่างประจำกะ'
       const res = await approveRepairRequest(idToApprove, {
         status: 'APPROVED',
         technician_name: techName,
@@ -160,12 +160,12 @@ export function WorkOrdersInterruptionModal({
         const activeElapsedMins = Math.max(0, Math.floor((Date.now() - activeStart.getTime()) / 60000))
         const activeTechs = activeInt?.technicians || activeInt?.pulled_techs || []
 
-        const triggerStart = async (name, extraOptions = {}) => {
+        const triggerStart = (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
           if (handleStartInterruption) {
             const explicitType = extraOptions?.targetJobType || (presetJobType !== 'AUTO' ? presetJobType : undefined)
             const resolvedTargetTask = extraOptions && 'targetTask' in extraOptions ? extraOptions.targetTask : selectedPendingTask
-            return await handleStartInterruption(title, {
+            return handleStartInterruption(title, {
               selectedTechs,
               noTechRemaining,
               targetTask: resolvedTargetTask,
@@ -427,7 +427,7 @@ export function WorkOrdersInterruptionModal({
                       noTechRemaining={noTechRemaining}
                       onOpenCreateWorkOrder={canAdd ? onOpenCreateWorkOrder : undefined}
                       onStartImmediate={(title, extra) => {
-                        if (canEdit) triggerStart(title, extra)
+                        if (canEdit) return triggerStart(title, extra)
                       }}
                     />
                   )}

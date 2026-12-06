@@ -504,7 +504,7 @@ export default function MonthEndStockAuditModal({ open, onClose, parts = [], onS
 
         <datalist id="audit-mc-list">
           {machines.map((m, idx) => (
-            <option key={m.id || idx} value={m.MC || m.machine_code || ''} />
+            <option key={m.id || idx} value={m.MC || m.Mc || m.machine_code || ''} />
           ))}
         </datalist>
 

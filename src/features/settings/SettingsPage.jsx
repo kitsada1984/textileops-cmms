@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { TelegramSettings } from './telegramSettings.jsx'
 import { LineSettings } from './lineSettings.jsx'
 import { AiVisionSettings } from './aiVisionSettings.jsx'
@@ -79,28 +79,52 @@ export default function SettingsPage() {
   const [geminiSaving, setGeminiSaving] = useState(false)
   const [showGeminiKey, setShowGeminiKey] = useState(false)
   const [geminiStatus, setGeminiStatus] = useState(null)
+  const dirtySectionsRef = useRef({ tg: false, line: false, gemini: false })
+
+  const updateTg = (updater) => {
+    dirtySectionsRef.current.tg = true
+    setTg(updater)
+  }
+  const updateLine = (updater) => {
+    dirtySectionsRef.current.line = true
+    setLine(updater)
+  }
+  const updateGeminiKey = (val) => {
+    dirtySectionsRef.current.gemini = true
+    setGeminiKey(val)
+  }
+  const updateGeminiModel = (val) => {
+    dirtySectionsRef.current.gemini = true
+    setGeminiModel(val)
+  }
 
   const reloadSettings = async () => {
     try {
-      const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
-      if (data?.value) {
-        const cfg = JSON.parse(data.value)
-        if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-        if (!cfg.supervisors) cfg.supervisors = []
-        if (!cfg.technicians) cfg.technicians = []
-        setTg(cfg)
+      if (!dirtySectionsRef.current.tg && !adminModalOpen) {
+        const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+        if (data?.value) {
+          const cfg = JSON.parse(data.value)
+          if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+          if (!cfg.supervisors) cfg.supervisors = []
+          if (!cfg.technicians) cfg.technicians = []
+          setTg(cfg)
+        }
       }
-      const lineCfg = await loadLineSettingsDB()
-      if (lineCfg) setLine(lineCfg)
-      const geminiCfg = await getGeminiConfig()
-      if (geminiCfg) {
-        setGeminiKey(geminiCfg.apiKey || '')
-        const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-        setGeminiModel(
-          loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-            ? DEFAULT_GEMINI_MODEL
-            : loadedModel
-        )
+      if (!dirtySectionsRef.current.line) {
+        const lineCfg = await loadLineSettingsDB()
+        if (lineCfg) setLine(lineCfg)
+      }
+      if (!dirtySectionsRef.current.gemini) {
+        const geminiCfg = await getGeminiConfig()
+        if (geminiCfg) {
+          setGeminiKey(geminiCfg.apiKey || '')
+          const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+          setGeminiModel(
+            loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+              ? DEFAULT_GEMINI_MODEL
+              : loadedModel
+          )
+        }
       }
     } catch {}
   }
@@ -163,7 +187,7 @@ export default function SettingsPage() {
 
   useRealtimeTables(['appconfigs'], () => {
     reloadSettings()
-  })
+  }, { syncOnFocus: false })
 
   useRealtimeTables(TABLES.map(t => t[0]), () => {
     reloadCounts()
@@ -245,6 +269,7 @@ export default function SettingsPage() {
     }
     try {
       await saveTelegramSettingsDB(tg)
+      dirtySectionsRef.current.tg = false
       const syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
       if (syncResult.createdCount > 0) {
         setTgMsg(`บันทึกแล้ว ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
@@ -284,6 +309,7 @@ export default function SettingsPage() {
     }
     try {
       await saveLineSettingsDB(line)
+      dirtySectionsRef.current.line = false
       const syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
       setLineIsOk(true)
       if (syncResult.createdCount > 0) {
@@ -361,6 +387,7 @@ export default function SettingsPage() {
         model: geminiModel,
         isEnabled: Boolean(geminiKey.trim()),
       })
+      dirtySectionsRef.current.gemini = false
       toast.success('บันทึกการตั้งค่า Gemini AI สำเร็จ', 'ระบบพร้อมสำหรับการค้นหาอะไหล่ด้วยภาพแบบ AI Vision (ความแม่นยำ 98%+)')
     } catch (err) {
       toast.error('บันทึกไม่สำเร็จ', err.message)
@@ -401,7 +428,7 @@ export default function SettingsPage() {
       key = 'needle_keepers'
       label = 'ผู้ดูแลเข็ม'
     }
-    setLine((p) => {
+    updateLine((p) => {
       const current = p[key] || []
       if (current.some((item) => item.user_id === contact.user_id)) return p
       return { ...p, [key]: [...current, { name: contact.name, user_id: contact.user_id }] }
@@ -430,6 +457,10 @@ export default function SettingsPage() {
 
   const handleVerifyAdminPassword = async (e) => {
     e?.preventDefault()
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
     setAdminAuthError('')
     if (!adminAuthPwd) {
       setAdminAuthError('กรุณากรอกรหัสผ่านเพื่อดำเนินการ')
@@ -483,6 +514,10 @@ export default function SettingsPage() {
   }
 
   const handleConfirmAdminAction = async () => {
+    if (!canEdit) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
     setAdminSubmitting(true)
     try {
       let updatedAdmins = [...(tg.admins || [])]
@@ -503,8 +538,9 @@ export default function SettingsPage() {
       }
 
       const newTg = { ...tg, admins: updatedAdmins }
-      setTg(newTg)
       await saveTelegramSettingsDB(newTg)
+      dirtySectionsRef.current.tg = false
+      setTg(newTg)
 
       setAdminModalOpen(false)
       toast.success('บันทึกสำเร็จ', `${actionDesc} เรียบร้อยแล้ว`)
@@ -518,6 +554,10 @@ export default function SettingsPage() {
 
   const addTgContact = (role, contact) => {
     if (role === 'admin') {
+      if (!canEdit) {
+        toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+        return
+      }
       setAdminModalMode('add')
       setAdminModalIndex(-1)
       setAdminFormName(contact.name || '')
@@ -537,7 +577,7 @@ export default function SettingsPage() {
       key = 'needle_keepers'
       label = 'ผู้ดูแลเข็ม'
     }
-    setTg(p => {
+    updateTg(p => {
       const current = p[key] || []
       if (current.some(item => item.chat_id === contact.chat_id)) return p
       return { ...p, [key]: [...current, { name: contact.name, chat_id: contact.chat_id }] }
@@ -610,15 +650,15 @@ export default function SettingsPage() {
       </SectionCard>
 
       {/* Telegram / QR settings */}
-      <TelegramSettings tg={tg} setTg={setTg} tgContacts={tgContacts} tgContactLoading={tgContactLoading} tgTesting={tgTesting} tgIsOk={tgIsOk} tgMsg={tgMsg} loadTgContacts={loadTgContacts} addTgContact={addTgContact} saveTg={saveTg} handleTestTg={handleTestTg} setAdminModalMode={setAdminModalMode} setAdminModalIndex={setAdminModalIndex} setAdminFormName={setAdminFormName} setAdminFormChatId={setAdminFormChatId} setAdminAuthPwd={setAdminAuthPwd} setAdminAuthError={setAdminAuthError} setAdminStep={setAdminStep} setAdminModalOpen={setAdminModalOpen} />
+      <TelegramSettings canEdit={canEdit} tg={tg} setTg={updateTg} tgContacts={tgContacts} tgContactLoading={tgContactLoading} tgTesting={tgTesting} tgIsOk={tgIsOk} tgMsg={tgMsg} loadTgContacts={loadTgContacts} addTgContact={addTgContact} saveTg={saveTg} handleTestTg={handleTestTg} setAdminModalMode={setAdminModalMode} setAdminModalIndex={setAdminModalIndex} setAdminFormName={setAdminFormName} setAdminFormChatId={setAdminFormChatId} setAdminAuthPwd={setAdminAuthPwd} setAdminAuthError={setAdminAuthError} setAdminStep={setAdminStep} setAdminModalOpen={setAdminModalOpen} />
 
 
       {/* LINE Notification Settings */}
-      <LineSettings line={line} setLine={setLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
+      <LineSettings line={line} setLine={updateLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
 
 
       {/* ── GOOGLE GEMINI AI VISION SETTINGS ─────────────────────── */}
-      <AiVisionSettings geminiKey={geminiKey} setGeminiKey={setGeminiKey} geminiModel={geminiModel} setGeminiModel={setGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
+      <AiVisionSettings geminiKey={geminiKey} setGeminiKey={updateGeminiKey} geminiModel={geminiModel} setGeminiModel={updateGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
 
       {/* ── REPAIR ISSUE OPTIONS SETTINGS (EASY vs COMPLEX) ───────── */}
       <RepairIssueSettings canEdit={canEdit} />

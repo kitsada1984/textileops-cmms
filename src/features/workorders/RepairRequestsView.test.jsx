@@ -329,4 +329,60 @@ describe('RepairRequests characterization', () => {
       )
     })
   })
+
+  it('keeps multi-tech self options enabled when editing own COMPLEX repair and blocks saving busy tech toggled from EASY to COMPLEX', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-multi',
+            request_no: 'REQ-MULTI',
+            status: 'IN_PROGRESS',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-1',
+            machine_mc: 'MC-01',
+            technician_name: 'ช่างหนึ่ง, ช่างสอง',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[
+          { Name: 'ช่างหนึ่ง', Status: 'ACTIVE' },
+          { Name: 'ช่างสอง', Status: 'ACTIVE' },
+          { Name: 'ช่างไม่ว่าง', Status: 'ACTIVE' },
+        ]}
+        passedJobs={[
+          { id: 'w-busy', Job_ID: 'JOB-BUSY', MC: 'MC-99', Status: 'IN_PROGRESS', Technicians: 'ช่างไม่ว่าง' },
+        ]}
+      />
+    )
+
+    // Editing own multi-tech COMPLEX repair preserves both techs as selectable (not locked as busy)
+    const editButtons = await screen.findAllByTitle('แก้ไข')
+    fireEvent.click(editButtons[0])
+    const opt1 = screen.getByRole('option', { name: /ช่างหนึ่ง \(ว่าง\)/ })
+    const opt2 = screen.getByRole('option', { name: /ช่างสอง \(ว่าง\)/ })
+    const optBusy = screen.getByRole('option', { name: /ช่างไม่ว่าง.*\[ไม่ว่าง\]/ })
+    expect(opt1).not.toBeDisabled()
+    expect(opt2).not.toBeDisabled()
+    expect(optBusy).toBeDisabled()
+
+    // Close edit modal, then test EASY -> pick busy tech -> switch to COMPLEX -> save blocked
+    fireEvent.click(screen.getByText('cancel'))
+    fireEvent.click(screen.getByText('แจ้งซ่อมใหม่'))
+    fireEvent.change(screen.getByPlaceholderText('เลือกหรือพิมพ์ซีเรียล...'), { target: { value: 'CYL-NEW' } })
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    // Switch to EASY, select busy technician, then switch back to COMPLEX
+    const typeSelect = screen.getByLabelText('ประเภทงาน')
+    fireEvent.change(typeSelect, { target: { value: 'EASY' } })
+    const techSelect = screen.getByLabelText('wo_th_tech')
+    fireEvent.change(techSelect, { target: { value: 'ช่างไม่ว่าง' } })
+    fireEvent.change(typeSelect, { target: { value: 'COMPLEX' } })
+
+    fireEvent.click(screen.getByText('save'))
+    await waitFor(() => {
+      expect(createRepairRequest).not.toHaveBeenCalled()
+    })
+  })
 })

@@ -1,30 +1,58 @@
 import { format } from 'date-fns'
 import { AppConfigAPI, CylinderAPI, WorkOrderAPI } from '../../api/entities'
 import { isDeletedRecord } from '../../features/workorders/workOrderNormalize.js'
+import { extractLocalScheduleDateStr } from './monthlyMachineResolve.js'
 
 // Sync-pipeline steps moved verbatim from syncPMWorkOrderToMonthlySchedule
 // (same I/O order and fallbacks — orchestration stays in the caller).
 
-export function resolveScheduleTargetMonth(workOrder) {
-  if (!workOrder) return null
-  const jobType = String(workOrder.JobType || workOrder.Job_Type || workOrder.job_type || workOrder.jobType || '').toUpperCase()
-  if (jobType !== 'PM') return null
-
-  // Determine target month from StartDate or EndDate or today
-  const sDate = String(workOrder.StartDate || workOrder.DateStart || workOrder.StartTime || workOrder.StartTimestamp || workOrder.created_at || '').slice(0, 10)
-  const eDate = String(workOrder.EndDate || workOrder.DateEnd || workOrder.EndTime || workOrder.EndTimestamp || '').slice(0, 10)
-  const targetDateStr = sDate || eDate || format(new Date(), 'yyyy-MM-dd')
-
-  const [yearStr, monthStr] = targetDateStr.split('-')
+function parseYearMonthFromDateStr(dateStr) {
+  if (!dateStr) return null
+  const [yearStr, monthStr] = dateStr.split('-')
   const targetYear = parseInt(yearStr, 10)
   const targetMonth = parseInt(monthStr, 10)
   if (isNaN(targetYear) || isNaN(targetMonth)) return null
-
   return {
     targetYear,
     targetMonth,
     configKey: `pm_monthly_schedule_${targetYear}-${String(targetMonth).padStart(2, '0')}`,
   }
+}
+
+export function resolveScheduleTargetMonths(workOrder) {
+  if (!workOrder) return []
+  const jobType = String(workOrder.JobType || workOrder.Job_Type || workOrder.job_type || workOrder.jobType || '').toUpperCase()
+  if (jobType !== 'PM') return []
+
+  const rawStart = workOrder.StartDate || workOrder.DateStart || workOrder.StartTime || workOrder.StartTimestamp || workOrder.created_at || ''
+  const rawEnd = workOrder.EndDate || workOrder.DateEnd || workOrder.EndTime || workOrder.EndTimestamp || ''
+  const hasExplicitDate = Boolean(String(rawStart).trim() || String(rawEnd).trim())
+
+  const sDate = extractLocalScheduleDateStr(rawStart)
+  const eDate = extractLocalScheduleDateStr(rawEnd)
+
+  const candidates = []
+  if (sDate) candidates.push(sDate)
+  if (eDate) candidates.push(eDate)
+  if (!hasExplicitDate && candidates.length === 0) {
+    candidates.push(format(new Date(), 'yyyy-MM-dd'))
+  }
+
+  const seen = new Set()
+  const targets = []
+  for (const dateStr of candidates) {
+    const target = parseYearMonthFromDateStr(dateStr)
+    if (target && !seen.has(target.configKey)) {
+      seen.add(target.configKey)
+      targets.push(target)
+    }
+  }
+  return targets
+}
+
+export function resolveScheduleTargetMonth(workOrder) {
+  const targets = resolveScheduleTargetMonths(workOrder)
+  return targets[0] || null
 }
 
 export async function loadScheduleItems(configKey) {

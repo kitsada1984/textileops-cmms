@@ -7,6 +7,16 @@ import {
   deductTechnicians,
   restoreTechnicians,
 } from './workOrderInterruptionHandlers'
+import * as repairModule from '../../modules/repair'
+
+vi.mock('../../modules/repair', async (importOriginal) => {
+  const mod = await importOriginal()
+  return {
+    ...mod,
+    approveRepairRequest: vi.fn(mod.approveRepairRequest),
+    updateRepairRequest: vi.fn(mod.updateRepairRequest),
+  }
+})
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -309,5 +319,83 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'INT-RR', returnTechsToJob: true })
     expect(d.saveJob).toHaveBeenCalled()
     expect(d.saveJob.mock.calls[0][0].Technicians).toBe('ช่าง1')
+  })
+
+  it('stop: does not modify a COMPLETED target WorkOrder when releasing interruption targets', async () => {
+    const completedTarget = {
+      id: 'wo-done-1',
+      Job_ID: 'JOB-DONE-1',
+      Status: 'COMPLETED',
+      Technicians: 'ช่าง1, ช่าง2',
+    }
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Technicians: '',
+        Status: 'WAITING_TECH',
+        Interruption_Logs: [
+          {
+            id: 'INT-DONE-TARGET',
+            task_name: 'ซ่อม JOB-DONE-1',
+            is_active: true,
+            pulled_techs: ['ช่าง1'],
+            target_job_id: 'JOB-DONE-1',
+            start_time: '2026-11-01T08:00:00.000Z',
+          },
+        ],
+      },
+      allJobs: [completedTarget],
+    })
+
+    await stopInterruption({ ...d, logId: 'INT-DONE-TARGET', returnTechsToJob: true })
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('job-1')
+  })
+
+  it('start: preserves existing approved_by/approved_at and merges technicians on already-APPROVED repair requests', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-approved', request_no: 'RR202612-0010', status: 'APPROVED', technician_name: 'ช่างเดิม, ช่าง1' },
+    })
+
+    const onRepairChanged = vi.fn()
+    const targetReq = {
+      id: 'rr-approved',
+      request_no: 'RR202612-0010',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      approved_by: 'หัวหน้ากะเดิม',
+      approved_at: '2026-11-01T07:00:00.000Z',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-0010',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [targetReq],
+      onRepairChanged,
+      targetTask: {
+        source: 'REPAIR_REQUEST',
+        refId: 'rr-approved',
+        request_no: 'RR202612-0010',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+    })
+
+    await startInterruption(d)
+    expect(repairModule.approveRepairRequest).not.toHaveBeenCalled()
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-approved',
+      expect.objectContaining({
+        technician_name: 'ช่างเดิม, ช่าง1',
+      }),
+      { skipNotification: true }
+    )
+    const patchArg = vi.mocked(repairModule.updateRepairRequest).mock.calls[0][1]
+    expect(patchArg.approved_by).toBeUndefined()
+    expect(patchArg.approved_at).toBeUndefined()
   })
 })

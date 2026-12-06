@@ -10,6 +10,8 @@ import {
   calculateShiftWorkingMinutes,
   calculateDuration,
   calculateSlaPerformance,
+  encodeWorkOrderForDb,
+  decodeWorkOrderFromDb,
   normalizeSpareNeedleRequest,
   SpareNeedleRequestAPI,
   NeedleSetAPI,
@@ -470,5 +472,45 @@ describe('NeedleSetAPI & NeedleHistoryAPI error propagation', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('encodeWorkOrderForDb & decodeWorkOrderFromDb WO_META round-trip', () => {
+  it('preserves CreatedBy, CompletedBy, RollNo, and duration fields through D1 Comment tag without leaking metadata', () => {
+    const encoded = encodeWorkOrderForDb({
+      Job_ID: 'JOB-D1-1',
+      MC: 'DA-301M',
+      Comment: 'มอเตอร์ร้อนผิดปกติ',
+      CreatedBy: 'หัวหน้ากะเอ',
+      CompletedBy: 'ช่างบี',
+      RollNo: 'R-42',
+      WorkingDurationText: '1 วัน',
+      WorkingHoursDecimal: 8.5,
+      GrossDurationHours: 10,
+      OffShiftDurationHours: 1,
+      SundayDurationHours: 0,
+      LostDurationHours: 0.5,
+    })
+
+    expect(encoded.Comment).toContain('<!--WO_META:')
+
+    // Simulate D1 storing only schema columns and omitting non-schema fields (CreatedBy, WorkingDurationText, etc.)
+    const decoded = decodeWorkOrderFromDb({
+      id: 'd1-1',
+      Job_ID: 'JOB-D1-1',
+      MC: 'DA-301M',
+      Comment: encoded.Comment,
+    })
+
+    expect(decoded.Comment).toBe('มอเตอร์ร้อนผิดปกติ')
+    expect(decoded.CreatedBy).toBe('หัวหน้ากะเอ')
+    expect(decoded.CompletedBy).toBe('ช่างบี')
+    expect(decoded.RollNo).toBe('R-42')
+    expect(decoded.roll_no).toBe('R-42')
+    expect(decoded.WorkingDurationText).toBe('1 วัน')
+    expect(decoded.WorkingHoursDecimal).toBe(8.5)
+    expect(decoded.GrossDurationHours).toBe(10)
+    expect(decoded.OffShiftDurationHours).toBe(1)
+    expect(decoded.LostDurationHours).toBe(0.5)
   })
 })

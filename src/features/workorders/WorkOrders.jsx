@@ -201,13 +201,17 @@ export function calculateProblemCauseStats(jobs = [], kpiTargets = DEFAULT_KPI_T
 
     let onTimeCount = 0
     let overdueCount = 0
+    let slaEligibleCount = 0
     let totalHours = 0
     let countWithDuration = 0
 
     jobsOfCause.forEach((j) => {
       const sla = calculateSlaPerformance(j, kpiTargets, 12)
-      if (sla.isOnTime) onTimeCount += 1
-      else overdueCount += 1
+      if (!sla.isCancelled) {
+        slaEligibleCount += 1
+        if (sla.isOnTime) onTimeCount += 1
+        else overdueCount += 1
+      }
 
       const durationVal = parseFloat(j?.WorkingHoursDecimal || j?.Duration || sla.netHoursDecimal) || 0
       if (durationVal > 0) {
@@ -216,7 +220,7 @@ export function calculateProblemCauseStats(jobs = [], kpiTargets = DEFAULT_KPI_T
       }
     })
 
-    const rate = totalCount > 0 ? Math.round((onTimeCount / totalCount) * 100) : 0
+    const rate = slaEligibleCount > 0 ? Math.round((onTimeCount / slaEligibleCount) * 100) : 0
     const percentage = total > 0 ? Math.round((totalCount / total) * 100) : 0
     const exactPercentage = total > 0 ? parseFloat(((totalCount / total) * 100).toFixed(1)) : 0
     const avgHours = countWithDuration > 0 ? (totalHours / countWithDuration).toFixed(1) : '—'
@@ -765,6 +769,30 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
     })
+  }
+
+  const resetCreateWorkOrderForm = () => {
+    setMc('')
+    setKi('')
+    setDesign('')
+    setRollNo('')
+    setJobType('REPAIR')
+    setProblemCause('')
+    setSelectedTechs([])
+    setIsWaitingTech(false)
+    setComment('')
+    setStatus('IN_PROGRESS')
+    setPendingInterruptionLink(null)
+  }
+
+  const handleCreateModalOpenChange = (nextOpen) => {
+    if (nextOpen) {
+      resetCreateWorkOrderForm()
+      setCreateModalOpen(true)
+    } else {
+      resetCreateWorkOrderForm()
+      setCreateModalOpen(false)
+    }
   }
 
   // Open Create Work Order modal from Interruption
@@ -1497,7 +1525,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           openPrintModal={openPrintModal}
           handleDeleteJob={handleDeleteJob}
           handleQuickStatusChange={handleQuickStatusChange}
-          setCreateModalOpen={setCreateModalOpen}
+          setCreateModalOpen={handleCreateModalOpenChange}
           setReportModalOpen={setReportModalOpen}
           exportConfig={exportConfig}
           workOrderList={WorkOrderAPI.list}
@@ -1602,7 +1630,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* ── CREATE WORK ORDER MODAL (ป๊อปอัพเปิดใบสั่งงาน) ── */}
         <WorkOrdersCreateModal
           createModalOpen={createModalOpen}
-          setCreateModalOpen={setCreateModalOpen}
+          setCreateModalOpen={handleCreateModalOpenChange}
           handleStartJob={handleStartJob}
           submittingStart={submittingStart}
           mc={mc}
@@ -1638,7 +1666,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersMachineDatalist inUseMachines={inUseMachines} />
 
       {/* Mobile Floating Action Button (FAB) for Opening Work Order (Portaled to document.body to lock viewport position) */}
-      <WorkOrdersCreateFab currentTab={currentTab} canAdd={canAdd} setCreateModalOpen={setCreateModalOpen} />
+      <WorkOrdersCreateFab currentTab={currentTab} canAdd={canAdd} setCreateModalOpen={handleCreateModalOpenChange} />
     </div>
   )
 }

@@ -229,7 +229,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Initialize from initialPreset (e.g. triggered from PM Plan table)
   useEffect(() => {
-    if (initialPreset && initialPreset.type) {
+    if (initialPreset && initialPreset.type && !recordsLoading) {
       const type = initialPreset.type === 'Double' ? 'Double' : 'Single'
       setEditingId(null)
       setFormType(type)
@@ -298,7 +298,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       setActiveSubTab(type === 'Double' ? 'double_form' : 'single_form')
       if (onClearPreset) onClearPreset()
     }
-  }, [initialPreset, records, standardsConfig])
+  }, [initialPreset, records, recordsLoading, standardsConfig])
 
   // Save customized standards
   const handleSaveStandards = async () => {

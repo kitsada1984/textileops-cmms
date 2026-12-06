@@ -1,4 +1,15 @@
+import { format } from 'date-fns'
 import { isDeletedRecord } from '../../features/workorders/workOrderNormalize.js'
+import { parseValidDate } from '../../utils/safeDate.js'
+
+export function extractLocalScheduleDateStr(rawValue) {
+  const text = String(rawValue || '').trim()
+  if (!text) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
+  const parsed = parseValidDate(text)
+  if (!parsed) return ''
+  return format(parsed, 'yyyy-MM-dd')
+}
 
 // Pure helpers moved verbatim from resolveItemMachine
 // (matching stages and field resolution only — no storage I/O).
@@ -94,8 +105,8 @@ export function isMonthlyPmWorkOrder(wo, targetPrefix, isSystemWorkOrder) {
   if (!wo || isDeletedRecord(wo) || (typeof isSystemWorkOrder === 'function' && isSystemWorkOrder(wo))) return false
   const type = String(wo.JobType || wo.Job_Type || wo.job_type || wo.jobType || '').toUpperCase()
   if (type !== 'PM') return false
-  const sDate = String(wo.StartDate || wo.DateStart || wo.StartTime || wo.StartTimestamp || wo.created_at || '').slice(0, 10)
-  const eDate = String(wo.EndDate || wo.DateEnd || wo.EndTime || wo.EndTimestamp || '').slice(0, 10)
+  const sDate = extractLocalScheduleDateStr(wo.StartDate || wo.DateStart || wo.StartTime || wo.StartTimestamp || wo.created_at)
+  const eDate = extractLocalScheduleDateStr(wo.EndDate || wo.DateEnd || wo.EndTime || wo.EndTimestamp)
   return (sDate && sDate.startsWith(targetPrefix)) || (eDate && eDate.startsWith(targetPrefix))
 }
 

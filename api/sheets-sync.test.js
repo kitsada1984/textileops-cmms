@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
-import { verifyBearerJwt } from './sheets-sync.js'
+import handler, { verifyBearerJwt } from './sheets-sync.js'
 import { createAuthToken } from '../functions/api/_auth.js'
 
 const TEST_SECRET = 'sheets-sync-regression-secret'
@@ -56,5 +56,49 @@ describe('api/sheets-sync verifyBearerJwt', () => {
     expect(verifyBearerJwt(expiredJwt)).toBe(false)
     expect(verifyBearerJwt(badCloudflare)).toBe(false)
     expect(verifyBearerJwt('')).toBe(false)
+  })
+
+  it('returns 500 error (not 200 ok:true) when Apps Script webhook returns { ok: false, error } or non-JSON HTML', async () => {
+    const prevWebhook = process.env.GOOGLE_SHEETS_SYNC_WEBHOOK
+    process.env.GOOGLE_SHEETS_SYNC_WEBHOOK = 'https://script.google.com/macros/s/test/exec'
+    const token = await createAuthToken({ AUTH_SECRET: TEST_SECRET }, { uid: 'u-1', role: 'admin' })
+
+    const runHandler = async (fetchMock) => {
+      vi.stubGlobal('fetch', fetchMock)
+      let statusCode = 200
+      let payload = null
+      const req = {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: { sheetName: 'WorkOrders', columns: ['id'], rows: [{ id: '1' }] },
+      }
+      const res = {
+        setHeader: vi.fn(),
+        status: (code) => {
+          statusCode = code
+          return { json: (body) => { payload = body }, end: () => {} }
+        },
+      }
+      await handler(req, res)
+      return { statusCode, payload }
+    }
+
+    try {
+      const logicalFail = await runHandler(
+        vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ ok: false, error: 'Sheet not found' }) })
+      )
+      expect(logicalFail.statusCode).toBeGreaterThanOrEqual(400)
+      expect(logicalFail.payload.ok).not.toBe(true)
+
+      const htmlFail = await runHandler(
+        vi.fn().mockResolvedValue({ ok: false, status: 502, text: async () => '<html>Bad Gateway</html>' })
+      )
+      expect(htmlFail.statusCode).toBeGreaterThanOrEqual(400)
+      expect(htmlFail.payload.error).toBeTruthy()
+    } finally {
+      vi.unstubAllGlobals()
+      if (prevWebhook === undefined) delete process.env.GOOGLE_SHEETS_SYNC_WEBHOOK
+      else process.env.GOOGLE_SHEETS_SYNC_WEBHOOK = prevWebhook
+    }
   })
 })

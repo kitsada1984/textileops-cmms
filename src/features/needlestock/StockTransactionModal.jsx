@@ -290,7 +290,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       } catch {}
 
       const liveQty = parseInt(latestSet.quantity, 10) || 0
-      const resolvedNextQty = Math.max(0, movementType === 'ADJUST' && isDirectCount ? newBalance : liveQty + qtyChange)
+      const isDirectAdjust = movementType === 'ADJUST' && isDirectCount
+      if (!isDirectAdjust && liveQty + qtyChange < 0) {
+        alert(`สต็อกคงเหลือล่าสุดมีเพียง ${liveQty} เล่ม ไม่สามารถทำรายการ ${Math.abs(qtyChange)} เล่มได้`)
+        return
+      }
+      const resolvedNextQty = Math.max(0, isDirectAdjust ? newBalance : liveQty + qtyChange)
       const resolvedQtyChange = resolvedNextQty - liveQty
       const mergedImages = [...(latestSet.images || []), ...uploadedImages]
 

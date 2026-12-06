@@ -62,7 +62,7 @@ import { TimelineMachineCell } from './TimelineMachineCell'
 import { TimelinePlannedBar } from './TimelinePlannedBar'
 import { TimelineActualBar } from './TimelineActualBar'
 import {
-  resolveScheduleTargetMonth,
+  resolveScheduleTargetMonths,
   loadScheduleItems,
   loadSyncMachines,
   loadSyncWorkOrders,
@@ -330,40 +330,33 @@ export function syncWorkOrdersToMonthlyPlan(
   return updatedItems
 }
 
+async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems }) {
+  if (!targets || targets.length === 0) return null
+  const allWos = await loadWos()
+  let firstUpdated = null
+  for (const { targetYear, targetMonth, configKey } of targets) {
+    const currentItems = await loadScheduleItems(configKey)
+    const updatedItems = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
+    await persistScheduleItems(configKey, updatedItems)
+    dispatchScheduleUpdated(configKey, targetYear, targetMonth, updatedItems)
+    if (firstUpdated === null) firstUpdated = updatedItems
+  }
+  return firstUpdated
+}
+
 /**
  * Automatically syncs a single or updated PM Work Order directly into the Monthly PM Schedule.
  * Can be called immediately upon creating, completing, or modifying PM Work Orders from any page (e.g. WorkOrders.jsx).
  */
 export async function syncPMWorkOrderToMonthlySchedule(workOrder, machines = []) {
-  const target = resolveScheduleTargetMonth(workOrder)
-  if (!target) return null
-  const { targetYear, targetMonth, configKey } = target
-
-  // 1. Load current items from AppConfigAPI / localStorage
-  const currentItems = await loadScheduleItems(configKey)
-
-  // 2. Load machines if not passed
+  const targets = resolveScheduleTargetMonths(workOrder)
+  if (targets.length === 0) return null
   const effectiveMachines = await loadSyncMachines(machines, getStoredInUseMachinesFallback)
-
-  // 3. Fetch all WorkOrders for this month (or combine with this workOrder)
-  const allWos = await loadSyncWorkOrders(workOrder)
-
-  // 4. Run syncWorkOrdersToMonthlyPlan
-  const updatedItems = syncWorkOrdersToMonthlyPlan(
-    currentItems,
-    allWos,
-    effectiveMachines,
-    targetYear,
-    targetMonth
-  )
-
-  // 5. Persist to localStorage and AppConfigAPI
-  await persistScheduleItems(configKey, updatedItems)
-
-  // 6. Dispatch custom event so any open PMMonthlyScheduleView updates immediately!
-  dispatchScheduleUpdated(configKey, targetYear, targetMonth, updatedItems)
-
-  return updatedItems
+  return runMonthlyScheduleTargets(targets, {
+    loadWos: () => loadSyncWorkOrders(workOrder),
+    computeUpdatedItems: (currentItems, allWos, targetYear, targetMonth) =>
+      syncWorkOrdersToMonthlyPlan(currentItems, allWos, effectiveMachines, targetYear, targetMonth),
+  })
 }
 
 /**
@@ -427,36 +420,14 @@ export function removePMWorkOrderFromMonthlyPlan(
  * Can be called immediately upon deleting a PM Work Order from WorkOrders.jsx or any other page.
  */
 export async function removePMWorkOrderFromMonthlySchedule(deletedWorkOrder, machines = []) {
-  const target = resolveScheduleTargetMonth(deletedWorkOrder)
-  if (!target) return null
-  const { targetYear, targetMonth, configKey } = target
-
-  // 1. Load current items from AppConfigAPI / localStorage
-  const currentItems = await loadScheduleItems(configKey)
-
-  // 2. Load machines if not passed
+  const targets = resolveScheduleTargetMonths(deletedWorkOrder)
+  if (targets.length === 0) return null
   const effectiveMachines = await loadSyncMachines(machines, getStoredInUseMachinesFallback)
-
-  // 3. Fetch all WorkOrders excluding the deleted one
-  const remainingWos = await loadRemainingWorkOrders(deletedWorkOrder)
-
-  // 4. Run removePMWorkOrderFromMonthlyPlan
-  const updatedItems = removePMWorkOrderFromMonthlyPlan(
-    currentItems,
-    deletedWorkOrder,
-    remainingWos,
-    effectiveMachines,
-    targetYear,
-    targetMonth
-  )
-
-  // 5. Persist to localStorage and AppConfigAPI
-  await persistScheduleItems(configKey, updatedItems)
-
-  // 6. Dispatch custom event so any open PMMonthlyScheduleView updates immediately!
-  dispatchScheduleUpdated(configKey, targetYear, targetMonth, updatedItems)
-
-  return updatedItems
+  return runMonthlyScheduleTargets(targets, {
+    loadWos: () => loadRemainingWorkOrders(deletedWorkOrder),
+    computeUpdatedItems: (currentItems, remainingWos, targetYear, targetMonth) =>
+      removePMWorkOrderFromMonthlyPlan(currentItems, deletedWorkOrder, remainingWos, effectiveMachines, targetYear, targetMonth),
+  })
 }
 /**
  * Auto-generates a 1-month PM plan (3 working days per machine, skipping Sundays).

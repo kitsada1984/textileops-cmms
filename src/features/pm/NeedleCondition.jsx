@@ -156,6 +156,7 @@ export default function NeedleCondition() {
   // Fast Cylinder lookup map by Serial & Machine
   const cylinderMap = useMemo(() => {
     const map = new Map()
+    // Pass 1: register primary serial identifiers
     cylinders.forEach((cyl) => {
       const sOld = normalizeSerial(cyl.Serial_OLD)
       const sNow = normalizeSerial(cyl.Serial_NOW)
@@ -163,11 +164,20 @@ export default function NeedleCondition() {
       if (sOld) map.set(sOld, cyl)
       if (sNow) map.set(sNow, cyl)
       if (sId) map.set(sId, cyl)
-
+    })
+    // Pass 2: register current active NewMC (prefer non-SWAPPED cylinders over historical/swapped rows)
+    const activeFirst = [
+      ...cylinders.filter((c) => String(c.Status || '').toUpperCase() !== 'SWAPPED'),
+      ...cylinders.filter((c) => String(c.Status || '').toUpperCase() === 'SWAPPED'),
+    ]
+    activeFirst.forEach((cyl) => {
       const mcNew = normalizeMachine(cyl.NewMC)
+      if (mcNew && !map.has(mcNew)) map.set(mcNew, cyl)
+    })
+    // Pass 3: register Standard / Machine_Ref fallbacks only if no active NewMC matched
+    activeFirst.forEach((cyl) => {
       const mcStd = normalizeMachine(cyl.Standard)
       const mcRef = normalizeMachine(cyl.Machine_Ref)
-      if (mcNew && !map.has(mcNew)) map.set(mcNew, cyl)
       if (mcStd && !map.has(mcStd)) map.set(mcStd, cyl)
       if (mcRef && !map.has(mcRef)) map.set(mcRef, cyl)
     })
@@ -287,9 +297,15 @@ export default function NeedleCondition() {
       cleanCode = decodeURIComponent(parts[1]?.split('?')[0] || raw)
     }
 
-    const key = normalizeSerial(cleanCode) || normalizeMachine(cleanCode)
-    const cyl = cylinderMap.get(key)
-    const mcObj = machines.find((m) => normalizeMachine(m.Mc || m.Machine_MC || m.name) === key)
+    const serialKey = normalizeSerial(cleanCode)
+    const machineKey = normalizeMachine(cleanCode)
+    const cyl = cylinderMap.get(serialKey) || cylinderMap.get(machineKey)
+    const resolvedMcKey = normalizeMachine(cyl?.NewMC || cyl?.Standard || machineKey)
+    const resolvedSerialKey = normalizeSerial(cyl?.Serial_OLD || cyl?.Serial_NOW || serialKey)
+    const mcObj = machines.find((m) => {
+      const mKey = normalizeMachine(m.Mc || m.Machine_MC || m.name)
+      return (machineKey && mKey === machineKey) || (resolvedMcKey && mKey === resolvedMcKey)
+    })
 
     // If typing manually and no matching cylinder/machine is resolved yet, do not overwrite fields
     if (!cyl && !mcObj && silent) {
@@ -299,7 +315,9 @@ export default function NeedleCondition() {
     // Lookup the most recent earlier inspection that actually has a counter,
     // so the difference can be worked out when the new reading is typed in.
     const prevCondition = pickPreviousWithCounter(records, {
-      matches: (r) => normalizeSerial(r.serial) === key || normalizeMachine(r.machine_mc) === key,
+      matches: (r) =>
+        (resolvedSerialKey && normalizeSerial(r.serial) === resolvedSerialKey) ||
+        (resolvedMcKey && normalizeMachine(r.machine_mc) === resolvedMcKey),
       excludeId: formData.id || undefined,
       getCounter: (r) => r.counter,
       beforeDate: formData.doc_date,

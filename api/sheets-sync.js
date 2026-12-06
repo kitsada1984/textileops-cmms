@@ -91,9 +91,21 @@ async function syncViaWebhook(payload) {
     body: JSON.stringify(payload),
   })
   const text = await response.text()
-  const json = text ? JSON.parse(text) : {}
-  if (!response.ok) throw new Error(json?.error || text || 'Google Sheets webhook sync failed')
-  return json
+  let json = null
+  if (text) {
+    try {
+      json = JSON.parse(text)
+    } catch {
+      json = null
+    }
+  }
+  if (!response.ok || (text && json === null)) {
+    throw new Error(json?.error || text || `Google Sheets webhook sync failed (${response.status})`)
+  }
+  if (json && (json.ok === false || json.status === 'error' || json.error)) {
+    throw new Error(json.error || json.message || 'Google Sheets webhook reported failure')
+  }
+  return json || {}
 }
 
 async function ensureSheet(sheets, spreadsheetId, sheetName) {

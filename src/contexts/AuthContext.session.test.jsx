@@ -1,0 +1,87 @@
+import { render, screen, act, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { AuthProvider, useAuth } from './AuthContext'
+
+vi.mock('../api/dbClient', () => ({
+  db: { from: vi.fn() },
+  getActiveDbProvider: () => 'd1',
+  setAuthToken: vi.fn((tok) => {
+    if (tok) localStorage.setItem('textileops_auth_token', tok)
+    else localStorage.removeItem('textileops_auth_token')
+  }),
+  getAuthToken: () => localStorage.getItem('textileops_auth_token') || '',
+}))
+
+vi.mock('../api/realtimeSync', () => ({
+  useRealtimeTables: () => {},
+}))
+
+function AuthHarness({ onReady }) {
+  const ctx = useAuth()
+  onReady(ctx)
+  return <div data-testid="auth-state">{ctx.user ? ctx.user.username : 'logged-out'}</div>
+}
+
+describe('AuthContext session integrity (logout cleanup & refresh race)', () => {
+  const realFetch = globalThis.fetch
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    vi.restoreAllMocks()
+  })
+
+  it('clears cached line_settings & telegram_settings on logout and ignores stale in-flight refreshUser', async () => {
+    localStorage.setItem('app_user', JSON.stringify({ id: 'u1', username: 'admin1', role: 'admin' }))
+    localStorage.setItem('textileops_auth_token', 'tok-123')
+    localStorage.setItem('line_settings', JSON.stringify({ channel_access_token: 'secret-line' }))
+    localStorage.setItem('telegram_settings', JSON.stringify({ bot_token: 'secret-tg' }))
+
+    let resolveMe
+    const mePromise = new Promise((resolve) => {
+      resolveMe = resolve
+    })
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes('/api/d1/auth/me')) {
+        return await mePromise
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+
+    let latestCtx
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={(ctx) => { latestCtx = ctx }} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('admin1')
+    })
+
+    // User logs out while initial /me request is still in-flight
+    act(() => {
+      latestCtx.logout()
+    })
+
+    expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
+    expect(localStorage.getItem('line_settings')).toBeNull()
+    expect(localStorage.getItem('telegram_settings')).toBeNull()
+
+    // Now the stale /me response resolves — must NOT resurrect app_user!
+    await act(async () => {
+      resolveMe({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, user: { id: 'u1', username: 'admin1', role: 'admin' } }),
+      })
+      await Promise.resolve()
+    })
+
+    expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
+    expect(localStorage.getItem('app_user')).toBeNull()
+  })
+})

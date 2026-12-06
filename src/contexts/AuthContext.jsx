@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../supabase'
 import { d1, setAuthToken } from '../api/d1Client'
 import { getActiveDbProvider } from '../api/dbClient'
@@ -58,9 +58,13 @@ export function hasPerm(user, menuKey, action = 'view') {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)
+  const sessionEpochRef = useRef(0)
 
   const logout = useCallback(() => {
+    sessionEpochRef.current += 1
     localStorage.removeItem('app_user')
+    localStorage.removeItem('line_settings')
+    localStorage.removeItem('telegram_settings')
     setAuthToken('')
     setUser(null)
   }, [])
@@ -75,6 +79,7 @@ export function AuthProvider({ children }) {
       logout()
       return
     }
+    const startEpoch = sessionEpochRef.current
 
     if (getActiveDbProvider() === 'd1') {
       try {
@@ -86,12 +91,14 @@ export function AuthProvider({ children }) {
         const res = await fetch('/api/d1/auth/me', {
           headers: { Authorization: `Bearer ${token}` },
         })
+        if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
         if (res.status === 401) {
           logout()
           return
         }
         if (res.ok) {
           const result = await res.json()
+          if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
           if (result.ok && result.user) {
             const info = normalizeUser(result.user)
             localStorage.setItem('app_user', JSON.stringify(info))
@@ -109,6 +116,7 @@ export function AuthProvider({ children }) {
       .select('id, username, full_name, role, status, permissions')
       .eq('id', storedId)
       .single()
+    if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
     if (data) {
       if (data.status === 'inactive') {
         logout()
@@ -203,6 +211,7 @@ export function AuthProvider({ children }) {
   }, [refreshUser])
 
   const loginWithToken = useCallback((token, userData) => {
+    sessionEpochRef.current += 1
     setAuthToken(token)
     const norm = normalizeUser(userData)
     localStorage.setItem('app_user', JSON.stringify(norm))
@@ -211,6 +220,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const login = useCallback(async (username, password) => {
+    sessionEpochRef.current += 1
     if (getActiveDbProvider() === 'd1') {
       // D1-native auth via Pages Function
       const res = await fetch('/api/d1/auth/login', {

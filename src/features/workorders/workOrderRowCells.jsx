@@ -129,6 +129,7 @@ export function formatWorkOrderDurationDays(job, sla, isCompleted) {
   if (isCompleted && job?.WorkingDurationText) {
     const durText = String(job.WorkingDurationText)
     if (durText.includes('วัน')) return durText
+    if (sla?.daysText) return sla.daysText
     return hoursToThaiDays(parseJobHours(job, durText))
   }
   if (sla?.daysText) return sla.daysText

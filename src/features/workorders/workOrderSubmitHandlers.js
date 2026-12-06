@@ -61,6 +61,7 @@ export async function startJob({
       techNames: selectedTechs,
     })
 
+    const createdByName = user?.username || user?.full_name || 'ช่างประจำกะ'
     const payload = {
       // Modern CMMS columns
       Job_ID: jobId,
@@ -81,7 +82,8 @@ export async function startJob({
       Status: effectiveStatus,
       StatusHistory: statusHistory,
       IsDeleted: false,
-      CreatedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
+      CreatedBy: createdByName,
+      Requester: createdByName,
 
       // If created directly as completed
       ...(isComp ? {
@@ -91,7 +93,7 @@ export async function startJob({
         DateEnd: startTimestamp,
         WorkingDurationText: '0 วัน',
         WorkingHoursDecimal: 0,
-        CompletedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
+        CompletedBy: createdByName,
       } : {}),
 
       // Legacy compatibility columns
@@ -190,14 +192,38 @@ export async function completeJob({
   }
   setCompSubmitting(true)
   try {
-    const normalizedEndTime = normalizeEndTimeString(compEndTime)
-    const endTimestamp = new Date(`${compEndDate}T${normalizedEndTime}`).toISOString()
+    let normalizedEndTime = normalizeEndTimeString(compEndTime)
+    const parsedEnd = new Date(`${compEndDate}T${normalizedEndTime}`)
+    if (Number.isNaN(parsedEnd.getTime())) {
+      toast.error('วันเวลาจบงานไม่ถูกต้อง', 'กรุณาตรวจสอบวันที่และเวลาจบงาน')
+      return
+    }
+    let endMs = parsedEnd.getTime()
+    const startRaw =
+      latestCompJob.StartTimestamp ||
+      latestCompJob.DateStart ||
+      (latestCompJob.StartDate && latestCompJob.StartTime
+        ? (String(latestCompJob.StartTime).includes('T')
+            ? latestCompJob.StartTime
+            : `${latestCompJob.StartDate}T${latestCompJob.StartTime}`)
+        : null) ||
+      latestCompJob.created_at
+    const startMs = startRaw ? new Date(startRaw).getTime() : NaN
+    let clampedSameMinute = false
+    if (Number.isFinite(startMs) && endMs < startMs && startMs - endMs < 60_000) {
+      endMs = startMs
+      normalizedEndTime = format(new Date(startMs), 'HH:mm:ss')
+      clampedSameMinute = true
+    }
+    const endTimestamp = new Date(endMs).toISOString()
     const existingInterruptions = getJobInterruptions(latestCompJob)
     const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, endTimestamp)
     const jobForDuration = closedInterruptions !== existingInterruptions
       ? { ...latestCompJob, Interruption_Logs: closedInterruptions }
       : latestCompJob
-    const durationResult = compCalcDuration || computeCompleteDuration(jobForDuration, compEndDate, normalizedEndTime)
+    const durationResult = (!clampedSameMinute && compCalcDuration)
+      ? compCalcDuration
+      : computeCompleteDuration(jobForDuration, compEndDate, normalizedEndTime)
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
     const nextHistory = appendStatusHistoryEntry(parseStatusHistory(latestCompJob), 'COMPLETED', {
       nowIso: endTimestamp,

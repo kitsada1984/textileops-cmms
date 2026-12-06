@@ -345,6 +345,8 @@ class D1RealtimeChannel {
   _connectSSE(statusCallback) {
     const cb = statusCallback || this.statusCallback
     const token = getAuthToken()
+    this._lastAuthToken = token
+    this._authRejected = false
     const streamUrl = `${this.client.realtimeUrl}?stream=true&since_id=${this.lastEventId}${token ? `&token=${encodeURIComponent(token)}` : ''}`
 
     if (typeof EventSource !== 'undefined') {
@@ -399,16 +401,25 @@ class D1RealtimeChannel {
 
   _resumeStream() {
     if (!this.isSubscribed || this.eventSource || this.pollInterval) return
+    if (this._authRejected && getAuthToken() === this._lastAuthToken) return
     this._connectSSE(this.statusCallback)
   }
 
   _startPolling() {
     if (this.pollInterval) return
+    if (this._authRejected && getAuthToken() === this._lastAuthToken) return
     this.pollInterval = setInterval(async () => {
       try {
         const res = await fetch(`${this.client.realtimeUrl}?since_id=${this.lastEventId}`, {
           headers: authHeaders()
         })
+        if (res.status === 401 || res.status === 403) {
+          this._authRejected = true
+          this._lastAuthToken = getAuthToken()
+          this._stopPolling()
+          if (this.statusCallback) this.statusCallback('UNAUTHORIZED')
+          return
+        }
         if (res.ok) {
           const json = await res.json()
           if (typeof json.last_id === 'number' || (json.last_id !== undefined && json.last_id !== null)) {

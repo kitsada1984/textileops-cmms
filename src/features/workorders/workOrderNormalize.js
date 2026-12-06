@@ -5,8 +5,10 @@ import {
   canonicalizeTimelineStatus,
   stripStatusHistTag,
   stripInterruptionLogsTag,
+  stripWoMetaTag,
   parseStatusHistory,
   parseInterruptionLogs,
+  parseWoMeta,
 } from '../../modules/repair/statusHistory'
 
 export const WORK_ORDER_STATUS_OPTIONS = [
@@ -166,7 +168,9 @@ export function getWorkOrderStatusMeta(status) {
 export function getWorkOrderDetails(job = {}) {
   if (!job) return '—'
   const rawComment = job.Comment || job.comment || ''
-  const comment = typeof rawComment === 'string' ? stripStatusHistTag(rawComment) : rawComment
+  const comment = typeof rawComment === 'string'
+    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
+    : rawComment
   if (comment && typeof comment === 'string') {
     if (comment.trim().startsWith('{') && comment.includes('synced_from_repair')) {
       return job.Problem || job.problem || job.Details || job.details || job.Detail || job.Solution || '—'
@@ -298,8 +302,9 @@ export function normalizeWorkOrderRow(r) {
   const rawComment = r.Comment || r['Comment'] || r.Problem || r.Detail || ''
   const parsedStatusHistory = parseStatusHistory(r)
   const parsedInterruptions = parseInterruptionLogs(r)
+  const woMeta = parseWoMeta(r)
   const comment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripInterruptionLogsTag(stripStatusHistTag(rawComment))
+    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
     : rawComment
   const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
@@ -318,7 +323,7 @@ export function normalizeWorkOrderRow(r) {
   const rawEndTime = r.EndTime || r['End Time'] || ''
   const endTime = (rawEndTime && !rawEndTime.includes('T')) ? rawEndTime : (extractLocalTime(endTimestamp || rawEndTime) || '')
 
-  const rawWorkingDuration = r.WorkingDurationText ?? r['Working Duration Text']
+  const rawWorkingDuration = r.WorkingDurationText ?? r['Working Duration Text'] ?? woMeta?.working_duration_text
   let workingDurationText = ''
   if (rawWorkingDuration !== undefined && rawWorkingDuration !== null && rawWorkingDuration !== '') {
     workingDurationText = String(rawWorkingDuration)
@@ -329,6 +334,9 @@ export function normalizeWorkOrderRow(r) {
   }
 
   const normalizedStatus = r.Status || 'IN_PROGRESS'
+  const resolvedRollNo = r.RollNo ?? r.roll_no ?? woMeta?.roll_no
+  const resolvedCreatedBy = r.CreatedBy || r.created_by || r.Requester || woMeta?.created_by
+  const resolvedCompletedBy = r.CompletedBy || woMeta?.completed_by
 
   return {
     ...r,
@@ -345,6 +353,10 @@ export function normalizeWorkOrderRow(r) {
     EndTime: endTime,
     EndTimestamp: endTimestamp,
     WorkingDurationText: workingDurationText,
+    ...(resolvedRollNo !== undefined && resolvedRollNo !== '' ? { RollNo: resolvedRollNo, roll_no: resolvedRollNo } : {}),
+    ...(resolvedCreatedBy ? { CreatedBy: resolvedCreatedBy } : {}),
+    ...(resolvedCompletedBy ? { CompletedBy: resolvedCompletedBy } : {}),
+    ...(typeof (r.WorkingHoursDecimal ?? woMeta?.working_hours_decimal) === 'number' ? { WorkingHoursDecimal: r.WorkingHoursDecimal ?? woMeta?.working_hours_decimal } : {}),
     ...(parsedStatusHistory.length > 0 ? { StatusHistory: parsedStatusHistory } : {}),
     ...(parsedInterruptions.length > 0 ? { Interruption_Logs: parsedInterruptions } : {}),
   }

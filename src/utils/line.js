@@ -315,12 +315,13 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
         const targetId = getTechnicianLineId(cfg, request.technician_name)
         if (cfg.channel_access_token && targetId && targetId.startsWith('U')) {
           const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url, true)
-          return await sendLineNotification({
+          const directRes = await sendLineNotification({
             type: 'flex',
             token: cfg.channel_access_token,
             targetId,
             messages: [flexMsg],
           })
+          if (directRes?.status !== 401) return directRes
         }
         return await sendLineNotification({
           type: 'repair_new',
@@ -709,7 +710,15 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       })
     }
 
-    if (sentOa) return { ok: oaResults.some((r) => Boolean(r?.ok)), results: oaResults }
+    if (sentOa) {
+      if (oaResults.some((r) => Boolean(r?.ok))) {
+        return { ok: true, results: oaResults }
+      }
+      if (oaResults.every((r) => r?.status === 401)) {
+        return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
+      }
+      return { ok: false, results: oaResults }
+    }
     if (notifyToken) return { ok: true }
     if (!cfg.channel_access_token) {
       return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })

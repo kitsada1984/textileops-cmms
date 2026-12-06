@@ -23,7 +23,7 @@ import { format } from 'date-fns'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { RepairRequestAPI, CylinderAPI, WorkOrderAPI, TechnicianAPI, REPAIR_STATUS } from '../../api/entities'
-import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
+import { buildTechnicianAvailabilityMap, parseTechNames } from './workOrderTechAvailability.js'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import SearchInput from '../../components/ui/SearchInput'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
@@ -193,26 +193,29 @@ export default function RepairRequests({
   }, [passedJobs])
 
   const availabilityMap = useMemo(() => {
-    if (passedAvailabilityMap && Object.keys(passedAvailabilityMap).length > 0) {
+    const currentRepairId = form?._id || form?.id || form?.request_no
+    const shouldScopeToModalRepair = Boolean(modal && currentRepairId && internalTechs.length > 0)
+    if (!shouldScopeToModalRepair && passedAvailabilityMap && Object.keys(passedAvailabilityMap).length > 0) {
       return passedAvailabilityMap
     }
     return buildTechnicianAvailabilityMap({
       technicians: internalTechs,
       allJobs: internalJobs,
       repairRequests: data || [],
-      currentRepairId: form?.id || form?.request_no,
+      currentRepairId,
     })
-  }, [passedAvailabilityMap, internalTechs, internalJobs, data, form?.id, form?.request_no])
+  }, [passedAvailabilityMap, internalTechs, internalJobs, data, modal, form?._id, form?.id, form?.request_no])
 
   const techOptions = useMemo(() => {
     if (!internalTechs || internalTechs.length === 0) return null
     const isEasy = form?.repair_type === 'EASY' || (!form?.repair_type && form?.status === 'APPROVED')
+    const selectedTechs = parseTechNames(form?.technician_name)
     return internalTechs
       .filter((t) => t.Status !== 'INACTIVE')
       .map((t) => {
         const info = availabilityMap[t.Name]
         const isBusy = Boolean(info?.isBusy)
-        const isSelf = form.technician_name === t.Name
+        const isSelf = selectedTechs.includes(String(t.Name || '').trim())
         // งานทั่วไป: เลือกได้ทุกคนไม่ว่าจะว่างหรือไม่ว่าง
         // งานยาก: เข้มงวด 1 คน 1 เครื่อง (เลือกได้เฉพาะช่างที่ว่าง หรือช่างเดิมในใบนี้; ถ้าไม่ว่างให้กดแทรกงาน)
         const canSelect = isEasy ? true : (!isBusy || isSelf)
@@ -450,6 +453,23 @@ export default function RepairRequests({
           return
         }
       }
+      if (form.repair_type !== 'EASY' && ['APPROVED', 'IN_PROGRESS'].includes(effectiveStatus)) {
+        const selectedTechs = parseTechNames(form.technician_name)
+        const existingTechs = parseTechNames(existing?.technician_name)
+        const busyTech = selectedTechs.find((name) => {
+          if (existingTechs.includes(name)) return false
+          return Boolean(availabilityMap[name]?.isBusy)
+        })
+        if (busyTech) {
+          const info = availabilityMap[busyTech]
+          const mcLabel = info?.machineMc ? ` (ติดเครื่อง ${info.machineMc})` : ''
+          toast.warning(
+            'ช่างไม่ว่างสำหรับงานยาก',
+            `${busyTech} กำลังติดงานอื่นอยู่${mcLabel} กรุณาเลือกช่างที่ว่างหรือใช้ระบบแทรกงาน`
+          )
+          return
+        }
+      }
       let completedAt = form.completed_at ? fromDateTimeLocalInput(form.completed_at) : form.completed_at
       let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedAt) {
@@ -581,6 +601,14 @@ export default function RepairRequests({
         }
       }
       const updateData = { status: nextStatus }
+      if (rec.status === 'PENDING' && nextStatus === 'APPROVED') {
+        if (!rec.approved_by) {
+          updateData.approved_by = user?.full_name || user?.username || 'หัวหน้าช่าง'
+        }
+        if (!rec.approved_at) {
+          updateData.approved_at = new Date().toISOString()
+        }
+      }
       if (nextStatus === 'COMPLETED' && !rec.completed_at) {
         updateData.completed_at = new Date().toISOString()
         if (!rec.completed_by) {

@@ -277,4 +277,47 @@ describe('workOrderDailyLogHandlers behavior', () => {
     }))
     expect(saveMock).not.toHaveBeenCalled()
   })
+
+  it('delete: reverse-syncs finalStatusPatch WAITING_TECH to linked repair request when statusPatch itself is empty', async () => {
+    const updateMock = vi.fn().mockResolvedValue({ ok: true })
+    const onRepairChanged = vi.fn()
+    const currentJob = {
+      id: 'job-sync-1',
+      Job_ID: 'JOB-SYNC-1',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-0055' }),
+      DailyLogs: [
+        {
+          id: 'DL-REV-1',
+          details: 'มอบหมายช่างA',
+          previousStatus: 'IN_PROGRESS',
+          statusAfter: 'IN_PROGRESS',
+          previousTechs: [],
+        },
+      ],
+    }
+
+    await deleteDailyLog(deps({
+      dailyLogJob: currentJob,
+      allJobs: [currentJob],
+      canDelete: true,
+      logId: 'DL-REV-1',
+      setDailyLogJob: vi.fn(),
+      repairRequests: [{ id: 'rr-55', request_no: 'RR202612-0055', status: 'IN_PROGRESS', technician_name: 'ช่างA' }],
+      repairsLoaded: true,
+      repairRequestApi: { update: updateMock },
+      onRepairChanged,
+    }))
+
+    await vi.waitFor(() => {
+      expect(updateMock).toHaveBeenCalledWith(
+        'rr-55',
+        expect.objectContaining({
+          status: 'WAITING_TECH',
+          technician_name: '',
+        })
+      )
+    })
+  })
 })

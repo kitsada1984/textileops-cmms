@@ -1,5 +1,6 @@
 import { format } from 'date-fns'
 import { getLatestDailyLog } from '../../features/workorders/workOrderNormalize.js'
+import { extractLocalScheduleDateStr } from './monthlyMachineResolve.js'
 
 // Pure field builders moved verbatim from syncWorkOrdersToMonthlyPlan
 // (date/status/meta shaping only — list mutation stays in the caller).
@@ -63,9 +64,11 @@ export function resolveSyncProgressDate(wo, sDate, targetPrefix, options = {}) {
 }
 
 export function resolveSyncWoDates(wo, targetPrefix, options = {}) {
-  const sDate = String(wo.StartDate || wo.DateStart || wo.StartTime || wo.StartTimestamp || wo.created_at || `${targetPrefix}-01`).slice(0, 10)
-  const hasEnded = Boolean(wo.EndDate || wo.DateEnd || wo.EndTime || wo.EndTimestamp)
-  const rawEndDate = hasEnded ? String(wo.EndDate || wo.DateEnd || wo.EndTime || wo.EndTimestamp).slice(0, 10) : ''
+  const rawStart = wo.StartDate || wo.DateStart || wo.StartTime || wo.StartTimestamp || wo.created_at
+  const sDate = extractLocalScheduleDateStr(rawStart) || `${targetPrefix}-01`
+  const rawEnd = wo.EndDate || wo.DateEnd || wo.EndTime || wo.EndTimestamp
+  const hasEnded = Boolean(rawEnd)
+  const rawEndDate = hasEnded ? extractLocalScheduleDateStr(rawEnd) : ''
   const { progressDate, latestLog } = resolveSyncProgressDate(wo, sDate, targetPrefix, options)
   const eDate = hasEnded ? (rawEndDate || sDate) : progressDate
   return { sDate, hasEnded, rawEndDate, eDate, progressDate, latestLog }
@@ -136,27 +139,53 @@ export function resolveSyncEffectiveKeys(matchedMachine, woMC, woKI) {
 
 export function applySyncWoToItem(item, woFields) {
   const { sDate, eDate, rawEndDate, mappedStatus, techName, woNotes, woId, progressDate, latestLog } = woFields
+  const preserveManualEnd = Boolean(item.manualOverrideEndDate && mappedStatus !== 'COMPLETED' && item.actualEndDate)
+  const isManualHoldStatus =
+    (item.status === 'POSTPONED' || item.status === 'DELAYED') &&
+    mappedStatus !== 'COMPLETED' &&
+    mappedStatus !== 'CANCELLED'
+  const nextStatus = isManualHoldStatus ? item.status : mappedStatus
+
   let isOnTime = item.isOnTime
-  if (mappedStatus === 'COMPLETED' && eDate && item.plannedEndDate) {
+  if (nextStatus === 'COMPLETED' && eDate && item.plannedEndDate) {
     isOnTime = eDate <= item.plannedEndDate
   }
 
-  const effectiveEndDate = resolveItemEffectiveEnd(mappedStatus, eDate, progressDate, rawEndDate, item.actualEndDate || sDate)
-  const effectiveProgress = resolveItemProgressDate(mappedStatus, progressDate, sDate, eDate)
-  const formattedLog = formatLatestDailyLog(latestLog, mappedStatus)
+  const effectiveEndDate = preserveManualEnd
+    ? item.actualEndDate
+    : resolveItemEffectiveEnd(nextStatus, eDate, progressDate, rawEndDate, item.actualEndDate || sDate)
+  const effectiveProgress = resolveItemProgressDate(nextStatus, progressDate, sDate, eDate)
+  const formattedLog = formatLatestDailyLog(latestLog, nextStatus)
+
+  const nextStart = sDate || item.actualStartDate
+  const nextTech = techName || item.actualTech
+  const nextNotes = woNotes || item.notes
+  const nextWoId = woId || item.workOrderId
+  const nextIsOnTime = isOnTime !== undefined ? isOnTime : item.isOnTime
+
+  const isUnchanged =
+    item.actualStartDate === nextStart &&
+    item.actualEndDate === effectiveEndDate &&
+    item.actualTech === nextTech &&
+    item.status === nextStatus &&
+    item.notes === nextNotes &&
+    item.workOrderId === nextWoId &&
+    item.isOnTime === nextIsOnTime &&
+    item.progressDate === effectiveProgress &&
+    JSON.stringify(item.latestDailyLog ?? null) === JSON.stringify(formattedLog ?? null)
 
   return {
     ...item,
-    actualStartDate: sDate || item.actualStartDate,
+    actualStartDate: nextStart,
     actualEndDate: effectiveEndDate,
-    actualTech: techName || item.actualTech,
-    status: mappedStatus,
-    notes: woNotes || item.notes,
-    workOrderId: woId || item.workOrderId,
-    isOnTime: isOnTime !== undefined ? isOnTime : item.isOnTime,
+    actualTech: nextTech,
+    status: nextStatus,
+    notes: nextNotes,
+    workOrderId: nextWoId,
+    isOnTime: nextIsOnTime,
     progressDate: effectiveProgress,
     latestDailyLog: formattedLog,
-    updatedAt: new Date().toISOString(),
+    updatedAt: isUnchanged && item.updatedAt ? item.updatedAt : new Date().toISOString(),
   }
 }
 

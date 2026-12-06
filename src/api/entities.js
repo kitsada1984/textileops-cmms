@@ -8,10 +8,13 @@ import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours
 import {
   encodeStatusHistoryIntoWorkOrderComment,
   encodeInterruptionLogsIntoWorkOrderComment,
+  encodeWoMetaIntoWorkOrderComment,
   parseStatusHistory,
   parseInterruptionLogs,
+  parseWoMeta,
   stripStatusHistTag,
   stripInterruptionLogsTag,
+  stripWoMetaTag,
   isCompletedStatusValue,
   isCancelledStatusValue,
 } from '../modules/repair/statusHistory'
@@ -108,7 +111,57 @@ export function isSystemWorkOrder(item = {}) {
 
 const rawWorkOrderClient = createEntityClient('workorders')
 
-function encodeWorkOrderForDb(item = {}) {
+function buildWoMetaFromItem(item = {}, existingComment = '') {
+  const existingMeta = parseWoMeta({ Comment: existingComment }) || {}
+  const isCompleted = isCompletedStatusValue(item.Status)
+  const isCancelled = isCancelledStatusValue(item.Status)
+  const next = { ...existingMeta }
+
+  const roll = item.RollNo ?? item.roll_no
+  if (roll !== undefined) {
+    if (roll !== null && String(roll).trim() !== '') next.roll_no = String(roll).trim()
+    else delete next.roll_no
+  }
+
+  const createdBy = item.CreatedBy ?? item.created_by ?? item.Requester
+  if (createdBy !== undefined) {
+    if (createdBy !== null && String(createdBy).trim() !== '') next.created_by = String(createdBy).trim()
+    else delete next.created_by
+  }
+
+  const isReopenedClear = item.CompletedBy === '' || (!isCompleted && !isCancelled && item.WorkingDurationText === '')
+  if (isReopenedClear) {
+    delete next.completed_by
+    delete next.working_duration_text
+    delete next.working_hours_decimal
+    delete next.gross_hours
+    delete next.off_shift_hours
+    delete next.sunday_hours
+    delete next.lost_hours
+  } else {
+    if (item.CompletedBy) next.completed_by = String(item.CompletedBy).trim()
+    if (item.WorkingDurationText) next.working_duration_text = String(item.WorkingDurationText)
+    if (typeof item.WorkingHoursDecimal === 'number' && Number.isFinite(item.WorkingHoursDecimal)) {
+      next.working_hours_decimal = item.WorkingHoursDecimal
+    }
+    if (typeof item.GrossDurationHours === 'number' && Number.isFinite(item.GrossDurationHours)) {
+      next.gross_hours = item.GrossDurationHours
+    }
+    if (typeof item.OffShiftDurationHours === 'number' && Number.isFinite(item.OffShiftDurationHours)) {
+      next.off_shift_hours = item.OffShiftDurationHours
+    }
+    if (typeof item.SundayDurationHours === 'number' && Number.isFinite(item.SundayDurationHours)) {
+      next.sunday_hours = item.SundayDurationHours
+    }
+    if (typeof item.LostDurationHours === 'number' && Number.isFinite(item.LostDurationHours)) {
+      next.lost_hours = item.LostDurationHours
+    }
+  }
+
+  return next
+}
+
+export function encodeWorkOrderForDb(item = {}) {
   if (!item || typeof item !== 'object') return item
   const { StatusHistory, status_history, Interruption_Logs, interruption_logs, ...rest } = item
   const history = Array.isArray(StatusHistory) ? StatusHistory : (Array.isArray(status_history) ? status_history : null)
@@ -127,6 +180,16 @@ function encodeWorkOrderForDb(item = {}) {
     commentModified = true
   }
 
+  const woMeta = buildWoMetaFromItem(item, encodedComment)
+  const hadExistingWoMeta = Boolean(parseWoMeta({ Comment: encodedComment }))
+  if (Object.keys(woMeta).length > 0 || hadExistingWoMeta) {
+    const nextWithMeta = encodeWoMetaIntoWorkOrderComment(encodedComment, woMeta)
+    if (nextWithMeta !== encodedComment) {
+      encodedComment = nextWithMeta
+      commentModified = true
+    }
+  }
+
   if (!commentModified) return rest
   return {
     ...rest,
@@ -134,19 +197,40 @@ function encodeWorkOrderForDb(item = {}) {
   }
 }
 
-function decodeWorkOrderFromDb(row = {}) {
+export function decodeWorkOrderFromDb(row = {}) {
   if (!row || typeof row !== 'object') return row
   const history = parseStatusHistory(row)
   const interruptionLogs = parseInterruptionLogs(row)
+  const woMeta = parseWoMeta(row)
   const rawComment = row.Comment
   const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripInterruptionLogsTag(stripStatusHistTag(rawComment))
+    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
     : rawComment
+
+  const resolvedRollNo = row.RollNo ?? row.roll_no ?? woMeta?.roll_no
+  const resolvedCreatedBy = row.CreatedBy || row.created_by || row.Requester || woMeta?.created_by
+  const resolvedCompletedBy = row.CompletedBy || woMeta?.completed_by
+  const resolvedWorkingDurationText = row.WorkingDurationText ?? woMeta?.working_duration_text
+  const resolvedWorkingHours = row.WorkingHoursDecimal ?? woMeta?.working_hours_decimal
+  const resolvedGrossHours = row.GrossDurationHours ?? woMeta?.gross_hours
+  const resolvedOffShiftHours = row.OffShiftDurationHours ?? woMeta?.off_shift_hours
+  const resolvedSundayHours = row.SundayDurationHours ?? woMeta?.sunday_hours
+  const resolvedLostHours = row.LostDurationHours ?? woMeta?.lost_hours
+
   return {
     ...row,
     ...(cleanComment !== rawComment ? { Comment: cleanComment } : {}),
     ...(history.length > 0 ? { StatusHistory: history } : {}),
     ...(interruptionLogs.length > 0 ? { Interruption_Logs: interruptionLogs } : {}),
+    ...(resolvedRollNo !== undefined && resolvedRollNo !== '' ? { RollNo: resolvedRollNo, roll_no: resolvedRollNo } : {}),
+    ...(resolvedCreatedBy ? { CreatedBy: resolvedCreatedBy } : {}),
+    ...(resolvedCompletedBy ? { CompletedBy: resolvedCompletedBy } : {}),
+    ...(resolvedWorkingDurationText !== undefined && resolvedWorkingDurationText !== '' ? { WorkingDurationText: resolvedWorkingDurationText } : {}),
+    ...(typeof resolvedWorkingHours === 'number' ? { WorkingHoursDecimal: resolvedWorkingHours } : {}),
+    ...(typeof resolvedGrossHours === 'number' ? { GrossDurationHours: resolvedGrossHours } : {}),
+    ...(typeof resolvedOffShiftHours === 'number' ? { OffShiftDurationHours: resolvedOffShiftHours } : {}),
+    ...(typeof resolvedSundayHours === 'number' ? { SundayDurationHours: resolvedSundayHours } : {}),
+    ...(typeof resolvedLostHours === 'number' ? { LostDurationHours: resolvedLostHours } : {}),
   }
 }
 

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { WorkOrdersInterruptionModal } from './WorkOrdersInterruptionModal'
 
@@ -271,5 +271,30 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
 
     expect(screen.getByText('ใช้ปุ่มคืนช่างด้านบน')).toBeInTheDocument()
     expect(screen.getAllByTitle('ลบรายการนี้')).toHaveLength(1)
+  })
+
+  it('waits for async handleStartInterruption in create_new and aborts opening Create modal if it resolves falsy', async () => {
+    const failingStart = vi.fn().mockResolvedValue(undefined)
+    const h = renderModal({ handleStartInterruption: failingStart })
+
+    fireEvent.click(screen.getByRole('button', { name: /งานใหม่/i }))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น DP-341M/i), { target: { value: 'MC-55' } })
+    fireEvent.click(screen.getByRole('button', { name: /เริ่มจับเวลางานแทรก & เปิดใบงานใหม่/i }))
+
+    await waitFor(() => {
+      expect(failingStart).toHaveBeenCalledTimes(1)
+    })
+    expect(h.onOpenCreateWorkOrder).not.toHaveBeenCalled()
+
+    cleanup()
+    const okStart = vi.fn().mockResolvedValue('INT-OK-1')
+    const h2 = renderModal({ handleStartInterruption: okStart })
+    fireEvent.click(screen.getByRole('button', { name: /งานใหม่/i }))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น DP-341M/i), { target: { value: 'MC-66' } })
+    fireEvent.click(screen.getByRole('button', { name: /เริ่มจับเวลางานแทรก & เปิดใบงานใหม่/i }))
+
+    await waitFor(() => {
+      expect(h2.onOpenCreateWorkOrder).toHaveBeenCalledWith(expect.objectContaining({ mc: 'MC-66' }))
+    })
   })
 })

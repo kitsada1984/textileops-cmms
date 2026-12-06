@@ -32,6 +32,7 @@ import {
   buildWorkOrderSlices,
   getStatusMeta,
   matchesTimeFilter,
+  normalizeReportWorkOrderStatus,
   StatusAnalyticsCard,
   DrilldownModal,
 } from './reportParts.jsx'
@@ -139,7 +140,7 @@ export default function Reports() {
 
   const pmSlices = useMemo(() => {
     const list = filteredPMPLans
-    const statuses = ['COMPLETED', 'SCHEDULED', 'IN_PROGRESS', 'OVERDUE']
+    const statuses = ['COMPLETED', 'SCHEDULED', 'PENDING', 'IN_PROGRESS', 'OVERDUE', 'CANCELLED']
     return statuses
       .map((st) => {
         const meta = getStatusMeta(st)
@@ -175,11 +176,12 @@ export default function Reports() {
   const mcAvailRate = totalMC > 0 ? ((runningMC / totalMC) * 100).toFixed(0) : '0'
 
   const totalWO = filteredWorkOrders.length
-  const doneWO = filteredWorkOrders.filter((w) => w.Status === 'COMPLETED').length
+  const doneWO = filteredWorkOrders.filter((w) => normalizeReportWorkOrderStatus(w) === 'COMPLETED').length
   const woDoneRate = totalWO > 0 ? ((doneWO / totalWO) * 100).toFixed(0) : '0'
 
-  const totalPM = filteredPMPLans.length
-  const onTimePM = filteredPMPLans.filter((p) => {
+  const activePMPlans = filteredPMPLans.filter((p) => resolvePmEffectiveStatus(p, todayStr) !== 'CANCELLED')
+  const totalPM = activePMPlans.length
+  const onTimePM = activePMPlans.filter((p) => {
     const eff = resolvePmEffectiveStatus(p, todayStr)
     return eff === 'COMPLETED' || eff === 'SCHEDULED'
   }).length
@@ -201,7 +203,7 @@ export default function Reports() {
     if (category === 'machines') {
       items = rawData.machines.filter((m) => m.Status === statusKey)
     } else if (category === 'workorders') {
-      items = filteredWorkOrders.filter((w) => w.Status === statusKey)
+      items = filteredWorkOrders.filter((w) => normalizeReportWorkOrderStatus(w) === statusKey)
     } else if (category === 'pmplans') {
       items = filteredPMPLans.filter((p) => resolvePmEffectiveStatus(p, todayStr) === statusKey)
     } else if (category === 'spareparts') {

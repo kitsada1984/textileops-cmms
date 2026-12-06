@@ -44,8 +44,8 @@ export function isPublicSerialRead({ table, action, filters }) {
       if (typeof f.value !== 'string' || !f.value.trim()) return false
     } else if (op === 'like' || op === 'ilike') {
       // Suffix match, e.g. Serial_NEW LIKE '%AT23052601%' for 'AT23052601(DBW)'.
-      // Require a long literal core so '%' / '%ab%' cannot scrape the table.
-      const core = String(f.value || '').replace(/%/g, '').trim()
+      // Require a long literal core so '%' / '%ab%' / '____%' cannot scrape the table.
+      const core = String(f.value || '').replace(/[%_]/g, '').trim()
       if (core.length < 4) return false
     } else {
       return false
@@ -736,12 +736,14 @@ export async function onRequestPost(context) {
       // suffix LIKE matches a handful at most — never a table dump.
       const effectiveLimit =
         publicRead
-          ? (typeof limit === 'number' ? Math.min(limit, PUBLIC_READ_LIMIT) : PUBLIC_READ_LIMIT)
+          ? (typeof limit === 'number' && Number.isFinite(limit)
+              ? Math.max(1, Math.min(Math.floor(limit), PUBLIC_READ_LIMIT))
+              : PUBLIC_READ_LIMIT)
           : limit
       if (typeof effectiveLimit === 'number') {
         query += ` LIMIT ${effectiveLimit}`
       }
-      if (typeof offset === 'number') {
+      if (!publicRead && typeof offset === 'number') {
         query += ` OFFSET ${offset}`
       }
 

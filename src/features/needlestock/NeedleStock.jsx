@@ -84,6 +84,8 @@ export default function NeedleStock() {
   const [voidSaving, setVoidSaving] = useState(false)
   const [selectedDeleteReq, setSelectedDeleteReq] = useState(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
+  const voidLockRef = useRef(false)
+  const deleteLockRef = useRef(false)
 
   // Inventory Filters (Default: เกรด B ที่พร้อมใช้งาน คงเหลือ > 0)
   const [searchQuery, setSearchQuery] = useState('')
@@ -209,7 +211,7 @@ export default function NeedleStock() {
 
   // Reverse a manual stock movement from the ledger (คืนยอด + เก็บบันทึกเดิมไว้)
   const handleConfirmVoidLedger = async () => {
-    if (voidSaving) return
+    if (voidLockRef.current || voidSaving) return
     const log = voidTarget
     if (!log) return
     if (!voidReason.trim()) {
@@ -225,8 +227,22 @@ export default function NeedleStock() {
       return
     }
 
+    voidLockRef.current = true
     setVoidSaving(true)
     try {
+      let latestLogs = historyLogs
+      try {
+        const fetchedLogs = await NeedleHistoryAPI.list()
+        if (Array.isArray(fetchedLogs)) {
+          latestLogs = fetchedLogs
+          setHistoryLogs(fetchedLogs)
+        }
+      } catch {}
+      if (findVoidEntry(latestLogs, log.logId || log.id)) {
+        toast.warning('รายการนี้ถูกยกเลิกไปแล้ว', 'ไม่สามารถยกเลิกซ้ำได้')
+        return
+      }
+
       let setRecord = null
       try { setRecord = await NeedleSetAPI.getById(log.setId) } catch {}
       if (!setRecord) {
@@ -273,21 +289,24 @@ export default function NeedleStock() {
       console.error('Void ledger entry error:', err)
       toast.error('ยกเลิกรายการไม่สำเร็จ', err.message || String(err))
     } finally {
+      voidLockRef.current = false
       setVoidSaving(false)
     }
   }
 
   // Handle Delete Spare Needle Request (with Automatic Stock Refund)
   const handleConfirmDeleteSpareRequest = async () => {
-    if (deleteLoading || !selectedDeleteReq) return
+    if (deleteLockRef.current || deleteLoading || !selectedDeleteReq) return
     const initialReq = selectedDeleteReq
+    deleteLockRef.current = true
     setDeleteLoading(true)
     const setRollbacks = []
     const createdLogIds = []
     try {
       let req = initialReq
-      if (typeof SpareNeedleRequestAPI?.get === 'function') {
-        const liveReq = await SpareNeedleRequestAPI.get(initialReq.id).catch(() => null)
+      const fetchLiveReq = SpareNeedleRequestAPI?.getById || SpareNeedleRequestAPI?.get
+      if (typeof fetchLiveReq === 'function') {
+        const liveReq = await fetchLiveReq(initialReq.id).catch(() => null)
         if (!liveReq) {
           toast.warning('ไม่พบใบเบิกเข็ม', 'รายการนี้อาจถูกลบไปแล้ว')
           setDeleteConfirmModalOpen(false)
@@ -410,6 +429,7 @@ export default function NeedleStock() {
       console.error('Delete spare needle request error:', err)
       toast.error('ไม่สามารถลบใบเบิกได้: ' + (err.message || err))
     } finally {
+      deleteLockRef.current = false
       setDeleteLoading(false)
     }
   }

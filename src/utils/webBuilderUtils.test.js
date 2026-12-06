@@ -213,6 +213,13 @@ describe('validateCol', () => {
     expect(validateCol(form, existing)).toBeNull()
   })
 
+  it('rejects editing an existing column when its renamed field collides with another column', () => {
+    const form = { id: 'col-2', field: ' machine_code ', label: 'Duplicate Edit' }
+    const err = validateCol(form, existing)
+    expect(err).toBeTruthy()
+    expect(err).toContain('machine_code')
+  })
+
   it('handles empty existing columns', () => {
     const form = { id: 'col-new', field: 'any_field', label: 'Any' }
     expect(validateCol(form, [])).toBeNull()

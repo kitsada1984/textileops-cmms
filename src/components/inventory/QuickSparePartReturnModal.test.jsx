@@ -159,4 +159,19 @@ describe('QuickSparePartReturnModal', () => {
       )
     })
   })
+
+  it('populates machine selector from D1 machines rows using Mc column', async () => {
+    MachineAPI.list.mockResolvedValue([{ id: 'm-d1', Mc: 'D1-RET-77' }])
+    render(
+      <QuickSparePartReturnModal
+        open={true}
+        onClose={vi.fn()}
+        part={{ ...samplePart, Compatible_Machines: [] }}
+        onSuccess={vi.fn()}
+      />
+    )
+    await waitFor(() => {
+      expect(document.querySelector('option[value="D1-RET-77"]')).not.toBeNull()
+    })
+  })
 })

@@ -72,14 +72,15 @@ export default function UsersPage() {
   }
 
   const submit = async () => {
-    if (!form.username) return toast.error('ต้องระบุชื่อผู้ใช้')
+    const normalizedUsername = String(form.username || '').trim().toLowerCase()
+    if (!normalizedUsername) return toast.error('ต้องระบุชื่อผู้ใช้')
     const isEdit = !!(form._id || form.id)
     if (!isEdit && !form.password && !form.line_user_id) return toast.error('ต้องระบุรหัสผ่านสำหรับผู้ใช้ใหม่')
     setSaving(true)
     try {
       const payload = {
         ...form,
-        username: form.username.trim().toLowerCase(),
+        username: normalizedUsername,
         line_user_id: form.line_user_id || null,
         line_display_name: form.line_display_name || null,
         line_picture_url: form.line_picture_url || null,
@@ -94,8 +95,8 @@ export default function UsersPage() {
       // as a JSON string, spreading/stringifying garbage keys breaks the save.
       payload.permissions = parsePermissions(payload.permissions)
       await save(payload)
-      toast.success(isEdit ? 'แก้ไขผู้ใช้สำเร็จ' : 'เพิ่มผู้ใช้สำเร็จ', form.username)
-      if (currentUser?.id === (form._id || form.id) || currentUser?.username === form.username) {
+      toast.success(isEdit ? 'แก้ไขผู้ใช้สำเร็จ' : 'เพิ่มผู้ใช้สำเร็จ', normalizedUsername)
+      if (currentUser?.id === (form._id || form.id) || String(currentUser?.username || '').trim().toLowerCase() === normalizedUsername) {
         if (typeof refreshUser === 'function') refreshUser()
       }
       setModal(false)

@@ -1,4 +1,4 @@
-import { startOfDay } from 'date-fns'
+import { format, startOfDay } from 'date-fns'
 import { countWorkingDaysExcludingSundays } from '../../api/entities'
 import { parseValidDate } from '../../utils/safeDate'
 
@@ -355,7 +355,7 @@ export function stripSyntheticPMFields(row = {}) {
 /**
  * Resolves effective PM status dynamically so past-due SCHEDULED plans count as OVERDUE.
  */
-export function resolvePmEffectiveStatus(plan, todayStr = new Date().toISOString().slice(0, 10)) {
+export function resolvePmEffectiveStatus(plan, todayStr = format(new Date(), 'yyyy-MM-dd')) {
   const rawStatus = String(plan?.Status || '').trim().toUpperCase() || 'SCHEDULED'
   if (rawStatus === 'COMPLETED' || rawStatus === 'IN_PROGRESS' || rawStatus === 'CANCELLED') {
     return rawStatus

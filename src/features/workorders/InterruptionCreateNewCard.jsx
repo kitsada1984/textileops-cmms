@@ -18,17 +18,28 @@ export function InterruptionCreateNewCard({
   const [targetMc, setTargetMc] = useState('')
   const [taskDetail, setTaskDetail] = useState('')
   const [targetJobType, setTargetJobType] = useState('REPAIR')
+  const [starting, setStarting] = useState(false)
 
-  const handleCreateAndStart = () => {
+  const handleCreateAndStart = async () => {
+    if (starting) return
     const techSnippet = selectedTechs.length > 0 ? ` [ช่าง: ${selectedTechs.join(', ')}]` : ''
     const taskName = targetMc.trim()
       ? `[งานแทรกเปิดใบงานใหม่] เครื่อง ${targetMc.trim()}${taskDetail.trim() ? `: ${taskDetail.trim()}` : ''}${techSnippet}`
       : `[งานแทรก] เปิดใบสั่งงานใหม่ด่วน${techSnippet}`
     const interruptionLogId = `INT-${Date.now()}`
 
-    // Trigger interruption transfer on current job before opening the Create modal
+    // Trigger interruption transfer on current job and wait if async before opening Create modal
     if (onStartImmediate) {
-      onStartImmediate(taskName, { selectedTechs, noTechRemaining, targetJobType, targetTask: null, interruptionLogId })
+      setStarting(true)
+      try {
+        const result = onStartImmediate(taskName, { selectedTechs, noTechRemaining, targetJobType, targetTask: null, interruptionLogId })
+        if (result && typeof result.then === 'function') {
+          const startedId = await result
+          if (!startedId) return
+        }
+      } finally {
+        setStarting(false)
+      }
     }
 
     // Open create work order modal with initial prefill
@@ -133,7 +144,8 @@ export function InterruptionCreateNewCard({
         <button
           type="button"
           onClick={handleCreateAndStart}
-          className="flex-1 py-2.5 px-4 rounded-xl font-bold text-xs text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all shadow-md shadow-blue-500/20 flex items-center justify-center gap-1.5"
+          disabled={starting}
+          className="flex-1 py-2.5 px-4 rounded-xl font-bold text-xs text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 active:scale-95 transition-all shadow-md shadow-blue-500/20 flex items-center justify-center gap-1.5"
         >
           <Clock size={14} />
           <span>เริ่มจับเวลางานแทรก & เปิดใบงานใหม่</span>

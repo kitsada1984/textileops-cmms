@@ -75,7 +75,7 @@ export default function QuickSparePartReturnModal({
   const machineOptions = useMemo(() => {
     const set = new Set()
     machines.forEach((m) => {
-      const val = String(m.MC || m.Machine_MC || m.Machine_ID || m.name || '').trim()
+      const val = String(m.MC || m.Mc || m.Machine_MC || m.Machine_ID || m.name || '').trim()
       if (val) set.add(val)
     })
     if (Array.isArray(part?.Compatible_Machines)) {

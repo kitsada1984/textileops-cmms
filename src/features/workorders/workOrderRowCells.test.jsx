@@ -250,6 +250,15 @@ describe('workOrderRowCells characterization', () => {
     // 6. Waiting tech or paused SLA returns daysText or 0 วัน
     expect(formatWorkOrderDurationDays({ WorkingDurationText: '14 วัน' }, { isWaitingTech: true, daysText: '0 วัน' }, false)).toBe('0 วัน')
     expect(formatWorkOrderDurationDays({}, { isPaused: true }, false)).toBe('0 วัน')
+
+    // 7. D1 synthesized "24 ชม." without "วัน" yields to computed sla.daysText
+    expect(
+      formatWorkOrderDurationDays(
+        { WorkingDurationText: '24 ชม.', WorkingHoursDecimal: 24 },
+        { daysText: '2 วัน', workingHoursDecimal: 16 },
+        true
+      )
+    ).toBe('2 วัน')
   })
 
   it('renders paused indicator for waiting tech in WorkOrderDurationCell', () => {

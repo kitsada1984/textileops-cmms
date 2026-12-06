@@ -3,7 +3,7 @@ import { useRealtimeTables, triggerLocalTableChange } from '../api/realtimeSync'
 
 export default function useEntity(api) {
   const [data,    setData]    = useState([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState(null)
   const isMountedRef = useRef(true)
   const dataRef = useRef([])
@@ -34,7 +34,7 @@ export default function useEntity(api) {
     } catch(e) {
       if (isMountedRef.current && reqSeq === loadSeqRef.current) setError(e.message)
     } finally {
-      if (!isSilent && isMountedRef.current && reqSeq === loadSeqRef.current) setLoading(false)
+      if (isMountedRef.current && reqSeq === loadSeqRef.current) setLoading(false)
     }
   }, [api, commitData])
 

@@ -1456,7 +1456,7 @@ export default function RepairPage() {
 
   useRealtimeTables(['cylinders', 'machines', 'repair_requests', 'spare_needle_requests'], () => {
     load({ silent: true })
-  })
+  }, { enabled: Boolean(activeUserId) })
 
   useEffect(() => {
     load()

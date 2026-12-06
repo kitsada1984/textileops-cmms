@@ -321,7 +321,7 @@ export async function deleteDailyLog({
         console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
       })
     }
-    if (statusPatch.Status) {
+    if (finalStatusPatch.Status) {
       syncWorkOrderToRepairRequest(payload, {
         repairRequests,
         repairsLoaded,

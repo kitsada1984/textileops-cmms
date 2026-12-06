@@ -42,9 +42,12 @@ export const validateMenu = (form) => {
 export const validateCol = (form, existingCols) => {
   if (!form.field || !form.field.trim()) return 'กรุณากรอก Field และ Label'
   if (!form.label || !form.label.trim()) return 'กรุณากรอก Field และ Label'
-  const isNew = !existingCols.find(c => c.id === form.id)
-  if (isNew && existingCols.find(c => c.field === form.field)) {
-    return `Field "${form.field}" มีอยู่แล้วในเมนูนี้`
+  const normalizedField = form.field.trim()
+  const duplicate = existingCols.find(
+    c => c.id !== form.id && String(c.field || '').trim() === normalizedField
+  )
+  if (duplicate) {
+    return `Field "${normalizedField}" มีอยู่แล้วในเมนูนี้`
   }
   return null
 }

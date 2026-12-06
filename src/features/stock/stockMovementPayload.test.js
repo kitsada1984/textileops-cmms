@@ -5,6 +5,8 @@ import {
   resolveStockTxnTargetPart,
   planStockTxnEditReconciliation,
 } from './stockMovementPayload'
+import { buildStockPayload } from './stockMovementHelpers.jsx'
+import { getStockTxnDate, toInputDateValue } from '../../utils/stockMovementMC'
 
 // Characterization: lock spare-part matching + payload shaping before
 // extracting them out of the movement arrow (no logic change).
@@ -156,5 +158,20 @@ describe('stockMovementPayload characterization', () => {
     expect(storeUpd.payload.Stock_Qty).toBe(3) // 5 - 2
     expect(gmkUpd.payload.Stock_Qty).toBe(9) // 7 + 2
     expect(resolveStockTxnTargetPart(parts, { Part_ID: 'b', Part_Code: 'SP-001', Location_Store: 'GMK-1' }, { strictLocation: true }).id).toBe('b')
+  })
+
+  it('updates created_at in buildStockPayload so edited transaction dates persist when D1 drops created_date/Date', () => {
+    const payload = buildStockPayload({
+      id: 'tx-1',
+      created_at: '2026-12-01T08:00:00.000Z',
+      Date: '2026-12-05',
+      MC: 'DA-301M',
+      Note: 'ทดสอบแก้ันที่',
+    })
+
+    expect(payload.created_at).toBeTruthy()
+    // Simulate D1 persistence stripping non-schema created_date and Date
+    const d1Reloaded = { id: 'tx-1', created_at: payload.created_at, Note: payload.Note }
+    expect(toInputDateValue(getStockTxnDate(d1Reloaded))).toBe('2026-12-05')
   })
 })

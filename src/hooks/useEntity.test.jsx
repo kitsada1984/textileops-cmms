@@ -33,4 +33,53 @@ describe('useEntity optimistic save rollback', () => {
 
     expect(result.current.data).toEqual(initialRows)
   })
+
+  it('clears loading state when a silent reload overlaps an active visible load', async () => {
+    let resolveVisibleLoad
+    let resolveSilentLoad
+    let callCount = 0
+
+    const api = {
+      list: vi.fn().mockImplementation(() => {
+        callCount += 1
+        if (callCount === 1) {
+          return new Promise((resolve) => {
+            resolveVisibleLoad = resolve
+          })
+        }
+        return new Promise((resolve) => {
+          resolveSilentLoad = resolve
+        })
+      }),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+
+    await waitFor(() => {
+      expect(api.list).toHaveBeenCalledTimes(1)
+    })
+    expect(result.current.loading).toBe(true)
+
+    let silentPromise
+    act(() => {
+      silentPromise = result.current.load({ silent: true })
+    })
+
+    await waitFor(() => {
+      expect(api.list).toHaveBeenCalledTimes(2)
+    })
+
+    // Visible load finishes first (stale sequence), then silent reload finishes latest
+    await act(async () => {
+      resolveVisibleLoad([{ id: 'old' }])
+      resolveSilentLoad([{ id: 'latest' }])
+      await silentPromise
+    })
+
+    expect(result.current.data).toEqual([{ id: 'latest' }])
+    expect(result.current.loading).toBe(false)
+  })
 })
