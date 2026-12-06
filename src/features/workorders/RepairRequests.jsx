@@ -201,7 +201,7 @@ export default function RepairRequests({
     const currentRepairId = form?._id || form?.id || form?.request_no
     if (!currentRepairId) return null
     const linked = (internalJobs || []).find((j) =>
-      isWorkOrderLinkedToRepair(j, { id: form?.id, _id: form?._id, request_no: form?.request_no })
+      isWorkOrderLinkedToRepair(j, { reqNo: form?.request_no, reqId: form?.id ?? form?._id })
     )
     return linked?.id ?? linked?.WO_ID ?? linked?.Job_ID ?? null
   }, [modal, form?._id, form?.id, form?.request_no, internalJobs])
@@ -635,7 +635,9 @@ export default function RepairRequests({
       if (rec.repair_type !== 'EASY' && ['APPROVED', 'IN_PROGRESS'].includes(effectiveStatus)) {
         const assignedTechs = parseTechNames(rec.technician_name)
         if (assignedTechs.length > 0) {
-          const linkedJob = (internalJobs || []).find((j) => isWorkOrderLinkedToRepair(j, rec))
+          const linkedJob = (internalJobs || []).find((j) =>
+            isWorkOrderLinkedToRepair(j, { reqNo: rec?.request_no, reqId: rec?.id ?? rec?._id })
+          )
           const linkedJobId = linkedJob?.id ?? linkedJob?.WO_ID ?? linkedJob?.Job_ID ?? null
           const scopedAvail = internalTechs.length > 0
             ? buildTechnicianAvailabilityMap({

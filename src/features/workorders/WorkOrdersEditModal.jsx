@@ -189,8 +189,8 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
               <div>
                 <label className="label">สาเหตุปัญหา (Root Cause)</label>
                 <select
-                  value={editJob.ProblemCause || editJob.problem_cause || ''}
-                  onChange={(e) => setEditJob({ ...editJob, ProblemCause: e.target.value })}
+                  value={editJob.ProblemCause ?? editJob.problem_cause ?? ''}
+                  onChange={(e) => setEditJob({ ...editJob, ProblemCause: e.target.value, problem_cause: e.target.value })}
                   className="select font-semibold"
                 >
                   <option value="">-- ไม่ระบุ / ระบุภายหลัง --</option>

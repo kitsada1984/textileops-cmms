@@ -38,7 +38,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                 {unregisteredLineUsers.map((u) => {
-                  const dispName = u.full_name || u.line_display_name || u.username
+                  const dispName = u.full_name || u.line_display_name || u.username || '?'
                   return (
                     <div
                       key={u.id || u.line_user_id}

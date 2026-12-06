@@ -199,6 +199,10 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     }
   }
 
+  const resolvedProblemCause = editJob.ProblemCause !== undefined
+    ? editJob.ProblemCause
+    : (editJob.problem_cause ?? '')
+
   return {
     ...cleanJob,
     ...syncedDates,
@@ -207,6 +211,8 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     details: detailVal,
     Problem: detailVal,
     Detail: detailVal,
+    ProblemCause: resolvedProblemCause,
+    problem_cause: resolvedProblemCause,
     Status: nextStatus,
     StatusHistory: nextHistory,
     Technicians: techStr,

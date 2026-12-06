@@ -260,7 +260,7 @@ export async function deleteDailyLog({
   if (!dailyLogJob || !canDelete) return
   if (logId === undefined || logId === null || logId === '') return
   const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
-  const lockKey = `${currentJob.id || currentJob.Job_ID || currentJob.WO_ID || 'job'}:${logId}`
+  const lockKey = String(currentJob.id || currentJob.Job_ID || currentJob.WO_ID || 'job')
   if (inFlightDailyLogDeletes.has(lockKey)) return
   inFlightDailyLogDeletes.add(lockKey)
   const existingLogs = getJobDailyLogs(currentJob)

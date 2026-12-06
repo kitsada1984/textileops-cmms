@@ -119,7 +119,9 @@ export function WorkOrdersRecords({
 
   // Reset-all returns the status filter to its pre-ticked default.
   const statusIsDefault = isDefaultStatusSelection(statusFilters)
-  const activeCauseCount = Array.isArray(causeFilters) ? causeFilters.length : (causeFilter ? 1 : 0)
+  const activeCauseCount = Array.isArray(causeFilters) && causeFilters.length > 0
+    ? causeFilters.length
+    : (causeFilter ? 1 : 0)
   const hasActiveFilters = Boolean(
     search.trim() ||
     typeFilters.length > 0 ||
