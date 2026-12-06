@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import {
   Plus,
@@ -118,6 +118,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const formTotals = useMemo(() => calculatePOTotals(form.Items), [form.Items])
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [modal, form?.id, form?._id])
   const [filterSort, setFilterSort] = useState(INIT_FS)
   const [detailRec, setDetailRec] = useState(null)
   const [pdfItem, setPdfItem] = useState(null)
@@ -485,18 +490,24 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const onPickImageFile = async (file) => {
     if (!file) return
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     try {
       const { imageUrl } = await uploadMedia(file, { folderName: PURCHASE_IMAGE_FOLDER })
+      if (uploadGenRef.current !== activeGen) return
       setForm((prev) => ({
         ...prev,
         ImageUrl: imageUrl,
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `บันทึกไว้ในโฟลเดอร์ ${PURCHASE_IMAGE_FOLDER}`)
     } catch (e) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', e?.message || String(e || ''))
+      }
     } finally {
-      setUploadingImage(false)
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
   }
 
@@ -779,6 +790,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     return {
       ...nextForm,
+      _appliedItemsMeta: appliedItemsText,
       Note: appendPOMetaToNote(nextForm.Note, {
         imageUrl: getPOImageUrl(nextForm),
         category: getPOCategory(nextForm),

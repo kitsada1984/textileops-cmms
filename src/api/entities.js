@@ -692,27 +692,31 @@ export function normalizeNeedleSet(item = {}) {
 export function normalizeNeedleLog(log = {}) {
   const logId = log.id || log.Log_ID || log.logId || `LOG-${Date.now()}`
   const images = parseNeedleImages(resolveNeedleImageSource(log))
-  const rawTracks = log.tracksRequested ?? log.Tracks_Requested ?? log.tracks_requested ?? null
-  let tracksRequested = rawTracks
-  if (typeof rawTracks === 'string') {
+  const rawTracks = [log.tracksRequested, log.Tracks_Requested, log.tracks_requested].find(
+    (v) => v !== undefined && v !== null && String(v).trim() !== ''
+  )
+  let tracksRequested = null
+  if (rawTracks && typeof rawTracks === 'object' && !Array.isArray(rawTracks)) {
+    tracksRequested = rawTracks
+  } else if (typeof rawTracks === 'string') {
     const trimmed = rawTracks.trim()
     if (trimmed) {
       try {
         const parsed = JSON.parse(trimmed)
-        tracksRequested = parsed && typeof parsed === 'object' ? parsed : null
+        tracksRequested = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
       } catch {
         tracksRequested = null
       }
-    } else {
-      tracksRequested = null
     }
   }
 
+  const rawQty = [log.Quantity, log.quantity].find((v) => v !== undefined && v !== null && String(v).trim() !== '')
+  const rawBal = [log.Balance_After, log.balanceAfter].find((v) => v !== undefined && v !== null && String(v).trim() !== '')
   const requestId = log.requestId || log.Request_ID || log.request_id
   const requestNo = log.requestNo || log.Request_No || log.request_no
   const shift = log.shift || log.Shift
   const issuerName = log.issuerName || log.Issuer_Name || log.issuer_name
-  const hasTracks = rawTracks !== undefined && rawTracks !== null
+  const hasTracks = tracksRequested !== null
 
   return {
     ...log,
@@ -720,9 +724,9 @@ export function normalizeNeedleLog(log = {}) {
     logId,
     Log_ID: logId,
     ...resolveNeedleLogHead(log),
-    quantity: parseInt(log.Quantity ?? log.quantity, 10) || 0,
+    quantity: parseInt(rawQty, 10) || 0,
     ...resolveNeedleLogMeta(log),
-    balanceAfter: parseInt(log.Balance_After ?? log.balanceAfter, 10) || 0,
+    balanceAfter: parseInt(rawBal, 10) || 0,
     ...resolveNeedleLogStock(log),
     ...(requestId ? { requestId } : {}),
     ...(requestNo ? { requestNo } : {}),

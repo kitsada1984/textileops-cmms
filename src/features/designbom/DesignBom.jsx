@@ -385,9 +385,10 @@ export default function DesignBom() {
       toast.success(isEdit ? 'แก้ไข Design/BOM สำเร็จ' : 'เพิ่ม Design/BOM สำเร็จ', form.Design || form.MC || form.KI)
       setModal(false)
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {

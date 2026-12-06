@@ -161,6 +161,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [modal, form?.id, form?._id])
   const [filterSort, setFilterSort] = useState(SP_INIT_FS)
   const [isFilterOpen, setIsFilterOpen] = useState(() => {
     try {
@@ -398,11 +403,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const statusOpts = useFieldOptions('/spareparts', 'Status', PART_STATUS)
 
   const locationFilterOptions = useMemo(
-    () => buildSparePartFilterOptions(data, 'Location_Store', WAREHOUSE_OPTIONS),
+    () => buildSparePartFilterOptions(data, 'Location_Store', WAREHOUSE_OPTIONS, { emptyFallback: 'คลังหลัก' }),
     [data]
   )
   const categoryFilterOptions = useMemo(
-    () => buildSparePartFilterOptions(data, 'Category', allCategories),
+    () => buildSparePartFilterOptions(data, 'Category', allCategories, { emptyFallback: 'ไม่ระบุหมวด' }),
     [data, allCategories]
   )
   const statusFilterOptions = useMemo(
@@ -643,6 +648,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
   const onPickImageFile = async (file) => {
     if (!file) return
+    const activeGen = uploadGenRef.current
+    const targetPartCode = form.Part_Code
     setUploadingImage(true)
     try {
       // 1. Calculate 128-D vector locally immediately (< 15ms)
@@ -655,10 +662,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
       // 2. Upload media to cloud
       const { imageUrl } = await uploadMedia(file, { folderName: SPARE_PART_IMAGE_FOLDER })
+      if (uploadGenRef.current !== activeGen) return
 
       // 3. Pre-cache vector locally in memory & localStorage
-      if (localVector && form.Part_Code) {
-        setCachedVector(form.Part_Code, imageUrl, localVector)
+      if (localVector && targetPartCode) {
+        setCachedVector(targetPartCode, imageUrl, localVector)
         savePersistedVectorCache()
       }
 
@@ -672,9 +680,14 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `บันทึกไว้ในโฟลเดอร์ ${SPARE_PART_IMAGE_FOLDER}`)
     } catch (e) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', e?.message || String(e || ''))
+      }
+    } finally {
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
-    setUploadingImage(false)
   }
 
   const saveWithColumnFallback = async (payload) => {
@@ -705,7 +718,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }
 
   const submit = async () => {
-    if (saving) return
+    if (saving || uploadingImage) return
     if (!form.Part_Code || !form.Part_Name_EN) {
       toast.warning('กรุณากรอกข้อมูล', t('sp_req'))
       return
@@ -823,10 +836,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           'ฐานข้อมูล Supabase ยังมี constraint ห้ามรหัสซ้ำ กรุณารันคำสั่ง SQL ใน Supabase SQL Editor เพื่อปลดล็อคให้รหัสเดียวกันอยู่คนละคลังได้'
         )
       } else {
-        toast.error('เกิดข้อผิดพลาด', e.message)
+        toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
       }
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {

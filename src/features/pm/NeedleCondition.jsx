@@ -167,7 +167,7 @@ export default function NeedleCondition() {
     })
     // Pass 2: register current active NewMC (prioritize Machine_Ref "in-use" and non-SWAPPED cylinders over historical/swapped rows)
     const isInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
-    const isNotSwapped = (c) => String(c?.Status || '').toUpperCase() !== 'SWAPPED'
+    const isNotSwapped = (c) => String(c?.Status_Now ?? c?.Status ?? '').trim().toUpperCase() !== 'SWAPPED'
     const activeFirst = [
       ...cylinders.filter((c) => isInUse(c) && isNotSwapped(c)),
       ...cylinders.filter((c) => isInUse(c) && !isNotSwapped(c)),

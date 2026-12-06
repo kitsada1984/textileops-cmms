@@ -106,6 +106,11 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [modal, form?.id, form?._id])
   const [previewImageModal, setPreviewImageModal] = useState(null)
   const [syncingPM, setSyncingPM] = useState(false)
   const [cylinders, setCylinders] = useState(() => {
@@ -333,6 +338,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }, [syncCycleDays, syncForm.Last_PM_Date])
 
   const openSyncPMModal = () => {
+    if (!canAdd) return
     setSyncForm((prev) => ({
       ...prev,
       Last_PM_Date: prev.Last_PM_Date || format(new Date(), 'yyyy-MM-dd'),
@@ -410,6 +416,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }
 
   const updatePMPlansFromCylinders = async () => {
+    if (!canAdd && !canEdit) return
     if (syncingRef.current || !syncCylinderSource.length) return
     if (!syncCycleDays) return toast.warning('กรุณากรอกข้อมูล', 'กรุณาเลือกรอบ PM หรือระบุจำนวนวัน')
     if (!syncForm.Last_PM_Date || !syncNextPMDate) return toast.warning('กรุณากรอกข้อมูล', 'กรุณาเลือกวันที่ PM ล่าสุด')
@@ -423,6 +430,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       let removedDuplicates = 0
 
       for (const { keeper, duplicates } of pmBySerialLocal.values()) {
+        if (!canDelete) break
         for (const duplicate of duplicates) {
           await createPMLog({
             actionType: 'MERGE_DUPLICATE',
@@ -469,7 +477,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             String(getPMImageUrl(existing) || '') !== syncForm.ImageUrl ||
             String(stripImageUrlMeta(existing.Remark) || '') !== syncForm.Remark
 
-          if (changed) {
+          if (changed && canEdit) {
             await updatePMWithLocationFallback(existing.id || existing._id, nextPayload)
             await createPMLog({
               actionType: 'UPDATE_PLAN',
@@ -479,7 +487,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               comment: `อัพเดตข้อมูลแผน PM ซีเรียล ${serialOld}`,
             })
             updated += 1
-          } else {
+          } else if (!changed) {
             await createPMLog({
               actionType: 'LOG_PM',
               serialOld,
@@ -489,7 +497,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             })
             checked += 1
           }
-        } else {
+        } else if (canAdd) {
           const payload = {
             Machine_MC: machine,
             Machine_KI: serialOld,
@@ -955,6 +963,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }
 
   const onQuickCycleSelect = async (row, selectedValue) => {
+    if (!canEdit) return
     if (selectedValue === 'CUSTOM') {
       openEdit(row)
       return
@@ -996,9 +1005,11 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
   const onPickImageFile = async (file) => {
     if (!file) return
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     try {
       const { imageUrl } = await uploadMedia(file, { folderName: PM_IMAGE_FOLDER })
+      if (uploadGenRef.current !== activeGen) return
       setForm((prev) => ({
         ...prev,
         ImageUrl: imageUrl,
@@ -1006,9 +1017,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `บันทึกไว้ในโฟลเดอร์ ${PM_IMAGE_FOLDER}`)
     } catch (e) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', e?.message || String(e || ''))
+      }
+    } finally {
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
-    setUploadingImage(false)
   }
 
   const saveWithImageFallback = async (payload) => {
@@ -1032,7 +1048,9 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }
 
   const submit = async () => {
-    if (saving) return
+    if (saving || uploadingImage) return
+    const isEdit = !!(form._id || form.id)
+    if (isEdit ? !canEdit : !canAdd) return
     if (!form.Machine_MC) return toast.warning('กรุณากรอกข้อมูล', 'กรุณากรอก Machine MC')
     if (!form.Next_PM_Date) return toast.warning('กรุณากรอกข้อมูล', 'กรุณากรอก PM ครั้งถัดไป')
 
@@ -1045,23 +1063,22 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }
 
     setSaving(true)
-    const isEdit = !!(form._id || form.id)
-    const cyl = cylinderBySerial.get(normalizeSerial(form.Machine_KI))
-    const sourceMachine = String(cyl?.[cylCurrentMachineField] || form.Machine_MC || '').trim()
-    const sourceLocation = String(cyl?.Location || form.Location || '').trim()
-    const oldRow = data.find((row) => (row.id || row._id) === (form.id || form._id)) || null
-    const cleanForm = stripSyntheticPMFields(form)
-    const payload = stripSyntheticPMFields({
-      ...cleanForm,
-      Machine_MC: sourceMachine,
-      Machine_KI: form.Machine_KI,
-      Location: sourceLocation,
-      PM_Type: 'RUNTIME',
-      Frequency_Type: 'CALENDAR',
-      Frequency_Value: cycleDays,
-      Remark: appendPMImageMeta(cleanForm.Remark, cleanForm.ImageUrl),
-    })
     try {
+      const cyl = cylinderBySerial.get(normalizeSerial(form.Machine_KI))
+      const sourceMachine = String(cyl?.[cylCurrentMachineField] || form.Machine_MC || '').trim()
+      const sourceLocation = String(cyl?.Location || form.Location || '').trim()
+      const oldRow = data.find((row) => (row.id || row._id) === (form.id || form._id)) || null
+      const cleanForm = stripSyntheticPMFields(form)
+      const payload = stripSyntheticPMFields({
+        ...cleanForm,
+        Machine_MC: sourceMachine,
+        Machine_KI: form.Machine_KI,
+        Location: sourceLocation,
+        PM_Type: 'RUNTIME',
+        Frequency_Type: 'CALENDAR',
+        Frequency_Value: cycleDays,
+        Remark: appendPMImageMeta(cleanForm.Remark, cleanForm.ImageUrl),
+      })
       await saveWithImageFallback(payload)
       await createPMLog({
         actionType: 'EDIT_PLAN',
@@ -1073,12 +1090,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       toast.success(isEdit ? 'แก้ไขแผน PM สำเร็จ' : 'เพิ่มแผน PM สำเร็จ', `เครื่อง ${form.Machine_MC} (รอบ ${cycleDays} วัน)`)
       setModal(false)
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {
+    if (!canDelete) return
     if (!confirm(t('pm_del_confirm'))) return
     try {
       await remove(id)

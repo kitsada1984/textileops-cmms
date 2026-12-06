@@ -500,27 +500,47 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   const normalizeCode = (val = '') =>
     String(val || '').toUpperCase().replace(/\s+/g, '').replace(/-/g, '').trim()
 
+  const isInUseCyl = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
+  const isNotSwappedCyl = (c) => String(c?.Status_Now ?? c?.Status ?? '').trim().toUpperCase() !== 'SWAPPED'
+  const sortCylindersActiveFirst = (list = []) => [
+    ...list.filter((c) => isInUseCyl(c) && isNotSwappedCyl(c)),
+    ...list.filter((c) => isInUseCyl(c) && !isNotSwappedCyl(c)),
+    ...list.filter((c) => !isInUseCyl(c) && isNotSwappedCyl(c)),
+    ...list.filter((c) => !isInUseCyl(c) && !isNotSwappedCyl(c)),
+  ]
+
   const getLatestLocation = (mcVal, serialVal, fallback = '') => {
     const cleanMc = normalizeCode(mcVal)
     const cleanSerial = String(serialVal || '').toUpperCase().replace(/\s+/g, '').trim()
+    const cleanSerialStr = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').trim()
 
-    // 1. Check CylinderAPI (Cylinders have Location, NewMC, Serial_NOW, Serial_OLD)
+    // 1. Check CylinderAPI (prioritize active in-use & non-SWAPPED cylinders, and NewMC over Standard)
     if (rawCylinders && rawCylinders.length > 0) {
+      const orderedCyls = sortCylindersActiveFirst(rawCylinders)
       if (cleanSerial) {
-        const found = rawCylinders.find((c) => {
-          const sNow = String(c.Serial_NOW || c.serial || '').toUpperCase().trim()
-          const sOld = String(c.Serial_OLD || '').toUpperCase().trim()
-          return (sNow && sNow === cleanSerial) || (sOld && sOld === cleanSerial)
-        })
+        const found =
+          orderedCyls.find((c) => {
+            const sNow = cleanSerialStr(c.Serial_NOW || c.serial)
+            return sNow && sNow === cleanSerial
+          }) ||
+          orderedCyls.find((c) => {
+            const sOld = cleanSerialStr(c.Serial_OLD)
+            return sOld && sOld === cleanSerial
+          })
         if (found && (found.Location || found.location)) {
           return found.Location || found.location
         }
       }
       if (cleanMc) {
-        const found = rawCylinders.find((c) => {
-          const cMc = normalizeCode(c.NewMC || c.Standard || c.Machine_Ref || c.mc)
-          return cMc && cMc === cleanMc
-        })
+        const found =
+          orderedCyls.find((c) => {
+            const cMc = normalizeCode(c.NewMC)
+            return cMc && cMc === cleanMc
+          }) ||
+          orderedCyls.find((c) => {
+            const cMc = normalizeCode(c.Standard || c.Machine_Ref || c.mc)
+            return cMc && cMc === cleanMc
+          })
         if (found && (found.Location || found.location)) {
           return found.Location || found.location
         }
@@ -584,19 +604,19 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     const currentLatest = parseFloat(formData.counter_latest) || 0
     const diff = currentLatest > 0 && prevVal > 0 ? Math.max(0, currentLatest - prevVal) : 0
 
-    // Auto lookup latest Location and Serial for this Machine
-    const autoLoc = getLatestLocation(mcVal, formData.serial, formData.location)
+    // Auto lookup Serial first, then resolve latest Location using the matched Serial & Machine
     let autoSerial = formData.serial
     if (!autoSerial && cleanMc && rawCylinders) {
       const normMc = normalizeCode(mcVal)
-      const isInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
+      const orderedCyls = sortCylindersActiveFirst(rawCylinders)
       const matchCyl =
-        rawCylinders.find((c) => isInUse(c) && normalizeCode(c.NewMC || c.Standard) === normMc)
-        || rawCylinders.find((c) => normalizeCode(c.NewMC || c.Standard) === normMc)
+        orderedCyls.find((c) => normalizeCode(c.NewMC) === normMc) ||
+        orderedCyls.find((c) => normalizeCode(c.Standard) === normMc)
       if (matchCyl) {
         autoSerial = matchCyl.Serial_OLD || matchCyl.Serial_NOW || ''
       }
     }
+    const autoLoc = getLatestLocation(mcVal, autoSerial, formData.location)
 
     setFormData((prev) => ({
       ...prev,
@@ -793,7 +813,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
         const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
         const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')
-        const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 90) : 30
+        const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 90) : 90
         const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 
@@ -842,9 +862,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             Machine_KI: targetSerialClean,
             Location: payload.location || '',
             Type: machineType,
-            PM_Type: '30',
+            PM_Type: '90',
             Frequency_Type: 'CALENDAR',
-            Frequency_Value: 30,
+            Frequency_Value: 90,
             Last_PM_Date: lastPmDate,
             Next_PM_Date: nextPmDate,
             Estimated_Hours: 1,

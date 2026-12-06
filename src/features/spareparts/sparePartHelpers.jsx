@@ -33,7 +33,7 @@ function optionRawLabel(option) {
   return option ?? ''
 }
 
-export function buildSparePartFilterOptions(rows = [], key, fallbackOptions = []) {
+export function buildSparePartFilterOptions(rows = [], key, fallbackOptions = [], { emptyFallback = '' } = {}) {
   const seen = new Map()
   fallbackOptions.forEach((option) => {
     const value = String(optionRawValue(option) ?? '').trim()
@@ -42,7 +42,8 @@ export function buildSparePartFilterOptions(rows = [], key, fallbackOptions = []
   })
   rows.forEach((row) => {
     const raw = key === 'Status' ? getSparePartStatus(row) : row?.[key]
-    const value = String(raw ?? '').trim()
+    const trimmed = String(raw ?? '').trim()
+    const value = trimmed || String(emptyFallback || '').trim()
     if (!value || seen.has(value)) return
     seen.set(value, { value, label: value })
   })

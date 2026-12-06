@@ -704,9 +704,18 @@ export default function PMMonthlyScheduleView({
 
   const effectiveMachinesRef = React.useRef(effectiveMachines)
   effectiveMachinesRef.current = effectiveMachines
+  const mountedRef = React.useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const activeConfigKeyRef = React.useRef(configKey)
+  activeConfigKeyRef.current = configKey
+  const loadSeqRef = React.useRef(0)
 
   // Load schedule for selected year and month with Stale-While-Revalidate
   const loadMonthSchedule = useCallback(async (key) => {
+    const reqSeq = ++loadSeqRef.current
     // 1. Instant cache load from localStorage (0ms first paint)
     let localParsed = null
     try {
@@ -727,6 +736,7 @@ export default function PMMonthlyScheduleView({
     try {
       // 2. Background revalidation from AppConfigAPI
       const list = await AppConfigAPI.list().catch(() => [])
+      if (!mountedRef.current || reqSeq !== loadSeqRef.current) return localParsed || []
       const found = list.find(c => c.key === key)
       if (found && found.value !== undefined && found.value !== null) {
         let parsed = null
@@ -752,12 +762,14 @@ export default function PMMonthlyScheduleView({
       return []
     } catch (err) {
       console.warn('Failed to load monthly schedule:', err)
-      if (!localParsed) {
+      if (mountedRef.current && reqSeq === loadSeqRef.current && !localParsed) {
         setAllSchedules(prev => ({ ...prev, [key]: [] }))
       }
       return localParsed || []
     } finally {
-      setLoadingSchedule(false)
+      if (mountedRef.current && reqSeq === loadSeqRef.current) {
+        setLoadingSchedule(false)
+      }
     }
   }, [])
 
@@ -774,8 +786,8 @@ export default function PMMonthlyScheduleView({
   currentItemsRef.current = currentItems
 
   // Save schedule to remote and local storage
-  const saveSchedule = useCallback(async (itemsToSave, targetConfigKey = configKey, customSuccessMsg = null, silent = false) => {
-    if (!canEdit && !canAdd) return
+  const saveSchedule = useCallback(async (itemsToSave, targetConfigKey = configKey, customSuccessMsg = null, silent = false, { allowDelete = false } = {}) => {
+    if (allowDelete ? !canDelete : (!canEdit && !canAdd)) return
     setSavingSchedule(true)
     try {
       const jsonStr = JSON.stringify(itemsToSave)
@@ -808,7 +820,7 @@ export default function PMMonthlyScheduleView({
     } finally {
       setSavingSchedule(false)
     }
-  }, [configKey, canEdit, canAdd])
+  }, [configKey, canEdit, canAdd, canDelete])
 
   // Auto-sync Work Orders (PM job type) into Monthly Schedule
   const syncWithWorkOrders = useCallback(async (baseItems = currentItemsRef.current, showToast = false) => {
@@ -859,12 +871,15 @@ export default function PMMonthlyScheduleView({
 
   // Realtime sync across tabs/devices for schedule config updates & workorder deletions
   useRealtimeTables(['appconfigs'], () => {
-    loadMonthSchedule(configKey)
+    if (mountedRef.current) loadMonthSchedule(configKey)
   }, { debounceMs: 300, syncOnFocus: true })
 
   useRealtimeTables(['workorders'], () => {
-    loadMonthSchedule(configKey).then(items => {
-      syncWithWorkOrders(items || [], false)
+    const capturedKey = configKey
+    loadMonthSchedule(capturedKey).then(items => {
+      if (mountedRef.current && capturedKey === activeConfigKeyRef.current) {
+        syncWithWorkOrders(items || [], false)
+      }
     })
   }, { debounceMs: 350, syncOnFocus: false })
 
@@ -904,6 +919,7 @@ export default function PMMonthlyScheduleView({
 
   // Explicit Save Plan button handler
   const handleExplicitSaveSchedule = async () => {
+    if (!canEdit) return
     await saveSchedule(currentItems, configKey, {
       title: 'บันทึกแผนสำเร็จ 💾',
       desc: `บันทึกแผนงานเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} (${currentItems.length} เครื่อง) เรียบร้อยแล้ว`,
@@ -912,15 +928,17 @@ export default function PMMonthlyScheduleView({
 
   // Confirm delete entire month schedule handler
   const handleConfirmDeleteMonthSchedule = async () => {
+    if (!canDelete) return
     await saveSchedule([], configKey, {
       title: 'ลบแผนงานสำเร็จ 🗑️',
       desc: `ลบแผนงานประจำเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} เรียบร้อยแล้ว`,
-    })
+    }, false, { allowDelete: true })
     setDeleteMonthModalOpen(false)
   }
 
   // Handle Auto-generate schedule (opens location select modal)
   const handleAutoGenerate = () => {
+    if (!canAdd) return
     setSelectedGenLocations(['ALL'])
     setGenDaysPerMachine(daysPerMachine)
     setGenerateModalOpen(true)
@@ -928,6 +946,7 @@ export default function PMMonthlyScheduleView({
 
   // Confirm generate with selected locations, days per machine and countdown priority
   const handleConfirmGenerate = () => {
+    if (!canAdd) return
     const candidateMachines = effectiveMachines.filter(m => matchesLocation(m.location, selectedGenLocations))
     const machinesToUse = candidateMachines.length > 0 ? candidateMachines : effectiveMachines
     const newSchedule = autoGenerateMonthlySchedule(
@@ -1037,6 +1056,7 @@ export default function PMMonthlyScheduleView({
 
   // Handle Add/Edit scheduled machine manually
   const handleOpenAddModal = () => {
+    if (!canAdd) return
     const workingDays = getMonthlyWorkingDays(selectedYear, selectedMonth)
     const blocks = buildDayBlocks(workingDays, daysPerMachine)
     const defaultBlock = blocks[0] || { startDate: format(new Date(), 'yyyy-MM-dd'), endDate: format(new Date(), 'yyyy-MM-dd') }
@@ -1057,6 +1077,7 @@ export default function PMMonthlyScheduleView({
   }
 
   const handleOpenEditItemModal = (item) => {
+    if (!canEdit) return
     setEditItemForm({
       id: item.id,
       mc: item.mc || '',
@@ -1090,6 +1111,7 @@ export default function PMMonthlyScheduleView({
 
   const handleSaveItem = (e) => {
     e?.preventDefault?.()
+    if (editItemForm.id ? !canEdit : !canAdd) return
     if (!editItemForm.mc || !editItemForm.plannedStartDate || !editItemForm.plannedEndDate) {
       toast.warning('กรุณากรอกข้อมูล', 'กรุณาระบุรหัสเครื่อง และวันที่เริ่ม-สิ้นสุดตามแผน')
       return
@@ -1147,6 +1169,7 @@ export default function PMMonthlyScheduleView({
   }
 
   const handleDeleteItem = (id) => {
+    if (!canDelete) return
     const itemToDelete = currentItems.find(i => i.id === id)
     const mcName = itemToDelete?.mc || 'เครื่องนี้'
     if (!window.confirm(`คุณต้องการลบเครื่อง ${mcName} ออกจากแผนงานใช่หรือไม่?`)) return
@@ -1154,7 +1177,7 @@ export default function PMMonthlyScheduleView({
     saveSchedule(updatedItems, configKey, {
       title: 'ลบออกจากแผนสำเร็จ',
       desc: `ลบเครื่อง ${mcName} ออกจากแผนเรียบร้อย`,
-    })
+    }, false, { allowDelete: true })
   }
 
   // Search, Multi-Select Filters, and Sorting via usePMMonthlyScheduleFilters

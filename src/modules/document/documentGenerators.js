@@ -11,6 +11,7 @@ import { format } from 'date-fns'
 import { normalizeRepairRecord, stripStatusHistTag } from '../repair'
 import { formatSafeDate } from '../../utils/safeDate'
 import { stripSparePartImageMeta } from '../../utils/sparePartImage'
+import { stripHiddenNoteMeta } from '../../features/purchasing/purchaseOrderUtils'
 import {
   resolveCylinders,
   resolveMachines,
@@ -24,6 +25,29 @@ import {
 /** Safe date formatter — returns '—' for null/undefined/invalid dates instead of crashing */
 export function safeFormatDate(val, fmt = 'dd/MM/yyyy HH:mm') {
   return formatSafeDate(val, fmt, '—')
+}
+
+function parseDocNumber(val, defaultVal = NaN) {
+  if (val === undefined || val === null) return defaultVal
+  if (typeof val === 'number') return Number.isFinite(val) ? val : defaultVal
+  const cleaned = String(val).replace(/,/g, '').trim()
+  if (!cleaned) return defaultVal
+  const num = Number(cleaned)
+  return Number.isFinite(num) ? num : defaultVal
+}
+
+function formatDisplayNumber(val) {
+  const num = parseDocNumber(val)
+  return Number.isFinite(num) ? num.toLocaleString() : '—'
+}
+
+function stripMachineRemarkMeta(remark = '') {
+  if (!remark || typeof remark !== 'string') return ''
+  return remark
+    .split('\n')
+    .filter((line) => !/^\s*(ImageUrl|Tape5):/i.test(line))
+    .join('\n')
+    .trim()
 }
 
 function formatDisplayNeedleCount(rawNeedleCount, computedNeedles) {
@@ -200,8 +224,8 @@ export function generateMachinePdfProps(mc, context = {}) {
   // Cross-reference center checks / needle conditions for last inspection date
   const centerChecks = resolveCenterChecks(context)
   const needleConditions = resolveNeedleConditions(context)
-  const matchedCheck = centerChecks.find((c) => c.mc === mc.Mc || (matchedCyl && c.serial === matchedCyl.Serial_NOW))
-  const matchedNeedleCond = needleConditions.find((n) => n.machine_mc === mc.Mc || (matchedCyl && n.serial === matchedCyl.Serial_NOW))
+  const matchedCheck = centerChecks.find((c) => (mc.Mc && c.mc === mc.Mc) || (matchedCyl?.Serial_NOW && c.serial === matchedCyl.Serial_NOW))
+  const matchedNeedleCond = needleConditions.find((n) => (mc.Mc && n.machine_mc === mc.Mc) || (matchedCyl?.Serial_NOW && n.serial === matchedCyl.Serial_NOW))
 
   const rawNeedleCount = mc.Needle || mc.Needle_Count || mc.NeedleCount || mc.needle_count || mc.Needles || matchedCyl?.Needle
   const computedNeedles = computeKnittingNeedles(mc.Diameter || matchedCyl?.Diameter, mc.Gauge || matchedCyl?.Gauge, mc.Type || matchedCyl?.Type)
@@ -219,7 +243,7 @@ export function generateMachinePdfProps(mc, context = {}) {
     docDate: mc.updated_at || mc.created_at || new Date(),
     status: mc.Status || 'ปกติ',
     priority: mc.WaterCheck ? `เช็คน้ำ: ${mc.WaterCheck}` : (mc.Location || 'โรงทอ'),
-    remarks: mc.Remark ? mc.Remark.replace(/ImageUrl:[^\n]+/g, '').trim() : '',
+    remarks: stripMachineRemarkMeta(mc.Remark),
     sections: [
       {
         title: 'ข้อมูลทั่วไปของเครื่องจักร (General Machine Information)',
@@ -294,8 +318,8 @@ export function generateCylinderPdfProps(cyl, context = {}) {
   // Inspection matching from context or fallback
   const centerChecks = resolveCenterChecks(context)
   const needleConditions = resolveNeedleConditions(context)
-  const matchedCheck = centerChecks.find((c) => c.serial === cyl.Serial_NOW || c.mc === cyl.NewMC)
-  const matchedNeedleCond = needleConditions.find((n) => n.serial === cyl.Serial_NOW || n.machine_mc === cyl.NewMC)
+  const matchedCheck = centerChecks.find((c) => (cyl.Serial_NOW && c.serial === cyl.Serial_NOW) || (cyl.NewMC && c.mc === cyl.NewMC))
+  const matchedNeedleCond = needleConditions.find((n) => (cyl.Serial_NOW && n.serial === cyl.Serial_NOW) || (cyl.NewMC && n.machine_mc === cyl.NewMC))
 
   // 1. Needle Count (จำนวนเข็ม - ดึงจากข้อมูลกระบอก / เครื่องจักร / คำนวณอัตโนมัติ)
   const rawNeedleCount = cyl.Needle || cyl.Needle_Count || cyl.NeedleCount || cyl.needle_count || cyl.Needles || matchedMc?.Needle
@@ -374,7 +398,8 @@ export function generateWorkOrderPdfProps(wo, context = {}) {
 
   // Cross-reference machine and repair requests if missing Design / KI / RollNo
   const machines = resolveMachines(context)
-  const matchedMc = machines.find((m) => m.Mc === (wo.MachineID || wo.MachineCode || wo.MC))
+  const woMc = wo.MachineID || wo.MachineCode || wo.MC
+  const matchedMc = woMc ? machines.find((m) => m.Mc === woMc) : null
 
   const repairRequests = resolveRepairRequests(context)
   const matchedReq = repairRequests.find((r) =>
@@ -483,12 +508,13 @@ export function generateRepairRequestPdfProps(rawReq, context = {}) {
 
   const matchedCyl =
     (req.cylinder_serial
-      ? cylinders.find((c) => c.Serial_NOW === req.cylinder_serial || c.Serial_OLD === req.cylinder_serial)
+      ? (
+        cylinders.find((c) => c.Serial_NOW === req.cylinder_serial) ||
+        cylinders.find((c) => c.Serial_OLD === req.cylinder_serial)
+      )
       : null) ||
-    (req.machine_mc
-      ? cylinders.find((c) => c.NewMC === req.machine_mc || c.OLDMC === req.machine_mc)
-      : null)
-  const matchedMc = machines.find((m) => m.Mc === req.machine_mc)
+    (req.machine_mc ? findMachineCylinderMatch({ Mc: req.machine_mc }, cylinders) : null)
+  const matchedMc = req.machine_mc ? machines.find((m) => m.Mc === req.machine_mc) : null
 
   const locationVal = req.cylinder_location || matchedCyl?.Location || matchedMc?.Location || 'โรงทอ'
   const serialVal = req.cylinder_serial || req.serial || matchedCyl?.Serial_NOW || matchedMc?.Serial_NEW || '—'
@@ -575,7 +601,9 @@ export function generatePMPlanPdfProps(pm, context = {}) {
 
   // Cross-reference machine
   const machines = resolveMachines(context)
-  const matchedMc = machines.find((m) => m.Mc === machineCode || m.Serial_OLD === pm.Machine_KI)
+  const matchedMc =
+    (machineCode ? machines.find((m) => m.Mc === machineCode) : null) ||
+    (pm.Machine_KI ? machines.find((m) => m.Serial_OLD === pm.Machine_KI) : null)
 
   return {
     docType: 'pmplan',
@@ -641,8 +669,10 @@ export function generateCenterCheckPdfProps(chk, context = {}) {
   // Cross-reference machine/cylinder for location fallback
   const machines = resolveMachines(context)
   const cylinders = resolveCylinders(context)
-  const matchedMc = machines.find((m) => m.Mc === chk.mc)
-  const matchedCyl = cylinders.find((c) => c.Serial_NOW === chk.serial || c.NewMC === chk.mc)
+  const matchedMc = chk.mc ? machines.find((m) => m.Mc === chk.mc) : null
+  const matchedCyl =
+    (chk.serial ? cylinders.find((c) => c.Serial_NOW === chk.serial) : null) ||
+    (chk.mc ? cylinders.find((c) => c.NewMC === chk.mc) : null)
 
   const locationVal = (chk.location && chk.location !== '—') ? chk.location : (matchedCyl?.Location || matchedMc?.Location || 'โรงทอ')
 
@@ -664,7 +694,7 @@ export function generateCenterCheckPdfProps(chk, context = {}) {
       idx + 1,
       c.doc_no || '—',
       safeFormatDate(c.doc_date, 'dd/MM/yyyy'),
-      c.counter_latest ? Number(c.counter_latest).toLocaleString() : '—',
+      formatDisplayNumber(c.counter_latest),
       c.needle_cond || '—',
       c.status || 'ผ่าน',
       c.mechanic || c.sign_name || '—',
@@ -700,9 +730,9 @@ export function generateCenterCheckPdfProps(chk, context = {}) {
       {
         title: 'ข้อมูลมิเตอร์และสภาพเข็ม (Counters & Needle Condition)',
         fields: [
-          { label: 'มิเตอร์ล่าสุด (Latest Counter)', value: chk.counter_latest ? Number(chk.counter_latest).toLocaleString() : '—' },
-          { label: 'มิเตอร์ก่อนหน้า (Prev Counter)', value: chk.counter_prev ? Number(chk.counter_prev).toLocaleString() : '—' },
-          { label: 'ยอดรอบที่เดิน (Total Cycles)', value: chk.counter_total ? Number(chk.counter_total).toLocaleString() : '—' },
+          { label: 'มิเตอร์ล่าสุด (Latest Counter)', value: formatDisplayNumber(chk.counter_latest) },
+          { label: 'มิเตอร์ก่อนหน้า (Prev Counter)', value: formatDisplayNumber(chk.counter_prev) },
+          { label: 'ยอดรอบที่เดิน (Total Cycles)', value: formatDisplayNumber(chk.counter_total) },
           { label: 'จำนวนวันนับจากครั้งก่อน', value: chk.days_since_last ? `${chk.days_since_last} วัน` : '—' },
           { label: 'สภาพเข็ม (Needle Condition)', value: chk.needle_cond || 'สึกเล็กน้อย' },
           { label: 'การจัดเรียงเข็ม (Needle Arrangement)', value: chk.needle_arr || 'ตามแบบมาตรฐาน' },
@@ -763,11 +793,12 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
   }
 
   const resolveRowDiff = (row) => {
-    const explicitDiff = Number(row?.counter_diff)
+    const explicitDiff = parseDocNumber(row?.counter_diff)
     if (Number.isFinite(explicitDiff) && explicitDiff > 0) return explicitDiff
-    const prev = Number(row?.counter_prev ?? 0) || 0
-    if (prev > 0 && Number(row?.counter) > 0) return Math.max(0, Number(row.counter) - prev)
-    const legacy = Number(row?.counter_total ?? 0) || 0
+    const prev = parseDocNumber(row?.counter_prev, 0)
+    const curr = parseDocNumber(row?.counter, 0)
+    if (prev > 0 && curr > 0) return Math.max(0, curr - prev)
+    const legacy = parseDocNumber(row?.counter_total, 0)
     return legacy > 0 ? legacy : 0
   }
 
@@ -778,7 +809,7 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
       safeFormatDate(h.doc_date, 'dd/MM/yyyy'),
       h.machine_mc || '—',
       h.location || '—',
-      h.counter ? Number(h.counter).toLocaleString() : '—',
+      formatDisplayNumber(h.counter),
       diff > 0 ? `+${diff.toLocaleString()}` : '—',
       statusLabels[h.status] || h.status || 'ปกติ',
       h.inspector || '—',
@@ -787,7 +818,9 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
 
   // Cross-reference cylinder for location
   const cylinders = resolveCylinders(context)
-  const matchedCyl = cylinders.find((c) => c.Serial_NOW === needle.serial || c.NewMC === needle.machine_mc)
+  const matchedCyl =
+    (needle.serial ? cylinders.find((c) => c.Serial_NOW === needle.serial) : null) ||
+    (needle.machine_mc ? cylinders.find((c) => c.NewMC === needle.machine_mc) : null)
   const locationVal = needle.location || matchedCyl?.Location || 'In-use'
 
   const images = normalizeImagesList(needle.images || needle.needle_images, `รูปถ่ายสภาพเข็ม ${needle.serial || needle.machine_mc || ''}`.trim())
@@ -813,8 +846,8 @@ export function generateNeedleConditionPdfProps(needle, historyList = [], contex
           { label: 'วันที่ตรวจล่าสุด (Inspection Date)', value: safeFormatDate(needle.doc_date, 'dd/MM/yyyy') },
           { label: 'ช่างผู้ตรวจเช็ค (Inspector)', value: needle.inspector || '—' },
           { label: 'สถานะสภาพเข็ม (Condition Status)', value: statusLabels[needle.status] || needle.status || 'ปกติ' },
-          { label: 'จำนวนรอบ Counter ล่าสุด', value: needle.counter ? `${Number(needle.counter).toLocaleString()} รอบ` : '—', mono: true },
-          { label: 'Counter ครั้งก่อน (Previous)', value: Number(needle.counter_prev) > 0 ? `${Number(needle.counter_prev).toLocaleString()} รอบ` : '—', mono: true },
+          { label: 'จำนวนรอบ Counter ล่าสุด', value: Number.isFinite(parseDocNumber(needle.counter)) ? `${parseDocNumber(needle.counter).toLocaleString()} รอบ` : '—', mono: true },
+          { label: 'Counter ครั้งก่อน (Previous)', value: parseDocNumber(needle.counter_prev, 0) > 0 ? `${parseDocNumber(needle.counter_prev, 0).toLocaleString()} รอบ` : '—', mono: true },
           { label: 'ผลต่างรอบ (Difference)', value: resolveRowDiff(needle) > 0 ? `+${resolveRowDiff(needle).toLocaleString()} รอบ` : '—', mono: true },
         ],
       },
@@ -842,10 +875,10 @@ export function generateSparePartPdfProps(sp, context = {}) {
   const partName = sp.Part_Name_EN || sp.Part_Name_TH || sp.PartName || sp.Name
   const images = normalizeImagesList(spImage, `รูปถ่ายอะไหล่ ${partCode || partName || ''}`.trim())
 
-  const qty = Number(sp.Stock_Qty ?? sp.QuantityOnHand ?? sp.Stock ?? 0)
-  const minStock = Number(sp.Min_Qty ?? sp.MinStock ?? 0)
-  const maxStock = Number(sp.Max_Qty ?? sp.MaxStock ?? 0)
-  const unitPrice = Number(sp.Unit_Price ?? sp.UnitPrice ?? 0)
+  const qty = parseDocNumber(sp.Stock_Qty ?? sp.QuantityOnHand ?? sp.Stock, 0)
+  const minStock = parseDocNumber(sp.Min_Qty ?? sp.MinStock, 0)
+  const maxStock = parseDocNumber(sp.Max_Qty ?? sp.MaxStock, 0)
+  const unitPrice = parseDocNumber(sp.Unit_Price ?? sp.UnitPrice, 0)
   const location = sp.Location_Store || sp.Location || sp.Shelf || 'คลังอะไหล่'
   const totalValuation = qty * unitPrice
 
@@ -903,7 +936,7 @@ export function generateSparePartPdfProps(sp, context = {}) {
 /* ── 9. PURCHASE REQUEST & PURCHASE ORDER ─────────────────────────────────── */
 export function generatePurchasingPdfProps(pr, context = {}) {
   if (!pr) return null
-  const prImages = pr.images || pr.Images || pr.ImageUrl || pr.image_url
+  const prImages = pr.images || pr.Images || pr.ImageUrl || pr.image_url || extractHiddenValue(pr.Note, 'ImageUrl:')
   const images = normalizeImagesList(prImages, `รูปถ่ายสินค้า / อะไหล่ ${pr.PRNumber || pr.PO_Number || ''}`.trim())
 
   let items = []
@@ -919,12 +952,12 @@ export function generatePurchasingPdfProps(pr, context = {}) {
   }
 
   if (!items || items.length === 0) {
-    const fallbackQty = Number(pr.Qty || pr.Quantity || 1)
-    const fallbackUnitPrice = Number(pr.UnitPrice || pr.EstimatedUnitPrice || 0)
+    const fallbackQty = parseDocNumber(pr.Qty ?? pr.Quantity, 1)
+    const fallbackUnitPrice = parseDocNumber(pr.UnitPrice ?? pr.EstimatedUnitPrice, 0)
     const fallbackTotal = pr.Total_Amount != null && pr.Total_Amount !== ''
-      ? Number(pr.Total_Amount)
+      ? parseDocNumber(pr.Total_Amount, 0)
       : pr.TotalAmount != null && pr.TotalAmount !== ''
-        ? Number(pr.TotalAmount)
+        ? parseDocNumber(pr.TotalAmount, 0)
         : (fallbackQty * fallbackUnitPrice || 0)
 
     items = [
@@ -940,12 +973,15 @@ export function generatePurchasingPdfProps(pr, context = {}) {
     ]
   }
 
-  const totalQty = items.reduce((sum, item) => sum + (Number(item.Qty) || 0), 0)
+  const totalQty = items.reduce((sum, item) => sum + parseDocNumber(item.Qty, 0), 0)
   const totalAmount = pr.Total_Amount != null && pr.Total_Amount !== ''
-    ? Number(pr.Total_Amount)
+    ? parseDocNumber(pr.Total_Amount, 0)
     : pr.TotalAmount != null && pr.TotalAmount !== ''
-      ? Number(pr.TotalAmount)
-      : items.reduce((sum, item) => sum + (Number(item.Total_Amount) || ((Number(item.Qty) || 0) * (Number(item.UnitPrice) || 0))), 0)
+      ? parseDocNumber(pr.TotalAmount, 0)
+      : items.reduce((sum, item) => {
+        const lineTotal = parseDocNumber(item.Total_Amount)
+        return sum + (Number.isFinite(lineTotal) ? lineTotal : parseDocNumber(item.Qty, 0) * parseDocNumber(item.UnitPrice, 0))
+      }, 0)
 
   const docNo = pr.PO_Number || pr.PRNumber || pr.OrderNo || `PO-${pr.id || pr._id}`
   const docDate = pr.Order_Date || pr.RequestDate || pr.created_at || new Date()
@@ -953,17 +989,25 @@ export function generatePurchasingPdfProps(pr, context = {}) {
     ? (items[0].Part_Name_EN || items[0].Part_Code || '—')
     : `${items[0]?.Part_Name_EN || items[0]?.Part_Code || 'สินค้า'} และอื่นๆ (${items.length} รายการ)`
 
-  const tableRows = items.map((item, idx) => [
-    idx + 1,
-    item.Part_Code || '—',
-    item.Part_Name_EN || item.Detail || '—',
-    item.Category || '—',
-    `${Number(item.Qty) || 0} ${item.Unit || pr.Unit || 'หน่วย'}`,
-    item.UnitPrice != null && item.UnitPrice !== '' ? Number(item.UnitPrice).toLocaleString() : '—',
-    item.Total_Amount != null && item.Total_Amount !== ''
-      ? Number(item.Total_Amount).toLocaleString()
-      : item.UnitPrice != null ? ((Number(item.Qty) || 0) * (Number(item.UnitPrice) || 0)).toLocaleString() : '—',
-  ])
+  const tableRows = items.map((item, idx) => {
+    const unitNum = parseDocNumber(item.UnitPrice)
+    const lineNum = parseDocNumber(item.Total_Amount)
+    const qtyNum = parseDocNumber(item.Qty, 0)
+    const computedLine = Number.isFinite(lineNum)
+      ? lineNum.toLocaleString()
+      : Number.isFinite(unitNum)
+        ? (qtyNum * unitNum).toLocaleString()
+        : '—'
+    return [
+      idx + 1,
+      item.Part_Code || '—',
+      item.Part_Name_EN || item.Detail || '—',
+      item.Category || '—',
+      `${qtyNum} ${item.Unit || pr.Unit || 'หน่วย'}`,
+      Number.isFinite(unitNum) ? unitNum.toLocaleString() : '—',
+      computedLine,
+    ]
+  })
 
   if (items.length > 1) {
     tableRows.push([
@@ -984,7 +1028,7 @@ export function generatePurchasingPdfProps(pr, context = {}) {
     docDate,
     status: pr.Status || 'ORDERED',
     priority: pr.Priority || 'ปกติ',
-    remarks: pr.Notes || pr.Note || pr.Reason || '',
+    remarks: stripHiddenNoteMeta(pr.Notes || pr.Note || pr.Reason || ''),
     sections: [
       {
         title: 'ข้อมูลการสั่งซื้อ (Purchase Order Information)',

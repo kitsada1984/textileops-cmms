@@ -420,7 +420,7 @@ export function buildPurchasePayload(form = {}) {
   const itemsJson = items.length > 0 ? JSON.stringify(items) : null
 
   return normalizePONumericFields({
-    ...omitKeys(form, ['ImageUrl', 'Part_Code', 'Part_Name_EN']),
+    ...omitKeys(form, ['ImageUrl', 'Part_Code', 'Part_Name_EN', '_appliedItemsMeta']),
     Qty: totalQty || toNumber(form.Qty),
     Total_Amount: totalAmount || toNumber(form.Total_Amount),
     UnitPrice: firstItem.UnitPrice !== undefined && firstItem.UnitPrice !== null ? toNumber(firstItem.UnitPrice) : toNumber(form.UnitPrice),
@@ -433,7 +433,9 @@ export function buildPurchasePayload(form = {}) {
       partName: primaryPartName || getPOPartName(form),
       appliedQty: getPOAppliedQty(form),
       appliedPartCode: getPOAppliedPartCode(form),
-      appliedItems: form._appliedItemsMeta || extractHiddenNoteValue(form.Note, APPLIED_ITEMS_NOTE_PREFIX),
+      appliedItems: Object.hasOwn(form, '_appliedItemsMeta')
+        ? form._appliedItemsMeta
+        : extractHiddenNoteValue(form.Note, APPLIED_ITEMS_NOTE_PREFIX),
     }),
   })
 }

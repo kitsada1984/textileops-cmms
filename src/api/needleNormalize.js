@@ -84,7 +84,7 @@ export function resolveNeedleLogMeta(log) {
     targetMachine: log.Target_Machine || log.targetMachine || '',
     sourceFrom: log.Source_From || log.sourceFrom || '',
     scrapReason: log.Scrap_Reason || log.scrapReason || '',
-    qtyChange: log.Qty_Change || log.qtyChange || '',
+    qtyChange: [log.Qty_Change, log.qtyChange].find((v) => v !== undefined && v !== null && v !== '') ?? '',
   }
 }
 

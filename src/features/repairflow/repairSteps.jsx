@@ -1253,10 +1253,11 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       }
       onUpdated(mergedResult)
     } catch (e) {
-      setError(e.message)
+      setError(e?.message || String(e || 'บันทึกปิดงานไม่สำเร็จ'))
+    } finally {
+      setSaving(false)
+      submitLockRef.current = false
     }
-    setSaving(false)
-    submitLockRef.current = false
   }
 
   const inputStyle = {

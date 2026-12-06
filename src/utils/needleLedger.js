@@ -72,9 +72,9 @@ export function matchSpareRequestForLedgerLog(log, spareRequests = []) {
 
   if (!isQrSpareLedgerAction(log)) return null
 
-  const targetMc = String(log.targetMachine || '').trim().toLowerCase()
-  const tech = String(log.technician || '').trim().toLowerCase()
-  const logDate = String(log.dateAction || log.createdAt || '').slice(0, 10)
+  const targetMc = String(log.targetMachine || log.Target_Machine || '').trim().toLowerCase()
+  const tech = String(log.technician || log.Technician || '').trim().toLowerCase()
+  const logDate = String(log.dateAction || log.Date_Action || log.createdAt || log.Created_At || log.created_at || '').slice(0, 10)
 
   if (targetMc) {
     const candidates = spareRequests.filter(
@@ -141,13 +141,13 @@ export function doesLedgerLogBelongToSpareRequest(log = {}, req = {}) {
  */
 export function parseTracksRequestedValue(raw) {
   if (!raw) return null
-  if (typeof raw === 'object') return raw
+  if (typeof raw === 'object') return Array.isArray(raw) ? null : raw
   if (typeof raw === 'string') {
     const trimmed = raw.trim()
     if (!trimmed) return null
     try {
       const parsed = JSON.parse(trimmed)
-      return parsed && typeof parsed === 'object' ? parsed : null
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
     } catch {
       return null
     }
@@ -166,12 +166,13 @@ export function resolveSpareLedgerDisplayMeta(log = {}, matchedReq = null) {
     matchedReq?.request_no ||
     extractSpareRequestNoFromRemarks(log.remarks || log.Remarks) ||
     ''
-  const tracksSource =
-    log.tracksRequested ??
-    log.Tracks_Requested ??
-    log.tracks_requested ??
-    matchedReq?.tracks_requested ??
-    null
+  const tracksCandidates = [
+    log.tracksRequested,
+    log.Tracks_Requested,
+    log.tracks_requested,
+    matchedReq?.tracks_requested,
+  ]
+  const tracksSource = tracksCandidates.map(parseTracksRequestedValue).find(Boolean) || null
   const shift = log.shift || log.Shift || matchedReq?.shift || ''
   const issuer = log.issuerName || log.Issuer_Name || log.issuer_name || matchedReq?.issuer_name || ''
   const targetMc = log.targetMachine || log.Target_Machine || matchedReq?.machine_mc || ''
@@ -286,8 +287,8 @@ export function sumNeedleLedger(logs = []) {
   let returned = 0
 
   for (const log of Array.isArray(logs) ? logs : []) {
-    const act = log?.actionType
-    const change = Math.abs(parseInt(log?.qtyChange, 10) || 0)
+    const act = log?.actionType || log?.Action_Type
+    const change = Math.abs(parseInt(log?.qtyChange ?? log?.Qty_Change, 10) || 0)
     if (!change) continue
 
     if (act === 'RETURN_SPARE') {
@@ -345,7 +346,7 @@ export function findVoidEntry(logs = [], logId) {
   const escaped = String(logId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const exactRefRe = new RegExp(`(?:\\[อ้างอิง\\s+${escaped}\\]|(?:^|[^A-Za-z0-9_-])${escaped}(?:$|[^A-Za-z0-9_-]))`)
   return (Array.isArray(logs) ? logs : []).find(
-    (l) => l?.actionType === VOID_ACTION_LABEL && exactRefRe.test(String(l?.remarks || ''))
+    (l) => (l?.actionType || l?.Action_Type) === VOID_ACTION_LABEL && exactRefRe.test(String(l?.remarks || l?.Remarks || ''))
   ) || null
 }
 
@@ -355,36 +356,39 @@ export function findVoidEntry(logs = [], logId) {
  * the original row is never deleted).
  */
 export function buildVoidLedgerEntry({ log = {}, set = {}, technician = '', reason = '', now = new Date() } = {}) {
-  const original = parseInt(log.qtyChange, 10) || 0
-  const currentBal = parseInt(set.quantity, 10) || 0
+  const original = parseInt(log.qtyChange ?? log.Qty_Change, 10) || 0
+  const currentBal = parseInt(set.quantity ?? set.Quantity, 10) || 0
   const rawReverseQty = -original
   const balanceAfter = Math.max(0, currentBal + rawReverseQty)
   const effectiveQtyChange = balanceAfter - currentBal
-  const originalId = log.logId || log.id || ''
+  const originalId = log.logId || log.Log_ID || log.id || ''
+  const origAction = log.actionType || log.Action_Type || ''
+  const setGrade = set.grade || set.Grade || ''
+  const setCond = set.conditionDetail || set.Condition_Detail || ''
   const stamp = now.getTime()
 
   return {
     id: `LOG-VOID-${stamp}-${Math.floor(Math.random() * 1000)}`,
     logId: `LOG-VOID-${stamp}-${Math.floor(Math.random() * 1000)}`,
-    setId: log.setId,
+    setId: log.setId || log.Set_ID,
     actionType: VOID_ACTION_LABEL,
     movementType: 'VOID',
-    oldGrade: set.grade || log.oldGrade || '',
-    newGrade: set.grade || log.newGrade || '',
-    conditionDetail: set.conditionDetail || log.conditionDetail || '',
+    oldGrade: setGrade || log.oldGrade || log.Old_Grade || '',
+    newGrade: setGrade || log.newGrade || log.New_Grade || '',
+    conditionDetail: setCond || log.conditionDetail || log.Condition_Detail || '',
     quantity: Math.abs(effectiveQtyChange),
     qtyChange: effectiveQtyChange,
     balanceAfter,
     dateAction: formatLocalDateYMD(now),
     technician,
-    remarks: `ยกเลิกรายการ "${log.actionType}" (${formatSignedQty(original)}) เหตุผล: ${reason || '-'} [อ้างอิง ${originalId}]`,
+    remarks: `ยกเลิกรายการ "${origAction}" (${formatSignedQty(original)}) เหตุผล: ${reason || '-'} [อ้างอิง ${originalId}]`,
     images: [],
-    stockDetail: log.stockDetail || 'PM',
-    targetMachine: log.targetMachine || '',
+    stockDetail: log.stockDetail || log.Stock_Detail || 'PM',
+    targetMachine: log.targetMachine || log.Target_Machine || '',
     sourceFrom: '',
     scrapReason: '',
     createdAt: now.toISOString(),
-    _void: { originalId, originalAction: log.actionType, originalQty: original, balanceAfter },
+    _void: { originalId, originalAction: origAction, originalQty: original, balanceAfter },
   }
 }
 

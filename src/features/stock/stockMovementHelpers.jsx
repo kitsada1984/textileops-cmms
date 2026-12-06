@@ -173,6 +173,9 @@ export function buildStockPayload(form = {}) {
   const dateObj = parseStockDateInput(dateInput)
   return {
     ...omitKeys(form, ['ImageUrl', 'Category']),
+    Qty_Before: toNumber(form.Qty_Before),
+    Qty_Change: toNumber(form.Qty_Change),
+    Qty_After: toNumber(form.Qty_After),
     Unit_Price: toNumber(form.Unit_Price),
     MC: form.MC || '',
     Machine_MC: form.MC || '',

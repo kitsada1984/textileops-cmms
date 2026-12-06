@@ -536,9 +536,9 @@ export default function NeedleStock() {
 
       if (q) {
         const matchedReq = matchSpareRequestForLedgerLog(log, spareRequests)
-        const { reqNo, tracksSource, issuer } = resolveSpareLedgerDisplayMeta(log, matchedReq)
+        const { reqNo, tracksSource, issuer, targetMc } = resolveSpareLedgerDisplayMeta(log, matchedReq)
         const tracksText = formatSpareTracksList(tracksSource).map((t) => t.text).join(' ')
-        const text = `${log.setId} ${log.targetMachine} ${log.technician} ${log.actionType} ${log.remarks} ${log.scrapReason} ${log.sourceFrom} ${reqNo} ${tracksText} ${issuer}`.toLowerCase()
+        const text = `${log.setId} ${targetMc} ${log.technician} ${log.actionType} ${log.remarks} ${log.scrapReason} ${log.sourceFrom} ${reqNo} ${tracksText} ${issuer}`.toLowerCase()
         if (!text.includes(q)) return false
       }
       return true

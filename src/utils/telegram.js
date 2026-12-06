@@ -25,7 +25,9 @@ export const loadTelegramSettings = () => {
 }
 
 export const saveTelegramSettings = (cfg) => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
+  } catch {}
 }
 
 export const loadTelegramSettingsDB = async () => {
@@ -52,7 +54,9 @@ export const saveTelegramSettingsDB = async (cfg) => {
   if (res?.error) {
     throw new Error(res.error.message || 'บันทึกการตั้งค่า Telegram ลงฐานข้อมูลไม่สำเร็จ')
   }
-  localStorage.setItem(STORAGE_KEY, payload)
+  try {
+    localStorage.setItem(STORAGE_KEY, payload)
+  } catch {}
 }
 
 // The old deployment host (Vercel + Supabase era). QR codes and notification
