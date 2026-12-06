@@ -29,6 +29,69 @@ export function restoreTechnicians(currentTechs = [], returnedTechs = []) {
   return Array.from(new Set([...current, ...returned]))
 }
 
+export function resolveInterruptionStartContext({
+  targetTask = null,
+  name = '',
+  explicitJobType = null,
+  interruptionLogId = null,
+  interruptionTargetInfo = null,
+  allJobs = [],
+} = {}) {
+  let targetJob = null
+  if (targetTask) {
+    if (targetTask.source === 'REPAIR_REQUEST') {
+      targetJob = targetTask
+    } else if (Array.isArray(allJobs)) {
+      targetJob = allJobs.find(
+        (j) =>
+          (j.id && j.id === targetTask.refId) ||
+          (j.Job_ID && j.Job_ID === targetTask.refId) ||
+          (j.WO_ID && j.WO_ID === targetTask.refId)
+      ) || targetTask.raw || null
+    }
+  }
+
+  let derivedTargetInfo = null
+  if (targetTask) {
+    const isRepairTarget = targetTask.source === 'REPAIR_REQUEST'
+    const parsedFromName = parseInterruptionTargetFromTitle(name)
+    derivedTargetInfo = {
+      reqId: isRepairTarget
+        ? (targetTask.reqId || targetTask.raw?.id || targetTask.refId || null)
+        : (parsedFromName.reqNo || null),
+      serial: isRepairTarget ? (targetTask.cylinder_serial || targetTask.raw?.cylinder_serial || null) : null,
+      mc: targetTask.mc || null,
+      targetJobId: targetTask.source === 'WORK_ORDER' ? (targetTask.refId || targetTask.woId || null) : null,
+      targetJobType: explicitJobType || targetTask.jobType || null,
+      ...(interruptionLogId ? { interruptionLogId } : {}),
+    }
+  } else if (interruptionLogId) {
+    const parsed = parseInterruptionTargetFromTitle(name)
+    derivedTargetInfo = {
+      reqId: parsed.reqNo || null,
+      mc: parsed.mc || null,
+      targetJobType: explicitJobType || null,
+      interruptionLogId,
+    }
+  } else if (interruptionTargetInfo) {
+    derivedTargetInfo = { ...interruptionTargetInfo }
+    if (explicitJobType && !derivedTargetInfo.targetJobType) {
+      derivedTargetInfo.targetJobType = explicitJobType
+    }
+  } else if (name) {
+    const parsed = parseInterruptionTargetFromTitle(name)
+    if (parsed.reqNo || parsed.mc || explicitJobType) {
+      derivedTargetInfo = {
+        reqId: parsed.reqNo,
+        mc: parsed.mc,
+        targetJobType: explicitJobType || null,
+      }
+    }
+  }
+
+  return { targetJob, derivedTargetInfo }
+}
+
 // Was `const handleStartInterruption = async (taskName) => {...}`.
 const inFlightInterruptionOps = new Set()
 
@@ -58,7 +121,7 @@ export async function startInterruption({
   onRepairChanged = null,
 }) {
   if (!interruptionJob || !canEdit) return
-  const lockKey = `start:${getInterruptionLockKey(interruptionJob)}`
+  const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   const name = (taskName || interruptionTaskName || '').trim()
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
@@ -137,16 +200,6 @@ export async function startInterruption({
     setInterruptionJob(updatedJob)
     setInterruptionTaskName('')
 
-    // Reverse sync source job status (e.g. IN_PROGRESS -> WAITING_TECH) to linked repair request
-    syncWorkOrderToRepairRequest(updatedJob, {
-      repairRequests,
-      repairsLoaded,
-      repairRequestApi,
-      onRepairChanged,
-    }).catch((err) => {
-      console.warn('[startInterruption] Reverse sync source job warning:', err)
-    })
-
     // If a target job (Work Order) from pending machines was selected, transfer pulled techs to it
     const isWorkOrderTarget = Boolean(
       targetJob &&
@@ -180,6 +233,17 @@ export async function startInterruption({
         console.warn('[startInterruption] Reverse sync target job warning:', err)
       })
     }
+
+    // Reverse sync source job status (e.g. IN_PROGRESS -> WAITING_TECH) to linked repair request
+    // only after both source and target Work Order saves succeed.
+    syncWorkOrderToRepairRequest(updatedJob, {
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((err) => {
+      console.warn('[startInterruption] Reverse sync source job warning:', err)
+    })
 
     // Auto-approve the target repair request ONLY if it exists and is still PENDING
     const targetReqId = newEntry.target_req_id
@@ -401,7 +465,7 @@ export async function stopInterruption({
   onRepairChanged = null,
 }) {
   if (!interruptionJob || !canEdit) return
-  const lockKey = `stop:${getInterruptionLockKey(interruptionJob)}:${logId || 'active'}`
+  const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   inFlightInterruptionOps.add(lockKey)
   const currentLogs = getJobInterruptions(interruptionJob)
@@ -453,8 +517,10 @@ export async function stopInterruption({
     }
   }
 
+  let sourceSaved = false
   try {
     await saveJob(updatedJob)
+    sourceSaved = true
     setInterruptionJob(updatedJob)
 
     // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
@@ -484,6 +550,10 @@ export async function stopInterruption({
     const actionNotice = returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
+    if (sourceSaved) {
+      await saveJob(interruptionJob).catch(() => {})
+      setInterruptionJob(interruptionJob)
+    }
     toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err.message)
   } finally {
     inFlightInterruptionOps.delete(lockKey)
@@ -509,7 +579,7 @@ export async function addManualInterruption({
   user,
 }) {
   if (!interruptionJob || !canEdit) return
-  const lockKey = `manual:${getInterruptionLockKey(interruptionJob)}`
+  const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   const name = interruptionTaskName.trim()
   const mins = parseInt(interruptionManualMins, 10)
@@ -572,7 +642,7 @@ export async function deleteInterruption({
   onRepairChanged = null,
 }) {
   if (!interruptionJob || !canDelete) return
-  const lockKey = `del:${getInterruptionLockKey(interruptionJob)}:${logId}`
+  const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   inFlightInterruptionOps.add(lockKey)
   const currentLogs = getJobInterruptions(interruptionJob)

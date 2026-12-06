@@ -142,7 +142,7 @@ function emitRepairTableChange(eventType, payload = {}) {
  */
 export async function createRepairRequest(rawPayload, options = {}) {
   const { cylinder = null, skipNotification = false } = options
-  const isEasy = rawPayload.repair_type === 'EASY' || rawPayload.status === 'APPROVED'
+  const isEasy = rawPayload.repair_type === 'EASY' || (rawPayload.repair_type !== 'COMPLEX' && rawPayload.status === 'APPROVED')
   const preparedPayload = isEasy
     ? {
         ...rawPayload,
@@ -375,10 +375,14 @@ function parseCommentJson(raw) {
   }
 }
 
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function matchesWoCode(wo, reqNoUpper, reqIdStr) {
   const woId = String(wo.WO_ID || wo.Job_ID || wo.wo_id || '').trim().toUpperCase()
   if (reqNoUpper && (woId === `WO-${reqNoUpper}` || woId === reqNoUpper)) return true
-  if (reqIdStr && woId === `WO-${reqIdStr}`) return true
+  if (reqIdStr && woId === `WO-${reqIdStr.toUpperCase()}`) return true
   return false
 }
 
@@ -389,10 +393,17 @@ function matchesWoCommentMeta(wo, reqNoUpper, reqIdStr) {
     const metaReqId = commentMeta.req_id != null ? String(commentMeta.req_id).trim() : ''
     if (reqNoUpper && metaReqNo === reqNoUpper) return true
     if (reqIdStr && metaReqId === reqIdStr) return true
+    return false
   }
   const rawComment = String(wo.Comment || '')
   if (!rawComment.includes('synced_from_repair')) return false
-  return Boolean((reqNoUpper && rawComment.toUpperCase().includes(reqNoUpper)) || (reqIdStr && rawComment.includes(`"req_id":${reqIdStr}`)))
+  const reqNoMatch = reqNoUpper
+    ? new RegExp(`"request_no"\\s*:\\s*"${escapeRegExp(reqNoUpper)}"`, 'i').test(rawComment)
+    : false
+  const reqIdMatch = reqIdStr
+    ? new RegExp(`"req_id"\\s*:\\s*"?${escapeRegExp(reqIdStr)}(?=["\\s,}])`).test(rawComment)
+    : false
+  return Boolean(reqNoMatch || reqIdMatch)
 }
 
 /**
@@ -421,7 +432,13 @@ async function resolveTargetRepairRecord(id, targetRecord, repairRequestApi) {
 
 async function deleteMatchingWorkOrders(workOrderApi, linkCriteria) {
   if (!workOrderApi || typeof workOrderApi.list !== 'function') return []
-  const allWOs = await workOrderApi.list()
+  let allWOs = []
+  try {
+    allWOs = await workOrderApi.list()
+  } catch (err) {
+    console.warn('[deleteRepairRequestCascade] Work order list warning:', err)
+    return []
+  }
   const matching = (Array.isArray(allWOs) ? allWOs : []).filter((wo) => isWorkOrderLinkedToRepair(wo, linkCriteria))
   if (typeof workOrderApi.delete !== 'function') return []
 
@@ -454,10 +471,10 @@ export async function deleteRepairRequestCascade(id, {
   const reqNo = record?.request_no || ''
   const reqId = record?.id ?? id ?? ''
 
-  const deletedWorkOrderIds = await deleteMatchingWorkOrders(workOrderApi, { reqNo, reqId })
   if (repairRequestApi && typeof repairRequestApi.delete === 'function') {
     await repairRequestApi.delete(id)
   }
+  const deletedWorkOrderIds = await deleteMatchingWorkOrders(workOrderApi, { reqNo, reqId })
 
   emitRepairTableChange('DELETE', { old: { id } })
   return { ok: true, deletedRepairId: id, deletedRequestNo: reqNo, deletedWorkOrderIds }
@@ -516,8 +533,31 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const repairHistory = parseStatusHistory(savedRecord)
   const woHistory = existingWo ? parseStatusHistory(existingWo) : []
   const mergedHistory = repairHistory.length >= woHistory.length ? repairHistory : woHistory
+  const clonedExistingMeta = existingMeta && typeof existingMeta === 'object' ? { ...existingMeta } : {}
+  if (!isClosed) {
+    delete clonedExistingMeta.net_working_hours
+    delete clonedExistingMeta.gross_duration_hours
+    delete clonedExistingMeta.sunday_duration_hours
+    delete clonedExistingMeta.lost_duration_hours
+    if (clonedExistingMeta._wo_meta && typeof clonedExistingMeta._wo_meta === 'object') {
+      const cleanedWoMeta = { ...clonedExistingMeta._wo_meta }
+      delete cleanedWoMeta.completed_by
+      delete cleanedWoMeta.working_duration_text
+      delete cleanedWoMeta.working_hours_decimal
+      delete cleanedWoMeta.gross_hours
+      delete cleanedWoMeta.off_shift_hours
+      delete cleanedWoMeta.sunday_hours
+      delete cleanedWoMeta.lost_hours
+      delete cleanedWoMeta.cancellation_reason
+      if (Object.keys(cleanedWoMeta).length > 0) {
+        clonedExistingMeta._wo_meta = cleanedWoMeta
+      } else {
+        delete clonedExistingMeta._wo_meta
+      }
+    }
+  }
   const extraComment = {
-    ...(existingMeta && typeof existingMeta === 'object' ? existingMeta : {}),
+    ...clonedExistingMeta,
     ...(Array.isArray(existingMeta?.daily_logs) && existingMeta.daily_logs.length > 0 ? { daily_logs: existingMeta.daily_logs } : {}),
     ...(Array.isArray(existingMeta?.interruption_logs) && existingMeta.interruption_logs.length > 0 ? { interruption_logs: existingMeta.interruption_logs } : {}),
     ...(mergedHistory.length > 0 ? { status_history: mergedHistory } : {}),

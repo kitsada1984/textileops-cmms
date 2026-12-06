@@ -423,12 +423,20 @@ async function releaseSourceRepair({
   }
 
   let updatedRecord = null
+  let updateError = null
   if (typeof updateRepairFn === 'function') {
-    const res = await updateRepairFn(targetId, patch).catch(() => null)
-    updatedRecord = res?.data || null
+    try {
+      const res = await updateRepairFn(targetId, patch)
+      updatedRecord = res?.data || null
+    } catch (err) {
+      updateError = err
+    }
   }
   if (!updatedRecord && repairRequestApi && typeof repairRequestApi.update === 'function') {
     updatedRecord = await repairRequestApi.update(targetId, patch)
+    updateError = null
+  } else if (!updatedRecord && updateError) {
+    throw updateError
   }
 
   const mergedRecord = {
@@ -585,11 +593,15 @@ async function releaseTransferredSources({
   onRepairChanged,
   updateRepairFn,
   syncRepairWoFn,
+  succeededWoTransfers = [],
+  succeededRepairTransfers = [],
 }) {
   await Promise.all(
-    workOrderTransfers.map(async ({ sourceJob, pulledTechs }) => {
+    workOrderTransfers.map(async (tr) => {
+      const { sourceJob, pulledTechs } = tr
       const updatedSourceJob = buildSourceWorkOrderReleasePayload(sourceJob, pulledTechs, { nowIso, updatedBy })
       await saveJob(updatedSourceJob)
+      succeededWoTransfers.push(tr)
 
       if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
         syncPMWorkOrderToMonthlySchedule(updatedSourceJob, cylinders).catch((e) => {
@@ -611,8 +623,9 @@ async function releaseTransferredSources({
   )
 
   await Promise.all(
-    repairTransfers.map(({ sourceRepair, pulledTechs }) =>
-      releaseSourceRepair({
+    repairTransfers.map(async (tr) => {
+      const { sourceRepair, pulledTechs } = tr
+      await releaseSourceRepair({
         sourceRepair,
         pulledTechs,
         nowIso,
@@ -622,7 +635,8 @@ async function releaseTransferredSources({
         updateRepairFn,
         syncRepairWoFn,
       })
-    )
+      succeededRepairTransfers.push(tr)
+    })
   )
 }
 
@@ -644,8 +658,9 @@ export async function saveEditJob({
   try {
     const payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
+    const wasCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
 
-    if (isCompleted && !canUserCompleteJob(editJob, user)) {
+    if (isCompleted && !wasCompleted && !canUserCompleteJob(editJob, user)) {
       toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(editJob, user))
       return
     }
@@ -663,8 +678,6 @@ export async function saveEditJob({
       : { workOrderTransfers: [], repairTransfers: [] }
 
     if (workOrderTransfers.length > 0 || repairTransfers.length > 0) {
-      releasedWoTransfers = workOrderTransfers
-      releasedRepairTransfers = repairTransfers
       await releaseTransferredSources({
         workOrderTransfers,
         repairTransfers,
@@ -679,6 +692,8 @@ export async function saveEditJob({
         onRepairChanged,
         updateRepairFn,
         syncRepairWoFn,
+        succeededWoTransfers: releasedWoTransfers,
+        succeededRepairTransfers: releasedRepairTransfers,
       })
       transfersReleased = true
     }
@@ -712,8 +727,8 @@ export async function saveEditJob({
     setEditModalOpen(false)
     setEditJob(null)
   } catch (err) {
-    if (transfersReleased) {
-      // Roll back released source jobs/repairs if target job save failed
+    if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
+      // Roll back any already-committed source jobs/repairs if a transfer or target save failed
       for (const tr of releasedWoTransfers) {
         if (tr?.sourceJob) {
           await saveJob(tr.sourceJob).catch(() => {})
@@ -721,15 +736,15 @@ export async function saveEditJob({
       }
       for (const tr of releasedRepairTransfers) {
         if (tr?.sourceRepair) {
+          const origProb = tr.sourceRepair.raw_problem_description ?? tr.sourceRepair.problem_description
+          const repairTargetId = tr.sourceRepair.id ?? tr.sourceRepair._id ?? tr.sourceRepair.request_no
           const origPatch = {
             status: tr.sourceRepair.status,
             technician_name: tr.sourceRepair.technician_name || '',
             approval_notes: tr.sourceRepair.approval_notes || '',
-            ...(tr.sourceRepair.problem_description !== undefined
-              ? { problem_description: tr.sourceRepair.problem_description }
-              : {}),
+            ...(origProb !== undefined ? { problem_description: origProb } : {}),
           }
-          await (updateRepairFn || updateRepairRequest)(tr.sourceRepair.id, origPatch, { skipNotification: true }).catch(() => {})
+          await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, { skipNotification: true }).catch(() => {})
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: tr.sourceRepair, woSyncAction: 'none' })
           }

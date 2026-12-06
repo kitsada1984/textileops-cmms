@@ -144,7 +144,7 @@ export function MonthlyTaskDetailModal({ task, onClose, onNavigateToTask }) {
               <div>
                 <span className="text-[10px] text-slate-400 block">วันจบงาน:</span>
                 <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {task.endDate || 'กำลังทำ'}
+                  {task.endDate || (task.isCancelled ? 'ยกเลิก' : task.isCompleted ? '—' : 'กำลังทำ')}
                 </span>
               </div>
             </div>

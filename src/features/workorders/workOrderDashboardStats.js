@@ -692,7 +692,11 @@ export function filterTrackingRows(tasks = [], { selectedMonth = null, displayYe
     if (selectedMonth && (t.month !== selectedMonth || (displayYear && t.year !== displayYear))) {
       return false
     }
-    if (statusFilter && t.status !== statusFilter) return false
+    if (Array.isArray(statusFilter)) {
+      if (statusFilter.length > 0 && !statusFilter.includes(t.status)) return false
+    } else if (statusFilter && t.status !== statusFilter) {
+      return false
+    }
     if (quickChip === 'PENDING_OR_OVERDUE') return t.isActive || t.sla.isOverdue
     if (quickChip === 'REPAIR_REQUEST') return t.isFromRepair || t.source === 'REPAIR_REQUEST'
     if (quickChip === 'COMPLETED') return t.isCompleted

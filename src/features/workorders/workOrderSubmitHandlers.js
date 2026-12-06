@@ -282,6 +282,8 @@ export async function completeJob({
   }
 }
 
+const inFlightQuickStatus = new Set()
+
 // Was `const handleQuickStatusChange = async (job, nextStatusCode) => {...}`.
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
@@ -302,9 +304,13 @@ export async function quickStatusChange({
     return
   }
 
+  const lockKey = String(job.id || job._id || job.Job_ID || job.WO_ID || '')
+  if (lockKey && inFlightQuickStatus.has(lockKey)) return
+  if (lockKey) inFlightQuickStatus.add(lockKey)
+
   try {
     const existingTechs = parseAssignedTechList(job.Technicians || job.Tech || '')
-    if (currentMeta.value === 'WAITING_TECH' && nextMeta.value === 'IN_PROGRESS' && existingTechs.length === 0) {
+    if (!currentMeta.isCompleted && nextMeta.value === 'IN_PROGRESS' && existingTechs.length === 0) {
       toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
       return
     }
@@ -344,5 +350,7 @@ export async function quickStatusChange({
     })
   } catch (err) {
     toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
+  } finally {
+    if (lockKey) inFlightQuickStatus.delete(lockKey)
   }
 }

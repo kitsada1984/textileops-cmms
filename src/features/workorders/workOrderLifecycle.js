@@ -14,7 +14,7 @@ export function useDefaultTabSync(defaultTab, setCurrentTab) {
 }
 
 // Was the `// Deep Link support` effect.
-export function useDeepLinkSearch(setSearch) {
+export function useDeepLinkSearch(setSearch, setStatusFilters) {
   useEffect(() => {
     try {
       if (typeof window !== 'undefined' && window.location?.search) {
@@ -22,6 +22,9 @@ export function useDeepLinkSearch(setSearch) {
         const jobParam = params.get('job') || params.get('wo') || params.get('id')
         if (jobParam) {
           setSearch(jobParam)
+          if (typeof setStatusFilters === 'function') {
+            setStatusFilters([])
+          }
         }
       }
     } catch {}

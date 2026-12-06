@@ -179,7 +179,9 @@ function DashboardStatusPipeline({ statusCounts, statusFilter, onToggleStatus })
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
         {DASHBOARD_STATUS_OPTIONS.map((opt) => {
           const count = statusCounts?.[opt.value] || 0
-          const isSelected = statusFilter === opt.value
+          const isSelected = Array.isArray(statusFilter)
+            ? statusFilter.includes(opt.value)
+            : statusFilter === opt.value
           return (
             <button
               key={opt.value}
@@ -723,7 +725,7 @@ export function WorkOrdersDashboard({
 
       <DashboardStatusPipeline
         statusCounts={activeSummary.statusCounts}
-        statusFilter={statusFilters.length === 1 ? statusFilters[0] : ''}
+        statusFilter={statusFilters}
         onToggleStatus={toggleStatusFilter}
       />
 
@@ -733,7 +735,7 @@ export function WorkOrdersDashboard({
         selectedMonth={selectedMonth}
         onSelectMonth={setSelectedMonth}
         summary={activeSummary}
-        selectedType={typeFilters.length === 1 ? typeFilters[0] : 'ALL'}
+        selectedType={typeFilters.length > 0 ? typeFilters : 'ALL'}
         onSelectType={(t) => {
           if (t === 'ALL') clearTypeFilters()
           else toggleTypeFilter(t)
@@ -749,7 +751,7 @@ export function WorkOrdersDashboard({
         displayYear={selectedMonth ? displayYear : (preset === 'ALL_TIME' ? null : displayYear)}
         selectedMonth={selectedMonth}
         selectedMonthLabel={selectedMonthLabel}
-        statusFilter={statusFilters.length === 1 ? statusFilters[0] : ''}
+        statusFilter={statusFilters}
         onClearMonth={() => setSelectedMonth(null)}
         onClearStatusFilter={clearStatusFilters}
         onNavigateToTask={onNavigateToTask}

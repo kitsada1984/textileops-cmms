@@ -66,6 +66,7 @@ export function buildRepairWorkOrderPayload({
     ProblemCause: record.problem_cause || record.ProblemCause || '',
     LastUpdated: new Date().toISOString(),
     Comment: JSON.stringify({
+      ...extraComment,
       synced_from_repair: true,
       request_no: reqNo,
       req_id: record.id,
@@ -73,7 +74,6 @@ export function buildRepairWorkOrderPayload({
       title: design ? `ซ่อมเครื่อง ${machine} (ลาย ${design})` : `งานแจ้งซ่อม ${reqNo} (เครื่อง ${machine})`,
       parts_used: record.parts_used || '',
       working_duration_hours: durationHours,
-      ...extraComment,
     }),
   }
 

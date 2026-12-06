@@ -3,6 +3,7 @@ import Modal from '../../components/ui/Modal'
 import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
+import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
 
 // Daily-progress modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], canEdit = true, canDelete = true, canEditDate = true, user = null }) {
@@ -24,7 +25,11 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
         return (
           <Modal
             open={dailyLogModalOpen}
-            onClose={() => setDailyLogModalOpen(false)}
+            onClose={() => {
+              if (!dailyLogSubmitting && !cancellingJobSubmitting) {
+                setDailyLogModalOpen(false)
+              }
+            }}
             title={`อัปเดตความคืบหน้างานประจำวัน • ${jobIdDisplay}`}
           >
             <div className="space-y-4 text-xs">
@@ -196,11 +201,15 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                   </div>
                   <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                     {(() => {
+                      const linkedRepair = (repairRequests || []).find((r) =>
+                        isWorkOrderLinkedToRepair(currentJob, { reqNo: r?.request_no, reqId: r?.id || r?._id })
+                      )
                       const availMap = buildTechnicianAvailabilityMap({
                         technicians,
                         allJobs,
                         repairRequests,
                         currentJobId: currentJob.id || currentJob.WO_ID || currentJob.wo_id,
+                        currentRepairId: linkedRepair?.id || linkedRepair?._id || linkedRepair?.request_no || null,
                       })
                       const originalTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
                       return technicians.filter((t) => t.Status !== 'INACTIVE').map((t, i) => {

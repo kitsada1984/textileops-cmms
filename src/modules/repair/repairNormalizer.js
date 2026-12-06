@@ -28,6 +28,9 @@ export function normalizeRepairRecord(row) {
   let statusHistory = Array.isArray(row.status_history) ? row.status_history : []
   let rawProb = String(row.problem_description || '')
   let cleanProb = rawProb
+  const preservedRawProb = rawProb.includes('<!--PROD:')
+    ? rawProb
+    : (row.raw_problem_description || rawProb)
 
   // 1. Try extracting from JSON metadata comment: <!--PROD:{"Design":"...","KI":"...","roll_no":"...","repair_type":"..."}-->
   const jsonMatch = rawProb.match(/<!--PROD:(\{.*?\})-->/)
@@ -70,7 +73,7 @@ export function normalizeRepairRecord(row) {
     ProblemCause: cause,
     ...(statusHistory.length > 0 ? { status_history: statusHistory } : {}),
     problem_description: cleanProb || (rawProb.includes('<!--PROD:') ? '' : rawProb),
-    raw_problem_description: rawProb,
+    raw_problem_description: preservedRawProb,
   }
 }
 

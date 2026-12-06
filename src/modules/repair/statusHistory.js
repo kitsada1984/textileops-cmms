@@ -237,6 +237,51 @@ export function encodeInterruptionLogsIntoWorkOrderComment(rawComment, logs) {
   return baseText ? `${baseText}\n${tag}` : tag
 }
 
+const DAILY_LOGS_TAG_RE = /<!--DAILY_LOGS:(\[[\s\S]*?\])-->/g
+
+export function stripDailyLogsTag(text) {
+  if (typeof text !== 'string') return text
+  return text.replace(DAILY_LOGS_TAG_RE, '').trim()
+}
+
+export function extractDailyLogsFromTag(text) {
+  if (typeof text !== 'string') return null
+  const match = text.match(/<!--DAILY_LOGS:(\[[\s\S]*?\])-->/)
+  if (!match) return null
+  try {
+    const parsed = JSON.parse(match[1])
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function encodeDailyLogsIntoWorkOrderComment(rawComment, logs) {
+  if (!Array.isArray(logs)) return rawComment
+  const str = typeof rawComment === 'string' ? rawComment : ''
+  const trimmed = str.trim()
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const next = { ...parsed }
+        if (logs.length > 0) {
+          next.daily_logs = logs
+        } else {
+          delete next.daily_logs
+        }
+        return JSON.stringify(next)
+      }
+    } catch {}
+  }
+
+  const baseText = stripDailyLogsTag(str)
+  if (logs.length === 0) return baseText
+  const tag = `<!--DAILY_LOGS:${JSON.stringify(logs)}-->`
+  return baseText ? `${baseText}\n${tag}` : tag
+}
+
 const WO_META_TAG_RE = /<!--WO_META:(\{[\s\S]*?\})-->/g
 
 export function stripWoMetaTag(text) {
@@ -378,7 +423,16 @@ export function computeStatusDurations(
       {
         status: canonicalCurrent,
         start_at: fallbackStartIso,
-        end_at: isFinishedStatusValue(canonicalCurrent) ? (recordOrHistory?.EndTimestamp || recordOrHistory?.completed_at || nowIso) : null,
+        end_at: isFinishedStatusValue(canonicalCurrent)
+          ? (
+              recordOrHistory?.EndTimestamp ||
+              recordOrHistory?.DateEnd ||
+              recordOrHistory?.completed_at ||
+              recordOrHistory?.updated_at ||
+              recordOrHistory?.approved_at ||
+              nowIso
+            )
+          : null,
       },
     ]
   }

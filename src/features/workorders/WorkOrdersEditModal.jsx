@@ -229,7 +229,8 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                   className="select font-semibold"
                 >
                   {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
-                    const isLocked = opt.value === 'COMPLETED' && user && !canUserCompleteJob(editJob, user)
+                    const wasAlreadyCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
+                    const isLocked = opt.value === 'COMPLETED' && !wasAlreadyCompleted && user && !canUserCompleteJob(editJob, user)
                     return (
                       <option key={opt.value} value={opt.value} disabled={isLocked}>
                         {opt.fullLabel} {isLocked ? '(🔒 ล็อกสิทธิ์จบงาน)' : ''}

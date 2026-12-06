@@ -31,6 +31,7 @@ export function WorkOrdersInterruptionModal({
   QUICK_INTERRUPTION_PRESETS = [],
   allJobs = [],
   technicians = [],
+  repairRequests: parentRepairRequests = null,
   onOpenCreateWorkOrder,
   canEdit = true,
   canDelete = true,
@@ -40,12 +41,29 @@ export function WorkOrdersInterruptionModal({
   onCloseModal = null,
 }) {
   const [activeTab, setActiveTab] = useState('presets')
-  const [repairRequests, setRepairRequests] = useState([])
+  const [localRepairRequests, setLocalRepairRequests] = useState([])
   const [selectedTechs, setSelectedTechs] = useState([])
   const [selectedPendingTask, setSelectedPendingTask] = useState(null)
   const [approvingId, setApprovingId] = useState(null)
   const [presetJobType, setPresetJobType] = useState('AUTO')
   const prevOpenRef = useRef(false)
+
+  const repairRequests = useMemo(() => {
+    if (Array.isArray(parentRepairRequests) && parentRepairRequests.length > 0) {
+      if (localRepairRequests.length === 0) return parentRepairRequests
+      const byId = new Map()
+      localRepairRequests.forEach((r) => {
+        const k = String(r?.id || r?._id || r?.request_no || '')
+        if (k) byId.set(k, r)
+      })
+      parentRepairRequests.forEach((r) => {
+        const k = String(r?.id || r?._id || r?.request_no || '')
+        if (k) byId.set(k, r)
+      })
+      return Array.from(byId.values())
+    }
+    return localRepairRequests
+  }, [parentRepairRequests, localRepairRequests])
 
   const liveJob = useMemo(() => {
     if (!interruptionJob) return null
@@ -75,7 +93,7 @@ export function WorkOrdersInterruptionModal({
         approved_at: new Date().toISOString(),
       })
       const updatedReq = res?.data || { ...req, status: 'APPROVED', technician_name: techName }
-      setRepairRequests((prev) =>
+      setLocalRepairRequests((prev) =>
         prev.map((r) =>
           r.id === req.id || r.request_no === req.request_no
             ? { ...r, ...updatedReq }
@@ -115,7 +133,7 @@ export function WorkOrdersInterruptionModal({
       RepairRequestAPI.list()
         .then((res) => {
           if (active && Array.isArray(res)) {
-            setRepairRequests(res)
+            setLocalRepairRequests(res)
           }
         })
         .catch(() => {})
@@ -163,7 +181,10 @@ export function WorkOrdersInterruptionModal({
         const triggerStart = (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
           if (handleStartInterruption) {
-            const explicitType = extraOptions?.targetJobType || (presetJobType !== 'AUTO' ? presetJobType : undefined)
+            const hasExplicitTask = Boolean(extraOptions && 'targetTask' in extraOptions && extraOptions.targetTask)
+            const explicitType =
+              extraOptions?.targetJobType ||
+              (!hasExplicitTask && presetJobType !== 'AUTO' ? presetJobType : undefined)
             const resolvedTargetTask = extraOptions && 'targetTask' in extraOptions ? extraOptions.targetTask : selectedPendingTask
             return handleStartInterruption(title, {
               selectedTechs,

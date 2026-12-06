@@ -385,4 +385,76 @@ describe('RepairRequests characterization', () => {
       expect(createRepairRequest).not.toHaveBeenCalled()
     })
   })
+
+  it('C4 & C5: clears stale completion duration hours on reopen and blocks resuming a paused COMPLEX repair when its tech is busy on another machine', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-paused',
+            request_no: 'REQ-PAUSED',
+            status: 'WAITING_PARTS',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-P1',
+            machine_mc: 'MC-01',
+            technician_name: 'ช่างไม่ว่าง',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+          {
+            id: 'r-reopen',
+            request_no: 'REQ-REOPEN',
+            status: 'COMPLETED',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-R1',
+            machine_mc: 'MC-02',
+            technician_name: 'ช่างว่าง',
+            completed_at: '2026-06-02T12:00:00Z',
+            completed_by: 'ช่างว่าง',
+            gross_duration_hours: 12,
+            sunday_duration_hours: 2,
+            lost_duration_hours: 1,
+            net_working_hours: 9,
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[
+          { Name: 'ช่างไม่ว่าง', Status: 'ACTIVE' },
+          { Name: 'ช่างว่าง', Status: 'ACTIVE' },
+        ]}
+        passedJobs={[
+          { id: 'w-other', Job_ID: 'JOB-OTHER', MC: 'MC-99', Status: 'IN_PROGRESS', Technicians: 'ช่างไม่ว่าง' },
+        ]}
+      />
+    )
+
+    // 1. Resuming paused COMPLEX repair via quick dropdown is blocked when tech is busy elsewhere
+    const pausedRows = await screen.findAllByText('REQ-PAUSED')
+    fireEvent.click(pausedRows[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'IN_PROGRESS' } })
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+
+    // 2. Reopening COMPLETED repair clears stale duration metrics alongside completed_at/completed_by
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+    const reopenRows = await screen.findAllByText('REQ-REOPEN')
+    fireEvent.click(reopenRows[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-reopen',
+        expect.objectContaining({
+          status: 'IN_PROGRESS',
+          completed_at: null,
+          completed_by: null,
+          gross_duration_hours: null,
+          sunday_duration_hours: null,
+          lost_duration_hours: null,
+          net_working_hours: null,
+        })
+      )
+    })
+  })
 })

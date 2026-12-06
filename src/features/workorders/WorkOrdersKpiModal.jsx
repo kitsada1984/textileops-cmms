@@ -1,9 +1,27 @@
+import { useEffect, useRef } from 'react'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Quick KPI-settings modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpiModalOpen, handleSaveKpiSettings }) {
+  const wasOpenRef = useRef(false)
+  const snapshotRef = useRef(null)
+
+  useEffect(() => {
+    if (kpiModalOpen && !wasOpenRef.current) {
+      snapshotRef.current = { ...draftKpi }
+    }
+    wasOpenRef.current = Boolean(kpiModalOpen)
+  }, [kpiModalOpen, draftKpi])
+
+  const handleCancel = () => {
+    if (snapshotRef.current) {
+      setDraftKpi(snapshotRef.current)
+    }
+    setKpiModalOpen(false)
+  }
+
   const handleInputChange = (key) => (e) => {
     setDraftKpi({ ...draftKpi, [key]: e.target.value })
   }
@@ -15,7 +33,7 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
       {kpiModalOpen && (
         <Modal
           open={kpiModalOpen}
-          onClose={() => setKpiModalOpen(false)}
+          onClose={handleCancel}
           title="ปรับแต่งเป้าหมาย KPI SLA แต่ละประเภทงาน"
         >
           <div className="space-y-4 text-xs">
@@ -90,7 +108,7 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setKpiModalOpen(false)}
+                onClick={handleCancel}
                 className="btn-outline"
               >
                 ยกเลิก

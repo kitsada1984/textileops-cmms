@@ -598,7 +598,7 @@ export function WorkOrdersMonthlyScheduleView({
                                 width: 'calc(100% - 4px)',
                               }}
                               onClick={() => setSelectedTaskKey(selectedTaskKey === task.key ? null : task.key)}
-                              title={`${task.code} (${task.mc}) | เริ่ม: ${task.startDate || '-'} → จบ: ${task.endDate || 'กำลังทำ'} | ${task.statusMeta?.label}`}
+                              title={`${task.code} (${task.mc}) | เริ่ม: ${task.startDate || '-'} → จบ: ${task.endDate || (task.isCancelled ? 'ยกเลิก' : task.isCompleted ? '—' : 'กำลังทำ')} | ${task.statusMeta?.label}`}
                               className={`absolute z-5 h-[26px] rounded-lg px-2 flex items-center justify-between font-bold text-[10.5px] cursor-pointer transition-all hover:scale-[1.01] hover:shadow-md overflow-hidden ${getBarGradient(task)}`}
                             >
                               <div className="flex items-center gap-1.5 truncate">
@@ -682,7 +682,7 @@ export function WorkOrdersMonthlyScheduleView({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 font-mono">
-                          {task.startDate || '-'} → {task.endDate || 'กำลังทำ'}
+                          {task.startDate || '-'} → {task.endDate || (task.isCancelled ? 'ยกเลิก' : task.isCompleted ? '—' : 'กำลังทำ')}
                         </td>
                         <td className="py-2.5 px-3">
                           {task.technicians || 'ยังไม่ระบุ'}

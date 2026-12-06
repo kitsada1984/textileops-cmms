@@ -8,12 +8,15 @@ import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours
 import {
   encodeStatusHistoryIntoWorkOrderComment,
   encodeInterruptionLogsIntoWorkOrderComment,
+  encodeDailyLogsIntoWorkOrderComment,
   encodeWoMetaIntoWorkOrderComment,
   parseStatusHistory,
   parseInterruptionLogs,
   parseWoMeta,
+  extractDailyLogsFromTag,
   stripStatusHistTag,
   stripInterruptionLogsTag,
+  stripDailyLogsTag,
   stripWoMetaTag,
   isCompletedStatusValue,
   isCancelledStatusValue,
@@ -138,6 +141,7 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     delete next.off_shift_hours
     delete next.sunday_hours
     delete next.lost_hours
+    delete next.cancellation_reason
   } else {
     if (item.CompletedBy) next.completed_by = String(item.CompletedBy).trim()
     if (item.WorkingDurationText) next.working_duration_text = String(item.WorkingDurationText)
@@ -156,9 +160,28 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     if (typeof item.LostDurationHours === 'number' && Number.isFinite(item.LostDurationHours)) {
       next.lost_hours = item.LostDurationHours
     }
+    if (isCancelled && item.CancellationReason && String(item.CancellationReason).trim()) {
+      next.cancellation_reason = String(item.CancellationReason).trim()
+    } else if (!isCancelled && item.Status !== undefined) {
+      delete next.cancellation_reason
+    }
   }
 
   return next
+}
+
+function parseDailyLogsArray(raw) {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      let parsed = JSON.parse(raw)
+      if (typeof parsed === 'string') parsed = JSON.parse(parsed)
+      return Array.isArray(parsed) ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 export function encodeWorkOrderForDb(item = {}) {
@@ -168,6 +191,10 @@ export function encodeWorkOrderForDb(item = {}) {
   const rawLogs = Array.isArray(Interruption_Logs)
     ? Interruption_Logs
     : (Array.isArray(interruption_logs) ? interruption_logs : null)
+  const hasDailyLogsField = item.DailyLogs !== undefined || item.daily_logs !== undefined || item.dailyLogs !== undefined
+  const dailyLogsArr = hasDailyLogsField
+    ? parseDailyLogsArray(item.DailyLogs ?? item.daily_logs ?? item.dailyLogs)
+    : null
 
   let encodedComment = rest.Comment ?? rest.Detail ?? ''
   let commentModified = false
@@ -178,6 +205,13 @@ export function encodeWorkOrderForDb(item = {}) {
   if (rawLogs !== null) {
     encodedComment = encodeInterruptionLogsIntoWorkOrderComment(encodedComment, rawLogs)
     commentModified = true
+  }
+  if (dailyLogsArr !== null) {
+    const nextWithDaily = encodeDailyLogsIntoWorkOrderComment(encodedComment, dailyLogsArr)
+    if (nextWithDaily !== encodedComment) {
+      encodedComment = nextWithDaily
+      commentModified = true
+    }
   }
 
   const woMeta = buildWoMetaFromItem(item, encodedComment)
@@ -203,28 +237,38 @@ export function decodeWorkOrderFromDb(row = {}) {
   const interruptionLogs = parseInterruptionLogs(row)
   const woMeta = parseWoMeta(row)
   const rawComment = row.Comment
+  const taggedDailyLogs = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+    ? extractDailyLogsFromTag(rawComment)
+    : null
   const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
+    ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
 
   const resolvedRollNo = row.RollNo ?? row.roll_no ?? woMeta?.roll_no
   const resolvedCreatedBy = row.CreatedBy || row.created_by || row.Requester || woMeta?.created_by
   const resolvedCompletedBy = row.CompletedBy || woMeta?.completed_by
+  const resolvedCancellationReason = row.CancellationReason || woMeta?.cancellation_reason
   const resolvedWorkingDurationText = row.WorkingDurationText ?? woMeta?.working_duration_text
   const resolvedWorkingHours = row.WorkingHoursDecimal ?? woMeta?.working_hours_decimal
   const resolvedGrossHours = row.GrossDurationHours ?? woMeta?.gross_hours
   const resolvedOffShiftHours = row.OffShiftDurationHours ?? woMeta?.off_shift_hours
   const resolvedSundayHours = row.SundayDurationHours ?? woMeta?.sunday_hours
   const resolvedLostHours = row.LostDurationHours ?? woMeta?.lost_hours
+  const hasExistingDailyLogs = Boolean(row.DailyLogs || row.daily_logs || row.dailyLogs)
+  const hydratedDailyLogsJson = !hasExistingDailyLogs && Array.isArray(taggedDailyLogs) && taggedDailyLogs.length > 0
+    ? JSON.stringify(taggedDailyLogs)
+    : null
 
   return {
     ...row,
     ...(cleanComment !== rawComment ? { Comment: cleanComment } : {}),
     ...(history.length > 0 ? { StatusHistory: history } : {}),
     ...(interruptionLogs.length > 0 ? { Interruption_Logs: interruptionLogs } : {}),
+    ...(hydratedDailyLogsJson ? { DailyLogs: hydratedDailyLogsJson, daily_logs: hydratedDailyLogsJson } : {}),
     ...(resolvedRollNo !== undefined && resolvedRollNo !== '' ? { RollNo: resolvedRollNo, roll_no: resolvedRollNo } : {}),
     ...(resolvedCreatedBy ? { CreatedBy: resolvedCreatedBy } : {}),
     ...(resolvedCompletedBy ? { CompletedBy: resolvedCompletedBy } : {}),
+    ...(resolvedCancellationReason ? { CancellationReason: resolvedCancellationReason } : {}),
     ...(resolvedWorkingDurationText !== undefined && resolvedWorkingDurationText !== '' ? { WorkingDurationText: resolvedWorkingDurationText } : {}),
     ...(typeof resolvedWorkingHours === 'number' ? { WorkingHoursDecimal: resolvedWorkingHours } : {}),
     ...(typeof resolvedGrossHours === 'number' ? { GrossDurationHours: resolvedGrossHours } : {}),

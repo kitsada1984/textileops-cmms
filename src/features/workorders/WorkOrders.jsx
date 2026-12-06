@@ -16,7 +16,7 @@ export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStat
 import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, togglePersistedOpen, getJobYear } from './workOrderFilters.js'
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
-import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption } from './workOrderInterruptionHandlers.js'
+import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
@@ -166,6 +166,8 @@ export function matchesWorkOrderStatusFilter(jobStatus, filterValue = 'ALL') {
  * Supports: 'ALL' or empty (matches all), specific causes ('คน', 'เครื่องจักร', 'วัตถุดิบ'),
  * or 'UNSPECIFIED' (matches empty or unassigned cause).
  */
+const KNOWN_PROBLEM_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
+
 export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
   if (!filterVal || filterVal === 'ALL') return true
   const c = String(jobCause || '').trim()
@@ -173,12 +175,12 @@ export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
     const list = Array.isArray(filterVal) ? filterVal : Array.from(filterVal)
     if (list.length === 0 || list.includes('ALL')) return true
     return list.some((f) => {
-      if (f === 'UNSPECIFIED') return !c
+      if (f === 'UNSPECIFIED') return !KNOWN_PROBLEM_CAUSES.has(c)
       return c === f
     })
   }
   if (filterVal === 'UNSPECIFIED') {
-    return !c
+    return !KNOWN_PROBLEM_CAUSES.has(c)
   }
   return c === filterVal
 }
@@ -528,7 +530,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   // Deep Link support (?job=JOB-XXXX or ?wo=JOB-XXXX)
-  useDeepLinkSearch(setSearch)
+  useDeepLinkSearch(setSearch, setStatusFilters)
 
   // New Work Order Form State
   const [mc, setMc] = useState('')
@@ -643,44 +645,14 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       interruptionLogId = taskNameOrOptions.interruptionLogId || null
     }
 
-    let targetJob = null
-    if (targetTask && targetTask.source !== 'REPAIR_REQUEST' && allJobs) {
-      targetJob = allJobs.find(
-        (j) =>
-          (j.id && j.id === targetTask.refId) ||
-          (j.Job_ID && j.Job_ID === targetTask.refId) ||
-          (j.WO_ID && j.WO_ID === targetTask.refId)
-      ) || targetTask.raw || null
-    }
-
-    let derivedTargetInfo = interruptionTargetInfo ? { ...interruptionTargetInfo } : null
-    if (!derivedTargetInfo && targetTask) {
-      derivedTargetInfo = {
-        reqId: targetTask.reqId || targetTask.raw?.id || (targetTask.source === 'REPAIR_REQUEST' ? targetTask.refId : null) || null,
-        serial: targetTask.cylinder_serial || targetTask.raw?.cylinder_serial || null,
-        mc: targetTask.mc || null,
-        targetJobId: targetTask.source === 'WORK_ORDER' ? (targetTask.refId || targetTask.woId || null) : null,
-        targetJobType: explicitJobType || targetTask.jobType || null,
-      }
-    }
-    if (!derivedTargetInfo && name) {
-      const parsed = parseInterruptionTargetFromTitle(name)
-      if (parsed.reqNo || parsed.mc || explicitJobType || interruptionLogId) {
-        derivedTargetInfo = {
-          reqId: parsed.reqNo,
-          mc: parsed.mc,
-          targetJobType: explicitJobType || null,
-          ...(interruptionLogId ? { interruptionLogId } : {}),
-        }
-      }
-    } else if (derivedTargetInfo) {
-      if (explicitJobType && !derivedTargetInfo.targetJobType) {
-        derivedTargetInfo.targetJobType = explicitJobType
-      }
-      if (interruptionLogId && !derivedTargetInfo.interruptionLogId) {
-        derivedTargetInfo.interruptionLogId = interruptionLogId
-      }
-    }
+    const { targetJob, derivedTargetInfo } = resolveInterruptionStartContext({
+      targetTask,
+      name,
+      explicitJobType,
+      interruptionLogId,
+      interruptionTargetInfo,
+      allJobs,
+    })
 
     const currentIntJob = interruptionJob ? resolveDailyLogJob(allJobs, interruptionJob) : null
     const startedLogId = await startInterruption({
@@ -1613,7 +1585,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} />
 
       {/* 6. Interruption & Lost Time Modal */}
-        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} onCloseModal={() => setInterruptionTargetInfo(null)} />
+        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} repairRequests={repairRequests} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} onCloseModal={() => setInterruptionTargetInfo(null)} />
 
       {/* 5. Print A4 PDF Report Modal */}
       <WorkOrdersPrintModal printModalOpen={printModalOpen} printJob={printJob} setPrintModalOpen={setPrintModalOpen} />

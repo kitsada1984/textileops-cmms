@@ -33,6 +33,8 @@ export const DASHBOARD_FILTER_STATUS_OPTIONS = [
   { value: 'IN_PROGRESS', label: 'กำลังทำ', icon: '🔵', activeClass: 'bg-amber-600 text-white border-amber-600 shadow-xs' },
   { value: 'WAITING_TECH', label: 'รอช่าง', icon: '🟠', activeClass: 'bg-orange-600 text-white border-orange-600 shadow-xs' },
   { value: 'WAITING_PARTS', label: 'รออะไหล่', icon: '🟣', activeClass: 'bg-purple-600 text-white border-purple-600 shadow-xs' },
+  { value: 'WAITING_SUMMARY', label: 'รอสรุป', icon: '📋', activeClass: 'bg-blue-600 text-white border-blue-600 shadow-xs' },
+  { value: 'WAITING_DYE_TEST', label: 'รอเทส-ย้อม', icon: '🧪', activeClass: 'bg-teal-600 text-white border-teal-600 shadow-xs' },
   { value: 'COMPLETED', label: 'เสร็จสิ้น', icon: '🟢', activeClass: 'bg-emerald-600 text-white border-emerald-600 shadow-xs' },
   { value: 'CANCELLED', label: 'ยกเลิก', icon: '⚪', activeClass: 'bg-slate-600 text-white border-slate-600 shadow-xs' },
 ]
@@ -190,8 +192,12 @@ export default function WorkOrdersDashboardFilterCards({
             <button
               type="button"
               onClick={() => {
-                setDateFrom?.('')
-                setDateTo?.('')
+                if (onClearYears) {
+                  onClearYears()
+                } else {
+                  setDateFrom?.('')
+                  setDateTo?.('')
+                }
               }}
               className="text-slate-400 hover:text-red-500 transition-colors p-0.5"
               title="ล้างช่วงวันที่"

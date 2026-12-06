@@ -67,7 +67,7 @@ export function buildEditModalState(job) {
     editJob: {
       ...job,
       ...(!job.DateStart && fallbackStart ? { DateStart: fallbackStart } : {}),
-      Comment: detailsVal === '—' ? (job.Comment || '') : detailsVal,
+      Comment: detailsVal === '—' ? (rawCommentMeta ? '' : (job.Comment || '')) : detailsVal,
       Details: detailsVal === '—' ? (job.Details || '') : detailsVal,
       ProblemCause: job.ProblemCause || job.problem_cause || '',
       Status: statusCode,

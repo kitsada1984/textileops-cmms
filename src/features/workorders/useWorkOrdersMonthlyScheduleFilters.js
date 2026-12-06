@@ -17,7 +17,7 @@ export const MONTHLY_CAUSE_KEYS = ['คน', 'เครื่องจักร'
 
 const STORAGE_KEY_MONTHLY_FILTER_OPEN = 'gemma_monthly_schedule_filter_open'
 
-function computeScheduleCounts(monthTasks = []) {
+export function computeScheduleCounts(monthTasks = []) {
   const types = { ALL: monthTasks.length }
   MONTHLY_JOB_TYPE_KEYS.forEach((k) => { types[k] = 0 })
 
@@ -51,7 +51,7 @@ function computeScheduleCounts(monthTasks = []) {
     } else {
       statuses.IN_PROGRESS += 1
     }
-    if (!t.isCancelled && t.sla?.isOverdue) {
+    if (!t.isCompleted && !t.isCancelled && t.sla?.isOverdue) {
       statuses.OVERDUE += 1
     }
 

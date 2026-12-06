@@ -39,6 +39,7 @@ import {
   approveRepairRequest,
   updateRepairRequest,
   deleteRepairRequestCascade,
+  isWorkOrderLinkedToRepair,
   syncRepairWorkOrderRecord,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
@@ -131,7 +132,10 @@ export function calculateRepairDaysDuration(row) {
   if (!start) return '0 วัน'
   const isTerminalClosed = row.status === 'COMPLETED' || row.status === 'REJECTED' || row.status === 'CANCELLED'
   const end = row.completed_at || (isTerminalClosed ? (row.updated_at || row.approved_at || start) : new Date().toISOString())
-  const diffMs = Math.max(0, new Date(end) - new Date(start))
+  const startMs = new Date(start).getTime()
+  const endMs = new Date(end).getTime()
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return '0 วัน'
+  const diffMs = Math.max(0, endMs - startMs)
   const days = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)))
   return `${days} วัน`
 }
@@ -192,6 +196,16 @@ export default function RepairRequests({
     }
   }, [passedJobs])
 
+  const linkedModalJobId = useMemo(() => {
+    if (!modal) return null
+    const currentRepairId = form?._id || form?.id || form?.request_no
+    if (!currentRepairId) return null
+    const linked = (internalJobs || []).find((j) =>
+      isWorkOrderLinkedToRepair(j, { id: form?.id, _id: form?._id, request_no: form?.request_no })
+    )
+    return linked?.id ?? linked?.WO_ID ?? linked?.Job_ID ?? null
+  }, [modal, form?._id, form?.id, form?.request_no, internalJobs])
+
   const availabilityMap = useMemo(() => {
     const currentRepairId = form?._id || form?.id || form?.request_no
     const shouldScopeToModalRepair = Boolean(modal && currentRepairId && internalTechs.length > 0)
@@ -202,9 +216,10 @@ export default function RepairRequests({
       technicians: internalTechs,
       allJobs: internalJobs,
       repairRequests: data || [],
+      currentJobId: linkedModalJobId,
       currentRepairId,
     })
-  }, [passedAvailabilityMap, internalTechs, internalJobs, data, modal, form?._id, form?.id, form?.request_no])
+  }, [passedAvailabilityMap, internalTechs, internalJobs, data, modal, form?._id, form?.id, form?.request_no, linkedModalJobId])
 
   const techOptions = useMemo(() => {
     if (!internalTechs || internalTechs.length === 0) return null
@@ -455,10 +470,12 @@ export default function RepairRequests({
       }
       if (form.repair_type !== 'EASY' && ['APPROVED', 'IN_PROGRESS'].includes(effectiveStatus)) {
         const selectedTechs = parseTechNames(form.technician_name)
-        const existingTechs = parseTechNames(existing?.technician_name)
+        const selfIds = new Set([form?._id, form?.id, form?.request_no, linkedModalJobId].filter(Boolean).map(String))
         const busyTech = selectedTechs.find((name) => {
-          if (existingTechs.includes(name)) return false
-          return Boolean(availabilityMap[name]?.isBusy)
+          const info = availabilityMap[name]
+          if (!info?.isBusy) return false
+          if (info.jobId && selfIds.has(String(info.jobId))) return false
+          return true
         })
         if (busyTech) {
           const info = availabilityMap[busyTech]
@@ -470,11 +487,17 @@ export default function RepairRequests({
           return
         }
       }
+      const isReopeningFromCompleted =
+        isEdit &&
+        wasCompleted &&
+        effectiveStatus !== 'COMPLETED' &&
+        effectiveStatus !== 'CANCELLED' &&
+        effectiveStatus !== 'REJECTED'
       let completedAt = form.completed_at ? fromDateTimeLocalInput(form.completed_at) : form.completed_at
       let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedAt) {
         completedAt = new Date().toISOString()
-      } else if (isEdit && wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
+      } else if (isReopeningFromCompleted) {
         completedAt = null
         completedBy = null
       }
@@ -511,6 +534,14 @@ export default function RepairRequests({
         ...(resolvedApprovedAt !== undefined ? { approved_at: resolvedApprovedAt } : {}),
         ...(completedAt !== undefined ? { completed_at: completedAt } : {}),
         ...(completedBy !== undefined ? { completed_by: completedBy } : {}),
+        ...(isReopeningFromCompleted
+          ? {
+              gross_duration_hours: null,
+              sunday_duration_hours: null,
+              lost_duration_hours: null,
+              net_working_hours: null,
+            }
+          : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           Design: form.Design,
           KI: form.KI,
@@ -589,19 +620,52 @@ export default function RepairRequests({
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
-      const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && nextStatus !== rec.status
+      const effectiveStatus = nextStatus
+      const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && effectiveStatus !== rec.status
       if (isPendingDecision && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
         return
       }
-      if (nextStatus === 'COMPLETED' && !wasCompleted) {
+      if (effectiveStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(rec, user)) {
           toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(rec, user))
           return
         }
       }
-      const updateData = { status: nextStatus }
-      if (rec.status === 'PENDING' && nextStatus === 'APPROVED') {
+      if (rec.repair_type !== 'EASY' && ['APPROVED', 'IN_PROGRESS'].includes(effectiveStatus)) {
+        const assignedTechs = parseTechNames(rec.technician_name)
+        if (assignedTechs.length > 0) {
+          const linkedJob = (internalJobs || []).find((j) => isWorkOrderLinkedToRepair(j, rec))
+          const linkedJobId = linkedJob?.id ?? linkedJob?.WO_ID ?? linkedJob?.Job_ID ?? null
+          const scopedAvail = internalTechs.length > 0
+            ? buildTechnicianAvailabilityMap({
+                technicians: internalTechs,
+                allJobs: internalJobs,
+                repairRequests: data || [],
+                currentJobId: linkedJobId,
+                currentRepairId: id,
+              })
+            : (passedAvailabilityMap || {})
+          const selfIds = new Set([rec?._id, rec?.id, rec?.request_no, linkedJobId].filter(Boolean).map(String))
+          const busyTech = assignedTechs.find((name) => {
+            const info = scopedAvail[name]
+            if (!info?.isBusy) return false
+            if (info.jobId && selfIds.has(String(info.jobId))) return false
+            return true
+          })
+          if (busyTech) {
+            const info = scopedAvail[busyTech]
+            const mcLabel = info?.machineMc ? ` (ติดเครื่อง ${info.machineMc})` : ''
+            toast.warning(
+              'ช่างไม่ว่างสำหรับงานยาก',
+              `${busyTech} กำลังติดงานอื่นอยู่${mcLabel} กรุณาเลือกช่างที่ว่างหรือใช้ระบบแทรกงาน`
+            )
+            return
+          }
+        }
+      }
+      const updateData = { status: effectiveStatus }
+      if (rec.status === 'PENDING' && effectiveStatus === 'APPROVED') {
         if (!rec.approved_by) {
           updateData.approved_by = user?.full_name || user?.username || 'หัวหน้าช่าง'
         }
@@ -609,17 +673,21 @@ export default function RepairRequests({
           updateData.approved_at = new Date().toISOString()
         }
       }
-      if (nextStatus === 'COMPLETED' && !rec.completed_at) {
+      if (effectiveStatus === 'COMPLETED' && !rec.completed_at) {
         updateData.completed_at = new Date().toISOString()
         if (!rec.completed_by) {
           updateData.completed_by = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
         }
-      } else if (wasCompleted && nextStatus !== 'COMPLETED' && nextStatus !== 'CANCELLED' && nextStatus !== 'REJECTED') {
+      } else if (wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
         updateData.completed_at = null
         updateData.completed_by = null
+        updateData.gross_duration_hours = null
+        updateData.sunday_duration_hours = null
+        updateData.lost_duration_hours = null
+        updateData.net_working_hours = null
       }
       if (rec.raw_problem_description || rec.problem_description) {
-        const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), nextStatus, {
+        const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), effectiveStatus, {
           nowIso: new Date().toISOString(),
           techNames: rec.technician_name || '',
         })
@@ -637,7 +705,7 @@ export default function RepairRequests({
       const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
       if (
         rec.status === 'PENDING' &&
-        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(nextStatus) &&
+        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus) &&
         savedRecord?.technician_name
       ) {
         dispatchTechnicianAssignedNotification(savedRecord).catch((err) => {
@@ -648,7 +716,7 @@ export default function RepairRequests({
       setDetailRec((prev) => (prev && (prev._id || prev.id) === id ? savedRecord : prev))
       await load()
       onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
-      toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[nextStatus] || nextStatus)
+      toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[effectiveStatus] || effectiveStatus)
     } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
     finally { setStatusSaving(false) }
   }

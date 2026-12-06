@@ -50,9 +50,7 @@ export function computeCauseCounts(allJobs, showDeleted) {
   counts.ALL = relevant.length
   relevant.forEach((j) => {
     const c = String(j?.ProblemCause || j?.problem_cause || '').trim()
-    if (!c) {
-      counts.UNSPECIFIED++
-    } else if (counts[c] !== undefined) {
+    if (c === 'คน' || c === 'เครื่องจักร' || c === 'วัตถุดิบ') {
       counts[c]++
     } else {
       counts.UNSPECIFIED++
@@ -61,10 +59,16 @@ export function computeCauseCounts(allJobs, showDeleted) {
   return counts
 }
 
+const KNOWN_KPI_JOB_TYPES = ['REPAIR', 'DESIGN', 'PM', 'SETUP']
+
 // Nested `calcJobTypeKpi` from the `kpiStats` memo. Closure inputs
 // (`activeNonDeleted`, `kpiTargets`) become explicit params; body verbatim.
 export function calcJobTypeKpi(activeNonDeleted, typeKey, kpiTargets) {
-  const jobsOfType = activeNonDeleted.filter((j) => (j.JobType || 'REPAIR') === typeKey)
+  const jobsOfType = activeNonDeleted.filter((j) => {
+    const norm = String(j?.JobType || 'REPAIR').trim().toUpperCase()
+    const resolvedType = KNOWN_KPI_JOB_TYPES.includes(norm) ? norm : 'REPAIR'
+    return resolvedType === typeKey
+  })
   const targetDays = kpiTargets[typeKey] || 1.0
   const totalCount = jobsOfType.length
 

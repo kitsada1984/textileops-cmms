@@ -12,6 +12,8 @@
  */
 
 import { canonicalizeTimelineStatus, isFinishedStatusValue } from '../../modules/repair/statusHistory'
+import { normalizeRepairRecord } from '../../modules/repair/repairNormalizer'
+import { isDeletedRecord } from './workOrderNormalize'
 
 /**
  * Splits and cleans technician names from a string or array
@@ -107,7 +109,7 @@ export function buildTechnicianAvailabilityMap({
   // 2. Scan active Work Orders: ONLY IN_PROGRESS locks the technician.
   // Paused states (WAITING_PARTS, WAITING_DYE_TEST, WAITING_SUMMARY, WAITING_TECH) release the technician.
   ;(allJobs || []).forEach((job) => {
-    if (!job || job.IsDeleted || job.is_deleted) return
+    if (!job || isDeletedRecord(job)) return
     const rawStatus = job.Status || job.status || ''
     if (isFinishedStatusValue(rawStatus)) return
     const canonical = canonicalizeTimelineStatus(rawStatus)
@@ -140,10 +142,11 @@ export function buildTechnicianAvailabilityMap({
   // EASY repairs never lock technician availability. Paused/Pending/Finished requests do not lock.
   const activeRepairs = (repairRequests || [])
     .filter((req) => {
-      if (!req) return false
+      if (!req || isDeletedRecord(req)) return false
+      const normReq = req.repair_type ? req : normalizeRepairRecord(req)
       const isEasy =
-        req.repair_type === 'EASY' ||
-        (!req.repair_type && req.approved_by?.includes('งานง่าย'))
+        normReq?.repair_type === 'EASY' ||
+        (!normReq?.repair_type && req.approved_by?.includes('งานง่าย'))
       if (isEasy) return false
       const status = req.status || req.Status || ''
       if (isFinishedStatusValue(status)) return false

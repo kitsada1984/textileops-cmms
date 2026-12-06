@@ -1,4 +1,6 @@
 import { normalizeRepairRecord } from '../../modules/repair/repairNormalizer.js'
+import { isCancelledStatusValue } from '../../modules/repair/statusHistory.js'
+import { isDeletedRecord } from './workOrderNormalize.js'
 
 /**
  * Normalizes a KI identifier so equivalent inputs such as "KI-1819",
@@ -44,7 +46,8 @@ function extractDateLabel(rec) {
 }
 
 function buildObservationFromJob(job) {
-  if (!job || job.IsDeleted || job.is_deleted || job.deleted_at) return null
+  if (!job || isDeletedRecord(job)) return null
+  if (isCancelledStatusValue(job.Status || job.status)) return null
   const kiRaw = job.KI ?? job.ki ?? ''
   const kiKey = normalizeKiKey(kiRaw)
   if (!kiKey) return null
@@ -69,9 +72,9 @@ function buildObservationFromJob(job) {
 }
 
 function buildObservationFromRepair(repair) {
-  if (!repair || repair.IsDeleted || repair.is_deleted || repair.deleted_at) return null
+  if (!repair || isDeletedRecord(repair)) return null
   const st = String(repair.status || '').trim().toUpperCase()
-  if (st === 'REJECTED' || st === 'CANCELLED') return null
+  if (st === 'REJECTED' || isCancelledStatusValue(repair.status)) return null
   const norm = normalizeRepairRecord(repair) || repair
   const kiRaw = norm.KI ?? repair.KI ?? repair.ki ?? ''
   const kiKey = normalizeKiKey(kiRaw)

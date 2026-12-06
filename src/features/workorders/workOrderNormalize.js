@@ -5,7 +5,10 @@ import {
   canonicalizeTimelineStatus,
   stripStatusHistTag,
   stripInterruptionLogsTag,
+  stripDailyLogsTag,
   stripWoMetaTag,
+  extractDailyLogsFromTag,
+  encodeDailyLogsIntoWorkOrderComment,
   parseStatusHistory,
   parseInterruptionLogs,
   parseWoMeta,
@@ -169,7 +172,7 @@ export function getWorkOrderDetails(job = {}) {
   if (!job) return '—'
   const rawComment = job.Comment || job.comment || ''
   const comment = typeof rawComment === 'string'
-    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
+    ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
   if (comment && typeof comment === 'string') {
     if (comment.trim().startsWith('{') && comment.includes('synced_from_repair')) {
@@ -200,24 +203,9 @@ export function isDeletedRecord(record) {
  * added or deleted, while preserving plain-text comments and other JSON keys.
  */
 export function syncCommentDailyLogs(rawComment, updatedLogs) {
-  if (!rawComment || typeof rawComment !== 'string') return rawComment
-  const trimmed = rawComment.trim()
-  if (!trimmed.startsWith('{') || !trimmed.includes('daily_logs')) return rawComment
-  try {
-    const parsed = JSON.parse(trimmed)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.hasOwn(parsed, 'daily_logs')) {
-      return rawComment
-    }
-    const next = { ...parsed }
-    if (Array.isArray(updatedLogs) && updatedLogs.length > 0) {
-      next.daily_logs = updatedLogs
-    } else {
-      delete next.daily_logs
-    }
-    return JSON.stringify(next)
-  } catch {
-    return rawComment
-  }
+  if (!Array.isArray(updatedLogs)) return rawComment
+  if (rawComment == null && updatedLogs.length === 0) return rawComment
+  return encodeDailyLogsIntoWorkOrderComment(rawComment || '', updatedLogs)
 }
 
 export function getJobDailyLogs(job = {}) {
@@ -225,11 +213,15 @@ export function getJobDailyLogs(job = {}) {
   const raw = job.DailyLogs || job.daily_logs || job.dailyLogs
   if (!raw) {
     const comment = job.Comment || job.comment || ''
-    if (typeof comment === 'string' && comment.trim().startsWith('{') && comment.includes('daily_logs')) {
-      try {
-        const parsed = JSON.parse(comment)
-        if (Array.isArray(parsed.daily_logs)) return parsed.daily_logs
-      } catch {}
+    if (typeof comment === 'string') {
+      if (comment.trim().startsWith('{') && comment.includes('daily_logs')) {
+        try {
+          const parsed = JSON.parse(comment)
+          if (Array.isArray(parsed.daily_logs)) return parsed.daily_logs
+        } catch {}
+      }
+      const tagged = extractDailyLogsFromTag(comment)
+      if (Array.isArray(tagged)) return tagged
     }
     return []
   }
@@ -303,25 +295,32 @@ export function normalizeWorkOrderRow(r) {
   const parsedStatusHistory = parseStatusHistory(r)
   const parsedInterruptions = parseInterruptionLogs(r)
   const woMeta = parseWoMeta(r)
+  const taggedDailyLogs = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+    ? extractDailyLogsFromTag(rawComment)
+    : null
   const comment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
-    ? stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment)))
+    ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
-  const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null
+  const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || taggedDailyLogs || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
-  const startTimestamp = r.StartTimestamp || r['Start Timestamp'] || r.DateStart || (typeof r.StartTime === 'string' && r.StartTime.includes('T') ? r.StartTime : '') || ''
-  const endTimestamp = r.EndTimestamp || r['End Timestamp'] || r.DateEnd || (typeof r.EndTime === 'string' && r.EndTime.includes('T') ? r.EndTime : '') || ''
+  const isoStartTime = typeof r.StartTime === 'string' && r.StartTime.includes('T') ? r.StartTime : ''
+  const isoEndTime = typeof r.EndTime === 'string' && r.EndTime.includes('T') ? r.EndTime : ''
+  const dateStartHasTime = typeof r.DateStart === 'string' && r.DateStart.includes('T')
+  const dateEndHasTime = typeof r.DateEnd === 'string' && r.DateEnd.includes('T')
+  const startTimestamp = r.StartTimestamp || r['Start Timestamp'] || (dateStartHasTime ? r.DateStart : '') || isoStartTime || r.DateStart || ''
+  const endTimestamp = r.EndTimestamp || r['End Timestamp'] || (dateEndHasTime ? r.DateEnd : '') || isoEndTime || r.DateEnd || ''
 
   const rawStartDate = r.StartDate || r['Start Date'] || ''
   const startDate = (rawStartDate && !rawStartDate.includes('T')) ? rawStartDate : (extractLocalDate(startTimestamp || rawStartDate) || '')
 
   const rawStartTime = r.StartTime || r['Start Time'] || ''
-  const startTime = (rawStartTime && !rawStartTime.includes('T')) ? rawStartTime : (extractLocalTime(startTimestamp || rawStartTime) || '')
+  const startTime = (rawStartTime && !rawStartTime.includes('T')) ? rawStartTime : (extractLocalTime(startTimestamp) || extractLocalTime(rawStartTime) || '')
 
   const rawEndDate = r.EndDate || r['End Date'] || ''
   const endDate = (rawEndDate && !rawEndDate.includes('T')) ? rawEndDate : (extractLocalDate(endTimestamp || rawEndDate) || '')
 
   const rawEndTime = r.EndTime || r['End Time'] || ''
-  const endTime = (rawEndTime && !rawEndTime.includes('T')) ? rawEndTime : (extractLocalTime(endTimestamp || rawEndTime) || '')
+  const endTime = (rawEndTime && !rawEndTime.includes('T')) ? rawEndTime : (extractLocalTime(endTimestamp) || extractLocalTime(rawEndTime) || '')
 
   const rawWorkingDuration = r.WorkingDurationText ?? r['Working Duration Text'] ?? woMeta?.working_duration_text
   let workingDurationText = ''
@@ -337,6 +336,7 @@ export function normalizeWorkOrderRow(r) {
   const resolvedRollNo = r.RollNo ?? r.roll_no ?? woMeta?.roll_no
   const resolvedCreatedBy = r.CreatedBy || r.created_by || r.Requester || woMeta?.created_by
   const resolvedCompletedBy = r.CompletedBy || woMeta?.completed_by
+  const resolvedCancellationReason = r.CancellationReason || woMeta?.cancellation_reason
 
   return {
     ...r,
@@ -356,6 +356,7 @@ export function normalizeWorkOrderRow(r) {
     ...(resolvedRollNo !== undefined && resolvedRollNo !== '' ? { RollNo: resolvedRollNo, roll_no: resolvedRollNo } : {}),
     ...(resolvedCreatedBy ? { CreatedBy: resolvedCreatedBy } : {}),
     ...(resolvedCompletedBy ? { CompletedBy: resolvedCompletedBy } : {}),
+    ...(resolvedCancellationReason ? { CancellationReason: resolvedCancellationReason } : {}),
     ...(typeof (r.WorkingHoursDecimal ?? woMeta?.working_hours_decimal) === 'number' ? { WorkingHoursDecimal: r.WorkingHoursDecimal ?? woMeta?.working_hours_decimal } : {}),
     ...(parsedStatusHistory.length > 0 ? { StatusHistory: parsedStatusHistory } : {}),
     ...(parsedInterruptions.length > 0 ? { Interruption_Logs: parsedInterruptions } : {}),

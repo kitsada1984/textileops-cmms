@@ -229,15 +229,20 @@ export function WorkOrdersTrackingTable({
                 เดือน {selectedMonthLabel} ×
               </button>
             )}
-            {statusFilter && onClearStatusFilter && (
-              <button
-                type="button"
-                onClick={onClearStatusFilter}
-                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-400 cursor-pointer"
-              >
-                สถานะ: {statusFilter} ×
-              </button>
-            )}
+            {(() => {
+              const activeStatusLabel = Array.isArray(statusFilter)
+                ? statusFilter.filter(Boolean).join(', ')
+                : statusFilter
+              return activeStatusLabel && onClearStatusFilter ? (
+                <button
+                  type="button"
+                  onClick={onClearStatusFilter}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-400 cursor-pointer"
+                >
+                  สถานะ: {activeStatusLabel} ×
+                </button>
+              ) : null
+            })()}
           </div>
         </div>
 

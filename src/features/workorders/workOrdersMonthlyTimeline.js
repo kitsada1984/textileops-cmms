@@ -88,7 +88,7 @@ function matchesStatus(task, statusFilter) {
   if (!statusFilter || statusFilter === 'ALL') return true
   if (statusFilter === 'COMPLETED') return task.isCompleted
   if (statusFilter === 'IN_PROGRESS') return !task.isCompleted && !task.isCancelled
-  if (statusFilter === 'OVERDUE') return !task.isCancelled && Boolean(task.sla?.isOverdue)
+  if (statusFilter === 'OVERDUE') return !task.isCompleted && !task.isCancelled && Boolean(task.sla?.isOverdue)
   if (statusFilter === 'CANCELLED') return task.isCancelled
   return task.status === statusFilter
 }
@@ -143,26 +143,29 @@ export function toggleMultiFilter(currentList = ['ALL'], clickedKey, allAvailabl
   return nextList
 }
 
+const KNOWN_MONTHLY_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
+
 function matchesProblemCause(task, causeFilter) {
   if (!causeFilter || causeFilter === 'ALL') return true
+  const causeVal = String(task.problemCause || '').trim()
   if (Array.isArray(causeFilter)) {
     if (causeFilter.length === 0 || causeFilter.includes('ALL')) return true
     return causeFilter.some((cf) => {
       if (cf === 'UNSPECIFIED' || cf === 'ยังไม่ระบุ') {
-        return !task.problemCause || task.problemCause === 'UNSPECIFIED' || task.problemCause === 'ยังไม่ระบุ'
+        return !KNOWN_MONTHLY_CAUSES.has(causeVal)
       }
-      return task.problemCause === cf
+      return causeVal === cf
     })
   }
   if (causeFilter === 'UNSPECIFIED' || causeFilter === 'ยังไม่ระบุ') {
-    return !task.problemCause || task.problemCause === 'UNSPECIFIED' || task.problemCause === 'ยังไม่ระบุ'
+    return !KNOWN_MONTHLY_CAUSES.has(causeVal)
   }
-  return task.problemCause === causeFilter
+  return causeVal === causeFilter
 }
 
 function matchesSearch(task, query) {
-  if (!query) return true
-  const q = query.toLowerCase()
+  const q = String(query || '').trim().toLowerCase()
+  if (!q) return true
   return (
     String(task.mc || '').toLowerCase().includes(q) ||
     String(task.design || '').toLowerCase().includes(q) ||

@@ -343,15 +343,20 @@ export function WorkOrdersMonthlyProgress({
         </div>
 
         <div className="space-y-2.5 flex-1 flex flex-col justify-between">
-          {JOB_TYPE_META.map((meta) => (
-            <TypeProgressBox
-              key={meta.key}
-              meta={meta}
-              typeStats={typeStatsByKey[meta.key]}
-              isSelected={selectedType === meta.key}
-              onClick={() => onSelectType(selectedType === meta.key ? 'ALL' : meta.key)}
-            />
-          ))}
+          {JOB_TYPE_META.map((meta) => {
+            const isSelected = Array.isArray(selectedType)
+              ? selectedType.includes(meta.key)
+              : selectedType === meta.key
+            return (
+              <TypeProgressBox
+                key={meta.key}
+                meta={meta}
+                typeStats={typeStatsByKey[meta.key]}
+                isSelected={isSelected}
+                onClick={() => onSelectType(Array.isArray(selectedType) ? meta.key : (isSelected ? 'ALL' : meta.key))}
+              />
+            )
+          })}
         </div>
       </div>
     </div>

@@ -14,9 +14,13 @@ import { parseDateKey } from './workOrderDashboardStats.js'
 // selection still means ALL, including finished work.
 export function getJobYear(job) {
   if (!job) return ''
-  const d = job.StartDate || job['Start Date'] || job.Date || job.date || (job.created_at ? String(job.created_at).slice(0, 10) : '')
-  if (!d) return ''
-  const m = String(d).match(/\b(20\d{2}|19\d{2})\b/)
+  const raw = job.StartDate || job['Start Date'] || job.Date || job.date || job.created_at || ''
+  if (!raw) return ''
+  const parsed = parseDateKey(raw)
+  if (parsed && /^\d{4}-\d{2}-\d{2}$/.test(parsed)) {
+    return parsed.slice(0, 4)
+  }
+  const m = String(raw).match(/\b(20\d{2}|19\d{2})\b/)
   return m ? m[1] : ''
 }
 
@@ -88,7 +92,7 @@ export function filterWorkOrderJobs(allJobs, {
     if (dateTo && jobDate > dateTo) return false
 
     if (search && search.trim()) {
-      const q = search.toLowerCase()
+      const q = search.trim().toLowerCase()
       const match =
         String(job.Job_ID || job['Job ID'] || '').toLowerCase().includes(q) ||
         String(job.MC || '').toLowerCase().includes(q) ||

@@ -90,7 +90,7 @@ export function isUserAssignedTechnician(jobOrRepair, user) {
   const assignedList = parseAssignedTechList(rawTech)
   if (assignedList.length === 0) return false
 
-  const userTokens = new Set(extractUserIdentifiers(user))
+  const userTokens = new Set(extractUserIdentifiers(user).flatMap((id) => expandTechIdentityTokens(id)))
   if (userTokens.size === 0) return false
 
   return assignedList.some((tech) => {
