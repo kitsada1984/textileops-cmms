@@ -59,6 +59,11 @@ async function main() {
       console.log('  ✓ Tests passed 100%\n')
     }
 
+    // Step 1.5: Always run ESLint bug-class gate (catches no-undef / bug errors in ~2s)
+    console.log('🛡️  Step 1.5: Running ESLint error gates (npm run lint)...')
+    execSync('npm run lint', { cwd: rootDir, stdio: 'inherit', timeout: 60000 })
+    console.log('  ✓ Lint passed (0 errors)\n')
+
     // Step 2: Build
     console.log('🔨 Step 2: Building production bundle (npm run build)...')
     execSync('npm run build', { cwd: rootDir, stdio: 'inherit', timeout: 120000 })

@@ -1,25 +1,24 @@
-// eslint.config.js — warn-only phase (P-A).
-// Reports code smells without failing builds or commits.
-// Nothing here changes runtime behavior; `npm run lint` always exits 0
-// unless ESLint itself crashes (warnings never fail).
-// To escalate later: change a rule from 'warn' to 'error' one at a time.
+// eslint.config.js — bug-class errors + warn-only complexity/style (100% zero runtime change).
+// Bug-class rules (0 baseline violations) fail builds/CI immediately;
+// style & complexity smells stay warn-only so legacy refactors stay unblocked.
 import js from '@eslint/js'
 import globals from 'globals'
 
 const WARN_ONLY = {
   'no-unused-vars': 'warn',
   'no-undef': 'warn',
-  'no-redeclare': 'warn',
-  'no-unreachable': 'warn',
+  // Bug-class rules escalated to error (verified 0 baseline violations across repo):
+  'no-redeclare': 'error',
+  'no-unreachable': 'error',
   'no-empty': 'warn',
-  'no-case-declarations': 'warn',
-  'no-fallthrough': 'warn',
-  'no-prototype-builtins': 'warn',
-  'no-self-assign': 'warn',
-  'no-constant-condition': 'warn',
+  'no-case-declarations': 'error',
+  'no-fallthrough': 'error',
+  'no-prototype-builtins': 'error',
+  'no-self-assign': 'error',
+  'no-constant-condition': 'error',
   'no-useless-escape': 'warn',
   'no-useless-assignment': 'warn',
-  'no-unsafe-optional-chaining': 'warn',
+  'no-unsafe-optional-chaining': 'error',
   'no-unexpected-multiline': 'warn',
   'no-await-in-loop': 'warn',
   'require-await': 'warn',

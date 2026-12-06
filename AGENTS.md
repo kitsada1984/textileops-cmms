@@ -1,0 +1,29 @@
+# AGENTS.md — Engineering Guardrails for GemmaKnitCmms
+
+Project rules derived from cross-codebase bug hunts and regression fixes. Every AI agent and developer must follow these guardrails to prevent re-introducing past bug classes while **preserving existing business logic 100%**.
+
+## 1. `/bug-fix` Workflow (Bug Contract + RED → GREEN)
+Before editing code for any bug:
+1. State the **Bug Contract**:
+   - **C (Condition):** exact input/state triggering the defect
+   - **P (Postcondition):** expected correct output/state when `C` holds
+   - **Preserved:** existing characterization tests & workflows that must NOT change
+2. Write or run a **failing regression test (RED)** first whenever testable in Vitest.
+3. Apply the minimal root-cause fix without weakening existing tests, verify **GREEN**, and then re-run the full suite.
+
+## 2. Structural Anti-Regression Rules
+1. **1 Business Rule = 1 Pure Helper:** Never duplicate status, filtering, duration, or stock reconciliation logic across a modal (`submit`) and a table/drawer quick-action (`quickStatus`). Share a pure helper (e.g., `resolveInterruptionStartContext`, `isPOItemFullyApplied`, `buildQuickReceivePayload`, `resolveAutoWaitingStatus`).
+2. **Respect Parameter Contracts Cross-File:** Check exact parameter keys before calling shared helpers — e.g., `isWorkOrderLinkedToRepair(wo, { reqNo, reqId })` expects `{ reqNo, reqId }`, not `{ request_no, id }`; `buildQuickReceivePayload({ po, receivedDate, ... })` expects an options object.
+3. **Dual-Key Sync on Legacy/DB Fields:** Fields stored under two names (`ProblemCause` / `problem_cause`, `RollNo` / `roll_no`, `Technicians` / `Tech`) must be read with nullish coalescing (`??`, after normalizing) and written to **both keys** when edited or cleared.
+4. **Per-Entity Concurrency Locks & Live DB Reads:**
+   - Key in-flight locks by parent record (`jobKey`, `poId`, `txnId`), **never** by sub-entry (`jobKey:logId`), so concurrent edits/deletes on the same record cannot clobber each other.
+   - Fetch the live record via `*.get(id)` before computing stock/quantity deltas or rollback patches; abort cleanly if the live record was deleted (`404`/missing).
+5. **Monotonic Dates on Historical Edits:** Auto-sync from inspection logs (`CenterCheck`, `NeedleCondition`) to masters (`PMPlan`, `Cylinder`) must never overwrite a newer `Last_PM_Date` or `Last_Check_Date` backwards.
+6. **Reopen Clears Derived Completion Metrics:** Reopening a `COMPLETED` record to an active/waiting state must clear `completed_at`, `completed_by`, `EndTimestamp`, and derived duration hours (`net_working_hours`, `gross_duration_hours`, `sunday_duration_hours`, `lost_duration_hours`), while preserving `CancellationReason` only when cancelled.
+7. **NaN / Empty-String Safety:** Always parse numeric inputs from user forms/imports with `toNumber()` or `Number.isFinite(...)` guards, and guard date arithmetic and avatar initials (`dispName || '?'`).
+
+## 3. Mandatory Pre-Deploy Verification Gate
+After the **final** edit, always run and verify **all three** before committing or deploying:
+- `npm run lint` — **0 errors** (ESLint enforces `no-undef` and 8 bug-class error rules)
+- `npm test` — **100% pass** (zero skipped/weakened tests)
+- `npm run build` — **clean Vite production build**

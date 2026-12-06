@@ -1,0 +1,97 @@
+import { describe, it, expect, vi } from 'vitest'
+import { isWorkOrderLinkedToRepair, syncRepairWorkOrderRecord } from '../modules/repair/repairLifecycle.js'
+import { computeStatusDurations } from '../modules/repair/statusHistory.js'
+import { buildQuickReceivePayload, isPOItemFullyApplied, appendPOMetaToNote } from '../features/purchasing/purchaseOrderUtils.jsx'
+import { buildEditJobPayload } from '../features/workorders/workOrderEdit.js'
+import { calculateRepairDaysDuration } from '../features/workorders/RepairRequests.jsx'
+import { shouldOverrideLastPMWithCenterCheck } from '../features/pm/pmHelpers.jsx'
+import { summarizeMachineParts } from '../utils/stockMovementMC.js'
+import { resolveLiveAuthUser } from '../../functions/api/_auth.js'
+import { TechnicianAPI } from '../api/entities.js'
+
+describe('Shared Cross-Module Anti-Regression Contracts', () => {
+  it('1. Signature & Parameter Shape Contracts: isWorkOrderLinkedToRepair & buildQuickReceivePayload', () => {
+    const wo = { id: 55, WO_ID: 'WO-RR202609-0001' }
+    // Wrong keys ({ id, request_no }) must not accidentally satisfy { reqNo, reqId }
+    expect(isWorkOrderLinkedToRepair(wo, { id: 10, request_no: 'RR202609-0001' })).toBe(false)
+    expect(isWorkOrderLinkedToRepair(wo, { reqNo: 'RR202609-0001', reqId: 10 })).toBe(true)
+
+    const po = {
+      id: 'po-1',
+      Status: 'ORDERED',
+      Location_Store: 'GMK1',
+      Items: [{ Part_Code: 'SP-1', Qty: 5 }],
+      Note: appendPOMetaToNote('', { appliedItems: JSON.stringify({ 'SP-1::GMK1': 3 }) }),
+    }
+    expect(isPOItemFullyApplied({ 'SP-1::GMK1': 3 }, { Part_Code: 'SP-1', Qty: 5 }, po)).toBe(false)
+    expect(isPOItemFullyApplied({ 'SP-1::GMK1': 5 }, { Part_Code: 'SP-1', Qty: 5 }, po)).toBe(true)
+    const nextPo = buildQuickReceivePayload({ po, receivedDate: '2026-12-06', selectedItemCodes: [] })
+    expect(nextPo.Status).toBe('ORDERED')
+  })
+
+  it('2. Dual-Key & NaN-Free Contracts: ProblemCause, calculateRepairDaysDuration & summarizeMachineParts', () => {
+    const payload = buildEditJobPayload({
+      editJob: { id: 'w1', Job_ID: 'J-1', Status: 'IN_PROGRESS', ProblemCause: '', problem_cause: 'คน', Details: 'ok' },
+      editTechs: [],
+      user: { username: 'admin' },
+    })
+    expect(payload.ProblemCause).toBe('')
+    expect(payload.problem_cause).toBe('')
+
+    expect(calculateRepairDaysDuration({ created_at: 'not-a-date', status: 'IN_PROGRESS' })).toBe('0 วัน')
+    const sum = summarizeMachineParts([{ Part_Code: 'SP-1', Qty_Change: 'invalid', Unit_Price: '-' }])
+    expect(Number.isNaN(sum.totalQty)).toBe(false)
+    expect(Number.isNaN(sum.totalCost)).toBe(false)
+  })
+
+  it('3. Concurrency, Monotonic Dates & Reopen Metrics Contracts', async () => {
+    expect(shouldOverrideLastPMWithCenterCheck('2026-11-15', '2026-05-01')).toBe(false)
+    expect(shouldOverrideLastPMWithCenterCheck('2026-11-15', '2026-11-20')).toBe(true)
+
+    const durations = computeStatusDurations(
+      { status: 'CANCELLED', created_at: '2026-01-01T08:00:00Z', updated_at: '2026-01-01T09:00:00Z' },
+      { currentStatus: 'CANCELLED', fallbackStartIso: '2026-01-01T08:00:00Z', nowIso: '2026-05-01T08:00:00Z' }
+    )
+    expect(durations[0].ms).toBe(3600000)
+
+    const existingWo = {
+      id: 50,
+      WO_ID: 'WO-RR-10',
+      Status: 'COMPLETED',
+      Comment: JSON.stringify({
+        request_no: 'RR-10',
+        net_working_hours: 12,
+        _wo_meta: { net_working_hours: 12, cancellation_reason: 'old' },
+      }),
+    }
+    const updateSpy = vi.fn(async (id, payload) => ({ id, ...payload }))
+    const syncRes = await syncRepairWorkOrderRecord(
+      { id: 10, request_no: 'RR-10', status: 'IN_PROGRESS', machine_mc: 'MC-1' },
+      { workOrderApi: { list: async () => [existingWo], update: updateSpy } }
+    )
+    expect(syncRes.action).toBe('updated')
+    const meta = JSON.parse(updateSpy.mock.calls[0][1].Comment)
+    expect(meta.net_working_hours).toBeUndefined()
+    expect(meta._wo_meta).toBeUndefined()
+
+    let techs = [{ id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'B' }]
+    vi.spyOn(TechnicianAPI, 'list').mockImplementation(async () => [...techs])
+    vi.spyOn(TechnicianAPI, 'saveAll').mockImplementation(async (next) => { techs = next })
+    const created = await TechnicianAPI.create({ Name: 'C' })
+    expect(created.id).toBe('TECH-003')
+  })
+
+  it('4. Live Auth Role & Inactive User Contract: resolveLiveAuthUser', async () => {
+    const dbActive = {
+      prepare: () => ({ bind: () => ({ first: async () => ({ role: 'admin', status: 'active' }) }) }),
+    }
+    const resolved = await resolveLiveAuthUser(dbActive, { uid: 'u1', role: 'viewer' })
+    expect(resolved.role).toBe('admin')
+
+    const dbInactive = {
+      prepare: () => ({ bind: () => ({ first: async () => ({ role: 'admin', status: 'inactive' }) }) }),
+    }
+    const blocked = await resolveLiveAuthUser(dbInactive, { uid: 'u1', role: 'admin' })
+    expect(blocked._inactive).toBe(true)
+  })
+})

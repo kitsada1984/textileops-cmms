@@ -193,6 +193,14 @@ export function getItemAppliedInfo(appliedItems = {}, item = {}, po = {}) {
   return { key: compositeKey || legacyKey, qty: 0 }
 }
 
+/**
+ * Returns true only when an item's applied stock quantity has met or exceeded its ordered Qty (> 0).
+ *
+ * @param {Record<string, number>} [appliedItems]
+ * @param {Object} [item]
+ * @param {Object} [po]
+ * @returns {boolean}
+ */
 export function isPOItemFullyApplied(appliedItems = {}, item = {}, po = {}) {
   const appliedQty = getItemAppliedInfo(appliedItems, item, po).qty
   const targetQty = toNumber(item?.Qty, 0)
@@ -430,6 +438,12 @@ export function buildPurchasePayload(form = {}) {
   })
 }
 
+/**
+ * Builds the next PO payload after receiving selected items in Quick Receive.
+ *
+ * @param {{ po: Object, receivedDate: string, note?: string, selectedItemCodes?: string[]|null }} params
+ * @returns {Object|null}
+ */
 export function buildQuickReceivePayload({ po, receivedDate, note = '', selectedItemCodes = null } = {}) {
   if (!po) return null
   const items = parsePOItems(po)

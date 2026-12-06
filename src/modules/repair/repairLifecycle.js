@@ -409,6 +409,11 @@ function matchesWoCommentMeta(wo, reqNoUpper, reqIdStr) {
 /**
  * Checks if a work order is linked to a given repair request (by request_no or req_id).
  * Matches against WO_ID, Job_ID, and Comment/Problem metadata.
+ * IMPORTANT: Criteria keys are `{ reqNo, reqId }` (not `request_no` / `id`).
+ *
+ * @param {Object} wo - Work order record
+ * @param {{ reqNo?: string, reqId?: string|number }} [criteria] - Repair identifier criteria
+ * @returns {boolean}
  */
 export function isWorkOrderLinkedToRepair(wo, { reqNo = '', reqId = '' } = {}) {
   if (!wo) return false
@@ -544,10 +549,14 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
       delete cleanedWoMeta.completed_by
       delete cleanedWoMeta.working_duration_text
       delete cleanedWoMeta.working_hours_decimal
+      delete cleanedWoMeta.net_working_hours
       delete cleanedWoMeta.gross_hours
+      delete cleanedWoMeta.gross_duration_hours
       delete cleanedWoMeta.off_shift_hours
       delete cleanedWoMeta.sunday_hours
+      delete cleanedWoMeta.sunday_duration_hours
       delete cleanedWoMeta.lost_hours
+      delete cleanedWoMeta.lost_duration_hours
       delete cleanedWoMeta.cancellation_reason
       if (Object.keys(cleanedWoMeta).length > 0) {
         clonedExistingMeta._wo_meta = cleanedWoMeta

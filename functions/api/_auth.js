@@ -156,6 +156,10 @@ export async function verifyAuthToken(env, token) {
  * Resolves live role/status from D1 `users` for a verified Bearer token.
  * Prevents demoted/deactivated users from retaining stale privileges for the 7-day token TTL
  * and lets promoted users exercise their new role immediately.
+ *
+ * @param {Object} db - D1 database binding
+ * @param {{ uid?: string|number, username?: string, role?: string }|null} auth - Verified token payload
+ * @returns {Promise<Object|null>} Live-resolved auth payload or `{ ...auth, _inactive: true }`
  */
 export async function resolveLiveAuthUser(db, auth) {
   if (!auth) return null
