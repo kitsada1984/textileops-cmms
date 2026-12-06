@@ -476,10 +476,12 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           const pullIso = new Date().toISOString()
           const busyOrigTechs = parseJobTechnicians({ Technicians: busyRepair.technician_name })
           const busyRemainingTechs = deductTechnicians(busyOrigTechs, [tech.trim()])
-          const nextBusyRepairStatus = resolveAutoWaitingStatus({
-            currentStatus: busyRepair.status || 'APPROVED',
-            technicians: busyRemainingTechs,
-          })
+          const nextBusyRepairStatus = busyRemainingTechs.length === 0
+            ? 'WAITING_TECH'
+            : resolveAutoWaitingStatus({
+                currentStatus: busyRepair.status || 'APPROVED',
+                technicians: busyRemainingTechs,
+              })
           const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(busyRepair), nextBusyRepairStatus, {
             nowIso: pullIso,
             techNames: busyRemainingTechs,

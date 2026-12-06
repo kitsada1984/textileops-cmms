@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import StockMovement from './StockMovement'
-import { SparePartAPI } from '../../api/entities'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 
 // Characterization tests: lock StockMovement stats behavior before
 // splitting presentational blocks out of the main component.
@@ -56,6 +56,10 @@ vi.mock('../../api/entities', async (importOriginal) => {
   const orig = await importOriginal()
   return {
     ...orig,
+    StockTxnAPI: {
+      ...(orig.StockTxnAPI || {}),
+      get: vi.fn().mockImplementation(async (id) => (mockState.txns ?? seedTxns).find((t) => (t.id || t._id) === id) || null),
+    },
     SparePartAPI: {
       ...(orig.SparePartAPI || {}),
       __kind: 'sparepart',
@@ -156,6 +160,56 @@ describe('StockMovement characterization', () => {
       expect(mockToast.error).toHaveBeenCalled()
       expect(SparePartAPI.update).not.toHaveBeenCalled()
       expect(mockState.remove).not.toHaveBeenCalled()
+    })
+  })
+
+  it('H1 & H3: resets saving when edit live record is missing (404/PGRST116) and aborts delete on Supabase PGRST116 without reversing stock', async () => {
+    const pgrst116Err = Object.assign(
+      new Error('JSON object requested, multiple (or no) rows returned'),
+      { code: 'PGRST116' }
+    )
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-race-1',
+        TXN_ID: 'SM-20261206-001',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        MC: 'MC-01',
+        Qty_Change: 3,
+        created_date: '2026-12-06',
+      },
+    ]
+
+    render(<StockMovement />)
+    const editBtn = await screen.findByTitle('แก้ไขรายการเคลื่อนไหว')
+    fireEvent.click(editBtn)
+
+    // Simulate concurrent delete on server before Save
+    StockTxnAPI.get.mockRejectedValueOnce(pgrst116Err)
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
+    })
+
+    // saving state must NOT stay locked (re-opening Add modal keeps Save button enabled)
+    fireEvent.click(screen.getByText('บันทึกเคลื่อนไหว'))
+    const newSaveBtn = (await screen.findByText('save')).closest('button')
+    expect(newSaveBtn).not.toBeDisabled()
+
+    // Concurrent delete when Supabase returns PGRST116 must NOT reverse stock twice
+    StockTxnAPI.get.mockRejectedValueOnce(pgrst116Err)
+    const delBtn = await screen.findByTitle('ลบรายการ')
+    fireEvent.click(delBtn)
+    await waitFor(() => {
+      expect(mockState.remove).not.toHaveBeenCalled()
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
     })
   })
 })

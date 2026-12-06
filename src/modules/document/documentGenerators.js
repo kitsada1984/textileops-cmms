@@ -9,6 +9,8 @@
 
 import { format } from 'date-fns'
 import { normalizeRepairRecord, stripStatusHistTag } from '../repair'
+import { formatSafeDate } from '../../utils/safeDate'
+import { stripSparePartImageMeta } from '../../utils/sparePartImage'
 import {
   resolveCylinders,
   resolveMachines,
@@ -21,13 +23,21 @@ import {
 
 /** Safe date formatter — returns '—' for null/undefined/invalid dates instead of crashing */
 export function safeFormatDate(val, fmt = 'dd/MM/yyyy HH:mm') {
-  if (!val) return '—'
-  try {
-    const d = new Date(val)
-    return isNaN(d.getTime()) ? '—' : format(d, fmt)
-  } catch {
-    return '—'
+  return formatSafeDate(val, fmt, '—')
+}
+
+function formatDisplayNeedleCount(rawNeedleCount, computedNeedles) {
+  if (rawNeedleCount !== undefined && rawNeedleCount !== null && String(rawNeedleCount).trim() !== '') {
+    const cleaned = String(rawNeedleCount).replace(/,/g, '').trim()
+    const num = Number(cleaned)
+    if (Number.isFinite(num) && num > 0) return `${num.toLocaleString()} เล่ม`
+    return String(rawNeedleCount).trim()
   }
+  if (computedNeedles) {
+    const num = Number(computedNeedles)
+    if (Number.isFinite(num) && num > 0) return `${num.toLocaleString()} เล่ม`
+  }
+  return '—'
 }
 
 const IMAGE_NOTE_PREFIX = 'ImageUrl:'
@@ -195,9 +205,7 @@ export function generateMachinePdfProps(mc, context = {}) {
 
   const rawNeedleCount = mc.Needle || mc.Needle_Count || mc.NeedleCount || mc.needle_count || mc.Needles || matchedCyl?.Needle
   const computedNeedles = computeKnittingNeedles(mc.Diameter || matchedCyl?.Diameter, mc.Gauge || matchedCyl?.Gauge, mc.Type || matchedCyl?.Type)
-  const displayNeedleCount = rawNeedleCount
-    ? `${Number(rawNeedleCount).toLocaleString()} เล่ม`
-    : (computedNeedles ? `${Number(computedNeedles).toLocaleString()} เล่ม` : '—')
+  const displayNeedleCount = formatDisplayNeedleCount(rawNeedleCount, computedNeedles)
 
   const lastInspectionDate = safeFormatDate(
     matchedCheck?.doc_date || matchedNeedleCond?.doc_date || mc.updated_at,
@@ -292,9 +300,7 @@ export function generateCylinderPdfProps(cyl, context = {}) {
   // 1. Needle Count (จำนวนเข็ม - ดึงจากข้อมูลกระบอก / เครื่องจักร / คำนวณอัตโนมัติ)
   const rawNeedleCount = cyl.Needle || cyl.Needle_Count || cyl.NeedleCount || cyl.needle_count || cyl.Needles || matchedMc?.Needle
   const computedNeedles = computeKnittingNeedles(cyl.Diameter || matchedMc?.Diameter, cyl.Gauge || matchedMc?.Gauge, cyl.Type || matchedMc?.Type)
-  const displayNeedleCount = rawNeedleCount
-    ? `${Number(rawNeedleCount).toLocaleString()} เล่ม`
-    : (computedNeedles ? `${Number(computedNeedles).toLocaleString()} เล่ม` : '—')
+  const displayNeedleCount = formatDisplayNeedleCount(rawNeedleCount, computedNeedles)
 
   // 2. Needle Type (ประเภทเข็ม - ดึงจากสเปก หรือระบุตามรุ่นเครื่องจักร Mayer / Terrot / Pailung อัตโนมัติ)
   const rawNeedleType = cyl.Needle_Type || cyl.NeedleType || cyl.needle_type || cyl.Needle_Model || cyl.NeedleModel || matchedMc?.Needle_Type
@@ -859,7 +865,7 @@ export function generateSparePartPdfProps(sp, context = {}) {
     docDate: sp.updated_at || sp.created_at || new Date(),
     status: statusText,
     priority: sp.Category || 'อะไหล่ทั่วไป',
-    remarks: sp.Description || sp.Notes || (sp.Remark ? sp.Remark.replace(/ImageUrl:[^\n]+/g, '').trim() : ''),
+    remarks: sp.Description || sp.Notes || stripSparePartImageMeta(sp.Remark),
     sections: [
       {
         title: 'ข้อมูลอะไหล่และอุปกรณ์ (Spare Part Specifications)',

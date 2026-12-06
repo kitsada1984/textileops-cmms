@@ -10,6 +10,7 @@ export default function PMMonthlyViewControls({
   timelineBarFilter = 'both',
   setTimelineBarFilter,
   canAdd = true,
+  canEdit = true,
   onOpenAddModal,
   onSyncWorkOrders,
   syncingWO = false,
@@ -96,17 +97,19 @@ export default function PMMonthlyViewControls({
 
       {/* Right: Action Buttons (Sync WO & Add Machine) */}
       <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-        <button
-          type="button"
-          onClick={onSyncWorkOrders}
-          disabled={syncingWO}
-          className="px-2.5 py-1 min-h-[30px] rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer transition-all shrink-0 active:scale-95 disabled:opacity-50 shadow-2xs"
-          title="ซิงค์และดึงใบสั่งงาน PM ล่าสุดเข้าสู่แผน"
-        >
-          <RefreshCw size={12} className={syncingWO ? 'animate-spin text-blue-500' : ''} />
-          <span className="hidden sm:inline">ซิงค์ใบสั่งงาน PM</span>
-          <span className="sm:hidden">ซิงค์ WO</span>
-        </button>
+        {(canEdit || canAdd) && onSyncWorkOrders && (
+          <button
+            type="button"
+            onClick={onSyncWorkOrders}
+            disabled={syncingWO}
+            className="px-2.5 py-1 min-h-[30px] rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer transition-all shrink-0 active:scale-95 disabled:opacity-50 shadow-2xs"
+            title="ซิงค์และดึงใบสั่งงาน PM ล่าสุดเข้าสู่แผน"
+          >
+            <RefreshCw size={12} className={syncingWO ? 'animate-spin text-blue-500' : ''} />
+            <span className="hidden sm:inline">ซิงค์ใบสั่งงาน PM</span>
+            <span className="sm:hidden">ซิงค์ WO</span>
+          </button>
+        )}
 
         {canAdd && (
           <button

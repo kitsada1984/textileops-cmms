@@ -63,11 +63,14 @@ export function resolveRepairRequests(context = {}) {
  */
 export function findMachineCylinderMatch(mc = {}, cylinders = []) {
   if (!mc || !Array.isArray(cylinders)) return undefined
-  return cylinders.find(
-    (c) =>
-      (mc.Serial_NEW && (c.Serial_NOW === mc.Serial_NEW || c.Serial_OLD === mc.Serial_NEW)) ||
-      (mc.Serial_NOW && (c.Serial_NOW === mc.Serial_NOW || c.Serial_OLD === mc.Serial_NOW)) ||
-      (mc.Mc && (c.NewMC === mc.Mc || c.OLDMC === mc.Mc))
+  return (
+    (mc.Serial_NEW && cylinders.find((c) => c.Serial_NOW === mc.Serial_NEW)) ||
+    (mc.Serial_NOW && cylinders.find((c) => c.Serial_NOW === mc.Serial_NOW)) ||
+    (mc.Mc && cylinders.find((c) => c.NewMC === mc.Mc)) ||
+    (mc.Serial_NEW && cylinders.find((c) => c.Serial_OLD === mc.Serial_NEW)) ||
+    (mc.Serial_NOW && cylinders.find((c) => c.Serial_OLD === mc.Serial_NOW)) ||
+    (mc.Mc && cylinders.find((c) => c.OLDMC === mc.Mc)) ||
+    undefined
   )
 }
 
@@ -79,12 +82,11 @@ export function findMachineCylinderMatch(mc = {}, cylinders = []) {
  */
 export function findCylinderMachineMatch(cyl = {}, machines = []) {
   if (!cyl || !Array.isArray(machines)) return undefined
-  return machines.find(
-    (m) =>
-      m.Mc === cyl.NewMC ||
-      m.Mc === cyl.OLDMC ||
-      m.Serial_NEW === cyl.Serial_NOW ||
-      m.Serial_NOW === cyl.Serial_NOW
+  return (
+    (cyl.Serial_NOW && machines.find((m) => m.Serial_NEW === cyl.Serial_NOW || m.Serial_NOW === cyl.Serial_NOW)) ||
+    (cyl.NewMC && machines.find((m) => m.Mc === cyl.NewMC)) ||
+    (cyl.OLDMC && machines.find((m) => m.Mc === cyl.OLDMC)) ||
+    undefined
   )
 }
 

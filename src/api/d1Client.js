@@ -397,6 +397,8 @@ class D1RealtimeChannel {
       this.eventSource = null
     }
     this._stopPolling()
+    this.listeners = []
+    this.client?.channels?.delete(this.name)
   }
 
   _resumeStream() {
@@ -409,10 +411,13 @@ class D1RealtimeChannel {
     if (this.pollInterval) return
     if (this._authRejected && getAuthToken() === this._lastAuthToken) return
     this.pollInterval = setInterval(async () => {
+      if (!this.isSubscribed || this._pollInFlight) return
+      this._pollInFlight = true
       try {
         const res = await fetch(`${this.client.realtimeUrl}?since_id=${this.lastEventId}`, {
           headers: authHeaders()
         })
+        if (!this.isSubscribed) return
         if (res.status === 401 || res.status === 403) {
           this._authRejected = true
           this._lastAuthToken = getAuthToken()
@@ -422,6 +427,7 @@ class D1RealtimeChannel {
         }
         if (res.ok) {
           const json = await res.json()
+          if (!this.isSubscribed) return
           if (typeof json.last_id === 'number' || (json.last_id !== undefined && json.last_id !== null)) {
             const parsedLastId = Number(json.last_id)
             if (Number.isFinite(parsedLastId)) {
@@ -436,6 +442,9 @@ class D1RealtimeChannel {
           }
         }
       } catch {}
+      finally {
+        this._pollInFlight = false
+      }
     }, 2000)
   }
 
@@ -476,6 +485,8 @@ class D1RealtimeChannel {
       this.bc = null
     }
     this._stopPolling()
+    this.listeners = []
+    this.client?.channels?.delete(this.name)
   }
 }
 

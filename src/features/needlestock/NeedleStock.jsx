@@ -27,12 +27,12 @@ import {
   needleStatusForQuantity,
   formatSignedQty,
   isQrSpareLedgerAction,
-  extractSpareRequestNoFromRemarks,
   matchSpareRequestForLedgerLog,
   formatSpareTracksList,
   isInSystemIssuedItem,
   getInSystemIssuedItems,
   doesLedgerLogBelongToSpareRequest,
+  resolveSpareLedgerDisplayMeta,
 } from '../../utils/needleLedger'
 import {
   NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleSet, normalizeNeedleLog
@@ -536,9 +536,8 @@ export default function NeedleStock() {
 
       if (q) {
         const matchedReq = matchSpareRequestForLedgerLog(log, spareRequests)
-        const tracksText = formatSpareTracksList(log.tracksRequested || matchedReq?.tracks_requested).map((t) => t.text).join(' ')
-        const reqNo = log.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(log.remarks) || ''
-        const issuer = log.issuerName || matchedReq?.issuer_name || ''
+        const { reqNo, tracksSource, issuer } = resolveSpareLedgerDisplayMeta(log, matchedReq)
+        const tracksText = formatSpareTracksList(tracksSource).map((t) => t.text).join(' ')
         const text = `${log.setId} ${log.targetMachine} ${log.technician} ${log.actionType} ${log.remarks} ${log.scrapReason} ${log.sourceFrom} ${reqNo} ${tracksText} ${issuer}`.toLowerCase()
         if (!text.includes(q)) return false
       }
@@ -615,9 +614,8 @@ export default function NeedleStock() {
     ]
     const rows = filteredLedger.map(l => {
       const matchedReq = matchSpareRequestForLedgerLog(l, spareRequests)
-      const reqNo = l.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(l.remarks) || ''
-      const tracksText = formatSpareTracksList(l.tracksRequested || matchedReq?.tracks_requested).map((t) => t.text).join(' | ')
-      const issuer = l.issuerName || matchedReq?.issuer_name || ''
+      const { reqNo, tracksSource, issuer, targetMc } = resolveSpareLedgerDisplayMeta(l, matchedReq)
+      const tracksText = formatSpareTracksList(tracksSource).map((t) => t.text).join(' | ')
       return [
         `"${l.logId || ''}"`,
         `"${l.setId || ''}"`,
@@ -627,7 +625,7 @@ export default function NeedleStock() {
         `"${l.dateAction || ''}"`,
         l.qtyChange || 0,
         l.balanceAfter || 0,
-        `"${l.targetMachine || matchedReq?.machine_mc || ''}"`,
+        `"${targetMc}"`,
         `"${l.sourceFrom || ''}"`,
         `"${l.scrapReason || ''}"`,
         `"${l.stockDetail || ''}"`,
@@ -1310,11 +1308,8 @@ export default function NeedleStock() {
                         const firstImg = hasImages ? extractImageUrl(log.images[0]) : ''
                         const isQr = isQrSpareLedgerAction(log)
                         const matchedReq = matchSpareRequestForLedgerLog(log, spareRequests)
-                        const reqNo = log.requestNo || matchedReq?.request_no || extractSpareRequestNoFromRemarks(log.remarks) || ''
-                        const tracksList = formatSpareTracksList(log.tracksRequested || matchedReq?.tracks_requested)
-                        const shift = log.shift || matchedReq?.shift || ''
-                        const issuer = log.issuerName || matchedReq?.issuer_name || ''
-                        const targetMc = log.targetMachine || matchedReq?.machine_mc || ''
+                        const { reqNo, tracksSource, shift, issuer, targetMc } = resolveSpareLedgerDisplayMeta(log, matchedReq)
+                        const tracksList = formatSpareTracksList(tracksSource)
 
                         const typeBadgeClass = needleActionBadgeClass(act)
 

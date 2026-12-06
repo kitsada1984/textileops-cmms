@@ -314,6 +314,9 @@ export default function DesignBom() {
   const uploadGenRef = useRef(0)
   useEffect(() => {
     uploadGenRef.current += 1
+    setUploadingCover(false)
+    setUploadingMaster(false)
+    setUploadingApp(false)
   }, [modal, form?.id, form?._id])
 
   const onPickImageFile = async (file, type = 'cover') => {
@@ -330,11 +333,15 @@ export default function DesignBom() {
       setForm((prev) => ({ ...prev, [kind.field]: imageUrl }))
       toast.success(`อัปโหลด${kind.label}สำเร็จ`, `บันทึกไว้ในโฟลเดอร์ ${kind.folder}`)
     } catch (e) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      }
     } finally {
-      if (type === 'cover') setUploadingCover(false)
-      else if (type === 'master') setUploadingMaster(false)
-      else setUploadingApp(false)
+      if (uploadGenRef.current === activeGen) {
+        if (type === 'cover') setUploadingCover(false)
+        else if (type === 'master') setUploadingMaster(false)
+        else setUploadingApp(false)
+      }
     }
   }
 

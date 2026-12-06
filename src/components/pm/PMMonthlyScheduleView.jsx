@@ -775,6 +775,7 @@ export default function PMMonthlyScheduleView({
 
   // Save schedule to remote and local storage
   const saveSchedule = useCallback(async (itemsToSave, targetConfigKey = configKey, customSuccessMsg = null, silent = false) => {
+    if (!canEdit && !canAdd) return
     setSavingSchedule(true)
     try {
       const jsonStr = JSON.stringify(itemsToSave)
@@ -807,7 +808,7 @@ export default function PMMonthlyScheduleView({
     } finally {
       setSavingSchedule(false)
     }
-  }, [configKey])
+  }, [configKey, canEdit, canAdd])
 
   // Auto-sync Work Orders (PM job type) into Monthly Schedule
   const syncWithWorkOrders = useCallback(async (baseItems = currentItemsRef.current, showToast = false) => {
@@ -828,11 +829,13 @@ export default function PMMonthlyScheduleView({
       // 2. Run sync
       const synced = syncWorkOrdersToMonthlyPlan(baseItems, wos, effectiveMachines, selectedYear, selectedMonth)
       const hasChanges = JSON.stringify(synced) !== JSON.stringify(baseItems)
-      if (hasChanges) {
+      if (hasChanges && (canEdit || canAdd)) {
         await saveSchedule(synced, configKey, null, !showToast)
         if (showToast) {
           toast.success('ซิงค์ใบสั่งงาน PM สำเร็จ', `อัปเดตข้อมูลผลงานจริง ${synced.length} รายการ`)
         }
+      } else if (hasChanges) {
+        setAllSchedules(prev => ({ ...prev, [configKey]: synced }))
       } else if (showToast) {
         toast.info('ข้อมูลเป็นปัจจุบันแล้ว', 'ไม่มีใบสั่งงาน PM ใหม่ในเดือนนี้')
       }
@@ -841,7 +844,7 @@ export default function PMMonthlyScheduleView({
     } finally {
       setSyncingWO(false)
     }
-  }, [effectiveMachines, selectedYear, selectedMonth, configKey, saveSchedule])
+  }, [effectiveMachines, selectedYear, selectedMonth, configKey, saveSchedule, canEdit, canAdd])
 
   // Initial load & automatic sync with Work Orders
   useEffect(() => {
@@ -880,7 +883,7 @@ export default function PMMonthlyScheduleView({
 
   // Auto-heal saved schedule in background if placeholder codes (MC-01) were resolved
   useEffect(() => {
-    if (!rawCurrentItems || rawCurrentItems.length === 0 || effectiveMachines.length === 0) return
+    if ((!canEdit && !canAdd) || !rawCurrentItems || rawCurrentItems.length === 0 || effectiveMachines.length === 0) return
     const needsHeal = rawCurrentItems.some((raw, idx) => {
       const resolved = currentItems[idx]
       return resolved && (raw.mc !== resolved.mc || raw.ki !== resolved.ki || raw.location !== resolved.location)
@@ -897,7 +900,7 @@ export default function PMMonthlyScheduleView({
         }
       }).catch(() => {})
     }
-  }, [rawCurrentItems, currentItems, effectiveMachines, configKey])
+  }, [rawCurrentItems, currentItems, effectiveMachines, configKey, canEdit, canAdd])
 
   // Explicit Save Plan button handler
   const handleExplicitSaveSchedule = async () => {
@@ -1433,7 +1436,7 @@ export default function PMMonthlyScheduleView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => syncWithWorkOrders(currentItems, true)}
+                      onClick={() => (canEdit || canAdd) ? syncWithWorkOrders(currentItems, true) : loadMonthSchedule(configKey)}
                       disabled={syncingWO}
                       className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer hover:text-blue-600 dark:hover:text-blue-400"
                       title="ซิงค์และรีเฟรชข้อมูลใบสั่งงาน PM"
@@ -1450,6 +1453,7 @@ export default function PMMonthlyScheduleView({
                     timelineBarFilter={timelineBarFilter}
                     setTimelineBarFilter={setTimelineBarFilter}
                     canAdd={canAdd}
+                    canEdit={canEdit}
                     onOpenAddModal={handleOpenAddModal}
                     onSyncWorkOrders={() => syncWithWorkOrders(currentItems, true)}
                     syncingWO={syncingWO}

@@ -21,6 +21,8 @@ Before editing code for any bug:
 5. **Monotonic Dates on Historical Edits:** Auto-sync from inspection logs (`CenterCheck`, `NeedleCondition`) to masters (`PMPlan`, `Cylinder`) must never overwrite a newer `Last_PM_Date` or `Last_Check_Date` backwards.
 6. **Reopen Clears Derived Completion Metrics:** Reopening a `COMPLETED` record to an active/waiting state must clear `completed_at`, `completed_by`, `EndTimestamp`, and derived duration hours (`net_working_hours`, `gross_duration_hours`, `sunday_duration_hours`, `lost_duration_hours`), while preserving `CancellationReason` only when cancelled.
 7. **NaN / Empty-String Safety:** Always parse numeric inputs from user forms/imports with `toNumber()` or `Number.isFinite(...)` guards, and guard date arithmetic and avatar initials (`dispName || '?'`).
+8. **Always Reset Loading/Saving Locks in `try/finally`:** Never place `setSaving(false)`, `setCancellingPO(false)`, or similar UI loading resets after a `try/catch` block where an early `return` or rethrow leaves controls stuck disabled. Always pair locking state (`setSaving(true)`) with `try { ... } finally { setSaving(false) }`, and use a generation ref (`uploadGenRef`) when modal/record switches can overlap async callbacks.
+9. **Handle Supabase PostgREST `PGRST116` Missing-Row Errors:** `.maybeSingle()`/`.single()` lookups on a deleted record may throw PostgREST `PGRST116` (`"JSON object requested, multiple (or no) rows returned"`) rather than HTTP `404`. Always detect missing live records with the shared [`isMissingRowError`](src/utils/inventory.js) helper instead of ad-hoc `/404|not found/` regexes.
 
 ## 3. Mandatory Pre-Deploy Verification Gate
 After the **final** edit, always run and verify **all three** before committing or deploying:

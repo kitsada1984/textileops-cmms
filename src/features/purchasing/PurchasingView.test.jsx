@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Purchasing from './Purchasing'
-import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+import { SparePartAPI, StockTxnAPI, PurchaseOrderAPI } from '../../api/entities'
 
 // Characterization tests: lock Purchasing stats behavior before
 // splitting presentational blocks out of the main component.
@@ -39,6 +39,10 @@ vi.mock('../../api/entities', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
+    PurchaseOrderAPI: {
+      ...(actual.PurchaseOrderAPI || {}),
+      get: vi.fn().mockImplementation(async (id) => (mockState.orders ?? seedOrders).find((o) => (o.id || o._id) === id) || null),
+    },
     SparePartAPI: {
       list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
       update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
@@ -270,5 +274,75 @@ describe('Purchasing characterization', () => {
 
     expect(await screen.findByText(/สร้างใบสั่งซื้อใหม่/)).toBeInTheDocument()
     expect(consumeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('H2, H3 & H4: unlocks cancel button on stale/missing PO, treats PGRST116 as missing on delete, and keeps PO Note free of hidden meta on typing', async () => {
+    const pgrst116Err = Object.assign(
+      new Error('JSON object requested, multiple (or no) rows returned'),
+      { code: 'PGRST116' }
+    )
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2, Unit_Price: 100 },
+      { id: 'sp-zero', Part_Code: 'SP-ZERO', Part_Name_EN: 'Free Washer', Location_Store: 'Store', Stock_Qty: 5, Min_Qty: 1, Unit_Price: 0 },
+    ]
+    mockState.orders = [
+      {
+        id: 'po-race-1',
+        PO_Number: 'PO-2026-RACE',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Qty: 5,
+        Status: 'ORDERED',
+        Note: 'InventoryAppliedItems: {"SP-001::Store":5}',
+      },
+    ]
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    // H3: concurrent delete returning PGRST116 must abort without stock rollback
+    PurchaseOrderAPI.get.mockRejectedValueOnce(pgrst116Err)
+    const delBtn = await screen.findByTitle('ลบใบสั่งซื้อ')
+    fireEvent.click(delBtn)
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+      expect(mockState.remove).not.toHaveBeenCalled()
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
+    })
+
+    // H4 & L22: editing Note must not inject PartCode/InventoryAppliedItems into visible input, and switching to 0-price part sets Total_Amount = 0
+    const editBtn = await screen.findByTitle('แก้ไขใบสั่งซื้อ')
+    fireEvent.click(editBtn)
+    const noteInput = await screen.findByPlaceholderText('ข้อคิดเห็น หรือบันทึกเพิ่มเติม')
+    fireEvent.change(noteInput, { target: { value: 'hello ' } })
+    expect(noteInput.value).toBe('hello ')
+    expect(noteInput.value).not.toContain('InventoryAppliedItems')
+
+    // Also verify switching item part to 0-price resets Total_Amount to 0 (not stale previous price)
+    const nameInput = screen.getByPlaceholderText('ชื่ออะไหล่ หรือเลือกจากดรอปดาวน์...')
+    fireEvent.change(nameInput, { target: { value: 'Free Washer' } })
+    await waitFor(() => {
+      const zeroTotalInputs = screen.getAllByDisplayValue('0')
+      expect(zeroTotalInputs.length).toBeGreaterThanOrEqual(1)
+    })
+
+    // H2: handleConfirmCancelPO on missing PO must reset cancellingPO so Quick Receive action buttons are not locked afterwards
+    fireEvent.click(screen.getByText('cancel'))
+    const quickReceiveBtn = await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)')
+    fireEvent.click(quickReceiveBtn)
+    fireEvent.click(await screen.findByText('ยกเลิกใบสั่งซื้อ'))
+    PurchaseOrderAPI.get.mockRejectedValueOnce(pgrst116Err)
+    fireEvent.click(await screen.findByText('ยืนยันยกเลิกใบสั่งซื้อนี้'))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+    })
+
+    // Open Quick Receive again — buttons must NOT be disabled from stuck cancellingPO
+    fireEvent.click(await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)'))
+    expect(await screen.findByText('ยกเลิกใบสั่งซื้อ')).not.toBeDisabled()
   })
 })

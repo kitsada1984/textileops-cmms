@@ -359,6 +359,49 @@ describe('SpareNeedleFlow Components', () => {
     expect(screen.getByText('เข็มนอกระบบ')).toBeInTheDocument()
     expect(screen.getByText('💬 สต็อกเก่า')).toBeInTheDocument()
   })
+
+  it('H6: rolls back SpareNeedleRequestAPI with prepared_at: null (never empty string) when NeedleHistoryAPI.create fails', async () => {
+    NeedleSetAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    SpareNeedleRequestAPI.update.mockClear()
+
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-RB-1', status: 'PREPARED' })
+    NeedleHistoryAPI.create.mockRejectedValueOnce(new Error('History insert failed'))
+
+    const snr = {
+      id: 'SNR-RB-1',
+      request_no: 'SNR-260924-099',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      technician_name: 'ช่างหนึ่ง',
+      status: 'PENDING',
+      prepared_at: null,
+      created_at: new Date().toISOString(),
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(2)
+    })
+    expect(SpareNeedleRequestAPI.update).toHaveBeenLastCalledWith(
+      'SNR-RB-1',
+      expect.objectContaining({
+        status: 'PENDING',
+        prepared_at: null,
+      })
+    )
+  })
 })
 
 

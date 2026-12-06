@@ -33,6 +33,7 @@ import {
   generateStockTxnId,
   getPartStockStatus,
   getSignedStockDelta,
+  isMissingRowError,
   rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
@@ -538,7 +539,7 @@ export default function StockMovement() {
             const live = await StockTxnAPI.get(editId)
             originalTxn = live || null
           } catch (getErr) {
-            if (getErr?.status === 404 || /404|not found/i.test(String(getErr?.message || ''))) {
+            if (isMissingRowError(getErr)) {
               originalTxn = null
             }
           }
@@ -576,8 +577,9 @@ export default function StockMovement() {
         await loadParts().catch(() => {})
       }
       toast.error('เกิดข้อผิดพลาด', e.message)
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const [deletingTxnId, setDeletingTxnId] = useState(null)
@@ -594,7 +596,7 @@ export default function StockMovement() {
           const live = await StockTxnAPI.get(id)
           targetTxn = live || null
         } catch (getErr) {
-          if (getErr?.status === 404 || /404|not found/i.test(String(getErr?.message || ''))) {
+          if (isMissingRowError(getErr)) {
             targetTxn = null
           }
         }

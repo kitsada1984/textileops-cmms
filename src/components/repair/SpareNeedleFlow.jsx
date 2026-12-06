@@ -1127,7 +1127,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           issued_items: snr.issued_items || [],
           issuer_name: snr.issuer_name || '',
           issuer_comment: snr.issuer_comment || '',
-          prepared_at: snr.prepared_at || '',
+          prepared_at: snr.prepared_at || null,
         }).catch(() => {})
         throw logErr
       }

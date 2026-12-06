@@ -534,7 +534,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
   // ⚡ Auto-Sync & Backfill latest inspection dates from Center Check records
   const syncLatestFromCenterCheck = async () => {
-    if (syncingPM) return
+    if ((!canAdd && !canEdit) || syncingPM) return
     setSyncingPM(true)
     try {
       // 1. Load all Center Check records
@@ -563,7 +563,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
         if (latestCC) {
           const currentLastDate = plan.Last_PM_Date || ''
-          const cycleDays = Number(plan.Frequency_Value) || Number(plan.PM_Type) || 30
+          const cycleDays = Number(plan.Frequency_Value) || Number(plan.PM_Type) || 90
           const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', plan.Next_PM_Date || '')
           const shouldAdvanceDate = shouldOverrideLastPMWithCenterCheck(currentLastDate, latestCC.doc_date)
           const currentDateObj = parseValidDate(currentLastDate)
@@ -1122,6 +1122,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }
 
     if (col.field === 'Center_Check') {
+      if (!canAdd) return <span style={{ color: 'var(--text-400)' }}>—</span>
       const rawType = String(row.Type || getPMCylinderType(row) || '').trim()
       const isDouble = rawType === 'D' || rawType.toUpperCase().includes('DOUBLE')
       const isSingle = rawType === 'S' || rawType.toUpperCase().includes('SINGLE')
@@ -1333,6 +1334,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             syncingPM={syncingPM}
             getPMCylinderType={getPMCylinderType}
             canAdd={canAdd}
+            canEdit={canEdit}
             openSyncPMModal={openSyncPMModal}
             cylinderPMSource={cylinderPMSource}
           />

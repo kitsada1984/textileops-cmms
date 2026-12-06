@@ -4,7 +4,7 @@ import React from 'react'
 import { StepApprove } from './RepairPage'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, TechnicianAPI, RepairRequestAPI } from '../../api/entities'
-import { approveRepairRequest } from '../../modules/repair'
+import { approveRepairRequest, updateRepairRequest } from '../../modules/repair'
 import { notifyLineInterruptionAssigned } from '../../utils/line'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 
@@ -43,6 +43,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
       ok: true,
       data: { id, status: 'APPROVED', ...payload },
     })),
+    updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
   }
 })
 
@@ -221,6 +222,37 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         })
       )
       expect(screen.getByText(/DB write error/)).toBeInTheDocument()
+    })
+  })
+
+  it('H5: sets source APPROVED Complex repair with single tech to WAITING_TECH when that tech is pulled via StepApprove interruption', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([
+      {
+        id: 'rr-source-approved',
+        request_no: 'RR202611-0010',
+        machine_mc: 'MC-SOURCE',
+        repair_type: 'COMPLEX',
+        status: 'APPROVED',
+        technician_name: 'ช่างสมชาย',
+        created_at: new Date().toISOString(),
+      },
+    ])
+
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+    const pullBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(pullBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'rr-source-approved',
+        expect.objectContaining({
+          status: 'WAITING_TECH',
+          technician_name: '',
+        })
+      )
     })
   })
 })

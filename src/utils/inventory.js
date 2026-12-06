@@ -3,6 +3,20 @@ export function toNumber(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback
 }
 
+/**
+ * Returns true when an error from Supabase (.single() PGRST116) or D1/REST indicates
+ * the target row no longer exists in the database (deleted concurrently).
+ */
+export function isMissingRowError(err) {
+  if (!err) return false
+  const msg = String(err?.message || '')
+  return (
+    err?.code === 'PGRST116' ||
+    err?.status === 404 ||
+    /404|not found|multiple \(or no\) rows|0 rows/i.test(msg)
+  )
+}
+
 export function getPartStockStatus(stockQty = 0, minQty = 0) {
   const stock = toNumber(stockQty)
   const min = toNumber(minQty)

@@ -5,6 +5,7 @@ import {
   DATE_NOTE_PREFIX,
 } from '../../utils/stockMovementMC'
 import { DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
+import { toNumber } from '../../utils/inventory'
 
 export const SM_FILTER_KEYS = ['created_date', 'TXN_Type', 'Part_Code', 'Part_Name_EN', 'Category', 'MC']
 
@@ -172,6 +173,7 @@ export function buildStockPayload(form = {}) {
   const dateObj = parseStockDateInput(dateInput)
   return {
     ...omitKeys(form, ['ImageUrl', 'Category']),
+    Unit_Price: toNumber(form.Unit_Price),
     MC: form.MC || '',
     Machine_MC: form.MC || '',
     created_at: dateObj.toISOString(),

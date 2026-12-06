@@ -424,6 +424,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       ImagePreview: getSparePartImageUrl,
       Remark: (row) => stripSparePartImageMeta(row.Remark),
       Status: getSparePartStatus,
+      Location_Store: (row) => String(row.Location_Store || '').trim() || 'คลังหลัก',
+      Category: (row) => String(row.Category || '').trim() || 'ไม่ระบุหมวด',
     },
   }), [categoryFilterOptions, cols, locationFilterOptions, statusFilterOptions])
 
@@ -731,6 +733,9 @@ export default function SpareParts({ defaultTab = 'parts' }) {
     const nextStatus = getSparePartStatus(form)
     const payload = buildSparePartImagePayload({
       ...form,
+      Stock_Qty: toNumber(form.Stock_Qty),
+      Min_Qty: toNumber(form.Min_Qty),
+      Unit_Price: toNumber(form.Unit_Price),
       Status: nextStatus,
       Compatible_Machines: form.Compatible_Machines
         ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],

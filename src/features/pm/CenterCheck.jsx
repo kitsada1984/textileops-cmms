@@ -303,6 +303,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Save customized standards
   const handleSaveStandards = async () => {
+    if (!canEdit && !canAdd) return
     setSavingStandards(true)
     try {
       const saved = await CenterCheckStandardsAPI.saveStandards(standardsDraft)
@@ -340,6 +341,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Reset standards to factory defaults
   const handleResetStandards = async () => {
+    if (!canEdit && !canAdd) return
     if (!confirm('ต้องการคืนค่ามาตรฐานเริ่มต้นโรงงานทั้งหมดใช่หรือไม่?')) return
     setSavingStandards(true)
     try {
@@ -525,10 +527,10 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       }
     }
 
-    // 2. Check MachineAPI (Machines have Location, Machine_MC, MC, name)
+    // 2. Check MachineAPI (Machines have Location, Mc, Machine_MC, MC, name)
     if (rawMachines && rawMachines.length > 0 && cleanMc) {
       const found = rawMachines.find((m) => {
-        const mCode = normalizeCode(m.Machine_MC || m.MC || m.name)
+        const mCode = normalizeCode(m.Mc || m.Machine_MC || m.MC || m.name)
         return mCode && mCode === cleanMc
       })
       if (found && (found.Location || found.location)) {
@@ -587,7 +589,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     let autoSerial = formData.serial
     if (!autoSerial && cleanMc && rawCylinders) {
       const normMc = normalizeCode(mcVal)
-      const isInUse = (c) => String(c?.Status_Now || '').trim().toLowerCase() === 'in-use'
+      const isInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
       const matchCyl =
         rawCylinders.find((c) => isInUse(c) && normalizeCode(c.NewMC || c.Standard) === normMc)
         || rawCylinders.find((c) => normalizeCode(c.NewMC || c.Standard) === normMc)
@@ -691,6 +693,10 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   // Save Record Form
   const handleSubmitForm = async (e) => {
     e.preventDefault()
+    if (editingId ? !canEdit : !canAdd) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์บันทึกหรือแก้ไขข้อมูลเช็คศูนย์')
+      return
+    }
     if (saving) return
     if (!formData.mc?.trim()) {
       toast.warning('กรุณาระบุรหัสเครื่องจักร (M/C)')
@@ -787,7 +793,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
         const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
         const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')
-        const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 30) : 30
+        const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 90) : 30
         const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 
@@ -933,6 +939,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
         editingId={editingId}
         formType={formType}
         canAdd={canAdd}
+        canEdit={canEdit}
         onBackToPMPlan={onBackToPMPlan}
         initNewForm={initNewForm}
         sheetColumns={sheetColumns}

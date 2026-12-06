@@ -47,6 +47,7 @@ import {
   computeValidatedStockTransition,
   generateNextUniquePartCode,
   getPartStockStatus,
+  isMissingRowError,
   rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
@@ -392,7 +393,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Unit: part?.Unit || current.Unit || '',
         Location_Store: part?.Location_Store || current.Location_Store || '',
         UnitPrice: nextUnitPrice,
-        Total_Amount: (toNumber(nextUnitPrice) * nextQty) || current.Total_Amount,
+        Total_Amount: (part && part.Unit_Price !== undefined && part.Unit_Price !== null)
+          ? toNumber(nextUnitPrice) * nextQty
+          : ((toNumber(nextUnitPrice) * nextQty) || current.Total_Amount),
         Detail: current.Detail || (part ? (part.Part_Name_EN || part.Part_Name_TH || '') : ''),
       }
       currentItems[index] = updatedItem
@@ -431,7 +434,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Unit: part?.Unit || current.Unit || '',
         Location_Store: part?.Location_Store || current.Location_Store || '',
         UnitPrice: nextUnitPrice,
-        Total_Amount: (toNumber(nextUnitPrice) * nextQty) || current.Total_Amount,
+        Total_Amount: (part && part.Unit_Price !== undefined && part.Unit_Price !== null)
+          ? toNumber(nextUnitPrice) * nextQty
+          : ((toNumber(nextUnitPrice) * nextQty) || current.Total_Amount),
         Detail: current.Detail || name,
       }
       currentItems[index] = updatedItem
@@ -486,20 +491,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setForm((prev) => ({
         ...prev,
         ImageUrl: imageUrl,
-        Note: appendPOMetaToNote(prev.Note, {
-          imageUrl,
-          partCode: getPOPartCode(prev),
-          partName: getPOPartName(prev),
-          appliedQty: getPOAppliedQty(prev),
-          appliedPartCode: getPOAppliedPartCode(prev),
-          appliedItems: extractHiddenNoteValue(prev.Note, APPLIED_ITEMS_NOTE_PREFIX),
-        }),
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `บันทึกไว้ในโฟลเดอร์ ${PURCHASE_IMAGE_FOLDER}`)
     } catch (e) {
       toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+    } finally {
+      setUploadingImage(false)
     }
-    setUploadingImage(false)
   }
 
   const saveWithColumnFallback = async (payload) => {
@@ -799,7 +797,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const live = await PurchaseOrderAPI.get(id)
       return live || null
     } catch (err) {
-      if (err?.status === 404 || /404|not found/i.test(String(err?.message || ''))) {
+      if (isMissingRowError(err)) {
         return null
       }
       return fallback
@@ -1095,8 +1093,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await loadParts().catch(() => {})
       }
       toast.error('เกิดข้อผิดพลาดในการยกเลิกใบสั่งซื้อ', e.message)
+    } finally {
+      setCancellingPO(false)
     }
-    setCancellingPO(false)
   }
 
   const renderCellContent = (row, col) => {
@@ -1935,15 +1934,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                   placeholder="ข้อคิดเห็น หรือบันทึกเพิ่มเติม"
                   onChange={(value) => setForm((p) => ({
                     ...p,
-                    Note: appendPOMetaToNote(value, {
-                      imageUrl: getPOImageUrl(p),
-                      category: getPOCategory(p),
-                      partCode: getPOPartCode(p),
-                      partName: getPOPartName(p),
-                      appliedQty: getPOAppliedQty(p),
-                      appliedPartCode: getPOAppliedPartCode(p),
-                      appliedItems: p._appliedItemsMeta || extractHiddenNoteValue(p.Note, APPLIED_ITEMS_NOTE_PREFIX),
-                    }),
+                    Note: value,
                   }))}
                 />
               </div>

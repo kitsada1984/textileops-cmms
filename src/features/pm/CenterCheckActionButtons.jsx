@@ -20,6 +20,7 @@ export default function CenterCheckActionButtons({
   editingId,
   formType = 'Single',
   canAdd = false,
+  canEdit = true,
   onBackToPMPlan,
   initNewForm,
   sheetColumns = [],
@@ -114,15 +115,17 @@ export default function CenterCheckActionButtons({
       />
 
       {/* 5. ตั้งค่ามาตรฐาน */}
-      <button
-        type="button"
-        onClick={onOpenStandards}
-        className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-2xs active:scale-95 transition-all cursor-pointer"
-        title="ตั้งค่ามาตรฐานเริ่มต้น (Center Check Standards)"
-      >
-        <Sliders size={12} />
-        <span>ตั้งค่ามาตรฐาน</span>
-      </button>
+      {(canEdit || canAdd) && (
+        <button
+          type="button"
+          onClick={onOpenStandards}
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-2xs active:scale-95 transition-all cursor-pointer"
+          title="ตั้งค่ามาตรฐานเริ่มต้น (Center Check Standards)"
+        >
+          <Sliders size={12} />
+          <span>ตั้งค่ามาตรฐาน</span>
+        </button>
+      )}
 
       {/* 6. SQL Schema */}
       <button

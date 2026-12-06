@@ -18,15 +18,16 @@ export const NEEDLE_LEDGER_TYPES = ['all', 'qr_spare', 'in', 'out', 'adjust', 's
 export function isQrSpareLedgerAction(logOrAction) {
   if (!logOrAction) return false
   const isObj = typeof logOrAction === 'object'
-  const act = String(isObj ? logOrAction.actionType || '' : logOrAction).trim()
+  const act = String(isObj ? (logOrAction.actionType || logOrAction.Action_Type || '') : logOrAction).trim()
   if (act === 'ISSUE_SPARE' || act === 'ISSUE_SPARE_OFF_SYSTEM' || act === 'RETURN_SPARE') {
     return true
   }
   if (isObj) {
-    const detail = String(logOrAction.stockDetail || '').trim().toUpperCase()
+    const detail = String(logOrAction.stockDetail || logOrAction.Stock_Detail || '').trim().toUpperCase()
     if (detail === 'SPARE' || detail === 'OFF_SYSTEM') return true
-    if (logOrAction.requestNo || logOrAction.requestId) return true
-    if (extractSpareRequestNoFromRemarks(logOrAction.remarks)) return true
+    if (logOrAction.requestNo || logOrAction.Request_No || logOrAction.request_no) return true
+    if (logOrAction.requestId || logOrAction.Request_ID || logOrAction.request_id) return true
+    if (extractSpareRequestNoFromRemarks(logOrAction.remarks || logOrAction.Remarks)) return true
   }
   return false
 }
@@ -46,13 +47,19 @@ export function extractSpareRequestNoFromRemarks(remarks = '') {
 export function matchSpareRequestForLedgerLog(log, spareRequests = []) {
   if (!log || !Array.isArray(spareRequests) || spareRequests.length === 0) return null
 
-  const reqId = String(log.requestId || '').trim()
+  const reqId = String(log.requestId || log.Request_ID || log.request_id || '').trim()
   if (reqId) {
     const byId = spareRequests.find((r) => r && String(r.id) === reqId)
     if (byId) return byId
   }
 
-  const reqNo = String(log.requestNo || extractSpareRequestNoFromRemarks(log.remarks) || '').trim().toLowerCase()
+  const reqNo = String(
+    log.requestNo ||
+    log.Request_No ||
+    log.request_no ||
+    extractSpareRequestNoFromRemarks(log.remarks || log.Remarks) ||
+    ''
+  ).trim().toLowerCase()
   if (reqNo) {
     const byNo = spareRequests.find(
       (r) =>
@@ -119,21 +126,66 @@ export function doesLedgerLogBelongToSpareRequest(log = {}, req = {}) {
   const reqId = String(req.id || '').trim().toLowerCase()
   const reqNo = String(req.request_no || '').trim().toLowerCase()
 
-  if (log.requestId && reqId && String(log.requestId).trim().toLowerCase() === reqId) return true
-  if (log.requestNo && reqNo && String(log.requestNo).trim().toLowerCase() === reqNo) return true
+  const logReqId = String(log.requestId || log.Request_ID || log.request_id || '').trim().toLowerCase()
+  const logReqNo = String(log.requestNo || log.Request_No || log.request_no || '').trim().toLowerCase()
+  if (logReqId && reqId && logReqId === reqId) return true
+  if (logReqNo && reqNo && logReqNo === reqNo) return true
 
-  const extracted = extractSpareRequestNoFromRemarks(log.remarks || '').toLowerCase()
+  const extracted = extractSpareRequestNoFromRemarks(log.remarks || log.Remarks || '').toLowerCase()
   if (extracted && (extracted === reqNo || extracted === reqId)) return true
   return false
+}
+
+/**
+ * Parses tracksRequested from either an object or a serialized JSON string.
+ */
+export function parseTracksRequestedValue(raw) {
+  if (!raw) return null
+  if (typeof raw === 'object') return raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    try {
+      const parsed = JSON.parse(trimmed)
+      return parsed && typeof parsed === 'object' ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+/**
+ * Resolves spare needle requisition display/filter fields from both camelCase and PascalCase ledger keys.
+ */
+export function resolveSpareLedgerDisplayMeta(log = {}, matchedReq = null) {
+  const reqNo =
+    log.requestNo ||
+    log.Request_No ||
+    log.request_no ||
+    matchedReq?.request_no ||
+    extractSpareRequestNoFromRemarks(log.remarks || log.Remarks) ||
+    ''
+  const tracksSource =
+    log.tracksRequested ??
+    log.Tracks_Requested ??
+    log.tracks_requested ??
+    matchedReq?.tracks_requested ??
+    null
+  const shift = log.shift || log.Shift || matchedReq?.shift || ''
+  const issuer = log.issuerName || log.Issuer_Name || log.issuer_name || matchedReq?.issuer_name || ''
+  const targetMc = log.targetMachine || log.Target_Machine || matchedReq?.machine_mc || ''
+  return { reqNo, tracksSource, shift, issuer, targetMc }
 }
 
 /**
  * Formats tracks_requested ({ dial, cylinder }) into a normalized list of requested track items.
  */
 export function formatSpareTracksList(tracksRequested) {
-  if (!tracksRequested || typeof tracksRequested !== 'object') return []
-  const dial = tracksRequested.dial || {}
-  const cyl = tracksRequested.cylinder || {}
+  const parsed = parseTracksRequestedValue(tracksRequested)
+  if (!parsed || typeof parsed !== 'object') return []
+  const dial = parsed.dial || {}
+  const cyl = parsed.cylinder || {}
   const items = []
 
   const pushIfPositive = (key, label, rawQty, group) => {

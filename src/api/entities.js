@@ -692,6 +692,27 @@ export function normalizeNeedleSet(item = {}) {
 export function normalizeNeedleLog(log = {}) {
   const logId = log.id || log.Log_ID || log.logId || `LOG-${Date.now()}`
   const images = parseNeedleImages(resolveNeedleImageSource(log))
+  const rawTracks = log.tracksRequested ?? log.Tracks_Requested ?? log.tracks_requested ?? null
+  let tracksRequested = rawTracks
+  if (typeof rawTracks === 'string') {
+    const trimmed = rawTracks.trim()
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        tracksRequested = parsed && typeof parsed === 'object' ? parsed : null
+      } catch {
+        tracksRequested = null
+      }
+    } else {
+      tracksRequested = null
+    }
+  }
+
+  const requestId = log.requestId || log.Request_ID || log.request_id
+  const requestNo = log.requestNo || log.Request_No || log.request_no
+  const shift = log.shift || log.Shift
+  const issuerName = log.issuerName || log.Issuer_Name || log.issuer_name
+  const hasTracks = rawTracks !== undefined && rawTracks !== null
 
   return {
     ...log,
@@ -703,6 +724,11 @@ export function normalizeNeedleLog(log = {}) {
     ...resolveNeedleLogMeta(log),
     balanceAfter: parseInt(log.Balance_After ?? log.balanceAfter, 10) || 0,
     ...resolveNeedleLogStock(log),
+    ...(requestId ? { requestId } : {}),
+    ...(requestNo ? { requestNo } : {}),
+    ...(shift ? { shift } : {}),
+    ...(issuerName ? { issuerName } : {}),
+    ...(hasTracks ? { tracksRequested } : {}),
     images,
     Image_URLs: images,
     createdAt: log.created_at || log.Created_At || log.createdAt || new Date().toISOString(),

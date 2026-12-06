@@ -433,7 +433,7 @@ export function buildPurchasePayload(form = {}) {
       partName: primaryPartName || getPOPartName(form),
       appliedQty: getPOAppliedQty(form),
       appliedPartCode: getPOAppliedPartCode(form),
-      appliedItems: extractHiddenNoteValue(form.Note, APPLIED_ITEMS_NOTE_PREFIX),
+      appliedItems: form._appliedItemsMeta || extractHiddenNoteValue(form.Note, APPLIED_ITEMS_NOTE_PREFIX),
     }),
   })
 }

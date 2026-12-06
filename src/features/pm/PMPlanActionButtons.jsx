@@ -14,6 +14,7 @@ export default function PMPlanActionButtons({
   syncingPM,
   getPMCylinderType,
   canAdd = true,
+  canEdit = true,
   openSyncPMModal,
   cylinderPMSource = [],
 }) {
@@ -37,16 +38,18 @@ export default function PMPlanActionButtons({
       )}
 
       {/* 2. ปุ่มซิงค์วันที่เช็คศูนย์ (ขนาดเล็กลงเท่ากระบอก: h-7 min-h-[28px], text-[11px], px-2.5 py-1) */}
-      <button
-        type="button"
-        onClick={syncLatestFromCenterCheck}
-        disabled={syncingPM}
-        title="ดึงวันที่เช็คศูนย์ล่าสุดของแต่ละเครื่องมาอัปเดตแผน PM อัตโนมัติ"
-        className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 shadow-2xs active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
-      >
-        <Zap size={12} className={syncingPM ? 'animate-bounce text-amber-500' : 'text-amber-500'} />
-        <span>{syncingPM ? 'กำลังซิงค์...' : '⚡ ซิงค์วันที่เช็คศูนย์'}</span>
-      </button>
+      {(canAdd || canEdit) && syncLatestFromCenterCheck && (
+        <button
+          type="button"
+          onClick={syncLatestFromCenterCheck}
+          disabled={syncingPM}
+          title="ดึงวันที่เช็คศูนย์ล่าสุดของแต่ละเครื่องมาอัปเดตแผน PM อัตโนมัติ"
+          className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 shadow-2xs active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+        >
+          <Zap size={12} className={syncingPM ? 'animate-bounce text-amber-500' : 'text-amber-500'} />
+          <span>{syncingPM ? 'กำลังซิงค์...' : '⚡ ซิงค์วันที่เช็คศูนย์'}</span>
+        </button>
+      )}
 
       {/* 3. ปุ่มอัปเดต Sheet (ขนาดเล็กลงเท่ากระบอก: h-7 min-h-[28px], text-[11px], px-2.5 py-1) */}
       <GoogleSheetSyncButton

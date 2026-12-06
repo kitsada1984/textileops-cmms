@@ -165,10 +165,14 @@ export default function NeedleCondition() {
       if (sNow) map.set(sNow, cyl)
       if (sId) map.set(sId, cyl)
     })
-    // Pass 2: register current active NewMC (prefer non-SWAPPED cylinders over historical/swapped rows)
+    // Pass 2: register current active NewMC (prioritize Machine_Ref "in-use" and non-SWAPPED cylinders over historical/swapped rows)
+    const isInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
+    const isNotSwapped = (c) => String(c?.Status || '').toUpperCase() !== 'SWAPPED'
     const activeFirst = [
-      ...cylinders.filter((c) => String(c.Status || '').toUpperCase() !== 'SWAPPED'),
-      ...cylinders.filter((c) => String(c.Status || '').toUpperCase() === 'SWAPPED'),
+      ...cylinders.filter((c) => isInUse(c) && isNotSwapped(c)),
+      ...cylinders.filter((c) => isInUse(c) && !isNotSwapped(c)),
+      ...cylinders.filter((c) => !isInUse(c) && isNotSwapped(c)),
+      ...cylinders.filter((c) => !isInUse(c) && !isNotSwapped(c)),
     ]
     activeFirst.forEach((cyl) => {
       const mcNew = normalizeMachine(cyl.NewMC)

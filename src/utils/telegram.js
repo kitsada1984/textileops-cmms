@@ -34,8 +34,12 @@ export const loadTelegramSettingsDB = async () => {
       .from('appconfigs').select('value').eq('key', DB_KEY).maybeSingle()
     if (data?.value) {
       const parsed = JSON.parse(data.value)
-      localStorage.setItem(STORAGE_KEY, data.value)
-      return { ...DEFAULTS, ...parsed }
+      try { localStorage.setItem(STORAGE_KEY, data.value) } catch {}
+      return {
+        ...DEFAULTS,
+        ...parsed,
+        admins: Array.isArray(parsed.admins) ? parsed.admins : (parsed.supervisors || DEFAULTS.admins),
+      }
     }
   } catch {}
   return loadTelegramSettings()
