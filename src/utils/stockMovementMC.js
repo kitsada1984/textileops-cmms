@@ -1,3 +1,5 @@
+import { toNumber } from './inventory'
+
 export const MC_NOTE_PREFIX = 'MC:'
 export const MACHINE_MC_NOTE_PREFIX = 'Machine_MC:'
 export const DATE_NOTE_PREFIX = 'Date:'
@@ -129,8 +131,8 @@ export function summarizeMachineParts(transactions = []) {
 
   transactions.forEach((tx) => {
     totalTransactions += 1
-    const qty = Math.abs(Number(tx.Qty_Change || tx.Quantity || 0))
-    const unitPrice = Number(tx.Unit_Price || 0)
+    const qty = Math.abs(toNumber(tx.Qty_Change ?? tx.Quantity, 0))
+    const unitPrice = toNumber(tx.Unit_Price, 0)
     const cost = qty * unitPrice
 
     totalQty += qty

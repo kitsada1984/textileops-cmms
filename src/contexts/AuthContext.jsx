@@ -100,6 +100,9 @@ export function AuthProvider({ children }) {
           const result = await res.json()
           if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
           if (result.ok && result.user) {
+            if (result.token) {
+              try { localStorage.setItem('textileops_auth_token', result.token) } catch {}
+            }
             const info = normalizeUser(result.user)
             localStorage.setItem('app_user', JSON.stringify(info))
             setUser(info)

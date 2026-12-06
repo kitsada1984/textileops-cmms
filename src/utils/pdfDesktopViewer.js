@@ -866,7 +866,7 @@ export function buildDesktopViewerHtml({
   </main>
 
   <script>
-    var currentOrientation = '${orientation}';
+    var currentOrientation = '${safeOrientation}';
     var currentMargin = 'normal';
     var currentScale = 1.0;
     var showGuides = false;

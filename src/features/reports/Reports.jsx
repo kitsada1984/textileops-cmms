@@ -501,7 +501,7 @@ export default function Reports() {
           icon={Calendar}
           accentColor="#6366f1"
           data={pmSlices}
-          total={totalPM}
+          total={filteredPMPLans.length}
           centerMetric={`${pmRate}%`}
           centerLabel="เสร็จสิ้น & ตามแผน"
           onOpenDrilldown={(key) => handleOpenDrilldown('pmplans', key)}

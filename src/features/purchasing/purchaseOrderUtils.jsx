@@ -193,16 +193,26 @@ export function getItemAppliedInfo(appliedItems = {}, item = {}, po = {}) {
   return { key: compositeKey || legacyKey, qty: 0 }
 }
 
+export function isPOItemFullyApplied(appliedItems = {}, item = {}, po = {}) {
+  const appliedQty = getItemAppliedInfo(appliedItems, item, po).qty
+  const targetQty = toNumber(item?.Qty, 0)
+  return targetQty > 0 && appliedQty >= targetQty
+}
+
 export function StatusPill({ value, row }) {
   const cfg = STATUS_CFG[value] || {}
   const appliedItems = row ? getPOAppliedItems(row) : {}
   const items = row ? parsePOItems(row) : []
-  const appliedCount = items.length > 0
+  const fullyAppliedCount = items.length > 0
+    ? items.filter((it) => isPOItemFullyApplied(appliedItems, it, row)).length
+    : Object.keys(appliedItems).filter((k) => toNumber(appliedItems[k]) > 0).length
+  const anyAppliedCount = items.length > 0
     ? items.filter((it) => getItemAppliedInfo(appliedItems, it, row).qty > 0).length
     : Object.keys(appliedItems).filter((k) => toNumber(appliedItems[k]) > 0).length
   const totalCount = items.length
 
-  const isPartial = value === 'ORDERED' && totalCount > 0 && appliedCount > 0 && appliedCount < totalCount
+  const appliedCount = fullyAppliedCount
+  const isPartial = value === 'ORDERED' && totalCount > 0 && anyAppliedCount > 0 && appliedCount < totalCount
 
   return (
     <span
@@ -431,6 +441,7 @@ export function buildQuickReceivePayload({ po, receivedDate, note = '', selected
       applyKey: getPOItemApplyKey(it, po),
       code: String(it.Part_Code || '').trim(),
       appliedQty: getItemAppliedInfo(previouslyApplied, it, po).qty,
+      isFullyApplied: isPOItemFullyApplied(previouslyApplied, it, po),
     }))
     .filter((entry) => Boolean(entry.applyKey))
 
@@ -444,14 +455,14 @@ export function buildQuickReceivePayload({ po, receivedDate, note = '', selected
       .map((entry) => entry.applyKey)
   } else {
     effectiveSelectedCodes = itemKeys
-      .filter((entry) => !entry.appliedQty || entry.appliedQty <= 0)
+      .filter((entry) => !entry.isFullyApplied)
       .map((entry) => entry.applyKey)
   }
 
   const effectiveSet = new Set(effectiveSelectedCodes)
   const isAllReceived =
     itemKeys.length > 0 &&
-    itemKeys.every((entry) => entry.appliedQty > 0 || effectiveSet.has(entry.applyKey))
+    itemKeys.every((entry) => entry.isFullyApplied || effectiveSet.has(entry.applyKey))
   const isPartial = !isAllReceived && effectiveSelectedCodes.length > 0
 
   let summaryText = ''

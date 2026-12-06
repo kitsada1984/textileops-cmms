@@ -3,7 +3,7 @@
 // SECURITY: requires Bearer token (see functions/api/_auth.js), no raw SQL,
 // identifier sanitization, mandatory filters for update/delete.
 
-import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken } from '../_auth.js'
+import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from '../_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './rateLimit.js'
 import { dispatchServerRepairNotification } from '../line-dispatch.js'
 
@@ -509,7 +509,13 @@ export async function onRequestPost(context) {
 
   // Auth: every request must carry a valid token, except narrow public scan reads,
   // the anon QR repair submission, and the anon QR spare-needle submission (inserts only).
-  const auth = await verifyAuthToken(env, getBearerToken(request))
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) {
+    auth = await resolveLiveAuthUser(db, auth)
+    if (auth._inactive) {
+      return jr({ data: null, error: 'Unauthorized: user not found or inactive' }, 401)
+    }
+  }
   let publicRead = false
   let publicTechRoster = false
   let publicRepairInsert = false

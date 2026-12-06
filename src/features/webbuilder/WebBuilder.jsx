@@ -388,7 +388,14 @@ function InlineWidth({ value, onChange }) {
   )
 
   return (
-    <div className="flex items-center gap-1">
+    <div
+      className="flex items-center gap-1"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          commit()
+        }
+      }}
+    >
       {/* Preset dropdown */}
       <select
         className="text-xs border rounded px-1 py-1 focus:outline-none w-24"
@@ -407,7 +414,6 @@ function InlineWidth({ value, onChange }) {
         value={local}
         onChange={e => setLocal(e.target.value)}
         onKeyDown={e => { if (e.key==='Enter') commit(); if (e.key==='Escape') setEditing(false) }}
-        onBlur={commit}
       />
       <button onMouseDown={e => e.preventDefault()} onClick={commit} className="text-green-600 hover:text-green-700 p-0.5"><Check size={14}/></button>
       <button onMouseDown={e => e.preventDefault()} onClick={() => setEditing(false)} className="p-0.5" style={{color:'var(--text-400)'}}><X size={14}/></button>

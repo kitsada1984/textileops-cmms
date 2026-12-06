@@ -6,7 +6,7 @@ import {
   dispatchServerPMNotification,
   dispatchServerSpareNeedleNotification,
 } from './line-dispatch.js'
-import { corsHeaders, verifyAuthToken, getBearerToken } from './_auth.js'
+import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './d1/rateLimit.js'
 
 export async function onRequestOptions(context) {
@@ -145,8 +145,11 @@ export async function onRequestPost(context) {
     }
 
     // All internal notification modes require an authenticated non-viewer token
-    const auth = await verifyAuthToken(env, getBearerToken(request))
-    if (!auth) {
+    let auth = await verifyAuthToken(env, getBearerToken(request))
+    if (auth) {
+      auth = await resolveLiveAuthUser(db, auth)
+    }
+    if (!auth || auth._inactive) {
       return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
         status: 401,
         headers: jsonHeaders,

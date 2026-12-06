@@ -614,12 +614,16 @@ export default function NeedleCondition() {
           )
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
-            const updateFields = buildCylinderInspectionSync({
-              docDate: payload.doc_date || new Date().toISOString().slice(0, 10),
-              inspectionStatus: payload.status,
-              currentStatus: matchingCyl.Status_Now,
-            })
-            await CylinderAPI.update(cylId, updateFields)
+            const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            const currentCylDate = String(matchingCyl.Last_Check_Date || '').slice(0, 10)
+            if (!currentCylDate || docDateStr >= currentCylDate) {
+              const updateFields = buildCylinderInspectionSync({
+                docDate: docDateStr,
+                inspectionStatus: payload.status,
+                currentStatus: matchingCyl.Status_Now,
+              })
+              await CylinderAPI.update(cylId, updateFields)
+            }
           }
         } catch (cylSyncErr) {
           console.warn('Cylinder auto-update from NeedleCondition warning:', cylSyncErr)

@@ -6,6 +6,7 @@ import {
   corsHeaders,
   createAuthToken,
   getBearerToken,
+  resolveLiveAuthUser,
   verifyAuthToken,
   verifyLineSignature,
 } from './_auth.js'
@@ -227,8 +228,12 @@ export async function onRequestOptions() {
 
 export async function onRequestGet({ request, env }) {
   const reqHeaders = { ...corsHeaders(request), 'Content-Type': 'application/json' }
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
+  const db = getDb(env)
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth && db) {
+    auth = await resolveLiveAuthUser(db, auth)
+  }
+  if (!auth || auth._inactive) {
     return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
       status: 401,
       headers: reqHeaders,
@@ -241,7 +246,6 @@ export async function onRequestGet({ request, env }) {
     })
   }
 
-  const db = getDb(env)
   if (!db) {
     return new Response(JSON.stringify({ ok: true, contacts: [] }), {
       status: 200,

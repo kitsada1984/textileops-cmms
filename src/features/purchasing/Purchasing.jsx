@@ -78,6 +78,7 @@ import {
   getPOItemApplyKey,
   parsePOAppliedKey,
   getItemAppliedInfo,
+  isPOItemFullyApplied,
   buildPurchasePayload,
   buildQuickReceivePayload,
   buildCancelPOPayload,
@@ -817,6 +818,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       toast.warning('กรุณากรอกข้อมูล', 'ต้องมีรายการอะไหล่อย่างน้อย 1 รายการ')
       return
     }
+    const hasInvalidItem = items.some((it) => {
+      const qty = Number(it?.Qty)
+      const price = toNumber(it?.UnitPrice, 0)
+      return !Number.isFinite(qty) || qty <= 0 || price < 0
+    })
+    if (hasInvalidItem) {
+      toast.warning('ข้อมูลรายการไม่ถูกต้อง', 'จำนวน (Qty) ต้องมากกว่า 0 และราคาต่อหน่วยต้องไม่ติดลบ')
+      return
+    }
 
     setSaving(true)
     const editId = form._id || form.id
@@ -932,7 +942,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const unappliedCodes = items
       .filter((it) => {
         const key = getPOItemApplyKey(it, po)
-        return Boolean(key) && getItemAppliedInfo(appliedItems, it, po).qty <= 0
+        return Boolean(key) && !isPOItemFullyApplied(appliedItems, it, po)
       })
       .map((it) => getPOItemApplyKey(it, po))
 
@@ -2002,7 +2012,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           const totals = calculatePOTotals(items)
           const appliedItems = getPOAppliedItems(receiveItem)
           const unappliedCodes = items
-            .filter((it) => getPOItemApplyKey(it, receiveItem) && getItemAppliedInfo(appliedItems, it, receiveItem).qty <= 0)
+            .filter((it) => getPOItemApplyKey(it, receiveItem) && !isPOItemFullyApplied(appliedItems, it, receiveItem))
             .map((it) => getPOItemApplyKey(it, receiveItem))
 
           const selectedItems = items.filter((it) => selectedReceiveCodes.includes(getPOItemApplyKey(it, receiveItem)))
@@ -2089,7 +2099,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                       {items.map((it, idx) => {
                         const code = String(it.Part_Code || '').trim()
                         const applyKey = getPOItemApplyKey(it, receiveItem)
-                        const isAlreadyApplied = Boolean(applyKey && getItemAppliedInfo(appliedItems, it, receiveItem).qty > 0)
+                        const isAlreadyApplied = Boolean(applyKey && isPOItemFullyApplied(appliedItems, it, receiveItem))
                         const isSelected = selectedReceiveCodes.includes(applyKey)
                         const qty = Number(it.Qty || 1)
 

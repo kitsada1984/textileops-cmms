@@ -531,18 +531,30 @@ export default function StockMovement() {
         }
       } else {
         const editId = form._id || form.id
-        const originalTxn = data.find((tx) => (tx.id || tx._id) === editId)
-        if (originalTxn) {
-          const { before, after, partId } = await commitStockEditToSpareParts(originalTxn, form, rollbackOps)
-          finalPayload = {
-            ...finalPayload,
-            Part_ID: partId,
-            Qty_Before: before,
-            Qty_After: after,
+        const snapshotTxn = data.find((tx) => (tx.id || tx._id) === editId) || null
+        let originalTxn = snapshotTxn
+        if (editId && typeof StockTxnAPI?.get === 'function') {
+          try {
+            const live = await StockTxnAPI.get(editId)
+            originalTxn = live || null
+          } catch (getErr) {
+            if (getErr?.status === 404 || /404|not found/i.test(String(getErr?.message || ''))) {
+              originalTxn = null
+            }
           }
         }
+        if (!originalTxn) {
+          toast.warning('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
+          setModal(false)
+          await load()
+          return
+        }
+        const { before, after, partId } = await commitStockEditToSpareParts(originalTxn, form, rollbackOps)
         finalPayload = {
           ...finalPayload,
+          Part_ID: partId,
+          Qty_Before: before,
+          Qty_After: after,
           created_date: dateObj.toISOString(),
         }
       }

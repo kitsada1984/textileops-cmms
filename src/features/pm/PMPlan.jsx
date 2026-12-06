@@ -585,7 +585,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               `เช็คศูนย์ล่าสุด: ${latestCC.doc_no} (${latestCC.status}) เมื่อ ${latestCC.doc_date}`,
             ].filter(Boolean).join('\n')
 
-            await PMPlanAPI.update(planId, {
+            await updatePMWithLocationFallback(planId, {
               Last_PM_Date: latestCC.doc_date,
               Next_PM_Date: computedNextDate,
               Assigned_Tech: latestCC.mechanic || plan.Assigned_Tech || 'ช.หนึ่ง',

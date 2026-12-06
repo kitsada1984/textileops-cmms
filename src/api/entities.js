@@ -321,7 +321,12 @@ export const TechnicianAPI = {
   },
   create: async (item) => {
     const list = await TechnicianAPI.list()
-    const nextId = item.id || item.Technician_ID || `TECH-00${list.length + 1}`
+    const maxNum = list.reduce((max, t) => {
+      const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
+      return m ? Math.max(max, Number(m[1])) : max
+    }, 0)
+    const nextNum = Math.max(maxNum, list.length) + 1
+    const nextId = item.id || item.Technician_ID || `TECH-${String(nextNum).padStart(3, '0')}`
     const newItem = { ...item, id: nextId, Technician_ID: nextId }
     const updated = [...list, newItem]
     await TechnicianAPI.saveAll(updated)

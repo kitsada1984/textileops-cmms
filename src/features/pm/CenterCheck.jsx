@@ -33,6 +33,7 @@ import { useToast } from '../../components/ui/Toast'
 import { uploadImageToGoogleDrive } from '../../utils/googleDriveUpload'
 import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
+import { shouldOverrideLastPMWithCenterCheck } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
 import { buildCylinderInspectionSync } from '../../utils/needleConditionSync'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
@@ -730,13 +731,17 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
           )
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
-            const updateFields = buildCylinderInspectionSync({
-              docDate: payload.doc_date || new Date().toISOString().slice(0, 10),
-              inspectionStatus: payload.needle_cond,
-              forceWorn: payload.status === 'ไม่ผ่าน' || payload.status === 'FAILED',
-              currentStatus: matchingCyl.Status_Now,
-            })
-            await CylinderAPI.update(cylId, updateFields)
+            const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            const currentCylDate = String(matchingCyl.Last_Check_Date || '').slice(0, 10)
+            if (!currentCylDate || docDateStr >= currentCylDate) {
+              const updateFields = buildCylinderInspectionSync({
+                docDate: docDateStr,
+                inspectionStatus: payload.needle_cond,
+                forceWorn: payload.status === 'ไม่ผ่าน' || payload.status === 'FAILED',
+                currentStatus: matchingCyl.Status_Now,
+              })
+              await CylinderAPI.update(cylId, updateFields)
+            }
           }
         } catch (cylSyncErr) {
           console.warn('Cylinder auto-update from CenterCheck warning:', cylSyncErr)
@@ -787,27 +792,43 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 
         if (matchingPlan) {
-          const planId = matchingPlan.id || matchingPlan._id
-          const cleanRemark = String(matchingPlan.Remark || '')
-            .split('\n')
-            .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
-            .join('\n')
-            .trim()
-          const updatedRemark = [
-            cleanRemark,
-            `เช็คศูนย์ล่าสุด: ${payload.doc_no} (${payload.status || 'PASS'}) เมื่อ ${lastPmDate}`,
-          ].filter(Boolean).join('\n')
+          const currentLastDate = String(matchingPlan.Last_PM_Date || '').slice(0, 10)
+          const shouldAdvance =
+            shouldOverrideLastPMWithCenterCheck(currentLastDate, lastPmDate) ||
+            (currentLastDate === lastPmDate && !matchingPlan.Next_PM_Date)
+          if (shouldAdvance) {
+            const planId = matchingPlan.id || matchingPlan._id
+            const cleanRemark = String(matchingPlan.Remark || '')
+              .split('\n')
+              .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
+              .join('\n')
+              .trim()
+            const updatedRemark = [
+              cleanRemark,
+              `เช็คศูนย์ล่าสุด: ${payload.doc_no} (${payload.status || 'PASS'}) เมื่อ ${lastPmDate}`,
+            ].filter(Boolean).join('\n')
 
-          await PMPlanAPI.update(planId, {
-            Last_PM_Date: lastPmDate,
-            Next_PM_Date: nextPmDate,
-            Assigned_Tech: techName,
-            Status: 'COMPLETED',
-            Type: machineType,
-            Remark: updatedRemark,
-            Location: payload.location || matchingPlan.Location || '',
-            updated_at: new Date().toISOString(),
-          })
+            const planUpdate = {
+              Last_PM_Date: lastPmDate,
+              Next_PM_Date: nextPmDate,
+              Assigned_Tech: techName,
+              Status: 'COMPLETED',
+              Type: machineType,
+              Remark: updatedRemark,
+              Location: payload.location || matchingPlan.Location || '',
+              updated_at: new Date().toISOString(),
+            }
+            try {
+              await PMPlanAPI.update(planId, planUpdate)
+            } catch (pmUpdateErr) {
+              if (/Location/i.test(String(pmUpdateErr?.message || ''))) {
+                const { Location: _ignored, ...withoutLocation } = planUpdate
+                await PMPlanAPI.update(planId, withoutLocation)
+              } else {
+                throw pmUpdateErr
+              }
+            }
+          }
         } else if (targetMc || targetSerialClean) {
           await PMPlanAPI.create({
             PM_ID: `PM-${targetMc || targetSerialClean || Date.now()}`,

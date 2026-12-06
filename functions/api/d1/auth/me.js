@@ -1,7 +1,7 @@
 // functions/api/d1/auth/me.js
 // Cloudflare Pages Function: verify Bearer token and return current user info from D1
 
-import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken } from '../../_auth.js'
+import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken, createAuthToken } from '../../_auth.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -28,8 +28,20 @@ export async function onRequestGet(context) {
     let permissions = {}
     try { permissions = typeof row.permissions === 'string' ? JSON.parse(row.permissions) : (row.permissions || {}) } catch {}
 
+    let refreshedToken = null
+    if (row.role && row.role !== payload.role) {
+      try {
+        refreshedToken = await createAuthToken(env, {
+          uid: row.id,
+          username: row.username,
+          role: row.role,
+        })
+      } catch {}
+    }
+
     return jr({
       ok: true,
+      ...(refreshedToken ? { token: refreshedToken } : {}),
       user: {
         id: row.id,
         username: row.username,

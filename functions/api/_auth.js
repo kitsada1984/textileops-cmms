@@ -152,6 +152,31 @@ export async function verifyAuthToken(env, token) {
   }
 }
 
+/**
+ * Resolves live role/status from D1 `users` for a verified Bearer token.
+ * Prevents demoted/deactivated users from retaining stale privileges for the 7-day token TTL
+ * and lets promoted users exercise their new role immediately.
+ */
+export async function resolveLiveAuthUser(db, auth) {
+  if (!auth) return null
+  if (!db?.prepare || !auth.uid) return auth
+  try {
+    const stmt = db.prepare('SELECT role, status FROM users WHERE id = ?')
+    const bound = stmt?.bind?.(auth.uid)
+    if (typeof bound?.first !== 'function') return auth
+    const row = await bound.first()
+    if (row === undefined) return auth
+    if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+    return {
+      ...auth,
+      role: row.role || auth.role,
+      status: row.status || 'active',
+    }
+  } catch {
+    return auth
+  }
+}
+
 export function getBearerToken(request) {
   if (!request) return ''
   const header = request.headers?.get?.('Authorization') || ''
