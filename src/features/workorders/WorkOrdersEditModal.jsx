@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { format } from 'date-fns'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isAdminUser } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { toDateInputValue, toTimeInputValue, combineDateTimeInput, recomputeDurationForEdit } from './workOrderEdit.js'
@@ -299,7 +299,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
                 {technicians
-                  .filter((t) => editTechs.includes(t.Name) || (t.Status !== 'INACTIVE' && t.status !== 'INACTIVE'))
+                  .filter((t) => editTechs.includes(t.Name) || isActiveTechnician(t))
                   .map((t, idx) => {
                   const isChecked = editTechs.includes(t.Name)
                   const isAdm = canEditDate || isAdminUser(user)

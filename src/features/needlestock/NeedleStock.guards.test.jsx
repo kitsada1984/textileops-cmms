@@ -154,4 +154,24 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(NeedleSetAPI.update).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalled()
   })
+
+  it('#7: refunds stock before deleting SpareNeedleRequest so request stays intact when stock refund fails', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({ ...mocks.spareReqs[0] })
+    NeedleSetAPI.update.mockRejectedValueOnce(new Error('set update failed'))
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+
+    fireEvent.click(screen.getByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
+
+    await waitFor(() => {
+      expect(NeedleSetAPI.update).toHaveBeenCalled()
+    })
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+    expect(mocks.toast.error).toHaveBeenCalled()
+  })
 })

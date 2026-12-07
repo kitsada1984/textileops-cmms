@@ -26,6 +26,7 @@ import {
   testNeedleKeeperLineNotification,
 } from '../../utils/line'
 import { TechnicianAPI } from '../../api/entities'
+import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
 
 export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) {
   const closeTimerRef = useRef(null)
@@ -73,7 +74,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
           setLineContacts(lineRes.contacts)
         }
         if (Array.isArray(techs)) {
-          setTechList(techs.filter((t) => t.Active !== false && t.Active !== 'false'))
+          setTechList(techs.filter(isActiveTechnician))
         }
       })
       .catch((e) => {

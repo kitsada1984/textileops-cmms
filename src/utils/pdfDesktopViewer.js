@@ -12,9 +12,10 @@ import { buildReportFilename } from '../components/ui/reportTheme'
  * Extracts all CSS rules from the current document to ensure 100% style fidelity.
  * @returns {string} Combined CSS string
  */
-export function extractCurrentDocumentStyles() {
-  if (typeof document === 'undefined') return ''
-  let combinedCss = ''
+export function extractCurrentDocumentStyleParts() {
+  if (typeof document === 'undefined') return { importsCss: '', rulesCss: '' }
+  let importsCss = ''
+  let rulesCss = ''
 
   try {
     const sheets = Array.from(document.styleSheets || [])
@@ -22,13 +23,18 @@ export function extractCurrentDocumentStyles() {
       try {
         if (sheet.cssRules) {
           for (const rule of Array.from(sheet.cssRules)) {
-            combinedCss += rule.cssText + '\n'
+            const text = String(rule.cssText || '')
+            if (text.trimStart().startsWith('@import')) {
+              importsCss += text + '\n'
+            } else {
+              rulesCss += text + '\n'
+            }
           }
         }
       } catch {
         // Cross-origin stylesheet access restriction - fallback to @import
         if (sheet.href) {
-          combinedCss += `@import url("${sheet.href}");\n`
+          importsCss += `@import url("${sheet.href}");\n`
         }
       }
     }
@@ -36,7 +42,12 @@ export function extractCurrentDocumentStyles() {
     console.warn('[pdfDesktopViewer] Style extraction warning:', err)
   }
 
-  return combinedCss
+  return { importsCss, rulesCss }
+}
+
+export function extractCurrentDocumentStyles() {
+  const { importsCss, rulesCss } = extractCurrentDocumentStyleParts()
+  return `${importsCss}${rulesCss}`
 }
 
 /**
@@ -75,7 +86,7 @@ export function buildDesktopViewerHtml({
   const safeDocNo = escapeHtml(docNo)
   const targetWidth = isLandscape ? '297mm' : '210mm'
   const targetMinHeight = isLandscape ? '210mm' : '297mm'
-  const extractedStyles = extractCurrentDocumentStyles()
+  const { importsCss, rulesCss } = extractCurrentDocumentStyleParts()
 
   return `<!DOCTYPE html>
 <html lang="th" class="light">
@@ -87,6 +98,7 @@ export function buildDesktopViewerHtml({
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;600;700;800;900&display=swap" rel="stylesheet">
   <style>
+    ${importsCss}
     /* ── BASE SYSTEM & RESET ── */
     *, *::before, *::after {
       box-sizing: border-box;
@@ -102,7 +114,7 @@ export function buildDesktopViewerHtml({
     }
 
     /* ── EXTRACTED APPLICATION STYLES (Tailwind, Utilities, Theme) ── */
-    ${extractedStyles}
+    ${rulesCss}
 
     /* ── ADDITIONAL CUSTOM STYLES ── */
     ${customCss}

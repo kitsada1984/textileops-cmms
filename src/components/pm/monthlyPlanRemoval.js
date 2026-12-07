@@ -75,7 +75,7 @@ export function matchMonthlyItem(item, { delWoId, effectiveMC, effectiveKI }) {
     itemKI,
     isMatch: Boolean(
       (delWoId && itemWoId && itemWoId === delWoId) ||
-      (delWoId && itemId.includes(delWoId)) ||
+      (delWoId && (itemId === delWoId || itemId.endsWith(`-UNPLANNED-${delWoId}`))) ||
       (effectiveMC && itemMC && effectiveMC === itemMC) ||
       (effectiveKI && itemKI && effectiveKI === itemKI)
     ),

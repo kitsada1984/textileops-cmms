@@ -1,0 +1,156 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import Purchasing from './Purchasing'
+import { buildQuickReceivePayload, appendPOMetaToNote } from './purchaseOrderUtils.jsx'
+import { SparePartAPI } from '../../api/entities'
+
+const { mockState, mockToast } = vi.hoisted(() => ({
+  mockState: {
+    orders: [],
+    parts: [],
+    save: vi.fn().mockResolvedValue({}),
+    remove: vi.fn().mockResolvedValue({}),
+    load: vi.fn().mockResolvedValue([]),
+  },
+  mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    PurchaseOrderAPI: {
+      ...(actual.PurchaseOrderAPI || {}),
+      get: vi.fn(async (id) => mockState.orders.find((o) => (o.id || o._id) === id) || null),
+    },
+    SparePartAPI: {
+      list: vi.fn(async () => mockState.parts),
+      get: vi.fn(async (id) => mockState.parts.find((p) => (p.id || p._id) === id) || null),
+      update: vi.fn(async (id, payload) => ({ id, ...payload })),
+      create: vi.fn(async (payload) => ({ id: 'sp-new', ...payload })),
+    },
+    StockTxnAPI: {
+      create: vi.fn(async (p) => ({ id: 'txn-new', ...p })),
+    },
+  }
+})
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin', full_name: 'Admin' }, refreshUser: vi.fn() }),
+}))
+
+vi.mock('../../contexts/LanguageContext', () => ({
+  useT: () => ({ t: (k) => k }),
+}))
+
+vi.mock('../../components/ui/Toast', () => ({
+  useToast: () => mockToast,
+}))
+
+vi.mock('../../hooks/usePagePerms', () => ({
+  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+}))
+
+vi.mock('../../hooks/useWebBuilderMenu', () => ({
+  default: () => null,
+  useWebBuilderColumn: () => null,
+}))
+
+vi.mock('../../hooks/useEntity', () => ({
+  default: (apiClient) => {
+    if (apiClient === SparePartAPI) {
+      return {
+        data: mockState.parts,
+        loading: false,
+        load: vi.fn().mockResolvedValue(mockState.parts),
+        save: vi.fn(),
+        remove: vi.fn(),
+      }
+    }
+    return {
+      data: mockState.orders,
+      loading: false,
+      load: mockState.load,
+      save: mockState.save,
+      remove: mockState.remove,
+    }
+  },
+}))
+
+describe('Purchasing OLD bugs #15 & #16 regressions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockState.parts = [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-01',
+        Part_Name_EN: 'Valve',
+        Location_Store: 'GMK1',
+        Stock_Qty: 20,
+        Min_Qty: 2,
+      },
+    ]
+    mockState.orders = [
+      {
+        id: 'po-15',
+        PO_Number: 'PO-015',
+        Status: 'ORDERED',
+        Location_Store: 'GMK1',
+        Items: JSON.stringify([
+          { Part_Code: 'SP-01', Part_Name_EN: 'Valve', Location_Store: 'GMK1', Qty: 10, UnitPrice: 100 },
+        ]),
+        Note: appendPOMetaToNote('', {
+          appliedItems: JSON.stringify({ 'SP-01::GMK1': 10 }),
+        }),
+      },
+    ]
+  })
+
+  it('#15: editing ORDERED PO to reduce Qty below already-applied stock rolls back excess stock & updates appliedItems', async () => {
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    const qtyInput = (await screen.findAllByDisplayValue('10'))[0]
+    fireEvent.change(qtyInput, { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 14 })
+      )
+    })
+    expect(mockState.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Note: expect.stringContaining('"SP-01::GMK1":4'),
+      })
+    )
+  })
+
+  it('#16a: buildQuickReceivePayload does not cross-match bare Part_Code key against a different warehouse key', () => {
+    const po = {
+      id: 'po-dup',
+      PO_Number: 'PO-DUP',
+      Status: 'ORDERED',
+      Location_Store: '',
+      Items: JSON.stringify([
+        { Part_Code: 'BOLT-10', Location_Store: '', Qty: 5 },
+        { Part_Code: 'BOLT-10', Location_Store: 'GMK1', Qty: 3 },
+      ]),
+      Note: '',
+    }
+    const nextPo = buildQuickReceivePayload({
+      po,
+      receivedDate: '2026-12-07',
+      selectedItemCodes: ['BOLT-10'],
+    })
+    expect(nextPo.Status).toBe('ORDERED')
+    expect(nextPo.Note).toContain('(1/2 รายการ)')
+  })
+})

@@ -34,7 +34,7 @@ import PdfPreviewModal from '../../components/ui/PdfPreviewModal'
 import { generateRepairRequestPdfProps } from '../../utils/pdfDocGenerators'
 import { PROBLEM_CAUSE_OPTIONS, getProblemCauseMeta } from '../../constants/problemCause'
 import { buildTechnicianAvailabilityMap, parseTechNames } from '../workorders/workOrderTechAvailability.js'
-import { resolveAutoWaitingStatus, isDeletedRecord } from '../workorders/workOrderNormalize.js'
+import { isActiveTechnician, resolveAutoWaitingStatus, isDeletedRecord } from '../workorders/workOrderNormalize.js'
 import { isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
 import { useAuth } from '../../contexts/AuthContext'
 import { getJobInterruptions } from '../workorders/workOrderInterruptions.js'
@@ -167,7 +167,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
       const regTechs =
         techRes.status === 'fulfilled' && Array.isArray(techRes.value)
           ? techRes.value
-              .filter((t) => t && t.Status !== 'INACTIVE' && t.status !== 'INACTIVE' && t.Active !== false && t.Active !== 'false')
+              .filter(isActiveTechnician)
               .map((t) => ({ name: t.Name || t.name, chat_id: '' }))
           : []
       const allJobs = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : []

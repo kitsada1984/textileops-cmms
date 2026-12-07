@@ -446,6 +446,14 @@ export function buildPurchasePayload(form = {}) {
  * @param {{ po: Object, receivedDate: string, note?: string, selectedItemCodes?: string[]|null }} params
  * @returns {Object|null}
  */
+export function doesPOItemMatchSelectedCode(entry = {}, itemKeys = [], selectedSet = new Set()) {
+  if (!entry?.applyKey || !entry?.code) return false
+  if (selectedSet.has(entry.applyKey)) return true
+  if (!selectedSet.has(entry.code)) return false
+  // Allow legacy bare Part_Code selections only if no distinct unlocated item owns applyKey === code
+  return !itemKeys.some((other) => other !== entry && other.applyKey === entry.code)
+}
+
 export function buildQuickReceivePayload({ po, receivedDate, note = '', selectedItemCodes = null } = {}) {
   if (!po) return null
   const items = parsePOItems(po)
@@ -467,7 +475,7 @@ export function buildQuickReceivePayload({ po, receivedDate, note = '', selected
   if (Array.isArray(selectedItemCodes)) {
     const selectedSet = new Set(selectedItemCodes.map((c) => String(c).trim()).filter(Boolean))
     effectiveSelectedCodes = itemKeys
-      .filter((entry) => selectedSet.has(entry.applyKey) || selectedSet.has(entry.code))
+      .filter((entry) => doesPOItemMatchSelectedCode(entry, itemKeys, selectedSet))
       .map((entry) => entry.applyKey)
   } else {
     effectiveSelectedCodes = itemKeys

@@ -922,6 +922,45 @@ export const NeedleSetAPI = {
   },
 }
 
+export function mergeNeedleLogExtras(dbRow = {}, extraRow = null) {
+  if (!extraRow || typeof extraRow !== 'object') return dbRow
+  const merged = { ...dbRow }
+  const pickFirst = (a, b) => (a !== undefined && a !== null && String(a).trim() !== '' ? a : b)
+
+  const movementType = pickFirst(dbRow.Movement_Type ?? dbRow.movementType, extraRow.Movement_Type ?? extraRow.movementType)
+  const requestId = pickFirst(dbRow.Request_ID ?? dbRow.requestId ?? dbRow.request_id, extraRow.Request_ID ?? extraRow.requestId ?? extraRow.request_id)
+  const requestNo = pickFirst(dbRow.Request_No ?? dbRow.requestNo ?? dbRow.request_no, extraRow.Request_No ?? extraRow.requestNo ?? extraRow.request_no)
+  const shift = pickFirst(dbRow.Shift ?? dbRow.shift, extraRow.Shift ?? extraRow.shift)
+  const issuerName = pickFirst(dbRow.Issuer_Name ?? dbRow.issuerName ?? dbRow.issuer_name, extraRow.Issuer_Name ?? extraRow.issuerName ?? extraRow.issuer_name)
+  const tracksRequested = dbRow.Tracks_Requested ?? dbRow.tracksRequested ?? dbRow.tracks_requested ?? extraRow.Tracks_Requested ?? extraRow.tracksRequested ?? extraRow.tracks_requested
+
+  if (movementType !== undefined && movementType !== '') {
+    merged.Movement_Type = movementType
+    merged.movementType = movementType
+  }
+  if (requestId !== undefined && requestId !== '') {
+    merged.Request_ID = requestId
+    merged.requestId = requestId
+  }
+  if (requestNo !== undefined && requestNo !== '') {
+    merged.Request_No = requestNo
+    merged.requestNo = requestNo
+  }
+  if (shift !== undefined && shift !== '') {
+    merged.Shift = shift
+    merged.shift = shift
+  }
+  if (issuerName !== undefined && issuerName !== '') {
+    merged.Issuer_Name = issuerName
+    merged.issuerName = issuerName
+  }
+  if (tracksRequested !== undefined && tracksRequested !== null && tracksRequested !== '') {
+    merged.Tracks_Requested = tracksRequested
+    merged.tracksRequested = tracksRequested
+  }
+  return merged
+}
+
 export const NeedleHistoryAPI = {
   ...rawNeedleHistoryClient,
   list: async () => {
@@ -931,8 +970,22 @@ export const NeedleHistoryAPI = {
         .select('*')
         .order('created_at', { ascending: false })
       if (!error && Array.isArray(data) && data.length > 0) {
-        try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(data)) } catch {}
-        return data.map(normalizeNeedleLog)
+        const extraLogs = await getSystemConfig('needle_history_logs', {
+          legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
+          localCacheKey: 'textileops_tbl_needle_history_logs',
+          defaultValue: [],
+        }).catch(() => [])
+        const extrasById = new Map()
+        for (const extra of (Array.isArray(extraLogs) ? extraLogs : [])) {
+          const eid = extra?.id || extra?.Log_ID || extra?.logId
+          if (eid) extrasById.set(eid, extra)
+        }
+        const mergedRows = data.map((row) => {
+          const rid = row?.id || row?.Log_ID || row?.logId
+          return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
+        })
+        try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedRows)) } catch {}
+        return mergedRows.map(normalizeNeedleLog)
       }
     } catch {}
 

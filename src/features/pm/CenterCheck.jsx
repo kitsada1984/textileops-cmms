@@ -257,8 +257,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
       const newDocNo = generateCenterCheckDocNo(type, records)
       const todayStr = format(new Date(), 'yyyy-MM-dd')
-      const daysSince = initialPreset.prev_doc_date
-        ? Math.max(0, differenceInCalendarDays(new Date(todayStr), new Date(initialPreset.prev_doc_date)))
+      const prevPresetDate = parseValidDate(initialPreset.prev_doc_date)
+      const daysSince = prevPresetDate
+        ? Math.max(0, differenceInCalendarDays(new Date(todayStr), prevPresetDate))
         : 0
 
       // Look up the previous counter (skip checks saved without a reading)
@@ -597,10 +598,10 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     }
 
     let daysDiff = 0
-    if (prevDate && formData.doc_date) {
-      try {
-        daysDiff = Math.max(0, differenceInCalendarDays(new Date(formData.doc_date), new Date(prevDate)))
-      } catch (e) {}
+    const docDateObj = parseValidDate(formData.doc_date)
+    const prevDateObj = parseValidDate(prevDate)
+    if (docDateObj && prevDateObj) {
+      daysDiff = Math.max(0, differenceInCalendarDays(docDateObj, prevDateObj))
     }
 
     const currentLatest = parseFloat(formData.counter_latest) || 0

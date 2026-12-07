@@ -124,17 +124,26 @@ export default function CylinderMachineTagView({
   // ── 2. Selection & Live Text State ────────────────────────────────────
   const [selectedMachine, setSelectedMachine] = useState('')
   const [machineText, setMachineText] = useState('')
+  const syncedCylSelectionRef = useRef('')
 
-  // Initialize selection
+  // Sync only when selectedCylinder itself changes or on first initial mount —
+  // never clobber user's machine selection when realtime updates machineList.
   useEffect(() => {
-    if (selectedCylinder?.NewMC) {
-      setSelectedMachine(selectedCylinder.NewMC)
-      setMachineText(selectedCylinder.NewMC)
-    } else if (machineList.length && !selectedMachine) {
+    const incomingNewMc = String(selectedCylinder?.NewMC || '').trim()
+    const incomingKey = selectedCylinder
+      ? `${selectedCylinder.id || selectedCylinder._id || ''}::${incomingNewMc}`
+      : ''
+    if (incomingNewMc && incomingKey !== syncedCylSelectionRef.current) {
+      syncedCylSelectionRef.current = incomingKey
+      setSelectedMachine(incomingNewMc)
+      setMachineText(incomingNewMc)
+      return
+    }
+    if (!selectedMachine && machineList.length) {
       setSelectedMachine(machineList[0].machine)
       setMachineText(machineList[0].machine)
     }
-  }, [selectedCylinder, machineList])
+  }, [selectedCylinder, machineList, selectedMachine])
 
   // ── 3. Configuration Settings & LocalStorage ─────────────────────────
   const [settings, setSettings] = useState(() => {

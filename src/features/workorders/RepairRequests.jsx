@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { RepairStatusRow } from './repairStatusRow.jsx'
-import { isAdminUser, resolveAutoWaitingStatus, WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { isAdminUser, resolveRepairRequestEffectiveStatus, WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from './workOrderPermissions.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
 import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
@@ -452,15 +452,11 @@ export default function RepairRequests({
         return
       }
       const statusBeforeHistory = isEasyCreate && rawStatus === 'PENDING' ? 'APPROVED' : rawStatus
-      const effectiveStatus = statusBeforeHistory === 'PENDING' || statusBeforeHistory === 'APPROVED' || statusBeforeHistory === 'REJECTED' || statusBeforeHistory === 'CANCELLED' || statusBeforeHistory === 'COMPLETED'
-        ? statusBeforeHistory
-        : resolveAutoWaitingStatus({
-            currentStatus: statusBeforeHistory,
-            technicians: form.technician_name || '',
-            wasExplicitWaiting:
-              statusBeforeHistory === 'WAITING_TECH' &&
-              (!String(form.technician_name || '').trim() || existing?.status !== 'WAITING_TECH'),
-          })
+      const effectiveStatus = resolveRepairRequestEffectiveStatus({
+        nextStatus: statusBeforeHistory,
+        previousStatus: existing?.status,
+        technicians: form.technician_name || '',
+      })
       if (effectiveStatus === 'COMPLETED' && !wasCompleted) {
         if (!canUserCompleteJob(existing || form, user)) {
           toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(existing || form, user))
@@ -613,6 +609,12 @@ export default function RepairRequests({
   const quickRepairStatus = async (rec, nextStatus) => {
     const id = rec?._id || rec?.id
     if (!id || !nextStatus || rec.status === nextStatus || statusSaving) return
+    const effectiveStatus = resolveRepairRequestEffectiveStatus({
+      nextStatus,
+      previousStatus: rec.status,
+      technicians: rec.technician_name || '',
+    })
+    if (rec.status === effectiveStatus) return
     if (!canEdit) {
       toast.warning('ไม่มีสิทธิ์', 'บัญชีนี้แก้ไขสถานะไม่ได้')
       return
@@ -620,7 +622,6 @@ export default function RepairRequests({
     setStatusSaving(true)
     try {
       const wasCompleted = rec.status === 'COMPLETED'
-      const effectiveStatus = nextStatus
       const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && effectiveStatus !== rec.status
       if (isPendingDecision && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')

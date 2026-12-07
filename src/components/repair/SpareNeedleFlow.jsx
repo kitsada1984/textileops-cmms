@@ -28,6 +28,7 @@ import {
   NeedleHistoryAPI,
   MachineAPI,
 } from '../../api/entities'
+import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
 import { buildSpareNeedleRequestNo } from '../../modules/repair/repairNumbers'
 import {
   DEFAULT_TRACK_NEEDLE_RULES,
@@ -538,7 +539,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
   useEffect(() => {
     TechnicianAPI.list()
       .then((list) => {
-        const active = (list || []).filter((t) => t.Active !== false && t.Active !== 'false')
+        const active = (list || []).filter(isActiveTechnician)
         setTechList(active)
         if (active.length > 0 && !technician) {
           setTechnician(active[0].Name || active[0].name || '')

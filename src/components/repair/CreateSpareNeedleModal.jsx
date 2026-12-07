@@ -24,6 +24,7 @@ import {
 import { notifySpareNeedleRequested, loadTelegramSettingsDB } from '../../utils/telegram'
 import { notifyLineSpareNeedleRequested, loadLineSettingsDB } from '../../utils/line'
 import { buildSpareNeedleRequestNo } from '../../modules/repair/repairNumbers'
+import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
 
 const GAUGES = ['16G', '18G', '22G', '24G', '28G', '30G', '32G', '38G', '44G', '50G']
 const PRESET_QTYS = [50, 100, 150, 200, 250, 300]
@@ -93,7 +94,7 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
     }).catch(() => {})
 
     TechnicianAPI.list().then((tList) => {
-      const active = (tList || []).filter((t) => t.Active !== false && t.Active !== 'false')
+      const active = (tList || []).filter(isActiveTechnician)
       setTechnicians(active)
       if (!defaultTechName && active.length > 0) {
         setTechnician(active[0].Name || active[0].name || '')

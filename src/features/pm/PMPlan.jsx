@@ -392,14 +392,27 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }
 
   const updatePMWithLocationFallback = async (id, payload) => {
-    try {
-      await PMPlanAPI.update(id, payload)
-    } catch (error) {
-      if (getMissingPMColumn(error) === 'Location') {
-        await PMPlanAPI.update(id, omitKeys(payload, ['Location']))
+    let nextPayload = { ...payload }
+    const removedCols = []
+    while (true) {
+      try {
+        await PMPlanAPI.update(id, nextPayload)
         return
+      } catch (error) {
+        const missingCol = getMissingPMColumn(error)
+        if ((missingCol === 'Location' || missingCol === 'ImageUrl') && !removedCols.includes(missingCol)) {
+          removedCols.push(missingCol)
+          nextPayload = omitKeys(nextPayload, [missingCol])
+          if (missingCol === 'ImageUrl') {
+            nextPayload = {
+              ...nextPayload,
+              Remark: appendPMImageMeta(nextPayload.Remark, getPMImageUrl(payload)),
+            }
+          }
+          continue
+        }
+        throw error
       }
-      throw error
     }
   }
 
@@ -454,6 +467,13 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         const existing = pmBySerialLocal.get(serialKey)?.keeper
 
         if (existing) {
+          const formTech = String(syncForm.Assigned_Tech || '').trim()
+          const formImageUrl = String(syncForm.ImageUrl || '').trim()
+          const formRemark = String(syncForm.Remark || '').trim()
+          const effectiveTech = formTech || String(existing.Assigned_Tech || '').trim()
+          const effectiveImageUrl = formImageUrl || String(getPMImageUrl(existing) || '').trim()
+          const effectiveRemarkText = formRemark || String(stripImageUrlMeta(existing.Remark) || '').trim()
+
           const nextPayload = {
             ...existing,
             Machine_MC: machine,
@@ -464,9 +484,9 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             Frequency_Value: syncCycleDays,
             Last_PM_Date: syncForm.Last_PM_Date,
             Next_PM_Date: syncNextPMDate,
-            Assigned_Tech: syncForm.Assigned_Tech,
-            ImageUrl: syncForm.ImageUrl,
-            Remark: appendPMImageMeta(syncForm.Remark, syncForm.ImageUrl),
+            Assigned_Tech: effectiveTech,
+            ImageUrl: effectiveImageUrl,
+            Remark: appendPMImageMeta(effectiveRemarkText, effectiveImageUrl),
           }
           const changed =
             String(existing.Machine_MC || '') !== machine ||
@@ -475,9 +495,9 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             Number(existing.Frequency_Value) !== syncCycleDays ||
             String(existing.Last_PM_Date || '') !== syncForm.Last_PM_Date ||
             String(existing.Next_PM_Date || '') !== syncNextPMDate ||
-            String(existing.Assigned_Tech || '') !== syncForm.Assigned_Tech ||
-            String(getPMImageUrl(existing) || '') !== syncForm.ImageUrl ||
-            String(stripImageUrlMeta(existing.Remark) || '') !== syncForm.Remark
+            String(existing.Assigned_Tech || '') !== effectiveTech ||
+            String(getPMImageUrl(existing) || '') !== effectiveImageUrl ||
+            String(stripImageUrlMeta(existing.Remark) || '') !== effectiveRemarkText
 
           if (changed && canEdit) {
             await updatePMWithLocationFallback(existing.id || existing._id, nextPayload)

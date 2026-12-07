@@ -80,6 +80,7 @@ import {
   parsePOAppliedKey,
   getItemAppliedInfo,
   isPOItemFullyApplied,
+  doesPOItemMatchSelectedCode,
   buildPurchasePayload,
   buildQuickReceivePayload,
   buildCancelPOPayload,
@@ -715,11 +716,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     if (Array.isArray(selectedCodes)) {
       const selectedSet = new Set(selectedCodes.map((c) => String(c).trim()).filter(Boolean))
-      const selectedItems = items.filter((item) => {
-        const code = String(item.Part_Code || '').trim()
-        const applyKey = getPOItemApplyKey(item, nextForm)
-        return Boolean(code && (selectedSet.has(applyKey) || selectedSet.has(code)))
-      })
+      const itemEntries = items
+        .map((item) => ({
+          item,
+          code: String(item.Part_Code || '').trim(),
+          applyKey: getPOItemApplyKey(item, nextForm),
+        }))
+        .filter((entry) => Boolean(entry.applyKey))
+      const selectedItems = itemEntries
+        .filter((entry) => doesPOItemMatchSelectedCode(entry, itemEntries, selectedSet))
+        .map((entry) => entry.item)
       const grouped = aggregateItemsByKey(selectedItems, nextForm)
       nextAppliedItems = { ...previousAppliedItems }
       for (const [applyKey, group] of grouped.entries()) {
@@ -766,22 +772,35 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     } else {
       nextAppliedItems = { ...previousAppliedItems }
       const groupedCurrent = aggregateItemsByKey(items, nextForm)
-      let removedAny = false
-      for (const [prevKey, prevQty] of Object.entries(previousAppliedItems)) {
+      let modifiedAny = false
+      for (const [prevKey, rawPrevQty] of Object.entries(previousAppliedItems)) {
+        const prevQty = toNumber(rawPrevQty)
         const { partCode, locationStore } = parsePOAppliedKey(prevKey)
-        const stillPresent =
-          groupedCurrent.has(prevKey) ||
-          (!locationStore && Array.from(groupedCurrent.keys()).some((k) => parsePOAppliedKey(k).partCode === partCode))
-        if (!stillPresent && toNumber(prevQty) > 0) {
-          await updateSparePartStock(partCode, -toNumber(prevQty), nextForm, {
+        let matchedKey = groupedCurrent.has(prevKey) ? prevKey : ''
+        if (!matchedKey && !locationStore) {
+          matchedKey = Array.from(groupedCurrent.keys()).find((k) => parsePOAppliedKey(k).partCode === partCode) || ''
+        }
+        const matchedGroup = matchedKey ? groupedCurrent.get(matchedKey) : null
+        if (!matchedGroup && prevQty > 0) {
+          await updateSparePartStock(partCode, -prevQty, nextForm, {
             Part_Code: partCode,
             Location_Store: locationStore,
           }, operations)
           delete nextAppliedItems[prevKey]
-          removedAny = true
+          modifiedAny = true
+        } else if (matchedGroup && prevQty > matchedGroup.totalQty) {
+          const delta = computeReceiveDelta(matchedGroup.totalQty, prevQty)
+          if (delta !== 0) {
+            await updateSparePartStock(partCode, delta, nextForm, matchedGroup.item, operations)
+          }
+          if (matchedKey !== prevKey) {
+            delete nextAppliedItems[prevKey]
+          }
+          nextAppliedItems[matchedKey] = matchedGroup.totalQty
+          modifiedAny = true
         }
       }
-      if (removedAny) await loadParts()
+      if (modifiedAny) await loadParts()
     }
 
     const appliedItemsText = Object.keys(nextAppliedItems).length > 0 ? JSON.stringify(nextAppliedItems) : ''
@@ -995,15 +1014,26 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         return
       }
       const items = parsePOItems(livePO)
+      const selectedSet = new Set(selectedReceiveCodes.map((c) => String(c).trim()).filter(Boolean))
+      const liveEntries = items
+        .map((it) => ({ applyKey: getPOItemApplyKey(it, livePO), code: String(it.Part_Code || '').trim() }))
+        .filter((e) => Boolean(e.applyKey))
+      const matchedValidKeys = liveEntries
+        .filter((e) => doesPOItemMatchSelectedCode(e, liveEntries, selectedSet))
+        .map((e) => e.applyKey)
+      if (matchedValidKeys.length === 0) {
+        toast.warning('ไม่สามารถรับสินค้าได้', 'กรุณาระบุรหัสอะไหล่ (Part Code) ก่อนรับเข้าสต็อก')
+        return
+      }
       const formToSync = buildQuickReceivePayload({
         po: livePO,
         receivedDate: receiveDate,
         note: receiveNote,
-        selectedItemCodes: selectedReceiveCodes,
+        selectedItemCodes: matchedValidKeys,
       })
 
       // Sync inventory for selected items
-      const syncedForm = await syncInventoryOnStatusChange(formToSync, livePO, selectedReceiveCodes, rollbackOps)
+      const syncedForm = await syncInventoryOnStatusChange(formToSync, livePO, matchedValidKeys, rollbackOps)
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
@@ -2120,7 +2150,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                             }`}
                           >
                             <td className="py-1.5 px-2.5 text-center">
-                              {isAlreadyApplied ? (
+                              {!applyKey ? (
+                                <input
+                                  type="checkbox"
+                                  checked={false}
+                                  disabled
+                                  className="rounded border-slate-300 text-slate-400 opacity-60 cursor-not-allowed"
+                                  title="ต้องระบุรหัสอะไหล่ก่อนรับเข้าสต็อก"
+                                />
+                              ) : isAlreadyApplied ? (
                                 <input
                                   type="checkbox"
                                   checked

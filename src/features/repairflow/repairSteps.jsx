@@ -3,6 +3,7 @@ import { StepReportProblem } from './stepReportProblem.jsx'
 import { validateStepReportInput, buildStepReportPayload } from './stepReportPayload.js'
 import { StepReportTypeSelector } from './stepReportTypeSelector.jsx'
 import { DEFAULT_REPAIR_ISSUE_OPTIONS, loadRepairIssueOptions } from './repairIssueOptions.js'
+import { isActiveTechnician } from '../workorders/workOrderNormalize.js'
 import { getStepCompleteGate } from './stepCompleteStatus.jsx'
 import { StepCompleteParts } from './stepCompleteParts.jsx'
 import { StepCompleteDuration } from './stepCompleteDuration.jsx'
@@ -361,7 +362,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
       const regTechs =
         techRes.status === 'fulfilled' && Array.isArray(techRes.value)
           ? techRes.value
-              .filter((t) => t && t.Status !== 'INACTIVE' && t.status !== 'INACTIVE' && t.Active !== false && t.Active !== 'false')
+              .filter(isActiveTechnician)
               .map((t) => ({ name: t.Name || t.name, chat_id: '' }))
           : []
       const allJobs = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : []

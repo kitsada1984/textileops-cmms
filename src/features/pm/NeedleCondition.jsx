@@ -415,12 +415,14 @@ export default function NeedleCondition() {
   // ── QR CAMERA SCANNER LOGIC ──────────────────────────────
   const scannerActiveRef = useRef(false)
   const mountedRef = useRef(true)
+  const cameraReqGenRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       scannerActiveRef.current = false
+      cameraReqGenRef.current += 1
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current)
         animationFrameRef.current = null
@@ -433,6 +435,7 @@ export default function NeedleCondition() {
   }, [])
 
   const startCamera = async (mode = facingMode) => {
+    const reqGen = ++cameraReqGenRef.current
     scannerActiveRef.current = true
     setCameraError('')
     setScanning(true)
@@ -448,7 +451,7 @@ export default function NeedleCondition() {
           height: { ideal: 720 },
         },
       })
-      if (!mountedRef.current || !scannerActiveRef.current) {
+      if (!mountedRef.current || !scannerActiveRef.current || cameraReqGenRef.current !== reqGen) {
         stream.getTracks().forEach((track) => track.stop())
         return
       }
@@ -460,7 +463,7 @@ export default function NeedleCondition() {
         animationFrameRef.current = requestAnimationFrame(tickScan)
       }
     } catch (err) {
-      if (!mountedRef.current || !scannerActiveRef.current) return
+      if (!mountedRef.current || !scannerActiveRef.current || cameraReqGenRef.current !== reqGen) return
       console.error('Camera access error:', err)
       setCameraError('ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตการใช้งานกล้อง หรือเลือกไฟล์รูป QR แทน')
       setScanning(false)
@@ -469,6 +472,7 @@ export default function NeedleCondition() {
 
   const stopCamera = () => {
     scannerActiveRef.current = false
+    cameraReqGenRef.current += 1
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current)
       animationFrameRef.current = null

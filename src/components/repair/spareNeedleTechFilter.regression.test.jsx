@@ -1,0 +1,80 @@
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import CreateSpareNeedleModal from './CreateSpareNeedleModal'
+import EditSpareNeedleModal from './EditSpareNeedleModal'
+import NeedleKeeperConfigModal from './NeedleKeeperConfigModal'
+import { TechnicianAPI } from '../../api/entities'
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const orig = await importOriginal()
+  return {
+    ...orig,
+    TechnicianAPI: {
+      ...orig.TechnicianAPI,
+      list: vi.fn(),
+    },
+    MachineAPI: { ...orig.MachineAPI, list: vi.fn().mockResolvedValue([]) },
+    CylinderAPI: { ...orig.CylinderAPI, list: vi.fn().mockResolvedValue([]) },
+  }
+})
+
+vi.mock('../../utils/telegram', () => ({
+  notifySpareNeedleRequested: vi.fn(),
+  loadTelegramSettingsDB: vi.fn().mockResolvedValue({}),
+  saveTelegramSettingsDB: vi.fn().mockResolvedValue({}),
+  fetchTelegramContacts: vi.fn().mockResolvedValue({ ok: false, contacts: [] }),
+}))
+
+vi.mock('../../utils/line', () => ({
+  notifyLineSpareNeedleRequested: vi.fn(),
+  loadLineSettingsDB: vi.fn().mockResolvedValue({}),
+  saveLineSettingsDB: vi.fn().mockResolvedValue({}),
+  fetchLineContacts: vi.fn().mockResolvedValue({ ok: false, contacts: [] }),
+  testNeedleKeeperLineNotification: vi.fn().mockResolvedValue({ ok: true }),
+}))
+
+describe('SpareNeedle modals exclude INACTIVE technicians (#23)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    TechnicianAPI.list.mockResolvedValue([
+      { id: 't1', Name: 'ช่างออกแล้ว', Status: 'INACTIVE', Line_ID: 'L-OFF' },
+      { id: 't2', Name: 'ช่างยังทำอยู่', Status: 'ACTIVE', Line_ID: 'L-ON' },
+    ])
+  })
+
+  it('excludes Status === INACTIVE technicians in CreateSpareNeedleModal', async () => {
+    render(<CreateSpareNeedleModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} currentUser={{}} />)
+    await waitFor(() => expect(TechnicianAPI.list).toHaveBeenCalled())
+    await waitFor(() => {
+      const opts = Array.from(document.querySelectorAll('#techs-list option')).map((o) => o.value)
+      expect(opts).toContain('ช่างยังทำอยู่')
+    })
+    const opts = Array.from(document.querySelectorAll('#techs-list option')).map((o) => o.value)
+    expect(opts).not.toContain('ช่างออกแล้ว')
+  })
+
+  it('excludes Status === INACTIVE technicians in EditSpareNeedleModal', async () => {
+    render(
+      <EditSpareNeedleModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        req={{ id: 'req-1', status: 'PENDING', technician_name: 'ช่างยังทำอยู่', tracks_requested: {} }}
+      />
+    )
+    await waitFor(() => expect(TechnicianAPI.list).toHaveBeenCalled())
+    await waitFor(() => {
+      const opts = Array.from(document.querySelectorAll('#techs-edit-list option')).map((o) => o.value)
+      expect(opts).toContain('ช่างยังทำอยู่')
+    })
+    const opts = Array.from(document.querySelectorAll('#techs-edit-list option')).map((o) => o.value)
+    expect(opts).not.toContain('ช่างออกแล้ว')
+  })
+
+  it('excludes Status === INACTIVE technicians in NeedleKeeperConfigModal candidate picker', async () => {
+    render(<NeedleKeeperConfigModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+    await waitFor(() => expect(TechnicianAPI.list).toHaveBeenCalled())
+    expect(await screen.findByText('ช่างยังทำอยู่')).toBeInTheDocument()
+    expect(screen.queryByText('ช่างออกแล้ว')).toBeNull()
+  })
+})

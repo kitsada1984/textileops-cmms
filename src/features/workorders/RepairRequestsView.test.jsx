@@ -74,7 +74,7 @@ describe('RepairRequests characterization', () => {
     expect(screen.getAllByText('รอแก้ไข').length).toBeGreaterThan(0)
   })
 
-  it('changes status from the drawer quick dropdown without the edit modal', async () => {
+  it('changes status from the drawer quick dropdown via resolveAutoWaitingStatus (auto WAITING_TECH when unassigned)', async () => {
     render(<RepairRequests />)
     await screen.findAllByText('รอแก้ไข')
 
@@ -84,8 +84,46 @@ describe('RepairRequests characterization', () => {
 
     fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
 
-    await screen.findAllByText('กำลังแก้ไข')
-    expect(updateRepairRequest).toHaveBeenCalledWith('r1', { status: 'IN_PROGRESS' })
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith('r1', { status: 'WAITING_TECH' })
+    })
+  })
+
+  it('keeps IN_PROGRESS in drawer quick dropdown when a technician is assigned and preserves explicit WAITING_TECH', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-assigned',
+            request_no: 'REQ-ASSIGNED',
+            status: 'PENDING',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-A1',
+            machine_mc: 'MC-05',
+            technician_name: 'ช่างทดสอบ',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByText('REQ-ASSIGNED'))[0])
+    const quickSelect = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+
+    fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith('r-assigned', { status: 'IN_PROGRESS' })
+    })
+
+    updateRepairRequest.mockClear()
+    fireEvent.change(quickSelect, { target: { value: 'WAITING_TECH' } })
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith('r-assigned', { status: 'WAITING_TECH' })
+    })
   })
 
   it('offers the WorkOrders status set in the edit form dropdown', async () => {

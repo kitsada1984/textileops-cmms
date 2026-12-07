@@ -333,10 +333,8 @@ export default function NeedleStock() {
       let returnedCount = 0
       const missingSets = []
 
-      // 1. Delete the request first so network/DB failure cannot cause duplicate refunds on retry
-      await SpareNeedleRequestAPI.delete(req.id)
-
-      // 2. If items were issued/deducted from stock, accumulate refunds per setId cleanly
+      // 1. Return issued stock & create RETURN_SPARE logs FIRST so a refund failure
+      // cannot leave SpareNeedleRequest permanently deleted.
       if (inSystemItems.length > 0) {
         const groupedBySetId = new Map()
         for (const item of inSystemItems) {
@@ -397,7 +395,7 @@ export default function NeedleStock() {
         }
       }
 
-      // 3. Remove any non-stock (TRACK_AUTO / OFF_SYSTEM) history logs linked to this deleted request
+      // 2. Remove any non-stock (TRACK_AUTO / OFF_SYSTEM) history logs linked to this request
       const inSystemSetIds = new Set(inSystemItems.map((i) => i.setId))
       const nonStockLogIds = historyLogs
         .filter((log) => doesLedgerLogBelongToSpareRequest(log, req) && !inSystemSetIds.has(log.setId))
@@ -407,6 +405,9 @@ export default function NeedleStock() {
         await NeedleHistoryAPI.deleteManyByIds(nonStockLogIds)
         setHistoryLogs((prev) => prev.filter((l) => !nonStockLogIds.includes(l.id) && !nonStockLogIds.includes(l.logId)))
       }
+
+      // 3. Delete the request only after stock refund & log cleanup succeed
+      await SpareNeedleRequestAPI.delete(req.id)
 
       setSpareRequests((prev) => prev.filter((r) => r.id !== req.id))
       setDeleteConfirmModalOpen(false)

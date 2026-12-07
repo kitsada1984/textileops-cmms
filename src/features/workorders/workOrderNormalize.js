@@ -131,6 +131,16 @@ export const isFinishedWorkStatus = isFinishedStatusValue
  * - Jobs in WAITING_TECH flip back to IN_PROGRESS when >= 1 tech is assigned (unless user explicitly holds WAITING_TECH).
  * - Other pending states (WAITING_PARTS, WAITING_DYE_TEST, WAITING_SUMMARY) and terminal states remain unchanged.
  */
+export function isActiveTechnician(tech) {
+  return Boolean(
+    tech &&
+    tech.Status !== 'INACTIVE' &&
+    tech.status !== 'INACTIVE' &&
+    tech.Active !== false &&
+    tech.Active !== 'false'
+  )
+}
+
 export function resolveAutoWaitingStatus({ currentStatus, technicians, wasExplicitWaiting = false } = {}) {
   const canonical = canonicalizeTimelineStatus(currentStatus)
   const techList = parseAssignedTechList(technicians)
@@ -141,6 +151,34 @@ export function resolveAutoWaitingStatus({ currentStatus, technicians, wasExplic
     return 'IN_PROGRESS'
   }
   return canonical === 'REJECTED' ? 'CANCELLED' : (currentStatus || 'IN_PROGRESS')
+}
+
+/**
+ * Resolves the effective RepairRequest status uniformly for both modal submit
+ * and drawer quick-status transitions: preserves top-level workflow/terminal
+ * states verbatim and delegates active/waiting transitions to resolveAutoWaitingStatus.
+ */
+export function resolveRepairRequestEffectiveStatus({
+  nextStatus,
+  previousStatus,
+  technicians = '',
+} = {}) {
+  if (
+    nextStatus === 'PENDING' ||
+    nextStatus === 'APPROVED' ||
+    nextStatus === 'REJECTED' ||
+    nextStatus === 'CANCELLED' ||
+    nextStatus === 'COMPLETED'
+  ) {
+    return nextStatus
+  }
+  return resolveAutoWaitingStatus({
+    currentStatus: nextStatus,
+    technicians,
+    wasExplicitWaiting:
+      nextStatus === 'WAITING_TECH' &&
+      (!String(technicians || '').trim() || previousStatus !== 'WAITING_TECH'),
+  })
 }
 
 export function getWorkOrderStatusMeta(status) {

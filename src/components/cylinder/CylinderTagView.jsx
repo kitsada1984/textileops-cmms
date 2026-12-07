@@ -44,6 +44,17 @@ export const PROPORTION_PRESETS = [
   { label: 'เน้นสเปกกระบอก', heroHeightPx: 165, specsHeightPx: 180, remarkHeightPx: 55 },
 ]
 
+export function formatNeedleCountLabel(rawNeedle) {
+  const raw = String(rawNeedle ?? '').trim()
+  if (!raw) return '—'
+  const cleaned = raw.replace(/เล่ม/g, '').replace(/,/g, '').trim()
+  const num = Number(cleaned)
+  if (cleaned && Number.isFinite(num) && num > 0) {
+    return `${num.toLocaleString()} เล่ม`
+  }
+  return raw.includes('เล่ม') ? raw : `${raw} เล่ม`
+}
+
 export function getHeroFontSize(text = '') {
   const len = String(text || '').trim().length
   if (len <= 6) return '68pt'
@@ -881,7 +892,7 @@ export default function CylinderTagView({
                     className="font-mono font-black text-slate-950 my-auto truncate px-1"
                     style={{ fontSize: needlesFontSize, lineHeight: 1 }}
                   >
-                    {currentCyl.Needle ? `${Number(currentCyl.Needle).toLocaleString()} เล่ม` : '—'}
+                    {formatNeedleCountLabel(currentCyl.Needle)}
                   </div>
                   <span className="text-xs text-slate-500 font-bold block">
                     เล่ม (Needles)

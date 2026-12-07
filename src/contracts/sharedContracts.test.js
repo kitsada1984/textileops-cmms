@@ -1,14 +1,15 @@
 import { describe, it, expect, vi } from 'vitest'
 import { isWorkOrderLinkedToRepair, syncRepairWorkOrderRecord } from '../modules/repair/repairLifecycle.js'
 import { computeStatusDurations } from '../modules/repair/statusHistory.js'
-import { buildQuickReceivePayload, isPOItemFullyApplied, appendPOMetaToNote } from '../features/purchasing/purchaseOrderUtils.jsx'
+import { buildQuickReceivePayload, doesPOItemMatchSelectedCode, isPOItemFullyApplied, appendPOMetaToNote } from '../features/purchasing/purchaseOrderUtils.jsx'
 import { buildEditJobPayload } from '../features/workorders/workOrderEdit.js'
 import { calculateRepairDaysDuration } from '../features/workorders/RepairRequests.jsx'
 import { shouldOverrideLastPMWithCenterCheck } from '../features/pm/pmHelpers.jsx'
 import { findMatchingCylinderBySerial, sortCylindersActiveFirst } from '../utils/needleConditionSync.js'
+import { isActiveTechnician, resolveRepairRequestEffectiveStatus } from '../features/workorders/workOrderNormalize.js'
 import { summarizeMachineParts } from '../utils/stockMovementMC.js'
 import { resolveLiveAuthUser } from '../../functions/api/_auth.js'
-import { TechnicianAPI } from '../api/entities.js'
+import { mergeNeedleLogExtras, TechnicianAPI } from '../api/entities.js'
 
 describe('Shared Cross-Module Anti-Regression Contracts', () => {
   it('1. Signature & Parameter Shape Contracts: isWorkOrderLinkedToRepair & buildQuickReceivePayload', () => {
@@ -106,5 +107,21 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     expect(findMatchingCylinderBySerial(cylinders, ' sn - 202 ')?.id).toBe('c-active')
     expect(findMatchingCylinderBySerial(cylinders, ' sn-202 ')?.id).toBe('c-active')
     expect(findMatchingCylinderBySerial(cylinders, '')).toBeNull()
+
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'IN_PROGRESS', previousStatus: 'PENDING', technicians: '' })).toBe('WAITING_TECH')
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'IN_PROGRESS', previousStatus: 'PENDING', technicians: 'ช่าง A' })).toBe('IN_PROGRESS')
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'WAITING_TECH', previousStatus: 'IN_PROGRESS', technicians: 'ช่าง A' })).toBe('WAITING_TECH')
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'REJECTED', previousStatus: 'PENDING', technicians: '' })).toBe('REJECTED')
+
+    expect(isActiveTechnician({ Name: 'A', Status: 'INACTIVE' })).toBe(false)
+    expect(isActiveTechnician({ Name: 'B', Status: 'ACTIVE' })).toBe(true)
+    const entries = [
+      { applyKey: 'BOLT', code: 'BOLT' },
+      { applyKey: 'BOLT::GMK1', code: 'BOLT' },
+    ]
+    expect(doesPOItemMatchSelectedCode(entries[1], entries, new Set(['BOLT']))).toBe(false)
+    const mergedLog = mergeNeedleLogExtras({ id: 'L1' }, { id: 'L1', Movement_Type: 'SPARE_ISSUE', Shift: 'กะเช้า' })
+    expect(mergedLog.movementType).toBe('SPARE_ISSUE')
+    expect(mergedLog.shift).toBe('กะเช้า')
   })
 })

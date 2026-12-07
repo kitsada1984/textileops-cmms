@@ -22,6 +22,7 @@ import {
   MachineAPI,
   CylinderAPI,
 } from '../../api/entities'
+import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
 
 const GAUGES = ['16G', '18G', '22G', '24G', '28G', '30G', '32G', '38G', '44G', '50G']
 const PRESET_QTYS = [50, 100, 150, 200, 250, 300]
@@ -93,7 +94,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
     }).catch(() => {})
 
     TechnicianAPI.list().then((tList) => {
-      const active = (tList || []).filter((t) => t.Active !== false && t.Active !== 'false')
+      const active = (tList || []).filter(isActiveTechnician)
       setTechnicians(active)
     }).catch(() => {})
   }, [isOpen, req])
