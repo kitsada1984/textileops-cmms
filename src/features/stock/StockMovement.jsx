@@ -455,7 +455,7 @@ export default function StockMovement() {
     })
   }
 
-  const reverseDeletedStockTxn = async (targetTxn) => {
+  const reverseDeletedStockTxn = async (targetTxn, operations = null) => {
     const delta = getSignedStockDelta(targetTxn.TXN_Type, targetTxn.Qty_Change)
     if (delta === 0) return
 
@@ -470,11 +470,15 @@ export default function StockMovement() {
       label: existing.Part_Code || targetTxn.Part_Code,
     })
 
+    const previousPart = { ...existing }
     await SparePartAPI.update(existing.id || existing._id, {
       ...existing,
       Stock_Qty: after,
       Status: getPartStockStatus(after, existing.Min_Qty),
     })
+    if (Array.isArray(operations)) {
+      operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart })
+    }
     await loadParts()
   }
 
@@ -588,6 +592,7 @@ export default function StockMovement() {
     if (deletingTxnId) return
     if (!confirm('ยืนยันการลบรายการเคลื่อนไหวสต๊อกนี้?')) return
     setDeletingTxnId(id)
+    const rollbackOps = []
     try {
       const snapshotTxn = data.find((tx) => (tx.id || tx._id) === id) || null
       let targetTxn = snapshotTxn
@@ -607,11 +612,19 @@ export default function StockMovement() {
         return
       }
       await validateReverseDeletedStockTxn(targetTxn)
+      await reverseDeletedStockTxn(targetTxn, rollbackOps)
       await remove(id)
-      await reverseDeletedStockTxn(targetTxn)
       toast.success('ลบรายการสำเร็จ')
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      if (rollbackOps.length > 0) {
+        await rollbackInventoryOperations({
+          sparePartApi: SparePartAPI,
+          stockTxnApi: StockTxnAPI,
+          operations: rollbackOps,
+        }).catch(() => {})
+        await loadParts().catch(() => {})
+      }
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
       setDeletingTxnId(null)
     }

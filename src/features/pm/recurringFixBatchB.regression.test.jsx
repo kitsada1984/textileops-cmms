@@ -5,7 +5,7 @@ import CenterCheck from './CenterCheck'
 import PMPlan from './PMPlan'
 import PMMonthlyScheduleView from '../../components/pm/PMMonthlyScheduleView'
 import NeedleStock from '../needlestock/NeedleStock'
-import { PMPlanAPI, AppConfigAPI, WorkOrderAPI } from '../../api/entities'
+import { PMPlanAPI, AppConfigAPI, WorkOrderAPI, NeedleConditionAPI } from '../../api/entities'
 import { uploadMedia, uploadMediaBatch } from '../../modules/media'
 import * as pmHelpers from './pmHelpers.jsx'
 
@@ -108,7 +108,13 @@ vi.mock('../../api/entities', async (importOriginal) => {
       list: vi.fn(async () => mockState.machines),
     },
     TechnicianAPI: { ...(actual.TechnicianAPI || {}), list: vi.fn(async () => []) },
-    NeedleConditionAPI: { ...(actual.NeedleConditionAPI || {}), list: vi.fn(async () => []) },
+    NeedleConditionAPI: {
+      ...(actual.NeedleConditionAPI || {}),
+      list: vi.fn(async () => []),
+      create: vi.fn(async (p) => ({ id: 'nc-created', ...p })),
+      update: vi.fn(async (id, p) => ({ id, ...p })),
+      delete: vi.fn(async () => ({ ok: true })),
+    },
     NeedleSetAPI: { ...(actual.NeedleSetAPI || {}), list: vi.fn(async () => []) },
     NeedleHistoryAPI: { ...(actual.NeedleHistoryAPI || {}), list: vi.fn(async () => mockState.needleLogs) },
     SpareNeedleRequestAPI: { ...(actual.SpareNeedleRequestAPI || {}), list: vi.fn(async () => mockState.spareRequests) },
@@ -381,6 +387,73 @@ describe('Recurring Bug Fixes Batch B (Items #2, #3, #4, #6-PM, #8-NeedleSearch,
       resolveBatch([{ imageUrl: 'https://example.com/stale-nc.png' }])
       await new Promise((r) => setTimeout(r, 30))
       expect(mockToast.success).not.toHaveBeenCalledWith('อัปโหลดรูปสำเร็จ', expect.anything())
+    })
+  })
+
+  describe('NeedleCondition double-submit lock & RBAC handler guards', () => {
+    it('prevents duplicate NeedleConditionAPI.create calls on rapid double form submit while saving', async () => {
+      let resolveCreate
+      NeedleConditionAPI.create.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreate = r })
+      )
+
+      render(<NeedleCondition />)
+      fireEvent.click(await screen.findByRole('button', { name: /บันทึกผลตรวจ|เพิ่ม/ }))
+
+      const serialInput = screen.getByPlaceholderText('เช่น SN-2024-001 หรือเลือกจากลิสต์')
+      fireEvent.change(serialInput, { target: { value: 'SN-DOUBLE-01' } })
+
+      const form = serialInput.closest('form')
+      expect(form).toBeTruthy()
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+
+      await waitFor(() => {
+        expect(NeedleConditionAPI.create).toHaveBeenCalledTimes(1)
+      })
+      resolveCreate({ id: 'nc-double-1' })
+      await waitFor(() => {
+        expect(mockToast.success).toHaveBeenCalled()
+      })
+    })
+
+    it('blocks handleSubmitForm when canAdd (for new record) or canEdit (for existing record) is false', async () => {
+      // 1) New record when canAdd flips false
+      mockPerms.canAdd = true
+      const { rerender, unmount } = render(<NeedleCondition />)
+      fireEvent.click(await screen.findByRole('button', { name: /บันทึกผลตรวจ|เพิ่ม/ }))
+
+      const serialInput = screen.getByPlaceholderText('เช่น SN-2024-001 หรือเลือกจากลิสต์')
+      fireEvent.change(serialInput, { target: { value: 'SN-RBAC-ADD' } })
+
+      mockPerms.canAdd = false
+      rerender(<NeedleCondition />)
+
+      fireEvent.submit(serialInput.closest('form'))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(NeedleConditionAPI.create).not.toHaveBeenCalled()
+      unmount()
+
+      // 2) Existing record when canEdit flips false
+      vi.clearAllMocks()
+      mockPerms.canEdit = true
+      mockPerms.canDelete = false
+      NeedleConditionAPI.list.mockResolvedValueOnce([
+        { id: 'nc-1', serial: 'SN-EDIT-1', machine_mc: 'MC-01', doc_date: '2026-12-06', status: 'สึกเล็กน้อย', counter: 10 },
+      ])
+      const { rerender: rerenderEdit } = render(<NeedleCondition />)
+      const editBtn = await screen.findByTitle('แก้ไขข้อมูลสภาพเข็ม')
+      expect(screen.queryByTitle('ลบข้อมูลสภาพเข็ม')).toBeNull()
+      fireEvent.click(editBtn)
+
+      const editSerialInput = await screen.findByPlaceholderText('เช่น SN-2024-001 หรือเลือกจากลิสต์')
+      mockPerms.canEdit = false
+      rerenderEdit(<NeedleCondition />)
+      expect(screen.queryByTitle('แก้ไขข้อมูลสภาพเข็ม')).toBeNull()
+
+      fireEvent.submit(editSerialInput.closest('form'))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(NeedleConditionAPI.update).not.toHaveBeenCalled()
     })
   })
 })

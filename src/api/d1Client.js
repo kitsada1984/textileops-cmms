@@ -397,8 +397,6 @@ class D1RealtimeChannel {
       this.eventSource = null
     }
     this._stopPolling()
-    this.listeners = []
-    this.client?.channels?.delete(this.name)
   }
 
   _resumeStream() {

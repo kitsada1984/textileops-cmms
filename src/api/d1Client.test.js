@@ -224,4 +224,42 @@ describe('d1Client - Realtime Channel & Page Visibility Quota Saver', () => {
       vi.useRealTimers()
     }
   })
+
+  it('preserves listeners and client channel registration across tab hidden -> visible transitions (only unsubscribe clears them)', () => {
+    const listener = vi.fn()
+    const statusCb = vi.fn()
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'machines' }, listener)
+    channel.subscribe(statusCb)
+
+    expect(channel.listeners).toHaveLength(1)
+    expect(client.channel('test-channel')).toBe(channel)
+
+    const origDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+
+      // Suspending stream must NOT drop registered listeners or client channel registration
+      expect(channel.listeners).toHaveLength(1)
+      expect(client.channel('test-channel')).toBe(channel)
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+
+      expect(global.EventSource).toHaveBeenCalledTimes(2)
+      channel._notifyListeners({ table: 'machines', eventType: 'UPDATE', new: { id: 'm1' } })
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally {
+      if (origDescriptor) {
+        Object.defineProperty(document, 'visibilityState', origDescriptor)
+      } else {
+        delete document.visibilityState
+      }
+    }
+
+    // Explicit unsubscribe still performs full teardown
+    channel.unsubscribe()
+    expect(channel.listeners).toHaveLength(0)
+    expect(client.channels.has('test-channel')).toBe(false)
+  })
 })

@@ -212,4 +212,83 @@ describe('StockMovement characterization', () => {
       expect(SparePartAPI.update).not.toHaveBeenCalled()
     })
   })
+
+  it('reverses spare part stock BEFORE remove(id), aborts remove on stock failure, and restores stock if remove rejects', async () => {
+    const txn = {
+      id: 't-del-atomic',
+      TXN_Type: 'RECEIVE',
+      Part_Name: 'Bearing 6204',
+      Part_Code: 'SP-001',
+      Location_Store: 'Store',
+      MC: 'MC-01',
+      Qty_Change: 3,
+      created_date: '2026-12-06',
+    }
+    const basePart = {
+      id: 'sp-1',
+      Part_Code: 'SP-001',
+      Part_Name_EN: 'Bearing 6204',
+      Location_Store: 'Store',
+      Stock_Qty: 10,
+      Min_Qty: 2,
+      Status: 'IN_STOCK',
+    }
+    mockState.txns = [txn]
+    mockState.parts = [{ ...basePart }]
+
+    const callOrder = []
+    SparePartAPI.update.mockImplementationOnce(async (id, payload) => {
+      callOrder.push('spareUpdate')
+      return { id, ...payload }
+    })
+    mockState.remove.mockImplementationOnce(async () => {
+      callOrder.push('removeTxn')
+      return { ok: true }
+    })
+
+    const { unmount } = render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockState.remove).toHaveBeenCalledWith('t-del-atomic')
+    })
+    expect(callOrder).toEqual(['spareUpdate', 'removeTxn'])
+    expect(SparePartAPI.update).toHaveBeenCalledWith(
+      'sp-1',
+      expect.objectContaining({ Stock_Qty: 7 })
+    )
+    unmount()
+
+    // Case B: stock reversal fails -> remove(id) must NOT run
+    vi.clearAllMocks()
+    mockState.parts = [{ ...basePart }]
+    SparePartAPI.update.mockRejectedValueOnce(new Error('stock update boom'))
+
+    const { unmount: unmountB } = render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(mockState.remove).not.toHaveBeenCalled()
+    unmountB()
+
+    // Case C: stock reversal succeeds (10 -> 7) then remove(id) rejects -> rollback restores Stock_Qty: 10
+    vi.clearAllMocks()
+    mockState.parts = [{ ...basePart }]
+    SparePartAPI.update
+      .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+      .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+    mockState.remove.mockRejectedValueOnce(new Error('delete row failed'))
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(SparePartAPI.update).toHaveBeenCalledTimes(2)
+    expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(7)
+    expect(SparePartAPI.update.mock.calls[1][1].Stock_Qty).toBe(10)
+  })
 })

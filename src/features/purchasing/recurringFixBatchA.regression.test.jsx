@@ -35,12 +35,14 @@ import { completeRepairRequest } from '../../modules/repair'
 const {
   mockToast,
   mockSavePO,
+  mockRemovePO,
   mockSaveDesignBom,
   mockSaveSparePart,
   mockState,
 } = vi.hoisted(() => ({
   mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   mockSavePO: vi.fn().mockResolvedValue({ id: 'po-saved' }),
+  mockRemovePO: vi.fn().mockResolvedValue({ ok: true }),
   mockSaveDesignBom: vi.fn().mockResolvedValue({ id: 'db-saved' }),
   mockSaveSparePart: vi.fn().mockResolvedValue({ id: 'sp-saved' }),
   mockState: {
@@ -103,7 +105,7 @@ vi.mock('../../hooks/useEntity', () => ({
   default: (api) => {
     const kind = api?.__kind || ''
     if (kind === 'po') {
-      return { data: mockState.orders, loading: false, load: vi.fn(), save: mockSavePO, remove: vi.fn() }
+      return { data: mockState.orders, loading: false, load: vi.fn(), save: mockSavePO, remove: mockRemovePO }
     }
     if (kind === 'sparepart') {
       return { data: mockState.parts, loading: false, load: vi.fn().mockResolvedValue(mockState.parts), save: mockSaveSparePart, remove: vi.fn() }
@@ -515,6 +517,92 @@ describe('Recurring Bug Fixes Batch A (Items #1, #5, #6, #7, #8, #9, #10)', () =
         expect(optionTexts).toContain('คลังหลัก')
         expect(optionTexts).toContain('ไม่ระบุหมวด')
       })
+    })
+  })
+
+  describe('Atomic Purchasing.del order (stock reversal before remove)', () => {
+    it('reverses spare part stock BEFORE remove(id), aborts remove on stock error, and restores stock if remove rejects', async () => {
+      const poRecord = {
+        id: 'po-del-atomic',
+        PO_Number: 'PO-DEL-1',
+        Status: 'RECEIVED',
+        Location_Store: 'Store',
+        Items: JSON.stringify([{ Part_Code: 'SP-001', Part_Name_EN: 'Bearing', Qty: 5, UnitPrice: 100, Total_Amount: 500 }]),
+        Note: 'InventoryAppliedQty: 5\nInventoryAppliedPartCode: SP-001\nInventoryAppliedItems: {"SP-001":5}',
+      }
+      const basePart = { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing', Location_Store: 'Store', Stock_Qty: 15, Min_Qty: 2 }
+      window.confirm = vi.fn().mockReturnValue(true)
+
+      // Case A: stock rollback executes BEFORE remove(id)
+      mockState.orders = [poRecord]
+      mockState.parts = [{ ...basePart }]
+      const callOrder = []
+      SparePartAPI.update.mockImplementationOnce(async (id, payload) => {
+        callOrder.push('spareUpdate')
+        return { id, ...payload }
+      })
+      mockRemovePO.mockImplementationOnce(async () => {
+        callOrder.push('removePO')
+        return { ok: true }
+      })
+
+      const { unmount } = render(
+        <MemoryRouter>
+          <Purchasing />
+        </MemoryRouter>
+      )
+      fireEvent.click(await screen.findByTitle('ลบใบสั่งซื้อ'))
+
+      await waitFor(() => {
+        expect(mockRemovePO).toHaveBeenCalledWith('po-del-atomic')
+      })
+      expect(callOrder).toEqual(['spareUpdate', 'removePO'])
+      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({ Stock_Qty: 10 }))
+      unmount()
+
+      // Case B: stock rollback fails -> remove(id) must NOT run
+      vi.clearAllMocks()
+      window.confirm = vi.fn().mockReturnValue(true)
+      mockState.orders = [poRecord]
+      mockState.parts = [{ ...basePart }]
+      SparePartAPI.update.mockRejectedValueOnce(new Error('stock update boom'))
+
+      const { unmount: unmountB } = render(
+        <MemoryRouter>
+          <Purchasing />
+        </MemoryRouter>
+      )
+      fireEvent.click(await screen.findByTitle('ลบใบสั่งซื้อ'))
+
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalled()
+      })
+      expect(mockRemovePO).not.toHaveBeenCalled()
+      unmountB()
+
+      // Case C: stock rollback succeeds (15 -> 10) then remove(id) rejects -> rollback restores Stock_Qty: 15
+      vi.clearAllMocks()
+      window.confirm = vi.fn().mockReturnValue(true)
+      mockState.orders = [poRecord]
+      mockState.parts = [{ ...basePart }]
+      SparePartAPI.update
+        .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+        .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+      mockRemovePO.mockRejectedValueOnce(new Error('delete po failed'))
+
+      render(
+        <MemoryRouter>
+          <Purchasing />
+        </MemoryRouter>
+      )
+      fireEvent.click(await screen.findByTitle('ลบใบสั่งซื้อ'))
+
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalled()
+      })
+      expect(SparePartAPI.update).toHaveBeenCalledTimes(2)
+      expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(10)
+      expect(SparePartAPI.update.mock.calls[1][1].Stock_Qty).toBe(15)
     })
   })
 })

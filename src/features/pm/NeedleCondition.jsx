@@ -112,6 +112,7 @@ export default function NeedleCondition() {
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
 
   // Scanner Video & Stream State
   const videoRef = useRef(null)
@@ -587,10 +588,13 @@ export default function NeedleCondition() {
   // Save / Submit Inspection Record
   const handleSubmitForm = async (e) => {
     e.preventDefault()
+    if (formData.id ? !canEdit : !canAdd) return
+    if (savingRef.current || saving) return
     if (!formData.serial && !formData.machine_mc) {
       return toast.warning('กรุณาระบุข้อมูล', 'กรุณาระบุซีเรียล หรือรหัสเครื่องจักร')
     }
 
+    savingRef.current = true
     setSaving(true)
     try {
       const finalStatus = formData.status === 'ระบุเอง'
@@ -664,8 +668,9 @@ export default function NeedleCondition() {
       setFormData(initialForm)
       await loadData()
     } catch (err) {
-      toast.error('บันทึกข้อมูลไม่สำเร็จ', err.message)
+      toast.error('บันทึกข้อมูลไม่สำเร็จ', err?.message || String(err || ''))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -673,6 +678,7 @@ export default function NeedleCondition() {
   const STANDARD_NEEDLE_STATUSES = ['สึกเล็กน้อย', 'สึกปานกลาง', 'สึกมาก', 'สึกมาก(ควรเปลี่ยน)']
 
   const handleEdit = (item) => {
+    if (!canEdit) return
     const rawStatus = item.status === 'NORMAL' ? 'สึกเล็กน้อย' :
       item.status === 'WATCH' ? 'สึกปานกลาง' :
       item.status === 'WORN' ? 'สึกมาก' :
@@ -702,13 +708,14 @@ export default function NeedleCondition() {
   }
 
   const handleDelete = async (id, serial) => {
+    if (!canDelete) return
     if (!confirm(`ต้องการลบรายการสภาพเข็มของ "${serial || 'รายการนี้'}" หรือไม่?`)) return
     try {
       await NeedleConditionAPI.delete(id)
       toast.success('ลบข้อมูลสภาพเข็มสำเร็จ')
       await loadData()
     } catch (err) {
-      toast.error('ลบข้อมูลไม่สำเร็จ', err.message)
+      toast.error('ลบข้อมูลไม่สำเร็จ', err?.message || String(err || ''))
     }
   }
 

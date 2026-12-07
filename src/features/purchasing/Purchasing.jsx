@@ -923,8 +923,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         return
       }
       await validatePORollback(targetPO)
-      await remove(id)
       await rollbackPOAppliedItems(targetPO, rollbackOps)
+      await remove(id)
       toast.success('ลบใบสั่งซื้อสำเร็จ')
     } catch (e) {
       if (rollbackOps.length > 0) {
@@ -935,7 +935,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         }).catch(() => {})
         await loadParts().catch(() => {})
       }
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
       setDeletingId(null)
     }
