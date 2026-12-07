@@ -160,6 +160,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   useEffect(() => {
@@ -310,6 +311,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }
 
   const handleDeleteCategory = async (categoryName) => {
+    if (!canEdit) return
     const count = categoryCounts[categoryName] || 0
     if (count > 0) {
       if (!confirm(`มีอะไหล่จำนวน ${count} รายการที่กำลังใช้งานหมวดหมู่ "${categoryName}" อยู่\nต้องการลบหมวดหมู่นี้ออกจากตัวเลือกดรอปดาวน์ใช่หรือไม่? (ข้อมูลอะไหล่เดิมจะไม่ถูกลบ)`)) {
@@ -340,6 +342,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }
 
   const handleResetDefaults = async () => {
+    if (!canEdit) return
     if (!confirm('ต้องการรีเซ็ตหมวดหมู่อะไหล่กลับเป็นค่าเริ่มต้น (อะไหล่, เครื่องมือช่าง) ใช่หรือไม่?')) {
       return
     }
@@ -762,8 +765,14 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         : null
       if (isEdit && typeof SparePartAPI?.get === 'function') {
         const snapshot = existingBeforeSave || { id: editId, _id: editId, Part_Code: form.Part_Code }
-        const livePart = await resolveLatestPartRecord(snapshot, SparePartAPI).catch(() => null)
-        if (livePart) existingBeforeSave = livePart
+        const livePart = await resolveLatestPartRecord(snapshot, SparePartAPI)
+        if (!livePart) {
+          toast.warning('ไม่พบข้อมูลอะไหล่', 'รายการนี้อาจถูกลบไปแล้ว')
+          setModal(false)
+          await load().catch(() => {})
+          return
+        }
+        existingBeforeSave = livePart
       }
       const saveOutcome = await saveWithColumnFallback(payload)
       const savedPart = saveOutcome?.savedRecord || payload
@@ -844,12 +853,18 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }
 
   const del = async (id) => {
-    if (!confirm(t('sp_del_confirm'))) return
+    if (deletingId || !canDelete) return false
+    if (!confirm(t('sp_del_confirm'))) return false
+    setDeletingId(id)
     try {
       await remove(id)
       toast.success('ลบข้อมูลสำเร็จ')
+      return true
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+      return false
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -1168,6 +1183,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         onClose={() => setStockCheckPart(null)}
         part={stockCheckPart}
         allPartsData={data}
+        canMutate={canAdd || canEdit}
         onNavigateIssue={(p) => setIssueModalPart(p)}
         onNavigateReturn={(p) => setReturnModalPart(p)}
         onNavigateReorder={(p) => handle1ClickPR(p)}
@@ -1203,7 +1219,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       <SpareEditModal modal={modal} setModal={setModal} form={form} setForm={setForm} saving={saving} uploadingImage={uploadingImage} submit={submit} handleCopyBasePartInfo={handleCopyBasePartInfo} onPickImageFile={onPickImageFile} t={t} otherWarehousesForForm={otherWarehousesForForm} setCategoryModalOpen={setCategoryModalOpen} allCategories={allCategories} />
 
 
-      <SpareCategoryModal categoryModalOpen={categoryModalOpen} setCategoryModalOpen={setCategoryModalOpen} newCategoryInput={newCategoryInput} setNewCategoryInput={setNewCategoryInput} editingCategory={editingCategory} editingCategoryValue={editingCategoryValue} setEditingCategoryValue={setEditingCategoryValue} categoryActionLoading={categoryActionLoading} handleAddCategory={handleAddCategory} startEditCategory={startEditCategory} cancelEditCategory={cancelEditCategory} handleSaveEditCategory={handleSaveEditCategory} handleDeleteCategory={handleDeleteCategory} handleResetDefaults={handleResetDefaults} allCategories={allCategories} isDefaultCategory={isDefaultCategory} categoryCounts={categoryCounts} t={t} />
+      <SpareCategoryModal categoryModalOpen={categoryModalOpen} setCategoryModalOpen={setCategoryModalOpen} canEdit={canEdit} canAdd={canAdd} newCategoryInput={newCategoryInput} setNewCategoryInput={setNewCategoryInput} editingCategory={editingCategory} editingCategoryValue={editingCategoryValue} setEditingCategoryValue={setEditingCategoryValue} categoryActionLoading={categoryActionLoading} handleAddCategory={handleAddCategory} startEditCategory={startEditCategory} cancelEditCategory={cancelEditCategory} handleSaveEditCategory={handleSaveEditCategory} handleDeleteCategory={handleDeleteCategory} handleResetDefaults={handleResetDefaults} allCategories={allCategories} isDefaultCategory={isDefaultCategory} categoryCounts={categoryCounts} t={t} />
 
 
       {/* ── IMAGE PREVIEW MODAL ───────────────────────────────── */}
@@ -1249,10 +1265,10 @@ export default function SpareParts({ defaultTab = 'parts' }) {
             setVisualSearchOpen(false)
             setDetailRec(part)
           }}
-          onOrderPart={(part) => {
+          onOrderPart={(canAdd || canEdit) ? (part) => {
             setVisualSearchOpen(false)
             handle1ClickPR(part)
-          }}
+          } : undefined}
         />
       )}
 

@@ -86,4 +86,23 @@ describe('functions/api/d1/realtime.js - SSE & Realtime Stream', () => {
     // Aborting controller signal triggers abortStream
     controller.abort()
   })
+
+  it('rejects inactive user stale JWT with 401 via resolveLiveAuthUser', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u-dead', role: 'admin' })
+    const db = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => (sql.includes('FROM users') ? { role: 'admin', status: 'inactive' } : { max_id: 1 })),
+          all: vi.fn(async () => ({ results: [] })),
+        })),
+      })),
+    }
+    const res = await onRequestGet({
+      request: new Request('https://test/api/d1/realtime?since_id=1', {
+        headers: { Authorization: 'Bearer stale-tok' },
+      }),
+      env: { DB: db },
+    })
+    expect(res.status).toBe(401)
+  })
 })

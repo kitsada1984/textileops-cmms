@@ -1075,9 +1075,10 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             ? snr.issued_items
             : []
 
-      // 1. Update Spare Needle Request status to PREPARED first
+      // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus)
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
+        expectedStatus: snr?.status || 'PENDING',
         issued_items: itemsToRecord,
         issuer_name: activeIssuer,
         issuer_comment: '',
@@ -1119,16 +1120,21 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           createdLogIds.push(logId)
         }
       } catch (logErr) {
-        if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
-          await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+        const isDuplicatePk = /unique|duplicate|primary key|already exists|constraint/i.test(
+          String(logErr?.message || logErr || '')
+        )
+        if (!isDuplicatePk) {
+          if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+            await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+          }
+          await SpareNeedleRequestAPI.update(snr.id, {
+            status: snr.status || 'PENDING',
+            issued_items: snr.issued_items || [],
+            issuer_name: snr.issuer_name || '',
+            issuer_comment: snr.issuer_comment || '',
+            prepared_at: snr.prepared_at || null,
+          }).catch(() => {})
         }
-        await SpareNeedleRequestAPI.update(snr.id, {
-          status: snr.status || 'PENDING',
-          issued_items: snr.issued_items || [],
-          issuer_name: snr.issuer_name || '',
-          issuer_comment: snr.issuer_comment || '',
-          prepared_at: snr.prepared_at || null,
-        }).catch(() => {})
         throw logErr
       }
 

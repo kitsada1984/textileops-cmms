@@ -137,4 +137,21 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(NeedleSetAPI.update).not.toHaveBeenCalled()
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
+
+  it('#6: handleConfirmVoidLedger aborts without updating deleted set when NeedleSetAPI.getById returns null', async () => {
+    NeedleSetAPI.getById.mockResolvedValue(null)
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'ชุดเข็มถูกลบ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(NeedleSetAPI.getById).toHaveBeenCalledWith('SET-B-01')
+    })
+    expect(NeedleSetAPI.update).not.toHaveBeenCalled()
+    expect(mocks.toast.error).toHaveBeenCalled()
+  })
 })

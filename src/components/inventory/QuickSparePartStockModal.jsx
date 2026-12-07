@@ -40,6 +40,7 @@ export default function QuickSparePartStockModal({
   onClose,
   part,
   allPartsData = [],
+  canMutate = true,
   onNavigateIssue,
   onNavigateReturn,
   onNavigateReorder,
@@ -119,6 +120,7 @@ export default function QuickSparePartStockModal({
 
   const handleAdjustSubmit = async (e) => {
     e?.preventDefault?.()
+    if (!canMutate) return
     if (submitting) return
     if (!part) return
 
@@ -136,6 +138,9 @@ export default function QuickSparePartStockModal({
     setSubmitting(true)
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
+      if (!latestPart) {
+        throw new Error(`ไม่พบข้อมูลอะไหล่ ${part.Part_Code || ''} ในระบบ (อาจถูกลบไปแล้ว)`)
+      }
       const targetPartId = latestPart?.id || latestPart?._id || part.id || part._id
       const latestStock = toNumber(latestPart?.Stock_Qty)
       const latestDiff = countedStock - latestStock
@@ -259,7 +264,7 @@ export default function QuickSparePartStockModal({
           </div>
 
           {/* Comparison Grid: System vs Counted */}
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className={`grid ${canMutate ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5`}>
             {/* System Stock */}
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-center">
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -271,179 +276,185 @@ export default function QuickSparePartStockModal({
               <div className="text-[11px] text-slate-400">{part.Unit || 'หน่วย'}</div>
             </div>
 
-            {/* Physical Count Stepper & Input */}
-            <div className="p-2.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-800 text-center">
-              <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                ยอดนับได้จริง (Counted)
+            {canMutate && (
+              /* Physical Count Stepper & Input */
+              <div className="p-2.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-800 text-center">
+                <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                  ยอดนับได้จริง (Counted)
+                </div>
+                <div className="flex items-center justify-center gap-1 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleCountChange(countedStock - 1)}
+                    disabled={countedStock <= 0}
+                    className="btn-stepper"
+                    aria-label="ลดจำนวนนับ"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="0"
+                    value={countedStock}
+                    onChange={(e) => handleCountChange(e.target.value)}
+                    aria-label="ยอดตรวจนับได้จริง"
+                    className="w-16 text-center font-mono font-black text-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg py-0.5 text-indigo-900 dark:text-indigo-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCountChange(countedStock + 1)}
+                    className="btn-stepper"
+                    aria-label="เพิ่มจำนวนนับ"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="text-[10px] text-indigo-500 dark:text-indigo-400 mt-0.5">{part.Unit || 'หน่วย'}</div>
               </div>
-              <div className="flex items-center justify-center gap-1 mt-1">
+            )}
+          </div>
+
+          {canMutate && (
+            <>
+              {/* Quick Preset Buttons */}
+              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                <span className="text-[10px] text-slate-400">ปุ่มลัด:</span>
                 <button
                   type="button"
-                  onClick={() => handleCountChange(countedStock - 1)}
-                  disabled={countedStock <= 0}
-                  className="btn-stepper"
-                  aria-label="ลดจำนวนนับ"
+                  onClick={() => setCountedStock(currentStock)}
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
                 >
-                  -
+                  = ในระบบ ({currentStock})
                 </button>
-                <input
-                  type="number"
-                  min="0"
-                  value={countedStock}
-                  onChange={(e) => handleCountChange(e.target.value)}
-                  aria-label="ยอดตรวจนับได้จริง"
-                  className="w-16 text-center font-mono font-black text-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg py-0.5 text-indigo-900 dark:text-indigo-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
                 <button
                   type="button"
                   onClick={() => handleCountChange(countedStock + 1)}
-                  className="btn-stepper"
-                  aria-label="เพิ่มจำนวนนับ"
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
                 >
-                  +
+                  +1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCountChange(countedStock - 1)}
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
+                >
+                  -1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCountedStock(0)}
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
+                >
+                  0 หมด
                 </button>
               </div>
-              <div className="text-[10px] text-indigo-500 dark:text-indigo-400 mt-0.5">{part.Unit || 'หน่วย'}</div>
-            </div>
-          </div>
 
-          {/* Quick Preset Buttons */}
-          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-            <span className="text-[10px] text-slate-400">ปุ่มลัด:</span>
-            <button
-              type="button"
-              onClick={() => setCountedStock(currentStock)}
-              className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
-            >
-              = ในระบบ ({currentStock})
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCountChange(countedStock + 1)}
-              className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
-            >
-              +1
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCountChange(countedStock - 1)}
-              className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
-            >
-              -1
-            </button>
-            <button
-              type="button"
-              onClick={() => setCountedStock(0)}
-              className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors font-medium"
-            >
-              0 หมด
-            </button>
-          </div>
+              {/* Discrepancy Status Banner */}
+              {!isDiscrepant ? (
+                <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 flex items-center gap-2 text-xs font-semibold">
+                  <Check size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>✅ ยอดตรวจนับตรงกับระบบ ({currentStock} {part.Unit || 'หน่วย'}) — สต็อกถูกต้อง</span>
+                </div>
+              ) : diff < 0 ? (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-start gap-2 text-xs">
+                  <AlertTriangle size={16} className="text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <div className="font-bold">
+                      ⚠️ ยอดตรวจนับขาดไป {Math.abs(diff)} {part.Unit || 'หน่วย'} (-{Math.abs(diff)})
+                    </div>
+                    <div className="text-[11px] text-rose-600 dark:text-rose-300 mt-0.5">
+                      ในระบบมี {currentStock} แต่นับจริงได้ {countedStock} ต้องปรับยอดยกออก ({diff} {part.Unit || ''})
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200 flex items-start gap-2 text-xs">
+                  <Boxes size={16} className="text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <div className="font-bold">
+                      ℹ️ ยอดตรวจนับเกินมา {diff} {part.Unit || 'หน่วย'} (+{diff})
+                    </div>
+                    <div className="text-[11px] text-blue-600 dark:text-blue-300 mt-0.5">
+                      ในระบบมี {currentStock} แต่นับจริงได้ {countedStock} ต้องปรับยอดเพิ่มเข้า (+{diff} {part.Unit || ''})
+                    </div>
+                  </div>
+                </div>
+              )}
 
-          {/* Discrepancy Status Banner */}
-          {!isDiscrepant ? (
-            <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 flex items-center gap-2 text-xs font-semibold">
-              <Check size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>✅ ยอดตรวจนับตรงกับระบบ ({currentStock} {part.Unit || 'หน่วย'}) — สต็อกถูกต้อง</span>
-            </div>
-          ) : diff < 0 ? (
-            <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-start gap-2 text-xs">
-              <AlertTriangle size={16} className="text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <div className="font-bold">
-                  ⚠️ ยอดตรวจนับขาดไป {Math.abs(diff)} {part.Unit || 'หน่วย'} (-{Math.abs(diff)})
+              {/* Reason & Auditor Fields (When Discrepant) */}
+              {isDiscrepant && (
+                <div className="space-y-2 pt-2 border-t border-indigo-100 dark:border-indigo-950/80">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    สาเหตุการปรับยอด / บันทึกการตรวจนับ
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {AUDIT_REASON_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setNote(preset)}
+                        className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
+                          note === preset
+                            ? 'bg-indigo-600 text-white border-indigo-600 font-bold'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="ระบุเหตุผลการปรับยอด หรือผลตรวจนับ..."
+                    className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500 shrink-0">ผู้ตรวจนับ:</span>
+                    <input
+                      type="text"
+                      value={performedBy}
+                      onChange={(e) => setPerformedBy(e.target.value)}
+                      placeholder="ชื่อผู้ตรวจนับ..."
+                      className="flex-1 text-xs px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
                 </div>
-                <div className="text-[11px] text-rose-600 dark:text-rose-300 mt-0.5">
-                  ในระบบมี {currentStock} แต่นับจริงได้ {countedStock} ต้องปรับยอดยกออก ({diff} {part.Unit || ''})
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200 flex items-start gap-2 text-xs">
-              <Boxes size={16} className="text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <div className="font-bold">
-                  ℹ️ ยอดตรวจนับเกินมา {diff} {part.Unit || 'หน่วย'} (+{diff})
-                </div>
-                <div className="text-[11px] text-blue-600 dark:text-blue-300 mt-0.5">
-                  ในระบบมี {currentStock} แต่นับจริงได้ {countedStock} ต้องปรับยอดเพิ่มเข้า (+{diff} {part.Unit || ''})
-                </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          {/* Reason & Auditor Fields (When Discrepant) */}
-          {isDiscrepant && (
-            <div className="space-y-2 pt-2 border-t border-indigo-100 dark:border-indigo-950/80">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                สาเหตุการปรับยอด / บันทึกการตรวจนับ
-              </label>
-              <div className="flex flex-wrap gap-1">
-                {AUDIT_REASON_PRESETS.map((preset) => (
+              {/* Audit Submit Button */}
+              <div>
+                {!isDiscrepant ? (
                   <button
-                    key={preset}
                     type="button"
-                    onClick={() => setNote(preset)}
-                    className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                      note === preset
-                        ? 'bg-indigo-600 text-white border-indigo-600 font-bold'
-                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                    onClick={handleAdjustSubmit}
+                    className="w-full py-2 px-3 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <Check size={14} /> ยืนยันยอดสต็อกถูกต้อง (ตรงกับระบบ)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleAdjustSubmit}
+                    disabled={submitting}
+                    className={`w-full py-2 px-3 rounded-lg text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors shadow-xs ${
+                      diff < 0
+                        ? 'bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400'
+                        : 'bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400'
                     }`}
                   >
-                    {preset}
+                    {submitting ? (
+                      <RefreshCw size={14} className="animate-spin" />
+                    ) : (
+                      <Scale size={14} />
+                    )}
+                    💾 บันทึกปรับยอดตามสต็อกจริง ({diff > 0 ? `+${diff}` : diff} {part.Unit || ''})
                   </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="ระบุเหตุผลการปรับยอด หรือผลตรวจนับ..."
-                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-500 shrink-0">ผู้ตรวจนับ:</span>
-                <input
-                  type="text"
-                  value={performedBy}
-                  onChange={(e) => setPerformedBy(e.target.value)}
-                  placeholder="ชื่อผู้ตรวจนับ..."
-                  className="flex-1 text-xs px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Audit Submit Button */}
-          <div>
-            {!isDiscrepant ? (
-              <button
-                type="button"
-                onClick={handleAdjustSubmit}
-                className="w-full py-2 px-3 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 transition-colors shadow-xs"
-              >
-                <Check size={14} /> ยืนยันยอดสต็อกถูกต้อง (ตรงกับระบบ)
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleAdjustSubmit}
-                disabled={submitting}
-                className={`w-full py-2 px-3 rounded-lg text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors shadow-xs ${
-                  diff < 0
-                    ? 'bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400'
-                    : 'bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400'
-                }`}
-              >
-                {submitting ? (
-                  <RefreshCw size={14} className="animate-spin" />
-                ) : (
-                  <Scale size={14} />
                 )}
-                💾 บันทึกปรับยอดตามสต็อกจริง ({diff > 0 ? `+${diff}` : diff} {part.Unit || ''})
-              </button>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* KPI Cards: Current vs Total */}
@@ -540,7 +551,7 @@ export default function QuickSparePartStockModal({
         {/* 1-Click Action Shortcuts */}
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5">
-            {onNavigateIssue && (
+            {canMutate && onNavigateIssue && (
               <button
                 type="button"
                 onClick={() => {
@@ -555,7 +566,7 @@ export default function QuickSparePartStockModal({
               </button>
             )}
 
-            {onNavigateReturn && (
+            {canMutate && onNavigateReturn && (
               <button
                 type="button"
                 onClick={() => {
@@ -571,7 +582,7 @@ export default function QuickSparePartStockModal({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {onNavigateReorder && (
+            {canMutate && onNavigateReorder && (
               <button
                 type="button"
                 onClick={() => {

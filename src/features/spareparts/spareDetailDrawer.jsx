@@ -39,9 +39,9 @@ export function SpareDetailDrawer({
         canDelete={canDelete}
         onPdf={() => setPdfItem(detailRec)}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => {
-          del(detailRec._id || detailRec.id)
-          setDetailRec(null)
+        onDelete={async () => {
+          const ok = await del(detailRec._id || detailRec.id)
+          if (ok !== false) setDetailRec(null)
         }}
         extraActions={
           detailRec ? (

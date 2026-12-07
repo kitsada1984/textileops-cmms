@@ -1,6 +1,6 @@
 import { Check, RefreshCw } from 'lucide-react'
 
-export function CenterCheckFormTail({ formData, setFormData, editingId, saving, setActiveSubTab }) {
+export function CenterCheckFormTail({ formData, setFormData, editingId, saving, uploadingImage = false, setActiveSubTab }) {
   return (
     <>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-xs">
@@ -58,7 +58,7 @@ export function CenterCheckFormTail({ formData, setFormData, editingId, saving, 
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || uploadingImage}
                 className="btn-primary px-6"
               >
                 {saving ? (

@@ -8,6 +8,7 @@ import { useToast } from '../../components/ui/Toast'
 import { classifyNeedleAction, needleActionLabel } from '../../utils/needleLedger'
 import { NeedleSetAPI, NeedleHistoryAPI, normalizeNeedleSet } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
+import { isMissingRowError } from '../../utils/inventory'
 import { extractImageUrl, isGoogleDriveUrl, getFullResolutionImageUrl } from '../../utils/imageUrlUtils'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
 import { NEEDLE_IMAGE_FOLDER, NeedleImage } from './StockTransactionModal'
@@ -162,7 +163,7 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (submitting) return
+    if (submittingRef.current || submitting || uploadingImage) return
     if (!needleModel.trim()) {
       alert('กรุณาระบุรหัสรุ่นเข็ม')
       return
@@ -173,13 +174,27 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
       return
     }
 
+    submittingRef.current = true
     try {
       setSubmitting(true)
       onLearnValues({ machineId, brand, needleModel, conditionDetail, inspector })
 
+      let resolvedSetId = newSetId
+      try {
+        const latestSets = await NeedleSetAPI.list()
+        if (Array.isArray(latestSets) && latestSets.length > 0) {
+          const freshMax = latestSets.reduce((max, s) => {
+            const raw = String(s?.setId || s?.Set_ID || s?.id || '')
+            const m = raw.match(/(\d+)$/)
+            return m ? Math.max(max, parseInt(m[1], 10)) : max
+          }, 0)
+          resolvedSetId = `NS-${String(freshMax + 1).padStart(4, '0')}`
+        }
+      } catch {}
+
       const newSetRecord = normalizeNeedleSet({
-        id: newSetId,
-        setId: newSetId,
+        id: resolvedSetId,
+        setId: resolvedSetId,
         machineType,
         gauge,
         machineId: machineId.trim(),
@@ -207,8 +222,9 @@ export function AddNewNeedleSetModal({ isOpen, onClose: onCloseProp, needleSets,
       }
     } catch (err) {
       console.error('Failed to create needle set:', err)
-      alert('บันทึกชุดเข็มไม่สำเร็จ: ' + err.message)
+      alert('บันทึกชุดเข็มไม่สำเร็จ: ' + (err?.message || String(err || '')))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -617,7 +633,7 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (submitting || uploadingImage) return
+    if (submittingRef.current || submitting || uploadingImage) return
     if (!currentSet) return
     const qtyNum = parseInt(quantity, 10)
     if (isNaN(qtyNum) || qtyNum < 0) {
@@ -625,15 +641,23 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       return
     }
 
+    submittingRef.current = true
     try {
       setSubmitting(true)
       onLearnValues({ conditionDetail, technician })
 
       let latestSet = currentSet
+      let fetched = undefined
       try {
-        const fetched = await NeedleSetAPI.getById(currentSet.id || currentSet.setId)
-        if (fetched) latestSet = fetched
-      } catch {}
+        fetched = await NeedleSetAPI.getById(currentSet.id || currentSet.setId)
+      } catch (getErr) {
+        if (isMissingRowError(getErr)) fetched = null
+      }
+      if (fetched === null) {
+        alert('ไม่พบชุดเข็มนี้ในระบบ (อาจถูกลบไปแล้ว)')
+        return
+      }
+      if (fetched) latestSet = fetched
 
       const mergedImages = [...(latestSet.images || []), ...uploadedImages]
 
@@ -696,8 +720,9 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       }
     } catch (err) {
       console.error('Update grade failed:', err)
-      alert('อัปเดตเกรดไม่สำเร็จ: ' + err.message)
+      alert('อัปเดตเกรดไม่สำเร็จ: ' + (err?.message || String(err || '')))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }

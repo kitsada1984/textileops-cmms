@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { ArrowLeftRight, Check, ChevronRight, ChevronLeft, Search, AlertTriangle, X } from 'lucide-react'
 import Modal from './ui/Modal'
 import { useT } from '../contexts/LanguageContext'
@@ -573,6 +573,7 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
   const [inMachine, setInMachine] = useState('')
   const [outMachine, setOutMachine] = useState('')
   const [saving,    setSaving]    = useState(false)
+  const savingRef = useRef(false)
   const [cfg,       setCfg]       = useState(loadCfg)
 
   useEffect(() => { if (open) setCfg(loadCfg()) }, [open])
@@ -617,7 +618,8 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
   })
 
   const handleConfirm = async () => {
-    if (!afterSwap) return
+    if (!afterSwap || savingRef.current || saving) return
+    savingRef.current = true
     setSaving(true)
     try {
       await onSwap(afterSwap.newIn, afterSwap.newOut, {
@@ -631,6 +633,7 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
     } catch (e) {
       alert(e?.message || String(e || ''))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }

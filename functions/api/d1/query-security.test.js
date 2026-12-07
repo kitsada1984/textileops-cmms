@@ -4,7 +4,10 @@ import {
   redactAppConfigValue,
   sanitizeRowForRole,
   canWriteTable,
+  canCountWithFilters,
+  onRequestPost,
 } from './query.js'
+import { createAuthToken } from '../_auth.js'
 
 describe('query.js server-side data guards (TDD)', () => {
   it('detects secret-bearing appconfig keys', () => {
@@ -79,5 +82,41 @@ describe('query.js server-side data guards (TDD)', () => {
     const out = sanitizeRowForRole('appconfigs', upperCfg, 'viewer')
     expect(JSON.parse(out.VALUE).channel_secret).toBeUndefined()
     expect(sanitizeRowForRole('appconfigs', { KEY: 'cfg_cloudflare_api_token', VALUE: 'tok' }, 'viewer')).toBeNull()
+  })
+
+  it('blocks non-admin COUNT(*) oracle filters on users password hashes and appconfigs value/secrets', async () => {
+    expect(canCountWithFilters('viewer', 'users', [{ column: 'password_hash', op: 'like', value: 'a%' }])).toBe(false)
+    expect(canCountWithFilters('technician', 'users', [{ column: 'PASSWORD_SALT', op: 'eq', value: 'x' }])).toBe(false)
+    expect(canCountWithFilters('viewer', 'users', [{ column: 'role', op: 'eq', value: 'admin' }])).toBe(true)
+    expect(canCountWithFilters('viewer', 'appconfigs', [{ column: 'key', op: 'eq', value: 'telegram_settings' }, { column: 'value', op: 'like', value: '%8%' }])).toBe(false)
+    expect(canCountWithFilters('viewer', 'appconfigs', [{ column: 'key', op: 'like', value: '%settings%' }])).toBe(false)
+    expect(canCountWithFilters('viewer', 'appconfigs', [{ column: 'key', op: 'eq', value: 'technicians' }])).toBe(true)
+    expect(canCountWithFilters('admin', 'users', [{ column: 'password_hash', op: 'like', value: 'a%' }])).toBe(true)
+
+    const env = {
+      AUTH_SECRET: 'test-sec',
+      DB: {
+        prepare: () => ({
+          bind: () => ({
+            first: async () => ({ role: 'viewer', status: 'active', count: 1 }),
+            all: async () => ({ results: [] }),
+          }),
+        }),
+      },
+    }
+    const viewerToken = await createAuthToken(env, { uid: 'u-v', role: 'viewer' })
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${viewerToken}` },
+        body: JSON.stringify({
+          table: 'users',
+          action: 'count',
+          filters: [{ column: 'password_hash', op: 'like', value: 'a%' }],
+        }),
+      }),
+      env,
+    })
+    expect(res.status).toBe(403)
   })
 })

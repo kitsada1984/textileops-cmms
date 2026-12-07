@@ -360,7 +360,9 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
       const tgTechs = tgRes.status === 'fulfilled' ? tgRes.value?.technicians || [] : []
       const regTechs =
         techRes.status === 'fulfilled' && Array.isArray(techRes.value)
-          ? techRes.value.map((t) => ({ name: t.Name || t.name, chat_id: '' }))
+          ? techRes.value
+              .filter((t) => t && t.Status !== 'INACTIVE' && t.status !== 'INACTIVE' && t.Active !== false && t.Active !== 'false')
+              .map((t) => ({ name: t.Name || t.name, chat_id: '' }))
           : []
       const allJobs = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : []
       const allRepairs = rrRes.status === 'fulfilled' && Array.isArray(rrRes.value) ? rrRes.value : []

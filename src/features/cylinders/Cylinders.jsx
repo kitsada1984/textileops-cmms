@@ -38,6 +38,7 @@ import BatchQRModal from '../../components/CylinderQRBatch'
 import CylindersFilterCards from './CylindersFilterCards'
 import CylinderActionButtons from './CylinderActionButtons'
 import { applyFilterSort } from '../../utils/filterSort'
+import { isMissingRowError } from '../../utils/inventory'
 
 const INIT_FS = { sort: { key: '', dir: 'asc' }, filters: {} }
 import { uploadMedia } from '../../modules/media'
@@ -97,6 +98,9 @@ export default function Cylinders() {
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const importingBatchRef = useRef(false)
+  const swappingRef = useRef(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
 
@@ -792,65 +796,78 @@ export default function Cylinders() {
   }
 
   const handleBatchImportCylinders = async (selectedCandidates = []) => {
-    if (!selectedCandidates.length) return
+    if (!canAdd && !canEdit) return
+    if (!selectedCandidates.length || importingBatchRef.current || importingBatch) return
+    importingBatchRef.current = true
     setImportingBatch(true)
 
-    let successCount = 0
-    let errorCount = 0
-    let currentMaxItem = data.reduce((max, c) => {
-      const n = Number(c.ITEM)
-      return Number.isFinite(n) && n > max ? n : max
-    }, 0)
+    try {
+      let successCount = 0
+      let errorCount = 0
+      let currentMaxItem = data.reduce((max, c) => {
+        const n = Number(c.ITEM)
+        return Number.isFinite(n) && n > max ? n : max
+      }, 0)
 
-    for (const item of selectedCandidates) {
-      try {
-        if (item.action === 'INSERT') {
-          currentMaxItem += 1
-          const payload = {
-            ...item.payload,
-            ITEM: currentMaxItem,
+      for (const item of selectedCandidates) {
+        try {
+          if (item.action === 'INSERT') {
+            if (!canAdd) continue
+            currentMaxItem += 1
+            const payload = {
+              ...item.payload,
+              ITEM: currentMaxItem,
+            }
+            await saveWithImageFallback(payload)
+            successCount++
+          } else if (item.action === 'UPDATE' && item.existingCylinder) {
+            if (!canEdit) continue
+            const editId = item.existingCylinder._id || item.existingCylinder.id
+            const payload = {
+              ...item.payload,
+              id: editId,
+            }
+            await saveWithImageFallback(payload)
+            successCount++
           }
-          await saveWithImageFallback(payload)
-          successCount++
-        } else if (item.action === 'UPDATE' && item.existingCylinder) {
-          const editId = item.existingCylinder._id || item.existingCylinder.id
-          const payload = {
-            ...item.payload,
-            id: editId,
-          }
-          await saveWithImageFallback(payload)
-          successCount++
+        } catch (err) {
+          console.error('Failed to import machine into cylinder:', item, err)
+          errorCount++
         }
-      } catch (err) {
-        console.error('Failed to import machine into cylinder:', item, err)
-        errorCount++
       }
-    }
 
-    await load()
-    setImportingBatch(false)
-    setImportModalOpen(false)
+      await load()
+      setImportModalOpen(false)
 
-    if (errorCount === 0) {
-      toast.success(
-        'ดึงข้อมูลเครื่องจักรสำเร็จ',
-        `นำเข้า/อัปเดตข้อมูลกระบอกเรียบร้อยแล้ว ${successCount} รายการ`
-      )
-    } else {
-      toast.warning(
-        'นำเข้าข้อมูลบางส่วนสำเร็จ',
-        `สำเร็จ ${successCount} รายการ, ผิดพลาด ${errorCount} รายการ`
-      )
+      if (errorCount === 0) {
+        toast.success(
+          'ดึงข้อมูลเครื่องจักรสำเร็จ',
+          `นำเข้า/อัปเดตข้อมูลกระบอกเรียบร้อยแล้ว ${successCount} รายการ`
+        )
+      } else {
+        toast.warning(
+          'นำเข้าข้อมูลบางส่วนสำเร็จ',
+          `สำเร็จ ${successCount} รายการ, ผิดพลาด ${errorCount} รายการ`
+        )
+      }
+    } catch (err) {
+      toast.error('นำเข้าข้อมูลไม่สำเร็จ', err?.message || String(err || ''))
+    } finally {
+      importingBatchRef.current = false
+      setImportingBatch(false)
     }
   }
 
   const submit = async () => {
+    const isEdit = !!(form._id || form.id)
+    if (isEdit ? !canEdit : !canAdd) return
+    if (savingRef.current || saving || uploadingImage) return
     if (!form.Serial_NOW) {
       toast.warning('กรุณากรอกข้อมูล', t('cyl_req'))
       return
     }
+    savingRef.current = true
     setSaving(true)
-    const isEdit = !!(form._id || form.id)
     const editId = form._id || form.id
     const origCyl = isEdit ? data.find((c) => (c._id || c.id) === editId) : null
 
@@ -927,11 +944,13 @@ export default function Cylinders() {
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const del = async (id) => {
+    if (!canDelete) return false
     if (!confirm(t('cyl_del_confirm'))) return false
     try {
       await remove(id)
@@ -954,57 +973,70 @@ export default function Cylinders() {
   }
 
   const handleSwap = async (newIn, newOut, meta = {}) => {
-    let payload = { newIn, newOut }
-    let origIn = null, origOut = null
-    if (meta.inId && meta.outId && meta.swapCols) {
-      const [latestIn, latestOut] = await Promise.all([
-        CylinderAPI.get(meta.inId),
-        CylinderAPI.get(meta.outId),
-      ])
-      if (!latestIn || !latestOut) {
-        throw new Error('ไม่พบข้อมูลกระบอกล่าสุดในระบบ (อาจถูกลบไปแล้ว) กรุณารีเฟรชและลองใหม่')
-      }
-      if (
-        (meta.inUpdatedAt && latestIn.updated_at && meta.inUpdatedAt !== latestIn.updated_at) ||
-        (meta.outUpdatedAt && latestOut.updated_at && meta.outUpdatedAt !== latestOut.updated_at)
-      ) {
-        throw new Error('ข้อมูลกระบอกถูกแก้ไขโดยผู้ใช้อื่นระหว่างกำลังสลับ กรุณาเปิดสลับกระบอกใหม่')
-      }
-      origIn = latestIn
-      origOut = latestOut
-      payload = buildCylinderSwapPayload(latestIn, latestOut, meta.swapCols) || payload
-    }
-
-    const inId = payload.newIn.id || payload.newIn._id
-    const outId = payload.newOut.id || payload.newOut._id
-
-    await updateCylinderWithImageFallback(inId, payload.newIn)
+    if (!canEdit) throw new Error('ไม่มีสิทธิ์สลับกระบอก')
+    if (swappingRef.current) return
+    swappingRef.current = true
     try {
-      await updateCylinderWithImageFallback(outId, payload.newOut)
-    } catch (err) {
-      if (origIn) {
-        try {
-          await updateCylinderWithImageFallback(inId, origIn)
-        } catch (rollbackErr) {
-          console.error('[handleSwap] Rollback of cylIn failed:', rollbackErr)
-          toast.error('สลับกระบอกล้มเหลว (กรุณาตรวจสอบข้อมูลกระบอก)', `คืนค่ากระบอก ${origIn.Serial_NOW || inId} ไม่สำเร็จ: ${rollbackErr.message}`)
-          throw rollbackErr
+      let payload = { newIn, newOut }
+      let origIn = null, origOut = null
+      if (meta.inId && meta.outId && meta.swapCols) {
+        const [latestIn, latestOut] = await Promise.all([
+          CylinderAPI.get(meta.inId).catch((err) => {
+            if (isMissingRowError(err)) return null
+            throw err
+          }),
+          CylinderAPI.get(meta.outId).catch((err) => {
+            if (isMissingRowError(err)) return null
+            throw err
+          }),
+        ])
+        if (!latestIn || !latestOut) {
+          throw new Error('ไม่พบข้อมูลกระบอกล่าสุดในระบบ (อาจถูกลบไปแล้ว) กรุณารีเฟรชและลองใหม่')
         }
+        if (
+          (meta.inUpdatedAt && latestIn.updated_at && meta.inUpdatedAt !== latestIn.updated_at) ||
+          (meta.outUpdatedAt && latestOut.updated_at && meta.outUpdatedAt !== latestOut.updated_at)
+        ) {
+          throw new Error('ข้อมูลกระบอกถูกแก้ไขโดยผู้ใช้อื่นระหว่างกำลังสลับ กรุณาเปิดสลับกระบอกใหม่')
+        }
+        origIn = latestIn
+        origOut = latestOut
+        payload = buildCylinderSwapPayload(latestIn, latestOut, meta.swapCols) || payload
       }
-      throw err
+
+      const inId = payload.newIn.id || payload.newIn._id
+      const outId = payload.newOut.id || payload.newOut._id
+
+      await updateCylinderWithImageFallback(inId, payload.newIn)
+      try {
+        await updateCylinderWithImageFallback(outId, payload.newOut)
+      } catch (err) {
+        if (origIn) {
+          try {
+            await updateCylinderWithImageFallback(inId, origIn)
+          } catch (rollbackErr) {
+            console.error('[handleSwap] Rollback of cylIn failed:', rollbackErr)
+            toast.error('สลับกระบอกล้มเหลว (กรุณาตรวจสอบข้อมูลกระบอก)', `คืนค่ากระบอก ${origIn.Serial_NOW || inId} ไม่สำเร็จ: ${rollbackErr.message}`)
+            throw rollbackErr
+          }
+        }
+        throw err
+      }
+
+
+      const sourceIn = origIn || payload.newIn
+      const sourceOut = origOut || payload.newOut
+
+      try {
+        await AuditLogAPI.create(buildSwapAuditEntry({ payload, sourceIn, sourceOut, meta, inId, outId }))
+        loadAuditLogs?.()
+      } catch {}
+
+      await load()
+      toast.success('สลับกระบอกสำเร็จ', `${payload.newIn.Serial_NOW} ↔ ${payload.newOut.Serial_NOW}`)
+    } finally {
+      swappingRef.current = false
     }
-
-
-    const sourceIn = origIn || payload.newIn
-    const sourceOut = origOut || payload.newOut
-
-    try {
-      await AuditLogAPI.create(buildSwapAuditEntry({ payload, sourceIn, sourceOut, meta, inId, outId }))
-      loadAuditLogs?.()
-    } catch {}
-
-    await load()
-    toast.success('สลับกระบอกสำเร็จ', `${payload.newIn.Serial_NOW} ↔ ${payload.newOut.Serial_NOW}`)
   }
 
   const handleFieldChange = (id, value) => setForm((p) => ({ ...p, [id]: value }))

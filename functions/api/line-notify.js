@@ -58,9 +58,10 @@ export async function onRequestPost(context) {
       body.type === 'spare_needle_prepared' ||
       body.type === 'spare_needle_received'
     ) {
-      const auth = await verifyAuthToken(env, getBearerToken(request))
+      let auth = await verifyAuthToken(env, getBearerToken(request))
+      if (auth) auth = await resolveLiveAuthUser(db, auth)
       const requiresAuth = body.type !== 'spare_needle_new'
-      if (requiresAuth && !auth) {
+      if ((requiresAuth && !auth) || auth?._inactive) {
         return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
           status: 401,
           headers: jsonHeaders,
@@ -93,7 +94,14 @@ export async function onRequestPost(context) {
     // ── Mode 0: Server-Side Automated Repair Notifications ──
     if (body.type === 'repair_new') {
       let targetRecord = body.request || body.record || null
-      const auth = await verifyAuthToken(env, getBearerToken(request))
+      let auth = await verifyAuthToken(env, getBearerToken(request))
+      if (auth) auth = await resolveLiveAuthUser(db, auth)
+      if (auth?._inactive) {
+        return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: user not found or inactive' }), {
+          status: 401,
+          headers: jsonHeaders,
+        })
+      }
       if (!auth) {
         // Public anonymous QR flow: rate limit + verify against an open D1 repair_requests row to prevent spoofed/replay pushes
         if (db) {

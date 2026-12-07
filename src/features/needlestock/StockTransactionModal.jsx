@@ -8,6 +8,7 @@ import {
 import { useToast } from '../../components/ui/Toast'
 import { NeedleSetAPI, NeedleHistoryAPI } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
+import { isMissingRowError } from '../../utils/inventory'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
 import { extractImageUrl, getImageFallbackUrls, getDirectImageUrl } from '../../utils/imageUrlUtils'
 
@@ -251,7 +252,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (submitting || uploadingImage) return
+    if (submittingRef.current || submitting || uploadingImage) return
     if (!activeSet) return
     if (isNaN(inputQtyNum) || inputQtyNum < 0) {
       alert('กรุณากรอกจำนวนให้ถูกต้อง')
@@ -270,6 +271,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       return
     }
 
+    submittingRef.current = true
     try {
       setSubmitting(true)
       onLearnValues({ targetMachine, technician, stockDetail })
@@ -292,10 +294,17 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
 
       // Refresh latest set state before computing balance & merging images
       let latestSet = activeSet
+      let fetched = undefined
       try {
-        const fetched = await NeedleSetAPI.getById(activeSet.id || activeSet.setId)
-        if (fetched) latestSet = fetched
-      } catch {}
+        fetched = await NeedleSetAPI.getById(activeSet.id || activeSet.setId)
+      } catch (getErr) {
+        if (isMissingRowError(getErr)) fetched = null
+      }
+      if (fetched === null) {
+        alert('ไม่พบชุดเข็มนี้ในระบบ (อาจถูกลบไปแล้ว)')
+        return
+      }
+      if (fetched) latestSet = fetched
 
       const liveQty = parseInt(latestSet.quantity, 10) || 0
       const isDirectAdjust = movementType === 'ADJUST' && isDirectCount
@@ -362,8 +371,9 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       }
     } catch (err) {
       console.error('Stock transaction failed:', err)
-      alert('บันทึกรายการสต็อกไม่สำเร็จ: ' + err.message)
+      alert('บันทึกรายการสต็อกไม่สำเร็จ: ' + (err?.message || String(err || '')))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }

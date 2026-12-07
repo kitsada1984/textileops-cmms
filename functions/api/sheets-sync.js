@@ -1,7 +1,7 @@
 // functions/api/sheets-sync.js
 // Cloudflare Pages Function: Google Sheets Webhook Proxy
 
-import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken } from './_auth.js'
+import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
 
 const DEFAULT_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
@@ -69,8 +69,10 @@ export async function onRequestGet({ env }) {
 export async function onRequestPost({ request, env }) {
   const jsonHeaders = { ...corsHeaders(request), 'Content-Type': 'application/json' }
   // Sync burns Apps Script quota and writes to a shared Sheet — require login like /api/d1/*.
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
+  const db = env?.DB || env?.textileops_db
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) {
     return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
       status: 401,
       headers: jsonHeaders,

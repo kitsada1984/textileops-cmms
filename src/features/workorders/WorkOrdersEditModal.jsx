@@ -298,7 +298,9 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                 )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
-                {technicians.map((t, idx) => {
+                {technicians
+                  .filter((t) => editTechs.includes(t.Name) || (t.Status !== 'INACTIVE' && t.status !== 'INACTIVE'))
+                  .map((t, idx) => {
                   const isChecked = editTechs.includes(t.Name)
                   const isAdm = canEditDate || isAdminUser(user)
                   const badge = getTechnicianBadgeInfo(t.Name, techAvailabilityMap, {

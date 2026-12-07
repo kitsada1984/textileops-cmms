@@ -7,6 +7,8 @@ import {
   approveRepairRequest,
   updateRepairRequest,
   syncWorkOrderToRepairRequest,
+  syncRepairWorkOrderRecord,
+  encodeRepairProblemDescription,
   appendStatusHistoryEntry,
   parseStatusHistory,
   isFinishedStatusValue,
@@ -274,7 +276,7 @@ export async function startInterruption({
         if (currentReqStatus === 'PENDING') {
           const assignedTech = techList.join(', ')
           const needsApprovalStamp = !matchedReq?.approved_by
-          approveRepairRequest(
+          const res = await approveRepairRequest(
             matchedReq?.id || targetReqId,
             {
               status: 'APPROVED',
@@ -292,33 +294,46 @@ export async function startInterruption({
             },
             { skipNotification: true }
           )
-            .then((res) => {
-              if (res?.data && typeof onRepairChanged === 'function') {
-                onRepairChanged({ type: 'update', record: res.data, woSyncAction: 'none' })
-              }
-            })
-            .catch((err) => {
-              console.warn('[startInterruption] Auto-approve repair request warning:', err)
-            })
+          const approvedRecord = res?.data || null
+          const woSyncRes = approvedRecord
+            ? await syncRepairWorkOrderRecord(approvedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
+            : { action: 'none' }
+          if (approvedRecord && typeof onRepairChanged === 'function') {
+            onRepairChanged({ type: 'update', record: approvedRecord, woSyncAction: woSyncRes?.action || 'none' })
+          }
         } else {
+          const nowIso = new Date().toISOString()
           const existingReqTechs = parseAssignedTechList(matchedReq?.technician_name || targetJob?.technicians || '')
           const mergedReqTechs = restoreTechnicians(existingReqTechs, techList)
           const nextReqStatus = currentReqStatus === 'WAITING_TECH' ? 'IN_PROGRESS' : currentReqStatus
           const patch = {
             technician_name: mergedReqTechs.join(', '),
             ...(nextReqStatus !== currentReqStatus ? { status: nextReqStatus } : {}),
-            updated_at: new Date().toISOString(),
+            updated_at: nowIso,
           }
-          updateRepairRequest(matchedReq?.id || targetReqId, patch, { skipNotification: true })
-            .then((res) => {
-              const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
-              if (updatedRecord && typeof onRepairChanged === 'function') {
-                onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: 'none' })
-              }
+          if (nextReqStatus !== currentReqStatus && matchedReq) {
+            const nextHist = appendStatusHistoryEntry(parseStatusHistory(matchedReq), nextReqStatus, {
+              nowIso,
+              techNames: patch.technician_name,
             })
-            .catch((err) => {
-              console.warn('[startInterruption] Auto-assign repair request warning:', err)
+            patch.problem_description = encodeRepairProblemDescription(matchedReq.problem_description || '', {
+              Design: matchedReq.Design,
+              KI: matchedReq.KI,
+              roll_no: matchedReq.roll_no || matchedReq.RollNo,
+              priority: matchedReq.priority || 'ปกติ',
+              repair_type: matchedReq.repair_type || 'COMPLEX',
+              problem_cause: matchedReq.problem_cause,
+              status_history: nextHist,
             })
+          }
+          const res = await updateRepairRequest(matchedReq?.id || targetReqId, patch, { skipNotification: true })
+          const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
+          const woSyncRes = updatedRecord
+            ? await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
+            : { action: 'none' }
+          if (updatedRecord && typeof onRepairChanged === 'function') {
+            onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
+          }
         }
       }
     }
@@ -435,11 +450,27 @@ async function releaseInterruptionTargets({
           technician_name: remainingReqTechs.join(', '),
           updated_at: nowIso,
         }
+        if (nextReqStatus !== reqStatus) {
+          const nextHist = appendStatusHistoryEntry(parseStatusHistory(matchedReq), nextReqStatus, {
+            nowIso,
+            techNames: updatePayload.technician_name,
+          })
+          updatePayload.problem_description = encodeRepairProblemDescription(matchedReq.problem_description || '', {
+            Design: matchedReq.Design,
+            KI: matchedReq.KI,
+            roll_no: matchedReq.roll_no || matchedReq.RollNo,
+            priority: matchedReq.priority || 'ปกติ',
+            repair_type: matchedReq.repair_type || 'COMPLEX',
+            problem_cause: matchedReq.problem_cause,
+            status_history: nextHist,
+          })
+        }
         try {
           const res = await updateRepairRequest(updateId, updatePayload)
           const updatedRecord = res?.data || { ...matchedReq, ...updatePayload }
+          const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
           if (typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: 'none' })
+            onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
           }
         } catch (rrErr) {
           console.warn('[releaseInterruptionTargets] Target repair release warning:', rrErr)

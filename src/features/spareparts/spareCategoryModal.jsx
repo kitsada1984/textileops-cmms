@@ -1,7 +1,7 @@
 import Modal from '../../components/ui/Modal'
 import { Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 
-export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
+export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, canEdit = true, canAdd = true, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
   return (
       <Modal
         open={categoryModalOpen}
@@ -13,14 +13,16 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ne
         size="md"
         footer={
           <div className="flex items-center justify-between w-full">
-            <button
-              type="button"
-              onClick={handleResetDefaults}
-              disabled={categoryActionLoading}
-              className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 underline"
-            >
-              รีเซ็ตเป็นค่าเริ่มต้น
-            </button>
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                disabled={categoryActionLoading}
+                className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 underline"
+              >
+                รีเซ็ตเป็นค่าเริ่มต้น
+              </button>
+            ) : <span />}
             <button
               type="button"
               className="btn-outline px-4 text-xs"
@@ -41,34 +43,36 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ne
           </p>
 
           {/* Add Category Form */}
-          <form onSubmit={handleAddCategory} className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Plus size={13} className="text-blue-500" />
-              <span>เพิ่มหมวดหมู่ใหม่</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                className="input flex-1 text-xs"
-                placeholder="ระบุชื่อหมวดหมู่ เช่น ลูกปืน, สายพาน, น้ำมันหล่อลื่น..."
-                value={newCategoryInput}
-                onChange={(e) => setNewCategoryInput(e.target.value)}
-                disabled={categoryActionLoading}
-              />
-              <button
-                type="submit"
-                disabled={categoryActionLoading || !newCategoryInput.trim()}
-                className="btn-primary text-xs px-3 py-2 flex items-center gap-1.5 flex-shrink-0"
-              >
-                {categoryActionLoading ? (
-                  <RefreshCw size={13} className="animate-spin" />
-                ) : (
-                  <Plus size={13} />
-                )}
-                <span>เพิ่ม</span>
-              </button>
-            </div>
-          </form>
+          {canAdd && (
+            <form onSubmit={handleAddCategory} className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Plus size={13} className="text-blue-500" />
+                <span>เพิ่มหมวดหมู่ใหม่</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="input flex-1 text-xs"
+                  placeholder="ระบุชื่อหมวดหมู่ เช่น ลูกปืน, สายพาน, น้ำมันหล่อลื่น..."
+                  value={newCategoryInput}
+                  onChange={(e) => setNewCategoryInput(e.target.value)}
+                  disabled={categoryActionLoading}
+                />
+                <button
+                  type="submit"
+                  disabled={categoryActionLoading || !newCategoryInput.trim()}
+                  className="btn-primary text-xs px-3 py-2 flex items-center gap-1.5 flex-shrink-0"
+                >
+                  {categoryActionLoading ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : (
+                    <Plus size={13} />
+                  )}
+                  <span>เพิ่ม</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Categories List */}
           <div className="space-y-1.5">
@@ -153,25 +157,29 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ne
                         {count} รายการ
                       </span>
 
-                      <button
-                        type="button"
-                        onClick={() => startEditCategory(cat)}
-                        disabled={categoryActionLoading}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
-                        title={`แก้ไขชื่อหมวดหมู่ ${cat}`}
-                      >
-                        <Pencil size={13} />
-                      </button>
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => startEditCategory(cat)}
+                            disabled={categoryActionLoading}
+                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
+                            title={`แก้ไขชื่อหมวดหมู่ ${cat}`}
+                          >
+                            <Pencil size={13} />
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCategory(cat)}
-                        disabled={categoryActionLoading}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                        title={`ลบหมวดหมู่ ${cat}`}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCategory(cat)}
+                            disabled={categoryActionLoading}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                            title={`ลบหมวดหมู่ ${cat}`}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 )

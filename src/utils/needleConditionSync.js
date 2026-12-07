@@ -109,3 +109,32 @@ export function sortInspectionsNewestFirst(records = []) {
     return toTime(b?.created_at || b?.updated_at) - toTime(a?.created_at || a?.updated_at)
   })
 }
+
+export function normalizeCylinderSerial(value = '') {
+  return String(value || '').toUpperCase().replace(/\s+/g, '').trim()
+}
+
+const isCylinderInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
+const isCylinderNotSwapped = (c) => String(c?.Status_Now ?? c?.Status ?? '').trim().toUpperCase() !== 'SWAPPED'
+
+/** Orders active in-use, non-SWAPPED cylinders ahead of historical/spare rows. */
+export function sortCylindersActiveFirst(cylinders = []) {
+  const list = Array.isArray(cylinders) ? cylinders : []
+  return [
+    ...list.filter((c) => isCylinderInUse(c) && isCylinderNotSwapped(c)),
+    ...list.filter((c) => isCylinderInUse(c) && !isCylinderNotSwapped(c)),
+    ...list.filter((c) => !isCylinderInUse(c) && isCylinderNotSwapped(c)),
+    ...list.filter((c) => !isCylinderInUse(c) && !isCylinderNotSwapped(c)),
+  ]
+}
+
+/** Finds the active-first matching cylinder by normalized Serial_NOW / Serial_OLD / Serial. */
+export function findMatchingCylinderBySerial(cylinders = [], targetSerial = '') {
+  const target = normalizeCylinderSerial(targetSerial)
+  if (!target || !Array.isArray(cylinders)) return null
+  return sortCylindersActiveFirst(cylinders).find((c) => (
+    normalizeCylinderSerial(c?.Serial_NOW) === target ||
+    normalizeCylinderSerial(c?.Serial_OLD) === target ||
+    normalizeCylinderSerial(c?.Serial) === target
+  )) || null
+}

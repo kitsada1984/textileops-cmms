@@ -8,6 +8,7 @@ import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHist
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 const inFlightDailyLogDeletes = new Set()
+const inFlightJobCancels = new Set()
 
 // Stateful daily-log handlers moved verbatim out of the WorkOrders
 // component. Every free variable of the original closure is an explicit
@@ -170,17 +171,21 @@ export async function saveDailyLog({
 // Was `const handleConfirmCancelJob = async () => {...}`.
 export async function confirmCancelJob({
   dailyLogJob, cancelJobReason, allJobs, user,
+  cancellingJobSubmitting = false, canEdit = true,
   saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
   toast, cylinders = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
-  if (!dailyLogJob) return
+  if (!dailyLogJob || !canEdit || cancellingJobSubmitting) return
+  const cancelLockKey = String(dailyLogJob.id || dailyLogJob.Job_ID || dailyLogJob.WO_ID || 'unknown')
+  if (inFlightJobCancels.has(cancelLockKey)) return
   const reason = cancelJobReason.trim()
   if (!reason) {
     toast.warning('กรุณาระบุเหตุผล', 'กรุณาระบุเหตุผลในการยกเลิกใบสั่งงาน')
     return
   }
 
+  inFlightJobCancels.add(cancelLockKey)
   setCancellingJobSubmitting(true)
   try {
     const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
@@ -227,8 +232,9 @@ export async function confirmCancelJob({
     setDailyLogModalOpen(false)
     setDailyLogJob(null)
   } catch (err) {
-    toast.error('ยกเลิกใบสั่งงานไม่สำเร็จ', err.message)
+    toast.error('ยกเลิกใบสั่งงานไม่สำเร็จ', err?.message || String(err || ''))
   } finally {
+    inFlightJobCancels.delete(cancelLockKey)
     setCancellingJobSubmitting(false)
   }
 }

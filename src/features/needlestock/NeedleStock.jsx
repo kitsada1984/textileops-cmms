@@ -211,6 +211,7 @@ export default function NeedleStock() {
 
   // Reverse a manual stock movement from the ledger (คืนยอด + เก็บบันทึกเดิมไว้)
   const handleConfirmVoidLedger = async () => {
+    if (!canEdit) return
     if (voidLockRef.current || voidSaving) return
     const log = voidTarget
     if (!log) return
@@ -243,9 +244,9 @@ export default function NeedleStock() {
         return
       }
 
-      let setRecord = null
+      let setRecord = undefined
       try { setRecord = await NeedleSetAPI.getById(log.setId) } catch {}
-      if (!setRecord) {
+      if (setRecord === undefined) {
         setRecord = needleSets.find((x) => x.id === log.setId || x.setId === log.setId) || null
       }
       if (!setRecord) {
@@ -296,6 +297,7 @@ export default function NeedleStock() {
 
   // Handle Delete Spare Needle Request (with Automatic Stock Refund)
   const handleConfirmDeleteSpareRequest = async () => {
+    if (!canDelete) return
     if (deleteLockRef.current || deleteLoading || !selectedDeleteReq) return
     const initialReq = selectedDeleteReq
     deleteLockRef.current = true
@@ -345,9 +347,9 @@ export default function NeedleStock() {
         }
 
         for (const [targetSetId, totalReturnQty] of groupedBySetId.entries()) {
-          let setRecord = null
+          let setRecord = undefined
           try { setRecord = await NeedleSetAPI.getById(targetSetId) } catch {}
-          if (!setRecord) {
+          if (setRecord === undefined) {
             setRecord = needleSets.find((s) => s.id === targetSetId || s.setId === targetSetId) || null
           }
           if (!setRecord) {

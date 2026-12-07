@@ -105,6 +105,9 @@ export default function QuickSparePartReturnModal({
     let updatedPartSnapshot = null
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
+      if (!latestPart) {
+        throw new Error(`ไม่พบข้อมูลอะไหล่ ${part.Part_Code || ''} ในระบบ (อาจถูกลบไปแล้ว)`)
+      }
       const targetPartId = latestPart?.id || latestPart?._id || part.id || part._id
       const latestStock = toNumber(latestPart?.Stock_Qty)
       const latestNextStock = latestStock + returnQty

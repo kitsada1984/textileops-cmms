@@ -156,15 +156,17 @@ export function VisualHeroCard({ bestMatch, capturedImage, searchResult, activeG
                     <span>ดูรายละเอียด</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onOrderPart?.(bestMatch.part)}
-                    className="btn-outline py-2 px-3 text-xs font-semibold flex items-center gap-1 rounded-xl text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-700 hover:bg-amber-50"
-                    title="เปิดใบขอซื้ออะไหล่นี้ทันที"
-                  >
-                    <ShoppingCart size={14} />
-                    <span>ขอซื้อ (PR)</span>
-                  </button>
+                  {onOrderPart && (
+                    <button
+                      type="button"
+                      onClick={() => onOrderPart(bestMatch.part)}
+                      className="btn-outline py-2 px-3 text-xs font-semibold flex items-center gap-1 rounded-xl text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-700 hover:bg-amber-50"
+                      title="เปิดใบขอซื้ออะไหล่นี้ทันที"
+                    >
+                      <ShoppingCart size={14} />
+                      <span>ขอซื้อ (PR)</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (

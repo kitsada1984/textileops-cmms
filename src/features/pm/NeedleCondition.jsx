@@ -27,6 +27,8 @@ import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/medi
 import {
   buildCylinderInspectionSync,
   sortInspectionsNewestFirst,
+  sortCylindersActiveFirst,
+  findMatchingCylinderBySerial,
   normalizeCylinderType,
   getCylinderTypeOptions,
 } from '../../utils/needleConditionSync'
@@ -113,6 +115,7 @@ export default function NeedleCondition() {
   const uploadGenRef = useRef(0)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
+  const lastAutoSerialRef = useRef('')
 
   // Scanner Video & Stream State
   const videoRef = useRef(null)
@@ -168,14 +171,7 @@ export default function NeedleCondition() {
       if (sId) map.set(sId, cyl)
     })
     // Pass 2: register current active NewMC (prioritize Machine_Ref "in-use" and non-SWAPPED cylinders over historical/swapped rows)
-    const isInUse = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
-    const isNotSwapped = (c) => String(c?.Status_Now ?? c?.Status ?? '').trim().toUpperCase() !== 'SWAPPED'
-    const activeFirst = [
-      ...cylinders.filter((c) => isInUse(c) && isNotSwapped(c)),
-      ...cylinders.filter((c) => isInUse(c) && !isNotSwapped(c)),
-      ...cylinders.filter((c) => !isInUse(c) && isNotSwapped(c)),
-      ...cylinders.filter((c) => !isInUse(c) && !isNotSwapped(c)),
-    ]
+    const activeFirst = sortCylindersActiveFirst(cylinders)
     activeFirst.forEach((cyl) => {
       const mcNew = normalizeMachine(cyl.NewMC)
       if (mcNew && !map.has(mcNew)) map.set(mcNew, cyl)
@@ -329,10 +325,12 @@ export default function NeedleCondition() {
       beforeDate: formData.doc_date,
     })
 
-    const serialOld = cyl?.Serial_OLD || cyl?.Serial_NOW || cleanCode
+    const serialOld = cyl?.Serial_OLD || cyl?.Serial_NOW || ''
     const machineMc = cyl?.NewMC || cyl?.Standard || mcObj?.Mc || mcObj?.Machine_MC || ''
     const location = cyl?.Location || mcObj?.Location || 'In-use'
     const resolvedType = normalizeCylinderType(cyl?.Type || mcObj?.Type)
+
+    if (serialOld) lastAutoSerialRef.current = serialOld
 
     setFormData((prev) => ({
       ...prev,
@@ -362,6 +360,8 @@ export default function NeedleCondition() {
     if (!raw) return
 
     const key = normalizeMachine(raw)
+    const prevKey = normalizeMachine(formData.machine_mc)
+    const mcSwitched = Boolean(prevKey && prevKey !== key)
     const cyl = cylinderMap.get(key)
     const mcObj = machines.find((m) => normalizeMachine(m.Mc || m.Machine_MC || m.name) === key)
 
@@ -378,16 +378,33 @@ export default function NeedleCondition() {
       beforeDate: formData.doc_date,
     })
 
-    setFormData((prev) => ({
-      ...prev,
-      machine_mc: raw,
-      serial: prev.serial || serialOld,
-      location: prev.location || location,
-      type: resolvedType || prev.type || 'Single Jersey',
-      counter_prev: prevCondition ? String(normalizeCounter(prevCondition.counter)) : prev.counter_prev,
-      counter_prev_date: prevCondition?.doc_date || prev.counter_prev_date,
-      counter_diff: prev.counter ? computeCounterDiff(prev.counter, prevCondition?.counter) : prev.counter_diff,
-    }))
+    const prevAutoSerial = lastAutoSerialRef.current
+    if (serialOld) {
+      lastAutoSerialRef.current = serialOld
+    } else if (mcSwitched && formData.serial === prevAutoSerial) {
+      lastAutoSerialRef.current = ''
+    }
+
+    setFormData((prev) => {
+      const nextSerial = mcSwitched
+        ? (serialOld || (prev.serial === prevAutoSerial ? '' : prev.serial))
+        : (prev.serial || serialOld)
+      const nextLocation = mcSwitched ? location : (prev.location || location)
+      return {
+        ...prev,
+        machine_mc: raw,
+        serial: nextSerial,
+        location: nextLocation,
+        type: resolvedType || prev.type || 'Single Jersey',
+        counter_prev: prevCondition
+          ? String(normalizeCounter(prevCondition.counter))
+          : (mcSwitched ? '' : prev.counter_prev),
+        counter_prev_date: prevCondition?.doc_date || (mcSwitched ? '' : prev.counter_prev_date),
+        counter_diff: prev.counter
+          ? (prevCondition ? computeCounterDiff(prev.counter, prevCondition.counter) : (mcSwitched ? 0 : prev.counter_diff))
+          : (mcSwitched ? 0 : prev.counter_diff),
+      }
+    })
 
     toast.success(
       'ดึงข้อมูลเครื่องและกระบอกสำเร็จ',
@@ -589,7 +606,7 @@ export default function NeedleCondition() {
   const handleSubmitForm = async (e) => {
     e.preventDefault()
     if (formData.id ? !canEdit : !canAdd) return
-    if (savingRef.current || saving) return
+    if (savingRef.current || saving || uploadingImage) return
     if (!formData.serial && !formData.machine_mc) {
       return toast.warning('กรุณาระบุข้อมูล', 'กรุณาระบุซีเรียล หรือรหัสเครื่องจักร')
     }
@@ -630,9 +647,7 @@ export default function NeedleCondition() {
       const targetSerial = payload.serial
       if (targetSerial && Array.isArray(cylinders)) {
         try {
-          const matchingCyl = cylinders.find(
-            (c) => c.Serial_NOW === targetSerial || c.Serial_OLD === targetSerial || c.Serial === targetSerial
-          )
+          const matchingCyl = findMatchingCylinderBySerial(cylinders, targetSerial)
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)

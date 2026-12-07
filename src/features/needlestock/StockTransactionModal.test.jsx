@@ -21,7 +21,7 @@ vi.mock('../../components/ui/Toast', () => ({
 }))
 
 function renderOpen() {
-  render(
+  return render(
     <StockTransactionModal
       isOpen
       onClose={() => {}}
@@ -148,6 +148,47 @@ describe('StockTransactionModal characterization', () => {
       expect(document.querySelector('img[src*="stale-grade"]')).toBeNull()
     } finally {
       spyTx.mockRestore()
+    }
+  })
+
+  it('#6 & #19: aborts StockTransactionModal / UpdateGradeModal when getById returns null and blocks rapid double-submit', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue(null)
+    const updSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    try {
+      const { unmount } = renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalled()
+        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('ไม่พบ'))
+      })
+      expect(updSpy).not.toHaveBeenCalled()
+      unmount()
+
+      // Rapid double submit with synchronous submittingRef lock
+      let resolveUpd
+      getSpy.mockResolvedValue({ ...sets[0], quantity: 10 })
+      updSpy.mockImplementationOnce(() => new Promise((r) => { resolveUpd = r }))
+      renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '4' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      const form = screen.getByRole('button', { name: /ยืนยันทำรายการ/ }).closest('form')
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+
+      await waitFor(() => {
+        expect(updSpy).toHaveBeenCalledTimes(1)
+      })
+      resolveUpd({})
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      updSpy.mockRestore()
     }
   })
 })

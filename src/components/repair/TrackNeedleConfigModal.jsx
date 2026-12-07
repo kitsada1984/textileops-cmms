@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   X,
@@ -23,6 +23,8 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
   const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const closeTimerRef = useRef(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [msg, setMsg] = useState({ text: '', type: '' })
 
@@ -33,6 +35,19 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
   const [showAddForm, setShowAddForm] = useState(false)
 
   useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current)
+        closeTimerRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
     if (!isOpen) return
     setLoading(true)
     setMsg({ text: '', type: '' })
@@ -122,6 +137,12 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
   }
 
   const handleSave = async () => {
+    if (savingRef.current || saving) return
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+    savingRef.current = true
     setSaving(true)
     setMsg({ text: '', type: '' })
     try {
@@ -129,12 +150,14 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
       setRules(saved)
       setMsg({ text: 'บันทึกตารางรหัสเข็มประจำ Track เรียบร้อยแล้ว!', type: 'success' })
       if (onSaved) onSaved(saved)
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null
         onClose()
       }, 600)
     } catch (err) {
-      setMsg({ text: 'บันทึกไม่สำเร็จ: ' + (err.message || err), type: 'error' })
+      setMsg({ text: 'บันทึกไม่สำเร็จ: ' + (err?.message || err), type: 'error' })
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -167,7 +190,8 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            disabled={saving}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer disabled:opacity-40"
           >
             <X className="w-5 h-5" />
           </button>

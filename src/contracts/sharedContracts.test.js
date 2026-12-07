@@ -5,6 +5,7 @@ import { buildQuickReceivePayload, isPOItemFullyApplied, appendPOMetaToNote } fr
 import { buildEditJobPayload } from '../features/workorders/workOrderEdit.js'
 import { calculateRepairDaysDuration } from '../features/workorders/RepairRequests.jsx'
 import { shouldOverrideLastPMWithCenterCheck } from '../features/pm/pmHelpers.jsx'
+import { findMatchingCylinderBySerial, sortCylindersActiveFirst } from '../utils/needleConditionSync.js'
 import { summarizeMachineParts } from '../utils/stockMovementMC.js'
 import { resolveLiveAuthUser } from '../../functions/api/_auth.js'
 import { TechnicianAPI } from '../api/entities.js'
@@ -93,5 +94,17 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     }
     const blocked = await resolveLiveAuthUser(dbInactive, { uid: 'u1', role: 'admin' })
     expect(blocked._inactive).toBe(true)
+  })
+
+  it('5. Active-First Normalized Cylinder Lookup Contract: findMatchingCylinderBySerial & sortCylindersActiveFirst', () => {
+    const cylinders = [
+      { id: 'c-old', Serial_NOW: 'SN-202', Machine_Ref: 'Spare-1', Status_Now: 'SWAPPED' },
+      { id: 'c-active', Serial_OLD: 'SN-202', Machine_Ref: 'In-use-GMK2', Status_Now: 'IN_USE' },
+    ]
+    const ordered = sortCylindersActiveFirst(cylinders)
+    expect(ordered[0].id).toBe('c-active')
+    expect(findMatchingCylinderBySerial(cylinders, ' sn - 202 ')?.id).toBe('c-active')
+    expect(findMatchingCylinderBySerial(cylinders, ' sn-202 ')?.id).toBe('c-active')
+    expect(findMatchingCylinderBySerial(cylinders, '')).toBeNull()
   })
 })

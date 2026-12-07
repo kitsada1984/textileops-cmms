@@ -36,4 +36,25 @@ describe('SwapCylinderModal saving lock safety (Rule #8)', () => {
       expect(screen.getByRole('button', { name: /ยืนยันสลับกระบอก/ })).not.toBeDisabled()
     })
   })
+
+  it('guards against synchronous double-click on confirm with savingRef (#19)', async () => {
+    let resolveSwap
+    const onSwap = vi.fn(() => new Promise((resolve) => { resolveSwap = resolve }))
+    render(<SwapCylinderModal open data={sampleData} onClose={vi.fn()} onSwap={onSwap} />)
+
+    fireEvent.click(screen.getAllByText('SN-101')[0])
+    fireEvent.click(screen.getAllByText('SN-102')[1])
+    fireEvent.click(screen.getByRole('button', { name: /ถัดไป/ }))
+    fireEvent.click(screen.getByRole('button', { name: /สลับกระบอก/ }))
+
+    const confirmBtn = screen.getByRole('button', { name: /ยืนยันสลับกระบอก/ })
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+
+    expect(onSwap).toHaveBeenCalledTimes(1)
+    resolveSwap()
+    await waitFor(() => {
+      expect(onSwap).toHaveBeenCalledTimes(1)
+    })
+  })
 })

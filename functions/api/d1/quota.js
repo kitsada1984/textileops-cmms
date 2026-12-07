@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: Cloudflare Quota & Resource Usage Monitor API
 // Returns 24h usage metrics, limits, percentages, and alert levels for D1 and Pages Functions.
 
-import { corsHeaders, getBearerToken, jsonResponse, verifyAuthToken } from '../_auth.js'
+import { corsHeaders, getBearerToken, jsonResponse, verifyAuthToken, resolveLiveAuthUser } from '../_auth.js'
 
 // Cloudflare account/database IDs must come from env; no real IDs in source.
 export const DEFAULT_ACCOUNT_ID = ''
@@ -45,10 +45,11 @@ export async function onRequestOptions(context) {
 export async function onRequestGet(context) {
   const { request, env } = context
   const jr = (d, s) => jsonResponse(d, s, request)
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
-  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
   const db = env?.DB || env?.textileops_db
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
+  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
 
   const accountId = env?.CLOUDFLARE_ACCOUNT_ID || DEFAULT_ACCOUNT_ID || 'not-configured'
   const databaseId = env?.CLOUDFLARE_DATABASE_ID || DEFAULT_DATABASE_ID || 'not-configured'
@@ -304,10 +305,11 @@ export async function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context
   const jr = (d, s) => jsonResponse(d, s, request)
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
-  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
   const db = env?.DB || env?.textileops_db
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) return jr({ ok: false, error: 'Unauthorized: missing or invalid token' }, 401)
+  if (auth.role !== 'admin') return jr({ ok: false, error: 'Forbidden: admin access required' }, 403)
 
   if (!db) {
     return jr({ error: 'Database binding DB not available' }, 500)

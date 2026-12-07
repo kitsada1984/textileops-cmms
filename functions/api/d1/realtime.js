@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: Realtime Event Stream via Server-Sent Events (SSE) & Event Polling
 // SECURITY: requires token (Bearer header or ?token= for EventSource)
 
-import { corsHeaders, verifyAuthToken, getBearerToken } from '../_auth.js'
+import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from '../_auth.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -19,8 +19,9 @@ export async function onRequestGet(context) {
     })
   }
 
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) {
     return new Response(JSON.stringify({ error: 'Unauthorized: missing or invalid token' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json', ...corsHeaders(request) }

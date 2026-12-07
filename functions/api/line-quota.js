@@ -6,6 +6,7 @@ import {
   corsHeaders,
   getBearerToken,
   verifyAuthToken,
+  resolveLiveAuthUser,
 } from './_auth.js'
 import {
   sendLinePush,
@@ -216,8 +217,10 @@ export async function onRequestGet({ request, env }) {
     'Content-Type': 'application/json',
   }
 
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
+  const db = env?.DB || env?.textileops_db
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) {
     return new Response(
       JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }),
       { status: 401, headers: jsonHeaders }
@@ -231,7 +234,6 @@ export async function onRequestGet({ request, env }) {
   }
 
   try {
-    const db = env?.DB || env?.textileops_db
 
     // 1. Resolve Channel Access Token & Warning Threshold from D1 or ENV
     let token = (env?.LINE_CHANNEL_ACCESS_TOKEN || '').trim()
@@ -329,8 +331,10 @@ export async function onRequestPost({ request, env }) {
     'Content-Type': 'application/json',
   }
 
-  const auth = await verifyAuthToken(env, getBearerToken(request))
-  if (!auth) {
+  const db = env?.DB || env?.textileops_db
+  let auth = await verifyAuthToken(env, getBearerToken(request))
+  if (auth) auth = await resolveLiveAuthUser(db, auth)
+  if (!auth || auth._inactive) {
     return new Response(
       JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }),
       { status: 401, headers: jsonHeaders }
@@ -344,7 +348,6 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    const db = env?.DB || env?.textileops_db
     const body = await request.json().catch(() => ({}))
     const isTest = body?.action === 'test_alert'
 

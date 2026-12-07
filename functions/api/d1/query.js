@@ -424,6 +424,38 @@ export function canWriteTable(role, table, action, keysOrData, filters) {
   return true
 }
 
+// Count oracle guard: non-admins may not filter COUNT(*) on password hashes or appconfigs values/secrets.
+export function canCountWithFilters(role, table, filters) {
+  if (role === 'admin') return true
+  if (!Array.isArray(filters) || filters.length === 0) return true
+  const normTable = String(table || '').toLowerCase()
+  if (normTable === 'users') {
+    for (const f of filters) {
+      const col = String(f?.column || '').trim().toLowerCase()
+      if (col === 'password_hash' || col === 'password_salt') return false
+    }
+    return true
+  }
+  if (normTable === 'appconfigs') {
+    for (const f of filters) {
+      const col = String(f?.column || '').trim().toLowerCase()
+      const op = String(f?.op || 'eq').trim().toLowerCase()
+      if (col === 'value') return false
+      if (col === 'key' || col === 'id') {
+        if (op === 'eq' || op === 'is') {
+          if (isSecretAppConfigKey(f?.value)) return false
+        } else if (op === 'in' && Array.isArray(f?.value)) {
+          if (f.value.some(isSecretAppConfigKey)) return false
+        } else {
+          return false
+        }
+      }
+    }
+    return true
+  }
+  return true
+}
+
 function buildSelectColumns(select) {
   const raw = String(select || '*').trim()
   if (raw === '*') return '*'
@@ -773,6 +805,9 @@ export async function onRequestPost(context) {
 
     // A2) COUNT (for SettingsPage record counts)
     if (normAction === 'count') {
+      if (!canCountWithFilters(auth?.role, normTable, filters)) {
+        return jr({ data: null, error: 'Forbidden: restricted filter column in count query' }, 403)
+      }
       const query = `SELECT COUNT(*) AS count FROM "${table}"${whereSql}`
       const res = await db.prepare(query).bind(...whereParams).first()
       return jr({ data: null, count: res?.count ?? 0, error: null })

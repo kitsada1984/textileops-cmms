@@ -474,7 +474,7 @@ export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editi
             </div>
 
             {/* Section 4: Signatures */}
-            <CenterCheckFormTail formData={formData} setFormData={setFormData} editingId={editingId} saving={saving} setActiveSubTab={setActiveSubTab} />
+            <CenterCheckFormTail formData={formData} setFormData={setFormData} editingId={editingId} saving={saving} uploadingImage={uploadingImage} setActiveSubTab={setActiveSubTab} />
           </div>
         </form>
       )}

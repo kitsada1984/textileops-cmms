@@ -106,6 +106,8 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   })
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const quickCycleLocksRef = useRef(new Set())
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   useEffect(() => {
@@ -542,14 +544,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
   // ⚡ Auto-Sync & Backfill latest inspection dates from Center Check records
   const syncLatestFromCenterCheck = async () => {
-    if ((!canAdd && !canEdit) || syncingPM) return
+    if ((!canAdd && !canEdit) || syncingRef.current || syncingPM) return
+    syncingRef.current = true
     setSyncingPM(true)
     try {
       // 1. Load all Center Check records
       const ccList = await CenterCheckAPI.list()
       if (!Array.isArray(ccList) || ccList.length === 0) {
         toast.warning('ไม่พบข้อมูล', 'ไม่พบประวัติการเช็คศูนย์สำหรับซิงค์ข้อมูล')
-        setSyncingPM(false)
         return
       }
 
@@ -631,6 +633,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       console.error(err)
       toast.error('ซิงค์ข้อมูลไม่สำเร็จ', err.message)
     } finally {
+      syncingRef.current = false
       setSyncingPM(false)
     }
   }
@@ -971,6 +974,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     const newDays = Number(selectedValue)
     if (!newDays || newDays <= 0) return
 
+    const lockKey = String(row.id || row._id || row.Machine_KI || row.Machine_MC || '')
+    if (lockKey && quickCycleLocksRef.current.has(lockKey)) return
+    if (lockKey) quickCycleLocksRef.current.add(lockKey)
+
     const baseDate = parseValidDate(row.Last_PM_Date) || startOfDay(new Date())
     const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
 
@@ -1000,6 +1007,8 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       load()
     } catch (err) {
       toast.error('ไม่สามารถปรับรอบ PM ได้', err.message)
+    } finally {
+      if (lockKey) quickCycleLocksRef.current.delete(lockKey)
     }
   }
 
@@ -1048,7 +1057,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }
 
   const submit = async () => {
-    if (saving || uploadingImage) return
+    if (savingRef.current || saving || uploadingImage) return
     const isEdit = !!(form._id || form.id)
     if (isEdit ? !canEdit : !canAdd) return
     if (!form.Machine_MC) return toast.warning('กรุณากรอกข้อมูล', 'กรุณากรอก Machine MC')
@@ -1062,6 +1071,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       return toast.warning('กรุณากรอกข้อมูล', 'กรุณาระบุจำนวนวันรอบ PM ที่ถูกต้อง (> 0 วัน)')
     }
 
+    savingRef.current = true
     setSaving(true)
     try {
       const cyl = cylinderBySerial.get(normalizeSerial(form.Machine_KI))
@@ -1092,6 +1102,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }

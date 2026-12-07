@@ -35,7 +35,7 @@ import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
 import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
-import { buildCylinderInspectionSync } from '../../utils/needleConditionSync'
+import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial } from '../../utils/needleConditionSync'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
 import { sendPMReportLineNotification } from '../../utils/line'
 import { CENTER_CHECK_IMAGE_FOLDER } from './centerCheckParts.jsx'
@@ -117,6 +117,8 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   const [previewImage, setPreviewImage] = useState(null)
   const [sqlModalOpen, setSqlModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const lastAutoSerialRef = useRef('')
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   useEffect(() => {
@@ -449,6 +451,10 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Edit existing record
   const handleEditRecord = (record) => {
+    if (!canEdit) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์แก้ไขข้อมูลเช็คศูนย์')
+      return
+    }
     setEditingId(record.id || record._id)
     setFormType(record.type || 'Single')
 
@@ -504,15 +510,6 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   const normalizeCode = (val = '') =>
     String(val || '').toUpperCase().replace(/\s+/g, '').replace(/-/g, '').trim()
-
-  const isInUseCyl = (c) => String(c?.Machine_Ref || '').trim().toLowerCase().startsWith('in-use')
-  const isNotSwappedCyl = (c) => String(c?.Status_Now ?? c?.Status ?? '').trim().toUpperCase() !== 'SWAPPED'
-  const sortCylindersActiveFirst = (list = []) => [
-    ...list.filter((c) => isInUseCyl(c) && isNotSwappedCyl(c)),
-    ...list.filter((c) => isInUseCyl(c) && !isNotSwappedCyl(c)),
-    ...list.filter((c) => !isInUseCyl(c) && isNotSwappedCyl(c)),
-    ...list.filter((c) => !isInUseCyl(c) && !isNotSwappedCyl(c)),
-  ]
 
   const getLatestLocation = (mcVal, serialVal, fallback = '') => {
     const cleanMc = normalizeCode(mcVal)
@@ -609,25 +606,36 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     const currentLatest = parseFloat(formData.counter_latest) || 0
     const diff = currentLatest > 0 && prevVal > 0 ? Math.max(0, currentLatest - prevVal) : 0
 
+    const prevMcNorm = normalizeCode(formData.mc)
+    const nextMcNorm = normalizeCode(mcVal)
+    const mcSwitched = Boolean(prevMcNorm && prevMcNorm !== nextMcNorm)
+
     // Auto lookup Serial first, then resolve latest Location using the matched Serial & Machine
-    let autoSerial = formData.serial
-    if (!autoSerial && cleanMc && rawCylinders) {
-      const normMc = normalizeCode(mcVal)
+    let matchedSerial = ''
+    if (cleanMc && rawCylinders) {
       const orderedCyls = sortCylindersActiveFirst(rawCylinders)
       const matchCyl =
-        orderedCyls.find((c) => normalizeCode(c.NewMC) === normMc) ||
-        orderedCyls.find((c) => normalizeCode(c.Standard) === normMc)
+        orderedCyls.find((c) => normalizeCode(c.NewMC) === nextMcNorm) ||
+        orderedCyls.find((c) => normalizeCode(c.Standard) === nextMcNorm)
       if (matchCyl) {
-        autoSerial = matchCyl.Serial_OLD || matchCyl.Serial_NOW || ''
+        matchedSerial = matchCyl.Serial_OLD || matchCyl.Serial_NOW || ''
       }
     }
-    const autoLoc = getLatestLocation(mcVal, autoSerial, formData.location)
+    const autoSerial = mcSwitched
+      ? (matchedSerial || (formData.serial === lastAutoSerialRef.current ? '' : formData.serial))
+      : (formData.serial || matchedSerial)
+    if (matchedSerial) {
+      lastAutoSerialRef.current = matchedSerial
+    } else if (mcSwitched && formData.serial === lastAutoSerialRef.current) {
+      lastAutoSerialRef.current = ''
+    }
+    const autoLoc = getLatestLocation(mcVal, autoSerial, mcSwitched ? '' : formData.location)
 
     setFormData((prev) => ({
       ...prev,
       mc: mcVal,
       serial: autoSerial,
-      location: autoLoc || prev.location || '',
+      location: autoLoc || (mcSwitched ? '' : prev.location) || '',
       counter_prev: prevVal > 0 ? String(prevVal) : '',
       prev_doc_date: prevDate,
       days_since_last: daysDiff,
@@ -728,12 +736,13 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์บันทึกหรือแก้ไขข้อมูลเช็คศูนย์')
       return
     }
-    if (saving) return
+    if (savingRef.current || saving || uploadingImage) return
     if (!formData.mc?.trim()) {
       toast.warning('กรุณาระบุรหัสเครื่องจักร (M/C)')
       return
     }
 
+    savingRef.current = true
     setSaving(true)
     const payload = {
       ...formData,
@@ -763,9 +772,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       const targetSerial = payload.serial || formData.serial
       if (targetSerial && Array.isArray(rawCylinders)) {
         try {
-          const matchingCyl = rawCylinders.find(
-            (c) => c.Serial_NOW === targetSerial || c.Serial_OLD === targetSerial || c.Serial === targetSerial
-          )
+          const matchingCyl = findMatchingCylinderBySerial(rawCylinders, targetSerial)
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
@@ -921,12 +928,17 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       console.error(err)
       toast.error('เกิดข้อผิดพลาดในการบันทึก', err.message)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   // Delete Record
   const handleDeleteRecord = async (record) => {
+    if (!canDelete) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์ลบข้อมูลเช็คศูนย์')
+      return
+    }
     const id = record.id || record._id
     if (!confirm(`ยืนยันการลบใบบันทึกเช็คศูนย์ ${record.doc_no} เครื่อง ${record.mc}?`)) return
 

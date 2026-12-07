@@ -15,7 +15,7 @@ export function PMEditModal({ modal, setModal, form, setForm, saving, uploadingI
                 <button type="button" className="btn-outline px-4" onClick={() => setModal(false)}>
                   {t('cancel')}
                 </button>
-                <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving}>
+                <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving || uploadingImage}>
                   {saving ? (
                     <>
                       <RefreshCw size={14} className="animate-spin" />

@@ -589,8 +589,8 @@ export default function StockMovement() {
   const [deletingTxnId, setDeletingTxnId] = useState(null)
 
   const del = async (id) => {
-    if (deletingTxnId) return
-    if (!confirm('ยืนยันการลบรายการเคลื่อนไหวสต๊อกนี้?')) return
+    if (deletingTxnId) return false
+    if (!confirm('ยืนยันการลบรายการเคลื่อนไหวสต๊อกนี้?')) return false
     setDeletingTxnId(id)
     const rollbackOps = []
     try {
@@ -609,12 +609,13 @@ export default function StockMovement() {
       if (!targetTxn) {
         toast.warning('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
         await load()
-        return
+        return false
       }
       await validateReverseDeletedStockTxn(targetTxn)
       await reverseDeletedStockTxn(targetTxn, rollbackOps)
       await remove(id)
       toast.success('ลบรายการสำเร็จ')
+      return true
     } catch (e) {
       if (rollbackOps.length > 0) {
         await rollbackInventoryOperations({
@@ -625,6 +626,7 @@ export default function StockMovement() {
         await loadParts().catch(() => {})
       }
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+      return false
     } finally {
       setDeletingTxnId(null)
     }
@@ -898,9 +900,9 @@ export default function StockMovement() {
         canEdit={canEdit}
         canDelete={canDelete}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => {
-          del(detailRec._id || detailRec.id)
-          setDetailRec(null)
+        onDelete={async () => {
+          const ok = await del(detailRec._id || detailRec.id)
+          if (ok !== false) setDetailRec(null)
         }}
         groups={detailRec ? [
           {

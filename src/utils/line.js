@@ -106,7 +106,6 @@ export const loadLineSettingsDB = async () => {
 
 export const saveLineSettingsDB = async (cfg) => {
   const merged = { ...DEFAULT_LINE_SETTINGS, ...cfg }
-  saveLineSettings(merged)
   const res = await db
     .from('appconfigs')
     .upsert(
@@ -120,6 +119,7 @@ export const saveLineSettingsDB = async (cfg) => {
   if (res?.error) {
     throw new Error(res.error.message || 'บันทึกการตั้งค่า LINE ลงฐานข้อมูลไม่สำเร็จ')
   }
+  saveLineSettings(merged)
 }
 
 /**

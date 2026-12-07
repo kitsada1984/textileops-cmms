@@ -248,14 +248,15 @@ export async function resolveLatestPartRecord(part, sparePartApi) {
   try {
     if (typeof sparePartApi.get === 'function') {
       const latest = await sparePartApi.get(targetId)
-      if (latest) return latest
+      return latest || null
     } else if (typeof sparePartApi.list === 'function') {
       const all = await sparePartApi.list()
       const match = (Array.isArray(all) ? all : []).find((p) => (p.id || p._id) === targetId)
-      if (match) return match
+      return match || null
     }
-  } catch {
-    // Graceful fallback to passed snapshot if endpoint is unavailable
+  } catch (err) {
+    if (isMissingRowError(err)) return null
+    // Graceful fallback to passed snapshot only on transient unavailability
   }
   return part
 }

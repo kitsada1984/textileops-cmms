@@ -306,4 +306,33 @@ describe('LINE Quota API Endpoint (onRequestPost)', () => {
     })
     expect(nonAdminPost.status).toBe(403)
   })
+
+  it('rejects stale admin JWT when live DB shows user was demoted or deactivated', async () => {
+    const makeLiveDb = (userRow) => ({
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => (sql.includes('FROM users') ? userRow : null)),
+        })),
+        first: vi.fn(async () => null),
+      })),
+    })
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u-demoted', role: 'admin' })
+    const resGetDemoted = await onRequestGet({
+      request: new Request('http://localhost/api/line-quota', { headers: { Authorization: 'Bearer tok' } }),
+      env: { DB: makeLiveDb({ role: 'viewer', status: 'active' }) },
+    })
+    expect(resGetDemoted.status).toBe(403)
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u-dead', role: 'admin' })
+    const resPostInactive = await onRequestPost({
+      request: new Request('http://localhost/api/line-quota', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok' },
+        body: JSON.stringify({ action: 'test_alert' }),
+      }),
+      env: { DB: makeLiveDb({ role: 'admin', status: 'inactive' }) },
+    })
+    expect(resPostInactive.status).toBe(401)
+  })
 })

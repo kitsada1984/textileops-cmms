@@ -208,6 +208,7 @@ export default function useMachinesLogic() {
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState(EMPTY_MACHINE)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
 
@@ -812,15 +813,17 @@ export default function useMachinesLogic() {
   }
 
   const submit = async () => {
-    if (saving || uploadingImage) return
+    const isEdit = !!(form._id || form.id)
+    if (isEdit ? !canEdit : !canAdd) return
+    if (savingRef.current || saving || uploadingImage) return
     const mc = String(form.Mc || '').trim()
     const loc = String(form.Location || '').trim()
     if (!mc || !loc) {
       toast.warning('กรุณากรอกข้อมูล', 'Mc และ Location จำเป็นต้องกรอก')
       return
     }
+    savingRef.current = true
     setSaving(true)
-    const isEdit = !!(form._id || form.id)
     try {
       const itemNum = form.ITEM !== '' && form.ITEM !== null && form.ITEM !== undefined ? Number(form.ITEM) : null
       const remarkWithMeta = appendMachineMeta(form.Remark, { imageUrl: form.ImageUrl, tape5: form.Tape5_No })
@@ -838,11 +841,13 @@ export default function useMachinesLogic() {
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const del = async (id) => {
+    if (!canDelete) return false
     if (!confirm(t('mc_del_confirm'))) return false
     try {
       await remove(id)

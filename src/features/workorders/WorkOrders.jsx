@@ -1292,6 +1292,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const handleConfirmCancelJob = async () => {
     await confirmCancelJob({
       dailyLogJob, cancelJobReason, allJobs, user,
+      cancellingJobSubmitting, canEdit,
       saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
       toast, cylinders,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,

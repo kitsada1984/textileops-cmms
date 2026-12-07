@@ -746,12 +746,19 @@ export const NeedleConfigAPI = createEntityClient('needle_configs')
 export const NeedleSetAPI = {
   ...rawNeedleSetClient,
   list: async () => {
-    // 1. Try dedicated table needle_sets in Supabase
+    let tableSucceededEmpty = false
+    // 1. Try dedicated table needle_sets in Supabase / D1
     try {
       const { data, error } = await db.from('needle_sets').select('*')
-      if (!error && Array.isArray(data) && data.length > 0) {
-        try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(data)) } catch {}
-        return data.map(normalizeNeedleSet)
+      if (!error && Array.isArray(data)) {
+        if (data.length > 0) {
+          try {
+            localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(data))
+            localStorage.setItem('txops_needle_sets_initialized', '1')
+          } catch {}
+          return data.map(normalizeNeedleSet)
+        }
+        tableSucceededEmpty = true
       }
     } catch {}
 
@@ -763,11 +770,24 @@ export const NeedleSetAPI = {
     })
 
     if (Array.isArray(cloudSets)) {
+      if (tableSucceededEmpty && cloudSets.length === 0) return []
       return cloudSets.map(normalizeNeedleSet)
+    }
+
+    const alreadyInitialized = (() => {
+      try {
+        if (localStorage.getItem('txops_needle_sets_initialized') === '1') return true
+      } catch {}
+      return Boolean(cloudSets && typeof cloudSets === 'object' && cloudSets._notice)
+    })()
+
+    if (tableSucceededEmpty && alreadyInitialized) {
+      return []
     }
 
     // 3. Fallback to bundled initialNeedleSets and seed to Supabase in background
     const defaultList = (initialNeedleSets || []).map(normalizeNeedleSet)
+    try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
     saveSystemConfig('needle_sets', defaultList, {
       legacyWorkOrderId: 'SYS_NEEDLE_SETS',
       localCacheKey: 'textileops_tbl_needle_sets',
@@ -842,23 +862,31 @@ export const NeedleSetAPI = {
       updated_at: new Date().toISOString(),
     }
 
+    let usedConfigFallback = false
     try {
-      const res = await db.from('needle_sets').update(payload).eq('id', id)
+      const q1 = db.from('needle_sets').update(payload).eq('id', id)
+      const res = typeof q1?.select === 'function' ? await q1.select() : await q1
       assertCloudMutationResult(res, { allowSchemaFallback: false })
-      if (!res?.data || (Array.isArray(res?.data) && res.data.length === 0)) {
-        const res2 = await db.from('needle_sets').update(payload).eq('Set_ID', id)
+      const hasRow1 = Array.isArray(res?.data) ? res.data.length > 0 : Boolean(res?.data)
+      if (!hasRow1) {
+        const q2 = db.from('needle_sets').update(payload).eq('Set_ID', id)
+        const res2 = typeof q2?.select === 'function' ? await q2.select() : await q2
         assertCloudMutationResult(res2, { allowSchemaFallback: false })
-        if (!res2?.data || (Array.isArray(res2?.data) && res2.data.length === 0)) {
-          const res3 = await db.from('needle_sets').upsert([payload], { onConflict: 'id' })
-          assertCloudMutationResult(res3, { allowSchemaFallback: false })
+        const hasRow2 = Array.isArray(res2?.data) ? res2.data.length > 0 : Boolean(res2?.data)
+        if (!hasRow2) {
+          throw new Error(`ไม่พบชุดเข็ม ${id} ในระบบ (อาจถูกลบไปแล้ว)`)
         }
       }
     } catch (e) {
       rethrowUnlessSchemaFallback(e, true)
+      usedConfigFallback = true
       console.warn('[NeedleSetAPI] Table update failed, falling back to sys config:', e)
     }
 
     const list = await NeedleSetAPI.list()
+    if (usedConfigFallback && !list.some((s) => s.id === id || s.setId === id || s.Set_ID === id)) {
+      throw new Error(`ไม่พบชุดเข็ม ${id} ในระบบ (อาจถูกลบไปแล้ว)`)
+    }
     const updated = list.map((s) => (s.id === id || s.setId === id || s.Set_ID === id ? norm : s))
     try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(updated)) } catch {}
     await saveSystemConfig('needle_sets', updated, {
@@ -875,13 +903,21 @@ export const NeedleSetAPI = {
       rethrowUnlessSchemaFallback(e, true)
     }
 
+    try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
     const list = await NeedleSetAPI.list()
     const updated = list.filter((s) => s.id !== id && s.setId !== id && s.Set_ID !== id)
     try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(updated)) } catch {}
-    await saveSystemConfig('needle_sets', updated, {
-      legacyWorkOrderId: 'SYS_NEEDLE_SETS',
-      localCacheKey: 'textileops_tbl_needle_sets',
-    })
+    if (updated.length === 0) {
+      await deleteSystemConfig('needle_sets', {
+        legacyWorkOrderId: 'SYS_NEEDLE_SETS',
+        localCacheKey: 'textileops_tbl_needle_sets',
+      }).catch(() => {})
+    } else {
+      await saveSystemConfig('needle_sets', updated, {
+        legacyWorkOrderId: 'SYS_NEEDLE_SETS',
+        localCacheKey: 'textileops_tbl_needle_sets',
+      })
+    }
     return true
   },
 }
@@ -1707,14 +1743,20 @@ export const SpareNeedleRequestAPI = {
     return norm
   },
   update: async (id, item) => {
+    const { expectedStatus, __expectedStatus, ...rest } = item || {}
+    const targetExpectedStatus = expectedStatus ?? __expectedStatus
     const updatedFields = {
-      ...item,
+      ...rest,
       updated_at: new Date().toISOString(),
     }
-    const { data, error } = await db
+    let query = db
       .from('spare_needle_requests')
       .update(updatedFields)
       .eq('id', id)
+    if (targetExpectedStatus) {
+      query = query.eq('status', targetExpectedStatus)
+    }
+    const { data, error } = await query
       .select()
       .maybeSingle()
     if (!error && data) {
@@ -1723,18 +1765,31 @@ export const SpareNeedleRequestAPI = {
     if (error && !shouldFallbackSpareTableError(error)) {
       throw new Error(error.message || 'อัปเดตคำขอเบิกเข็มไม่สำเร็จ')
     }
+    if (!error && !data) {
+      throw new Error(
+        targetExpectedStatus
+          ? 'คำขอเบิกเข็มนี้ถูกดำเนินการไปแล้ว หรือสถานะเปลี่ยนไปแล้ว'
+          : 'ไม่พบคำขอเบิกเข็มในระบบ (อาจถูกลบไปแล้ว)'
+      )
+    }
 
     const list = await SpareNeedleRequestAPI.list()
     let mergedRecord = null
     const updated = list.map((r) => {
       if (r.id === id) {
+        if (targetExpectedStatus && String(r.status || '').toUpperCase() !== String(targetExpectedStatus).toUpperCase()) {
+          throw new Error('คำขอเบิกเข็มนี้ถูกดำเนินการไปแล้ว หรือสถานะเปลี่ยนไปแล้ว')
+        }
         mergedRecord = normalizeSpareNeedleRequest({ ...r, ...updatedFields })
         return mergedRecord
       }
       return r
     })
+    if (!mergedRecord) {
+      throw new Error('ไม่พบคำขอเบิกเข็มในระบบ (อาจถูกลบไปแล้ว)')
+    }
     await SpareNeedleRequestAPI.saveAll(updated)
-    return mergedRecord || normalizeSpareNeedleRequest({ ...item, id })
+    return mergedRecord
   },
   getById: async (id) => {
     try {

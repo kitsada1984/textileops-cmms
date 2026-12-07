@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createAuthToken } from './_auth.js'
 import { onRequestPost } from './sheets-sync.js'
+import { onRequestPost as onDriveUploadPost } from './drive-upload.js'
 
 const ENV = { AUTH_SECRET: 'test-secret', VITE_SHEETS_SYNC_WEBHOOK: 'https://script.google.test/exec' }
 
@@ -47,5 +48,36 @@ describe('sheets-sync auth gate (TDD)', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.ok).toBe(true)
+  })
+
+  it('rejects inactive users on sheets-sync and rejects inactive or viewer users on drive-upload', async () => {
+    const makeLiveDb = (userRow) => ({
+      prepare: () => ({
+        bind: () => ({
+          first: async () => userRow,
+        }),
+      }),
+    })
+
+    const techTok = await createAuthToken(ENV, { uid: 'u-dead', role: 'technician' })
+    const viewerTok = await createAuthToken(ENV, { uid: 'u-view', role: 'viewer' })
+
+    const inactiveSync = await onRequestPost({
+      request: makeRequest(goodBody, techTok),
+      env: { ...ENV, DB: makeLiveDb({ role: 'technician', status: 'inactive' }) },
+    })
+    expect(inactiveSync.status).toBe(401)
+
+    const inactiveUpload = await onDriveUploadPost({
+      request: makeRequest({ base64: 'YWJj', filename: 'a.jpg' }, techTok),
+      env: { ...ENV, DB: makeLiveDb({ role: 'technician', status: 'inactive' }) },
+    })
+    expect(inactiveUpload.status).toBe(401)
+
+    const viewerUpload = await onDriveUploadPost({
+      request: makeRequest({ base64: 'YWJj', filename: 'a.jpg' }, viewerTok),
+      env: { ...ENV, DB: makeLiveDb({ role: 'viewer', status: 'active' }) },
+    })
+    expect(viewerUpload.status).toBe(403)
   })
 })

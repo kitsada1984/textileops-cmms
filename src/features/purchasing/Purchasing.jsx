@@ -817,7 +817,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   }
 
   const submit = async () => {
-    if (saving) return
+    if (saving || uploadingImage) return
     if (!form.PO_Number) {
       toast.warning('กรุณากรอกข้อมูล', 'เลข PO จำเป็นต้องกรอก')
       return
@@ -911,8 +911,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   }
 
   const del = async (id) => {
-    if (deletingId) return
-    if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return
+    if (deletingId) return false
+    if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return false
     setDeletingId(id)
     const rollbackOps = []
     try {
@@ -920,12 +920,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       if (!targetPO) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
         await load()
-        return
+        return false
       }
       await validatePORollback(targetPO)
       await rollbackPOAppliedItems(targetPO, rollbackOps)
       await remove(id)
       toast.success('ลบใบสั่งซื้อสำเร็จ')
+      return true
     } catch (e) {
       if (rollbackOps.length > 0) {
         await rollbackInventoryOperations({
@@ -936,6 +937,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await loadParts().catch(() => {})
       }
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+      return false
     } finally {
       setDeletingId(null)
     }
@@ -1471,9 +1473,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         }
         onPdf={() => setPdfItem(detailRec)}
         onEdit={() => openEdit(detailRec)}
-        onDelete={() => {
-          del(detailRec._id || detailRec.id)
-          setDetailRec(null)
+        onDelete={async () => {
+          const ok = await del(detailRec._id || detailRec.id)
+          if (ok !== false) setDetailRec(null)
         }}
         groups={detailRec ? [
           {
@@ -1589,7 +1591,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
             <button type="button" className="btn-outline px-4" onClick={() => setModal(false)}>
               {t('cancel')}
             </button>
-            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving}>
+            <button type="button" className="btn-primary px-5" onClick={submit} disabled={saving || uploadingImage}>
               {saving ? (
                 <>
                   <RefreshCw size={14} className="animate-spin" />

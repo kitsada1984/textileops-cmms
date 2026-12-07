@@ -158,4 +158,35 @@ describe('functions/api/d1/quota.js - Quota & Telemetry Calculations', () => {
     })
     expect(nonAdminPost.status).toBe(403)
   })
+
+  it('rejects stale admin JWT when live DB shows user was demoted to viewer or deactivated', async () => {
+    const makeLiveDb = (userRow) => ({
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => (sql.includes('FROM users') ? userRow : null)),
+        })),
+        first: vi.fn(async () => null),
+      })),
+    })
+
+    // Demoted from admin -> viewer
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u-demoted', role: 'admin' })
+    const resGetDemoted = await onRequestGet({
+      request: new Request('https://test/api/d1/quota', { headers: { Authorization: 'Bearer tok' } }),
+      env: { DB: makeLiveDb({ role: 'viewer', status: 'active' }) },
+    })
+    expect(resGetDemoted.status).toBe(403)
+
+    // Deactivated admin
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ uid: 'u-dead', role: 'admin' })
+    const resPostInactive = await onRequestPost({
+      request: new Request('https://test/api/d1/quota', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok' },
+        body: JSON.stringify({ api_token: 'x' }),
+      }),
+      env: { DB: makeLiveDb({ role: 'admin', status: 'inactive' }) },
+    })
+    expect(resPostInactive.status).toBe(401)
+  })
 })
