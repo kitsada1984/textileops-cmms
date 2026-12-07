@@ -6,7 +6,8 @@ import PMPlan from './PMPlan'
 import PMMonthlyScheduleView from '../../components/pm/PMMonthlyScheduleView'
 import NeedleStock from '../needlestock/NeedleStock'
 import { PMPlanAPI, AppConfigAPI, WorkOrderAPI } from '../../api/entities'
-import { uploadMedia } from '../../modules/media'
+import { uploadMedia, uploadMediaBatch } from '../../modules/media'
+import * as pmHelpers from './pmHelpers.jsx'
 
 const {
   mockPerms,
@@ -298,6 +299,88 @@ describe('Recurring Bug Fixes Batch B (Items #2, #3, #4, #6-PM, #8-NeedleSearch,
       await waitFor(() => {
         expect(screen.getByText('SNR-TARGET-1')).toBeInTheDocument()
       })
+    })
+  })
+
+  describe('Sub-items #3 & #6 pmHelpers 120-day/MONTHLY cycle resolution & CenterCheck/NeedleCondition uploadGenRef', () => {
+    it('supports 120-day standard cycles, resolves MONTHLY/QUARTERLY consistently, and defaults EMPTY to 90 days', () => {
+      expect(typeof pmHelpers.resolvePMCycleDays).toBe('function')
+      expect(pmHelpers.resolvePMCycleDays({ PM_Type: 'MONTHLY' })).toBe(30)
+      expect(pmHelpers.resolvePMCycleDays({ PM_Type: 'QUARTERLY' })).toBe(90)
+      expect(pmHelpers.resolvePMCycleDays({ Frequency_Value: 120 })).toBe(120)
+      expect(pmHelpers.resolvePMCycleDays({ PM_Type: '120' })).toBe(120)
+      expect(pmHelpers.resolvePMCycleDays({})).toBe(90)
+
+      expect(pmHelpers.getPMCycleValue({ Frequency_Value: 120, PM_Type: 'RUNTIME' })).toBe('120')
+      expect(pmHelpers.getPMCycleValue({ PM_Type: '120' })).toBe('120')
+      expect(pmHelpers.formatPMCycle({ PM_Type: '120' })).toBe('120 วัน')
+      expect(pmHelpers.EMPTY.PM_Cycle_Select).toBe('90')
+      expect(pmHelpers.EMPTY.Frequency_Value).toBe(90)
+    })
+
+    it('uses resolvePMCycleDays when CenterCheck updates a legacy MONTHLY PM plan (+30 days, not +90)', { timeout: 15000 }, async () => {
+      mockState.cylinders = [{ id: 'c1', Serial_NOW: 'S-MON', Serial_OLD: 'S-MON', NewMC: 'MC-MON', Machine_Ref: 'In-use-GMK1', Location: 'GMK1', Type: 'S' }]
+      mockState.pmPlans = [{ id: 'pm-mon', Machine_MC: 'MC-MON', Machine_KI: 'S-MON', PM_Type: 'MONTHLY', Last_PM_Date: '2026-10-01', Next_PM_Date: '2026-11-01', Status: 'SCHEDULED' }]
+      render(<CenterCheck onBackToPMPlan={vi.fn()} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+      fireEvent.change(await screen.findByPlaceholderText(/MC-01/i), { target: { value: 'MC-MON' } })
+      fireEvent.change(document.querySelector('input[type="date"]'), { target: { value: '2026-12-01' } })
+      fireEvent.click(screen.getByRole('button', { name: /บันทึก|save/i }))
+
+      await waitFor(() => {
+        expect(PMPlanAPI.update).toHaveBeenCalledTimes(1)
+      })
+      expect(PMPlanAPI.update.mock.calls[0][1].Next_PM_Date).toBe('2026-12-31')
+    })
+
+    it('drops stale uploadMediaBatch result and resets upload spinner when switching CenterCheck sub-tab/form', { timeout: 15000 }, async () => {
+      let resolveBatch
+      uploadMediaBatch.mockImplementationOnce(() => new Promise((r) => { resolveBatch = r }))
+
+      render(<CenterCheck onBackToPMPlan={vi.fn()} />)
+      fireEvent.click(screen.getByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+
+      const fileInput = document.querySelector('input[type="file"]')
+      expect(fileInput).toBeTruthy()
+      fireEvent.change(fileInput, { target: { files: [new File(['a'], 'cc.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(uploadMediaBatch).toHaveBeenCalledTimes(1))
+
+      // Switch to Double Jersey form mid-upload
+      fireEvent.click(screen.getByRole('button', { name: /เช็คศูนย์ Double Jersey/ }))
+
+      // Spinner/input must reset cleanly on form switch, and stale resolve must not toast/mutate
+      await waitFor(() => {
+        const nextFileInput = document.querySelector('input[type="file"]')
+        expect(nextFileInput).not.toBeDisabled()
+      })
+      resolveBatch([{ imageUrl: 'https://example.com/stale-cc.png' }])
+      await new Promise((r) => setTimeout(r, 30))
+      expect(mockToast.success).not.toHaveBeenCalledWith('อัปโหลดรูปสำเร็จ', expect.anything())
+    })
+
+    it('drops stale uploadMediaBatch result and resets upload spinner when closing/reopening NeedleCondition modal', async () => {
+      let resolveBatch
+      uploadMediaBatch.mockImplementationOnce(() => new Promise((r) => { resolveBatch = r }))
+
+      render(<NeedleCondition />)
+      fireEvent.click(await screen.findByRole('button', { name: /บันทึกผลตรวจ|เพิ่ม/ }))
+
+      const fileInput = document.querySelector('input[type="file"]')
+      expect(fileInput).toBeTruthy()
+      fireEvent.change(fileInput, { target: { files: [new File(['a'], 'nc.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(uploadMediaBatch).toHaveBeenCalledTimes(1))
+
+      // Close modal mid-upload and reopen
+      fireEvent.click(screen.getByRole('button', { name: /cancel|ยกเลิก/i }))
+      fireEvent.click(await screen.findByRole('button', { name: /บันทึกผลตรวจ|เพิ่ม/ }))
+
+      const freshInput = document.querySelector('input[type="file"]')
+      expect(freshInput).not.toBeDisabled()
+
+      resolveBatch([{ imageUrl: 'https://example.com/stale-nc.png' }])
+      await new Promise((r) => setTimeout(r, 30))
+      expect(mockToast.success).not.toHaveBeenCalledWith('อัปโหลดรูปสำเร็จ', expect.anything())
     })
   })
 })

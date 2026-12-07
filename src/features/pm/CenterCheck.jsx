@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   Search,
   FileSpreadsheet,
@@ -33,7 +33,7 @@ import { useToast } from '../../components/ui/Toast'
 import { uploadImageToGoogleDrive } from '../../utils/googleDriveUpload'
 import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
-import { shouldOverrideLastPMWithCenterCheck } from './pmHelpers.jsx'
+import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
 import { buildCylinderInspectionSync } from '../../utils/needleConditionSync'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
@@ -118,6 +118,11 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   const [sqlModalOpen, setSqlModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [activeSubTab, editingId, formType])
 
   // Standards configuration state
   const [standardsConfig, setStandardsConfig] = useState({
@@ -675,12 +680,14 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     if (e.target) e.target.value = ''
     if (!files.length) return
 
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     try {
       const results = await uploadMediaBatch(files, {
         folderName: CENTER_CHECK_IMAGE_FOLDER,
         fallbackToLocal: true,
       })
+      if (uploadGenRef.current !== activeGen) return
       const newUrls = results.map((r) => r.imageUrl || r.url || r.dataUrl).filter(Boolean)
 
       setFormData((prev) => ({
@@ -689,9 +696,13 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `เพิ่ม ${newUrls.length} รูป (แปลงเป็น JPEG คมชัดเรียบร้อย)`)
     } catch (err) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', err.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', err?.message || String(err || ''))
+      }
     } finally {
-      setUploadingImage(false)
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
   }
 
@@ -813,7 +824,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
         const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
         const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')
-        const cycleDays = matchingPlan ? (Number(matchingPlan.Frequency_Value) || Number(matchingPlan.PM_Type) || 90) : 90
+        const cycleDays = matchingPlan ? resolvePMCycleDays(matchingPlan, 90) : 90
         const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 

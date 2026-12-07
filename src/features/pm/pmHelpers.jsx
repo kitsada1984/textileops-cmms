@@ -151,14 +151,14 @@ export function orderPMColumns(cols = []) {
 export const EMPTY = {
   PM_ID: '',
   PM_Type: 'RUNTIME',
-  PM_Cycle_Select: '30',
+  PM_Cycle_Select: '90',
   Custom_PM_Days: '',
   Machine_MC: '',
   Location: '',
   Machine_KI: '',
   Department: '',
   Frequency_Type: 'CALENDAR',
-  Frequency_Value: 30,
+  Frequency_Value: 90,
   Last_PM_Date: '',
   Next_PM_Date: '',
   Estimated_Hours: 1,
@@ -223,10 +223,22 @@ export function PMCountdownBadge({ date }) {
   )
 }
 
+export function resolvePMCycleDays(row = {}, defaultDays = 90) {
+  if (!row) return defaultDays
+  const freq = Number(row.Frequency_Value)
+  if (Number.isFinite(freq) && freq > 0) return freq
+  const typeUpper = String(row.PM_Type || '').trim().toUpperCase()
+  if (typeUpper === 'MONTHLY') return 30
+  if (typeUpper === 'QUARTERLY') return 90
+  const parsedType = Number(row.PM_Type)
+  if (Number.isFinite(parsedType) && parsedType > 0) return parsedType
+  return defaultDays
+}
+
 export function formatPMCycle(row) {
   const days = Number(row.Frequency_Value)
   if (days > 0) return `${days} วัน`
-  if (['30', '60', '90'].includes(String(row.PM_Type))) return `${row.PM_Type} วัน`
+  if (['30', '60', '90', '120'].includes(String(row.PM_Type))) return `${row.PM_Type} วัน`
   if (row.PM_Type === 'MONTHLY') return '30 วัน'
   if (row.PM_Type === 'QUARTERLY') return '90 วัน'
   if (row.PM_Type === 'CUSTOM') return 'ระบุเอง'
@@ -235,11 +247,11 @@ export function formatPMCycle(row) {
 
 export function getPMCycleValue(row) {
   const days = Number(row.Frequency_Value)
-  if ([30, 60, 90].includes(days)) return String(days)
+  if ([30, 60, 90, 120].includes(days)) return String(days)
   if (days > 0) return 'CUSTOM'
   if (row.PM_Type === 'MONTHLY') return '30'
   if (row.PM_Type === 'QUARTERLY') return '90'
-  if (['30', '60', '90', 'CUSTOM'].includes(String(row.PM_Type))) return String(row.PM_Type)
+  if (['30', '60', '90', '120', 'CUSTOM'].includes(String(row.PM_Type))) return String(row.PM_Type)
   return 'CUSTOM'
 }
 

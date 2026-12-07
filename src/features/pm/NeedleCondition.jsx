@@ -110,6 +110,7 @@ export default function NeedleCondition() {
   }
   const [formData, setFormData] = useState(initialForm)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
   const [saving, setSaving] = useState(false)
 
   // Scanner Video & Stream State
@@ -530,18 +531,26 @@ export default function NeedleCondition() {
     reader.readAsDataURL(file)
   }
 
+  // Cancel any in-flight photo upload UI lock when closing/switching inspection modal
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [formModalOpen, formData?.id])
+
   // Handle Photo upload for Needle Condition
   const handlePhotoUpload = async (e) => {
     const files = Array.from(e.target.files || [])
     if (e.target) e.target.value = ''
     if (!files.length) return
 
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     try {
       const results = await uploadMediaBatch(files, {
         folderName: NEEDLE_IMAGE_FOLDER,
         fallbackToLocal: true,
       })
+      if (uploadGenRef.current !== activeGen) return
       const newUrls = results.map((r) => r.imageUrl || r.url || r.dataUrl).filter(Boolean)
 
       setFormData((prev) => ({
@@ -550,9 +559,13 @@ export default function NeedleCondition() {
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `เพิ่ม ${newUrls.length} รูป (แปลงเป็น JPEG คมชัดเรียบร้อย)`)
     } catch (err) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', err.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', err?.message || String(err || ''))
+      }
     } finally {
-      setUploadingImage(false)
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
   }
 

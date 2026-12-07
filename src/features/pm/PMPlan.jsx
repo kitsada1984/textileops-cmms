@@ -57,6 +57,7 @@ import {
   PMCountdownBadge,
   formatPMCycle,
   getPMCycleValue,
+  resolvePMCycleDays,
   buildCenterCheckLookup,
   resolveCenterCheckForPlan,
   shouldOverrideLastPMWithCenterCheck,
@@ -255,8 +256,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         lookup: latestCenterCheckMap,
       })
 
-      const rawFrequency = Number(existing?.Frequency_Value) || Number(existing?.PM_Type) || 90
-      const frequencyValue = rawFrequency > 0 ? rawFrequency : 90
+      const frequencyValue = resolvePMCycleDays(existing, 90)
       const pmType = existing?.PM_Type || 'RUNTIME'
 
       const useLatestCC = Boolean(
@@ -571,7 +571,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
         if (latestCC) {
           const currentLastDate = plan.Last_PM_Date || ''
-          const cycleDays = Number(plan.Frequency_Value) || Number(plan.PM_Type) || 90
+          const cycleDays = resolvePMCycleDays(plan, 90)
           const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', plan.Next_PM_Date || '')
           const shouldAdvanceDate = shouldOverrideLastPMWithCenterCheck(currentLastDate, latestCC.doc_date)
           const currentDateObj = parseValidDate(currentLastDate)
@@ -908,7 +908,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   const [pdfItem, setPdfItem] = useState(null)
 
   const openEdit = (p) => {
-    const rawDays = Number(p.Frequency_Value) || Number(p.PM_Type) || 90
+    const rawDays = resolvePMCycleDays(p, 90)
     const isStandard = [30, 60, 90, 120].includes(rawDays)
     setForm({
       ...p,
