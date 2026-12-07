@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   tableCalls: [],
   result: { data: [], error: null },
+  updateResult: { data: null, error: null },
 }))
 
 vi.mock('./dbClient', () => ({
@@ -11,6 +12,13 @@ vi.mock('./dbClient', () => ({
       h.tableCalls.push(table)
       return {
         select: () => Promise.resolve(h.result),
+        update: () => ({
+          eq: () => ({
+            select: () => ({
+              single: () => Promise.resolve(h.updateResult),
+            }),
+          }),
+        }),
       }
     },
   },
@@ -58,5 +66,11 @@ describe('createEntityClient — live data vs local mirror', () => {
     expect(rows).toEqual([{ id: 'offline-row' }])
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+
+  it('OS-3: update() throws a missing-row error instead of returning null when 0 rows match on D1', async () => {
+    h.updateResult = { data: null, error: null }
+    const client = createEntityClient('machines')
+    await expect(client.update('mc-deleted', { Mc: 'MC-01' })).rejects.toThrow(/ไม่พบ|not found|0 rows/i)
   })
 })

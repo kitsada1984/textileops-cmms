@@ -311,7 +311,7 @@ export default function MachinesFilterBar({ logic }) {
                   className="btn-primary flex items-center gap-1.5 text-xs font-semibold px-3 py-2"
                 >
                   <Plus size={15} />
-                  <span>{t('mc_btn_add')}</span>
+                  <span>{t('mc_add')}</span>
                 </button>
               )}
             </div>

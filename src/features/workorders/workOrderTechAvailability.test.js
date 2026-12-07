@@ -300,5 +300,15 @@ describe('workOrderTechAvailability', () => {
       expect(mapComplex['ช่างหนึ่ง'].isBusy).toBe(true)
       expect(mapComplex['ช่างสอง'].isBusy).toBe(true)
     })
+
+    it('OS-8: getAvailableTechniciansCount excludes inactive techs using lowercase status or Active: false', () => {
+      const techs = [
+        { id: 'T1', Name: 'ช่างว่าง', Status: 'ACTIVE' },
+        { id: 'T2', Name: 'ช่างปิดstatus', Status: 'ACTIVE', status: 'INACTIVE' },
+        { id: 'T3', Name: 'ช่างปิดactive', Status: 'ACTIVE', Active: false },
+        { id: 'T4', Name: 'ช่างปิดstr', Status: 'ACTIVE', Active: 'false' },
+      ]
+      expect(getAvailableTechniciansCount(techs, {})).toBe(1)
+    })
   })
 })

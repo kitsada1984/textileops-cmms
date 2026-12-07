@@ -1,5 +1,5 @@
-import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi, afterEach } from 'vitest'
 import VisualSparePartSearchModal from './VisualSparePartSearchModal'
 
 const MOCK_PARTS = [
@@ -103,5 +103,40 @@ describe('VisualSparePartSearchModal', () => {
       />
     )
     expect(container).toBeInTheDocument()
+  })
+
+  it('OS-7: stops late-resolving MediaStream tracks if user switches to upload or closes modal while getUserMedia is pending', async () => {
+    let resolveMedia
+    const stopSpy = vi.fn()
+    const origMediaDevices = navigator.mediaDevices
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(() => new Promise((r) => { resolveMedia = r })),
+      },
+    })
+
+    try {
+      render(
+        <VisualSparePartSearchModal
+          isOpen={true}
+          onClose={vi.fn()}
+          spareParts={MOCK_PARTS}
+        />
+      )
+
+      // Switch to upload tab BEFORE getUserMedia resolves
+      fireEvent.click(screen.getByText('เลือกไฟล์รูปภาพ'))
+
+      resolveMedia({ getTracks: () => [{ stop: stopSpy }] })
+      await waitFor(() => {
+        expect(stopSpy).toHaveBeenCalledTimes(1)
+      })
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: origMediaDevices,
+      })
+    }
   })
 })

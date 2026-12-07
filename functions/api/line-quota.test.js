@@ -335,4 +335,12 @@ describe('LINE Quota API Endpoint (onRequestPost)', () => {
     })
     expect(resPostInactive.status).toBe(401)
   })
+
+  it('OS-6: buildQuotaAlertFlexMessage filters legacy textileops-cmms.vercel.app URL back to Pages domain', () => {
+    const flex = buildQuotaAlertFlexMessage({
+      stats: { level: 'warning', limit: 300, used: 260, remaining: 40, percent: 86.7, remaining_percent: 13.3, warning_threshold: 15 },
+      appBaseUrl: 'https://textileops-cmms.vercel.app',
+    })
+    expect(flex[0].contents.footer.contents[0].action.uri).toBe('https://textileops-cmms.pages.dev/settings')
+  })
 })

@@ -188,7 +188,15 @@ export function getItemAppliedInfo(appliedItems = {}, item = {}, po = {}) {
     return { key: compositeKey, qty: toNumber(appliedItems[compositeKey]) }
   }
   if (legacyKey && appliedItems[legacyKey] !== undefined) {
-    return { key: legacyKey, qty: toNumber(appliedItems[legacyKey]) }
+    if (compositeKey === legacyKey) {
+      return { key: legacyKey, qty: toNumber(appliedItems[legacyKey]) }
+    }
+    const poItems = parsePOItems(po)
+    const hasBareItem = poItems.some((it) => getPOItemApplyKey(it, po) === legacyKey)
+    const sameCodeCount = poItems.filter((it) => String(it?.Part_Code || '').trim() === legacyKey).length
+    if (!hasBareItem && sameCodeCount <= 1) {
+      return { key: legacyKey, qty: toNumber(appliedItems[legacyKey]) }
+    }
   }
   return { key: compositeKey || legacyKey, qty: 0 }
 }

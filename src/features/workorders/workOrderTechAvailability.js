@@ -13,7 +13,7 @@
 
 import { canonicalizeTimelineStatus, isFinishedStatusValue } from '../../modules/repair/statusHistory'
 import { normalizeRepairRecord } from '../../modules/repair/repairNormalizer'
-import { isDeletedRecord } from './workOrderNormalize'
+import { isActiveTechnician, isDeletedRecord } from './workOrderNormalize'
 
 /**
  * Splits and cleans technician names from a string or array
@@ -194,7 +194,7 @@ export function buildTechnicianAvailabilityMap({
  */
 export function getAvailableTechniciansCount(technicians = [], availabilityMap = {}) {
   return (technicians || []).filter((tech) => {
-    if (!tech || tech.Status === 'INACTIVE' || tech.status === 'INACTIVE') return false
+    if (!isActiveTechnician(tech)) return false
     const name = String(tech.Name || tech.name || '').trim()
     const info = availabilityMap[name]
     return !info || !info.isBusy

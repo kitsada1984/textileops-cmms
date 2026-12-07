@@ -1,5 +1,6 @@
 import { Pencil, Trash2, UserCheck, UserPlus } from 'lucide-react'
 import { TechSkillBar } from './WorkOrderTechSkillBar.jsx'
+import { isActiveTechnician } from './workOrderNormalize.js'
 
 // Technicians tab content moved verbatim from WorkOrders (props only).
 export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canAdd, canEdit, canDelete, openAddTech, openEditTech, handleDeleteTech, techAvailabilityMap = {}, onSelectJob = null }) {
@@ -103,7 +104,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {technicians.map((tech, idx) => {
-                const isActive = tech.Status !== 'INACTIVE'
+                const isActive = isActiveTechnician(tech)
                 const specList = tech.Specialization
                   ? String(tech.Specialization).split(',').map((s) => s.trim()).filter(Boolean)
                   : []

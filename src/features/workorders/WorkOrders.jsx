@@ -910,6 +910,11 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
       // Handle URL deep link action=accept_interrupt (ช่างแตะรับงานแทรกทันทีจาก LINE)
       if (searchParams.get('action') === 'accept_interrupt') {
+        if (!canEdit || user?.role === 'viewer') {
+          window.history.replaceState({}, '', window.location.pathname)
+          toast.warning('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถรับงานแทรกหรืออนุมัติใบแจ้งซ่อมได้')
+          return
+        }
         const targetJobId = searchParams.get('jobId')
         const targetLogId = searchParams.get('logId')
         const techName = searchParams.get('tech')
@@ -1041,7 +1046,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     } catch (e) {
       console.warn('Interruption deep link handling error:', e)
     }
-  }, [allJobs])
+  }, [allJobs, canEdit, user?.role])
 
   // Unified Real-Time Availability Engine across Work Orders and Repair Requests
   const [repairRequests, setRepairRequests] = useState([])

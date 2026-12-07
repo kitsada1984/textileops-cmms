@@ -416,9 +416,9 @@ export const CenterCheckAPI = {
       console.warn('CenterCheck saveAll table write failed, falling back to sys config:', e)
     }
 
-    // Legacy fallback: appconfigs blob
+    // Legacy fallback: appconfigs blob (persist empty [] instead of deleting key so secondary devices don't resurrect samples)
     if (!checksList || checksList.length === 0) {
-      await deleteSystemConfig('center_checks', {
+      await saveSystemConfig('center_checks', [], {
         legacyWorkOrderId: 'SYS_CENTER_CHECKS',
         localCacheKey: 'txops_tbl_center_checks',
       })
@@ -467,7 +467,7 @@ export const CenterCheckAPI = {
       try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
       const remaining = await rawCenterCheckClient.list().catch(() => null)
       if (Array.isArray(remaining) && remaining.length === 0) {
-        await deleteSystemConfig('center_checks', {
+        await saveSystemConfig('center_checks', [], {
           legacyWorkOrderId: 'SYS_CENTER_CHECKS',
           localCacheKey: 'txops_tbl_center_checks',
         }).catch(() => {})
@@ -908,7 +908,7 @@ export const NeedleSetAPI = {
     const updated = list.filter((s) => s.id !== id && s.setId !== id && s.Set_ID !== id)
     try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(updated)) } catch {}
     if (updated.length === 0) {
-      await deleteSystemConfig('needle_sets', {
+      await saveSystemConfig('needle_sets', [], {
         legacyWorkOrderId: 'SYS_NEEDLE_SETS',
         localCacheKey: 'textileops_tbl_needle_sets',
       }).catch(() => {})

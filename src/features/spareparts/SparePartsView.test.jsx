@@ -237,4 +237,24 @@ describe('SpareParts characterization', () => {
     fireEvent.click(clearBtn)
     expect(screen.queryByRole('button', { name: 'ล้างตัวกรองทั้งหมด' })).not.toBeInTheDocument()
   })
+
+  it('OLD-5: handleCopyBasePartInfo keeps Remark free of raw ImageUrl/ImageEmbedding lines and preserves image metadata on copy', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Belt X-01')
+
+    fireEvent.click(screen.getByText('sp_add'))
+    await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
+
+    // Type Part_Code SP-003 (which exists in seedParts with ImageUrl in Remark)
+    const codeInput = screen.getByLabelText(/sp_th_code/)
+    fireEvent.change(codeInput, { target: { value: 'SP-003' } })
+
+    const copyBtn = await screen.findByRole('button', { name: /คัดลอกข้อมูลอะไหล่/ })
+    fireEvent.click(copyBtn)
+
+    const remarkInput = screen.getByLabelText('remark')
+    expect(remarkInput.value).not.toContain('ImageUrl:')
+    expect(remarkInput.value).not.toContain('ImageEmbedding:')
+    expect(remarkInput.value).not.toContain('ImageFingerprint:')
+  })
 })

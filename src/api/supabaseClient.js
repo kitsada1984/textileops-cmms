@@ -314,6 +314,12 @@ export function createEntityClient(tableName) {
           }
           throw new Error(error.message)
         }
+        if (!data) {
+          const missingErr = new Error(`ไม่พบข้อมูล ${id} ในระบบ (อาจถูกลบไปแล้ว / 0 rows affected)`)
+          missingErr.code = 'PGRST116'
+          missingErr.status = 404
+          throw missingErr
+        }
         notifyTableMutation(tableName, 'UPDATE', { new: data })
         return data
       } catch (err) {

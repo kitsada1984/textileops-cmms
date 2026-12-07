@@ -16,6 +16,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
     approveRepairRequest: vi.fn(mod.approveRepairRequest),
     updateRepairRequest: vi.fn(mod.updateRepairRequest),
     syncRepairWorkOrderRecord: vi.fn(mod.syncRepairWorkOrderRecord),
+    syncWorkOrderToRepairRequest: vi.fn(mod.syncWorkOrderToRepairRequest),
   }
 })
 
@@ -481,5 +482,131 @@ describe('workOrderInterruptionHandlers behavior', () => {
       expect.objectContaining({ id: 'rr-wait' }),
       expect.objectContaining({ createIfMissing: false })
     )
+  })
+
+  it('NR-2: preserves Model A <!--PROD:...--> metadata when startInterruption/stopInterruption encode status_history on raw repairRequests', async () => {
+    vi.clearAllMocks()
+    const rawModelAReq = {
+      id: 'rr-raw-1',
+      request_no: 'RR202612-0099',
+      status: 'WAITING_TECH',
+      technician_name: '',
+      // Note: Design, KI, roll_no, repair_type, problem_cause live ONLY inside problem_description (no top-level columns)
+      problem_description: '<!--PROD:{"Design":"D-900","KI":"K-88","roll_no":"R-12","priority":"ด่วน","repair_type":"EASY","problem_cause":"เครื่องจักร"}-->\nเข็มหัก',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { ...rawModelAReq, status: 'IN_PROGRESS', technician_name: 'ช่าง1' },
+    })
+
+    const dStart = deps({
+      interruptionTaskName: 'ช่วยงาน Model A',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [rawModelAReq],
+      targetInfo: { reqId: 'rr-raw-1', mc: 'MC-30' },
+      targetJob: { source: 'REPAIR_REQUEST', id: 'rr-raw-1', reqId: 'rr-raw-1', request_no: 'RR202612-0099', status: 'WAITING_TECH', mc: 'MC-30', technicians: '' },
+    })
+
+    await startInterruption(dStart)
+    const startPatch = vi.mocked(repairModule.updateRepairRequest).mock.calls[0][1]
+    expect(startPatch.problem_description).toContain('"Design":"D-900"')
+    expect(startPatch.problem_description).toContain('"KI":"K-88"')
+    expect(startPatch.problem_description).toContain('"roll_no":"R-12"')
+    expect(startPatch.problem_description).toContain('"repair_type":"EASY"')
+    expect(startPatch.problem_description).toContain('"problem_cause":"เครื่องจักร"')
+
+    // Now test releaseInterruptionTargets inside stopInterruption (APPROVED -> WAITING_TECH)
+    vi.clearAllMocks()
+    const rawApprovedReq = {
+      id: 'rr-raw-2',
+      request_no: 'RR202612-0100',
+      status: 'APPROVED',
+      technician_name: 'ช่าง1',
+      problem_description: '<!--PROD:{"Design":"D-777","KI":"K-55","roll_no":"R-9","priority":"ด่วน","repair_type":"EASY","problem_cause":"คน"}-->\nด้ายขาด',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { ...rawApprovedReq, status: 'WAITING_TECH', technician_name: '' },
+    })
+    const { stopInterruption } = await import('./workOrderInterruptionHandlers.js')
+    const intJob = {
+      id: 'wo-src',
+      Job_ID: 'JOB-SRC',
+      MC: 'MC-01',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        {
+          id: 'int-1',
+          task_name: '[งานแทรก] MC-31: ด้ายขาด',
+          start_time: '2026-12-07T08:00:00Z',
+          end_time: null,
+          pulled_techs: ['ช่าง1'],
+          target_req_id: 'rr-raw-2',
+        },
+      ],
+    }
+    await stopInterruption({
+      interruptionJob: intJob,
+      logId: 'int-1',
+      allJobs: [intJob],
+      repairRequests: [rawApprovedReq],
+      saveJob: vi.fn(async (j) => j),
+      setInterruptionJob: vi.fn(),
+      user: { full_name: 'Tech' },
+      toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+    })
+    const stopPatch = vi.mocked(repairModule.updateRepairRequest).mock.calls[0][1]
+    expect(stopPatch.problem_description).toContain('"Design":"D-777"')
+    expect(stopPatch.problem_description).toContain('"repair_type":"EASY"')
+    expect(stopPatch.problem_description).toContain('"problem_cause":"คน"')
+  })
+
+  it('NR-4: rolls back updatedTargetJob when approveRepairRequest fails in startInterruption', async () => {
+    vi.clearAllMocks()
+    vi.mocked(repairModule.approveRepairRequest).mockRejectedValueOnce(new Error('rr deleted concurrently'))
+    const targetWo = {
+      id: 'wo-rr-11',
+      WO_ID: 'WO-RR202612-0011',
+      Status: 'PENDING',
+      MC: 'MC-22',
+      Technicians: '',
+    }
+    const saveJobSpy = vi.fn(async (j) => j)
+    const dFailBoth = deps({
+      interruptionTaskName: '[งานแทรก] MC-22: ใบงาน WO-RR202612-0011',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      allJobs: [
+        {
+          id: 'wo-1',
+          Job_ID: 'JOB-1',
+          MC: 'MC-01',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่าง1, ช่าง2',
+          Interruption_Logs: [],
+        },
+        targetWo,
+      ],
+      repairRequests: [{ id: 'rr-pend', request_no: 'RR202612-0011', status: 'PENDING', mc: 'MC-22' }],
+      saveJob: saveJobSpy,
+      targetInfo: { reqId: 'rr-pend', mc: 'MC-22' },
+      targetJob: targetWo,
+    })
+
+    await startInterruption(dFailBoth)
+
+    // Save 1: updatedJob, Save 2: updatedTargetJob, Rollbacks: saveJob(targetJob) & saveJob(interruptionJob)
+    expect(saveJobSpy).toHaveBeenCalledTimes(4)
+    const savedIdsAndTechs = saveJobSpy.mock.calls.slice(2).map(([j]) => ({ id: j.id, Technicians: j.Technicians, Status: j.Status }))
+    expect(savedIdsAndTechs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'wo-rr-11', Technicians: '', Status: 'PENDING' }),
+        expect.objectContaining({ id: 'job-1', Technicians: 'ช่าง1, ช่าง2, ช่าง3' }),
+      ])
+    )
+    expect(repairModule.syncWorkOrderToRepairRequest).not.toHaveBeenCalled()
+    expect(dFailBoth.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'rr deleted concurrently')
   })
 })

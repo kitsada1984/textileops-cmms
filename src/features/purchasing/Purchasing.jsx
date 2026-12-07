@@ -53,7 +53,7 @@ import {
 } from '../../utils/inventory'
 import { WAREHOUSE_OPTIONS } from '../stock/stockMovementHelpers.jsx'
 import { findExistingSparePart } from '../stock/stockMovementPayload.js'
-import { appendSparePartImageMeta, getSparePartImageUrl } from '../../utils/sparePartImage'
+import { appendSparePartImageMeta, preserveRemarkWithSparePartImageMeta, getSparePartImageUrl } from '../../utils/sparePartImage'
 import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
 import {
   buildStockMovementPartCodeOptions,
@@ -257,6 +257,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const locationStore = searchParams.get('locationStore') || stateSource?.locationStore || ''
 
     if (autoOpen && (partCode || partName)) {
+      if (!canAdd) {
+        toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์สร้างใบสั่งซื้อใหม่')
+        if (searchParams.get('autoOpen')) {
+          setSearchParams({}, { replace: true })
+        }
+        if (initialLocationState?.autoOpen) {
+          onConsumeInitialState?.()
+        }
+        return
+      }
       const qtyNum = parseFloat(qty) || 1
       const priceNum = parseFloat(price) || 0
       const initialItem = createEmptyPOItem({
@@ -292,7 +302,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         onConsumeInitialState?.()
       }
     }
-  }, [searchParams, location.state, initialLocationState, onConsumeInitialState])
+  }, [searchParams, location.state, initialLocationState, onConsumeInitialState, canAdd])
 
   const openNew = () => {
     setForm({
@@ -577,8 +587,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           Unit_Price: existing.Unit_Price || unitPrice,
           Stock_Qty: after,
           Status: getPartStockStatus(after, existing.Min_Qty),
-          Remark: appendSparePartImageMeta(existing.Remark, {
-            imageUrl: getSparePartImageUrl(existing) || poImageUrl,
+          Remark: preserveRemarkWithSparePartImageMeta(existing.Remark, {
+            ...existing,
+            ImageUrl: getSparePartImageUrl(existing) || poImageUrl,
           }),
         }
       : {
@@ -643,12 +654,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const poItems = parsePOItems(po)
     return entries.map(([appliedKey, prevQty]) => {
       const { partCode, locationStore } = parsePOAppliedKey(appliedKey)
-      const matchedItem = poItems.find((it) => {
+      const exactMatch = poItems.find((it) => {
         const c = String(it?.Part_Code || '').trim()
         const l = String(it?.Location_Store || '').trim()
-        return c === partCode && (!locationStore || l === locationStore)
+        return c === partCode && l === locationStore
       })
-      const targetLoc = locationStore || matchedItem?.Location_Store || po?.Location_Store || po?.Warehouse || ''
+      const sameCodeItems = poItems.filter((it) => String(it?.Part_Code || '').trim() === partCode)
+      const matchedItem = exactMatch || (!locationStore && sameCodeItems.length === 1 ? sameCodeItems[0] : null)
+      const targetLoc = locationStore || (matchedItem ? String(matchedItem.Location_Store || '').trim() : (exactMatch ? '' : (po?.Location_Store || po?.Warehouse || '')))
       return { partCode, prevQty: toNumber(prevQty), matchedItem, targetLoc }
     })
   }
@@ -752,11 +765,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
 
       // Rollback any items removed from the PO
+      const prevItems = currentRecord ? parsePOItems(currentRecord) : []
       for (const [prevKey, prevQty] of Object.entries(previousAppliedItems)) {
         const { partCode, locationStore } = parsePOAppliedKey(prevKey)
+        const hadPrevBareItem = !locationStore && prevItems.some((it) => getPOItemApplyKey(it, currentRecord) === partCode)
+        const matchingNextKeys = Object.keys(nextAppliedItems).filter((k) => parsePOAppliedKey(k).partCode === partCode)
         const stillApplied =
           Boolean(nextAppliedItems[prevKey]) ||
-          (!locationStore && Object.keys(nextAppliedItems).some((k) => parsePOAppliedKey(k).partCode === partCode))
+          (!locationStore && !hadPrevBareItem && !grouped.has(partCode) && matchingNextKeys.length === 1)
         if (!stillApplied && toNumber(prevQty) > 0) {
           await updateSparePartStock(partCode, -toNumber(prevQty), nextForm, {
             Part_Code: partCode,
@@ -772,13 +788,18 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     } else {
       nextAppliedItems = { ...previousAppliedItems }
       const groupedCurrent = aggregateItemsByKey(items, nextForm)
+      const prevItems = currentRecord ? parsePOItems(currentRecord) : []
       let modifiedAny = false
       for (const [prevKey, rawPrevQty] of Object.entries(previousAppliedItems)) {
         const prevQty = toNumber(rawPrevQty)
         const { partCode, locationStore } = parsePOAppliedKey(prevKey)
         let matchedKey = groupedCurrent.has(prevKey) ? prevKey : ''
         if (!matchedKey && !locationStore) {
-          matchedKey = Array.from(groupedCurrent.keys()).find((k) => parsePOAppliedKey(k).partCode === partCode) || ''
+          const hadPrevBareItem = prevItems.some((it) => getPOItemApplyKey(it, currentRecord) === partCode)
+          const sameCodeKeys = Array.from(groupedCurrent.keys()).filter((k) => parsePOAppliedKey(k).partCode === partCode)
+          if (!hadPrevBareItem && sameCodeKeys.length === 1) {
+            matchedKey = sameCodeKeys[0]
+          }
         }
         const matchedGroup = matchedKey ? groupedCurrent.get(matchedKey) : null
         if (!matchedGroup && prevQty > 0) {
@@ -837,6 +858,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const submit = async () => {
     if (saving || uploadingImage) return
+    const editId = form._id || form.id
+    const isEdit = Boolean(editId)
+    if (isEdit ? !canEdit : !canAdd) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์บันทึกใบสั่งซื้อ')
+      return
+    }
     if (!form.PO_Number) {
       toast.warning('กรุณากรอกข้อมูล', 'เลข PO จำเป็นต้องกรอก')
       return
@@ -858,8 +885,6 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
 
     setSaving(true)
-    const editId = form._id || form.id
-    const isEdit = Boolean(editId)
     const rollbackOps = []
     try {
       const currentRecord = isEdit

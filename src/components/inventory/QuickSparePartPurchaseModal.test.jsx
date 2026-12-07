@@ -3,8 +3,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import QuickSparePartPurchaseModal, { persistQuickPurchaseOrder } from './QuickSparePartPurchaseModal'
 import { PurchaseOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
 
-const { mockToast } = vi.hoisted(() => ({
+const { mockToast, mockAuth } = vi.hoisted(() => ({
   mockToast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
+  mockAuth: { user: { name: 'Kitsada Buyer' } },
 }))
 
 vi.mock('../../api/entities', async (importOriginal) => {
@@ -29,7 +30,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
 })
 
 vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { name: 'Kitsada Buyer' } }),
+  useAuth: () => mockAuth,
 }))
 
 vi.mock('../ui/Toast', () => ({
@@ -54,6 +55,7 @@ describe('QuickSparePartPurchaseModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockAuth.user = { name: 'Kitsada Buyer' }
     SparePartAPI.list.mockResolvedValue(existingParts)
     SparePartAPI.get.mockResolvedValue(existingParts[0])
   })
@@ -232,5 +234,27 @@ describe('QuickSparePartPurchaseModal', () => {
       expect(SparePartAPI.delete).toHaveBeenCalledWith('sp-002')
       expect(mockToast.error).toHaveBeenCalledWith('เปิดใบสั่งซื้อไม่สำเร็จ', expect.stringContaining('PO create timeout'))
     })
+  })
+
+  it('OLD-1: blocks PO creation when user lacks purchasing add permission', async () => {
+    mockAuth.user = {
+      name: 'Parts Only',
+      role: 'user',
+      permissions: { spareparts: ['view', 'add'], purchasing: ['view'] },
+    }
+    render(
+      <QuickSparePartPurchaseModal
+        open={true}
+        onClose={vi.fn()}
+        initialPart={existingParts[0]}
+        existingParts={existingParts}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันเปิดใบสั่งซื้อ/ }))
+
+    expect(PurchaseOrderAPI.create).not.toHaveBeenCalled()
+    expect(mockToast.warning).toHaveBeenCalled()
   })
 })

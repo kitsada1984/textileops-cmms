@@ -54,6 +54,7 @@ export default function VisualSparePartSearchModal({
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const fileInputRef = useRef(null)
+  const cameraGenRef = useRef(0)
 
   // ─── Preload Gemini Configuration from D1 / cache on Modal Open ────
   useEffect(() => {
@@ -90,6 +91,7 @@ export default function VisualSparePartSearchModal({
   // ─── Camera Management ─────────────────────────────────────
 
   const stopCamera = useCallback(() => {
+    cameraGenRef.current += 1
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop())
       streamRef.current = null
@@ -102,6 +104,7 @@ export default function VisualSparePartSearchModal({
 
   const startCamera = useCallback(async (facing = cameraFacing) => {
     stopCamera()
+    const reqGen = ++cameraGenRef.current
     setErrorMsg('')
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -115,6 +118,10 @@ export default function VisualSparePartSearchModal({
         },
         audio: false,
       })
+      if (reqGen !== cameraGenRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
       if (videoRef.current) {
         videoRef.current.srcObject = stream
@@ -122,6 +129,7 @@ export default function VisualSparePartSearchModal({
       }
       setCameraActive(true)
     } catch (err) {
+      if (reqGen !== cameraGenRef.current) return
       console.warn('Camera access warning:', err)
       setErrorMsg(
         err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'

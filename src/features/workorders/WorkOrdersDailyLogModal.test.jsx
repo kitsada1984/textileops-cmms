@@ -87,4 +87,18 @@ describe('WorkOrdersDailyLogModal characterization', () => {
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setDailyLogModalOpen).toHaveBeenCalledWith(false)
   })
+
+  it('OS-8: excludes inactive technicians via status/Active flags while keeping assigned ones', () => {
+    renderModal({
+      dailyLogTechs: [],
+      technicians: [
+        { id: 't1', Name: 'ช่างปกติ', Status: 'ACTIVE' },
+        { id: 't2', Name: 'ช่างปิดstatus', Status: 'ACTIVE', status: 'INACTIVE' },
+        { id: 't3', Name: 'ช่างปิดactive', Status: 'ACTIVE', Active: false },
+      ],
+    })
+    expect(screen.getByText('ช่างปกติ')).toBeInTheDocument()
+    expect(screen.queryByText('ช่างปิดstatus')).not.toBeInTheDocument()
+    expect(screen.queryByText('ช่างปิดactive')).not.toBeInTheDocument()
+  })
 })

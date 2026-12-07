@@ -24,9 +24,16 @@ vi.mock('../stock/StockMovement', () => ({
   default: () => <div data-testid="stock-module">Stock Movement Module View</div>,
 }))
 
+const hubMocks = vi.hoisted(() => ({
+  canAccessPurchasing: true,
+  canAddPurchasing: true,
+  canEditPurchasing: true,
+  user: { role: 'admin', full_name: 'Test Admin' },
+}))
+
 vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() }),
-  canAccess: () => true,
+  useAuth: () => ({ user: hubMocks.user, refreshUser: vi.fn() }),
+  canAccess: (_u, key) => (key === 'purchasing' ? hubMocks.canAccessPurchasing : true),
 }))
 
 vi.mock('../../contexts/LanguageContext', () => ({
@@ -38,7 +45,9 @@ vi.mock('../../components/ui/Toast', () => ({
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
-  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+  default: (key) => (key === 'purchasing'
+    ? { canAdd: hubMocks.canAddPurchasing, canEdit: hubMocks.canEditPurchasing, canDelete: false }
+    : { canAdd: true, canEdit: true, canDelete: true }),
 }))
 
 const seedParts = [
@@ -65,6 +74,10 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
 describe('SpareParts Unified Inventory Hub Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hubMocks.canAccessPurchasing = true
+    hubMocks.canAddPurchasing = true
+    hubMocks.canEditPurchasing = true
+    hubMocks.user = { role: 'admin', full_name: 'Test Admin' }
   })
 
   it('renders parts tab by default with tab pills and stats', () => {
@@ -161,5 +174,21 @@ describe('SpareParts Unified Inventory Hub Integration', () => {
     expect(screen.getByTestId('pr-part-code')).toHaveTextContent('SP-002')
     fireEvent.click(screen.getByRole('button', { name: 'consume-pr-state' }))
     expect(screen.queryByTestId('pr-part-code')).not.toBeInTheDocument()
+  })
+
+  it('OLD-1: blocks purchasing actions and full-tab switch in SpareParts when user lacks purchasing access', () => {
+    hubMocks.canAccessPurchasing = false
+    hubMocks.canAddPurchasing = false
+    hubMocks.user = { role: 'user', permissions: { spareparts: ['view', 'add'] } }
+
+    render(
+      <MemoryRouter initialEntries={['/spareparts']}>
+        <SpareParts defaultTab="parts" />
+      </MemoryRouter>
+    )
+
+    fireEvent.click(screen.getAllByText('Belt X-01')[0])
+    expect(screen.queryByTitle('เปิดใบขอซื้อ (1-Click PR)')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('purchasing-module')).not.toBeInTheDocument()
   })
 })

@@ -35,12 +35,11 @@ import {
   resolveSpareLedgerDisplayMeta,
 } from '../../utils/needleLedger'
 import {
-  NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleSet, normalizeNeedleLog
+  NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleLog
 } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
 import { getDirectImageUrl, isGoogleDriveUrl, getImageFallbackUrls, extractImageUrl, getFullResolutionImageUrl } from '../../utils/imageUrlUtils'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
-import initialNeedleSetsData from '../../data/initialNeedleSets.json'
 import { StockTransactionModal, NeedleImage, NEEDLE_IMAGE_FOLDER } from './StockTransactionModal'
 import { NeedleStockTabs } from './needleStockTabs.jsx'
 import { SpareNeedleMonthlySummary } from './SpareNeedleMonthlySummary.jsx'
@@ -141,14 +140,9 @@ export default function NeedleStock() {
         SpareNeedleRequestAPI.list(),
       ])
 
-      const hasInitFlag = typeof window !== 'undefined' && localStorage.getItem('needle_sets_initialized') === '1'
-      const validSets = Array.isArray(setsData) && setsData.length > 0
-        ? setsData
-        : (!hasInitFlag && (!Array.isArray(logsData) || logsData.length === 0))
-          ? (initialNeedleSetsData || []).map(normalizeNeedleSet)
-          : []
-      if (Array.isArray(setsData) && setsData.length > 0 && typeof window !== 'undefined') {
-        try { localStorage.setItem('needle_sets_initialized', '1') } catch {}
+      const validSets = Array.isArray(setsData) ? setsData : []
+      if (validSets.length > 0 && typeof window !== 'undefined') {
+        try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
       }
 
       setNeedleSets(validSets)

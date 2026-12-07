@@ -73,4 +73,20 @@ describe('WorkOrdersTechnicians characterization', () => {
     fireEvent.click(busyBtn)
     expect(onSelectJob).toHaveBeenCalledWith(jobRecord, 'WORK_ORDER')
   })
+
+  it('OS-8: displays inactive status instead of idle for status: INACTIVE or Active: false', () => {
+    renderTab({
+      technicians: [
+        { ...tech, id: 't-inact1', Name: 'ช.ปิด1', Status: 'ACTIVE', status: 'INACTIVE' },
+        { ...tech, id: 't-inact2', Name: 'ช.ปิด2', Status: 'ACTIVE', Active: false },
+      ],
+      techAvailabilityMap: {
+        'ช.ปิด1': { isBusy: false },
+        'ช.ปิด2': { isBusy: false },
+      },
+    })
+
+    expect(screen.queryByText('🟢 ว่าง (พร้อมรับงาน)')).not.toBeInTheDocument()
+    expect(screen.getAllByText('ปิดใช้งาน')).toHaveLength(2)
+  })
 })

@@ -11,6 +11,7 @@ import {
 import {
   sendLinePush,
   resolveSupervisorPersonalLineIdServer,
+  resolveSpareAppBaseUrl,
 } from './line-dispatch.js'
 
 const LINE_QUOTA_API = 'https://api.line.me/v2/bot/message/quota'
@@ -99,7 +100,8 @@ export function buildQuotaAlertFlexMessage({ stats, appBaseUrl = '', isTest = fa
     ? '🧪 [ทดสอบระบบ] แจ้งเตือนโควต้า LINE'
     : (isCritical ? '🚨 แจ้งเตือนวิกฤต: โควต้า LINE เข้าขั้นวิกฤต' : '⚠️ แจ้งเตือน: โควต้า LINE Messaging API ใกล้หมด')
 
-  const webUrl = appBaseUrl ? `${appBaseUrl.replace(/\/$/, '')}/settings` : 'https://textileops-cmms.pages.dev/settings'
+  const resolvedBase = resolveSpareAppBaseUrl(appBaseUrl, 'https://textileops-cmms.pages.dev') || 'https://textileops-cmms.pages.dev'
+  const webUrl = `${resolvedBase}/settings`
 
   return [
     {
@@ -362,7 +364,10 @@ export async function onRequestPost({ request, env }) {
         if (row?.value) {
           const cfg = JSON.parse(row.value)
           if (!token && cfg?.channel_access_token) token = String(cfg.channel_access_token).trim()
-          if (cfg?.app_base_url) appBaseUrl = String(cfg.app_base_url).trim()
+          if (cfg?.app_base_url) {
+            const origin = (() => { try { return new URL(request.url).origin } catch { return '' } })()
+            appBaseUrl = resolveSpareAppBaseUrl(cfg.app_base_url, origin || 'https://textileops-cmms.pages.dev')
+          }
           if (cfg?.quota_warning_threshold) warningThreshold = Number(cfg.quota_warning_threshold) || 15
           supervisorId = resolveSupervisorPersonalLineIdServer(cfg)
         }

@@ -10,6 +10,7 @@ import {
   verifyAuthToken,
   verifyLineSignature,
 } from './_auth.js'
+import { resolveSpareAppBaseUrl } from './line-dispatch.js'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -491,7 +492,8 @@ export async function onRequestPost({ request, env }) {
             console.warn('Webhook login audit log failed:', auditErr?.message)
           }
 
-          const baseOrigin = settings.app_base_url || urlObj.origin || 'https://textileops-cmms.pages.dev'
+          const fallbackOrigin = resolveSpareAppBaseUrl(urlObj.origin, 'https://textileops-cmms.pages.dev') || 'https://textileops-cmms.pages.dev'
+          const baseOrigin = resolveSpareAppBaseUrl(settings.app_base_url, fallbackOrigin) || fallbackOrigin
           const magicUrl = `${baseOrigin.replace(/\/$/, '')}/api/auth/line/login?magic_token=${magicCode}&openExternalBrowser=1`
 
           if (replyToken && channelToken && (event.type === 'follow' || event.type === 'message')) {

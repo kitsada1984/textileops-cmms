@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, Plus, Send, Wrench, X } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, isAdminUser } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { getTechnicianBadgeInfo, getAvailableTechniciansCount } from './workOrderTechAvailability.js'
@@ -353,7 +353,7 @@ export function WorkOrdersCreateModal({
                   )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-48 overflow-y-auto">
-                    {technicians.filter((t) => t.Status !== 'INACTIVE').map((tech, idx) => {
+                    {technicians.filter(isActiveTechnician).map((tech, idx) => {
                       const isChecked = selectedTechs.includes(tech.Name)
                       const isAdm = isAdminUser(user)
                       const badge = getTechnicianBadgeInfo(tech.Name, techAvailabilityMap, {

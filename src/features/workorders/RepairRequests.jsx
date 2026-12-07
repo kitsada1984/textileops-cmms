@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { RepairStatusRow } from './repairStatusRow.jsx'
-import { isAdminUser, resolveRepairRequestEffectiveStatus, WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
+import { isActiveTechnician, isAdminUser, resolveRepairRequestEffectiveStatus, WORK_ORDER_STATUS_OPTIONS } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from './workOrderPermissions.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate, findCylinderByMachine } from './kiHistoryLookup.js'
 import { KiIntegrityAlert, KiSubmitConfirmBox } from './KiIntegrityAlert.jsx'
@@ -226,7 +226,7 @@ export default function RepairRequests({
     const isEasy = form?.repair_type === 'EASY' || (!form?.repair_type && form?.status === 'APPROVED')
     const selectedTechs = parseTechNames(form?.technician_name)
     return internalTechs
-      .filter((t) => t.Status !== 'INACTIVE')
+      .filter(isActiveTechnician)
       .map((t) => {
         const info = availabilityMap[t.Name]
         const isBusy = Boolean(info?.isBusy)

@@ -252,4 +252,17 @@ describe('WorkOrdersCreateModal characterization', () => {
     expect(h.setStatus).toHaveBeenCalledWith('IN_PROGRESS')
     expect(h.toggleTechSelection).toHaveBeenCalledWith('ช่างหนึ่ง')
   })
+
+  it('OS-8: excludes technicians marked inactive via status: INACTIVE or Active: false', () => {
+    renderModal({
+      technicians: [
+        { id: 't1', Name: 'ช่างปกติ', Status: 'ACTIVE' },
+        { id: 't2', Name: 'ช่างปิดstatus', Status: 'ACTIVE', status: 'INACTIVE' },
+        { id: 't3', Name: 'ช่างปิดactive', Status: 'ACTIVE', Active: false },
+      ],
+    })
+    expect(screen.getByText('ช่างปกติ')).toBeInTheDocument()
+    expect(screen.queryByText('ช่างปิดstatus')).not.toBeInTheDocument()
+    expect(screen.queryByText('ช่างปิดactive')).not.toBeInTheDocument()
+  })
 })

@@ -97,8 +97,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const { t } = useT()
   const navigate = useNavigate()
   const { canAdd, canEdit, canDelete } = usePagePerms('spareparts')
+  const { canAdd: canAddPurchasing } = usePagePerms('purchasing')
   const { user } = useAuth()
   const toast = useToast()
+  const canAccessPurchasing = typeof canAccess === 'function' ? canAccess(user, 'purchasing') : true
+  const canCreatePurchaseOrder = Boolean(canAccessPurchasing && canAddPurchasing)
 
   const resolveValidTab = (targetTab) => {
     const hasPerm = (p) => (typeof canAccess === 'function' ? canAccess(user, p) : true)
@@ -359,8 +362,16 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
   // Route to full Purchasing tab (only when user explicitly chooses full tab)
   const openInFullPurchasingTab = (part) => {
+    if (!canAccessPurchasing) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์เข้าถึงเมนูจัดซื้อ')
+      return
+    }
     if (!part) {
       setActiveTab('purchasing')
+      return
+    }
+    if (!canAddPurchasing) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์สร้างใบสั่งซื้อใหม่')
       return
     }
     const currentStock = Number(part.Stock_Qty || 0)
@@ -381,6 +392,10 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
   // 1-Click Purchase Request directly on the main SpareParts screen
   const handle1ClickPR = (part) => {
+    if (!canCreatePurchaseOrder) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์สร้างใบสั่งซื้อ')
+      return
+    }
     setQuickPurchaseModal({ open: true, part: part || null })
   }
 
@@ -638,10 +653,11 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         ? basePartForForm.Compatible_Machines.join(',')
         : basePartForForm.Compatible_Machines || prev.Compatible_Machines,
       ImageUrl: getSparePartImageUrl(basePartForForm) || prev.ImageUrl,
-      Remark: preserveRemarkWithSparePartImageMeta(
-        prev.Remark,
-        basePartForForm
-      ),
+      ImageFingerprint: getSparePartImageFingerprint(basePartForForm) || prev.ImageFingerprint,
+      ImageEmbedding: parseEmbedding(getSparePartImageEmbedding(basePartForForm)).length
+        ? getSparePartImageEmbedding(basePartForForm)
+        : prev.ImageEmbedding,
+      Remark: stripSparePartImageMeta(prev.Remark),
     }))
     toast.success(
       'คัดลอกรายละเอียดอะไหล่สำเร็จ',
@@ -951,7 +967,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         user={user}
       />
 
-      {activeTab === 'purchasing' && (
+      {activeTab === 'purchasing' && canAccessPurchasing && (
         <Purchasing
           initialLocationState={purchasingState}
           onConsumeInitialState={() => setPurchasingState(null)}
@@ -991,7 +1007,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
               canMutate={canAdd || canEdit}
               onSelectIssuePart={setIssueModalPart}
               onSelectReturnPart={setReturnModalPart}
-              onOpenQuickPurchase={(p) => setQuickPurchaseModal({ open: true, part: p || null })}
+              onOpenQuickPurchase={canCreatePurchaseOrder ? (p) => setQuickPurchaseModal({ open: true, part: p || null }) : null}
               onOpenMonthEndAudit={() => setMonthEndAuditOpen(true)}
             />
           </div>
@@ -1128,7 +1144,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         canDelete={canDelete}
         canMutate={canAdd || canEdit}
         setDetailRec={setDetailRec}
-        handle1ClickPR={handle1ClickPR}
+        handle1ClickPR={canCreatePurchaseOrder ? handle1ClickPR : null}
         onQuickIssue={setIssueModalPart}
         onQuickReturn={setReturnModalPart}
         onQuickStockCheck={setStockCheckPart}
@@ -1153,7 +1169,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         setPreviewImageModal={setPreviewImageModal}
         getSparePartName={getSparePartName}
         getSparePartStatus={getSparePartStatus}
-        handle1ClickPR={handle1ClickPR}
+        handle1ClickPR={canCreatePurchaseOrder ? handle1ClickPR : null}
         onQuickIssue={setIssueModalPart}
         onQuickReturn={setReturnModalPart}
         onQuickStockCheck={setStockCheckPart}
@@ -1203,7 +1219,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         existingParts={data}
         categories={allCategories}
         onSuccess={() => load({ silent: true })}
-        onOpenFullPurchasing={openInFullPurchasingTab}
+        onOpenFullPurchasing={canCreatePurchaseOrder ? openInFullPurchasingTab : null}
       />
 
       {/* ── MONTH-END PHYSICAL STOCK AUDIT & VARIANCE MODAL ─────── */}
@@ -1265,7 +1281,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
             setVisualSearchOpen(false)
             setDetailRec(part)
           }}
-          onOrderPart={(canAdd || canEdit) ? (part) => {
+          onOrderPart={canCreatePurchaseOrder && (canAdd || canEdit) ? (part) => {
             setVisualSearchOpen(false)
             handle1ClickPR(part)
           } : undefined}

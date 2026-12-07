@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   needleRows: [],
+  centerCheckRows: [],
   updateEqIdResult: { data: [], error: null },
   updateEqSetIdResult: { data: [], error: null },
   upsertSpy: vi.fn().mockResolvedValue({ data: [], error: null }),
@@ -27,6 +28,17 @@ vi.mock('./dbClient', () => ({
           upsert: mocks.upsertSpy,
           delete: vi.fn(() => ({
             eq: vi.fn(async () => mocks.deleteResult),
+          })),
+        }
+      }
+      if (table === 'center_checks') {
+        return {
+          select: vi.fn(async () => ({ data: mocks.centerCheckRows, error: null })),
+          delete: vi.fn(() => ({
+            eq: vi.fn(async (_col, id) => {
+              mocks.centerCheckRows = mocks.centerCheckRows.filter((r) => r.id !== id)
+              return { data: [], error: null }
+            }),
           })),
         }
       }
@@ -61,27 +73,39 @@ vi.mock('../modules/systemConfig', () => ({
   }),
 }))
 
-import { NeedleSetAPI, SpareNeedleRequestAPI } from './entities'
+import { NeedleSetAPI, SpareNeedleRequestAPI, CenterCheckAPI } from './entities'
 
 describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedStatus guards (#6, #10, #13)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
     mocks.needleRows = []
+    mocks.centerCheckRows = []
     mocks.systemConfigStore = {}
     mocks.updateEqIdResult = { data: [], error: null }
     mocks.updateEqSetIdResult = { data: [], error: null }
     mocks.spareReqUpdateResult = { data: null, error: null }
   })
 
-  it('#6: deleting the final row from needle_sets does NOT resurrect initialNeedleSets sample data in subsequent list()', async () => {
+  it('#6 / NR-1: deleting the final row from needle_sets does NOT resurrect initialNeedleSets sample data even on a fresh browser', async () => {
     mocks.needleRows = [{ id: 'NS-ONLY', Set_ID: 'NS-ONLY', Quantity: 10, Machine_Type: 'Single', Gauge: '28G', Needle_Model: 'M1', Grade: 'เกรด B' }]
     mocks.systemConfigStore.needle_sets = { _notice: 'Legacy cache migrated to dedicated table' }
     await NeedleSetAPI.delete('NS-ONLY')
     mocks.needleRows = []
-    mocks.systemConfigStore.needle_sets = { _notice: 'Legacy cache migrated to dedicated table' }
+    // Simulate a second device/fresh browser without localStorage initialization flag
+    localStorage.clear()
 
     const afterDeleteList = await NeedleSetAPI.list()
+    expect(afterDeleteList).toEqual([])
+  })
+
+  it('OS-1: deleting the final row from center_checks does NOT resurrect initialCenterChecks sample data on a fresh browser', async () => {
+    mocks.centerCheckRows = [{ id: 'cc-only', doc_no: 'CS-S-20261201-001', mc: 'DA-301M', type: 'Single' }]
+    await CenterCheckAPI.delete('cc-only')
+    // Simulate a second device/fresh browser without txops_cc_initialized in localStorage
+    localStorage.clear()
+
+    const afterDeleteList = await CenterCheckAPI.list()
     expect(afterDeleteList).toEqual([])
   })
 

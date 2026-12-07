@@ -161,17 +161,17 @@ export default function NeedleCondition() {
   // Fast Cylinder lookup map by Serial & Machine
   const cylinderMap = useMemo(() => {
     const map = new Map()
-    // Pass 1: register primary serial identifiers
-    cylinders.forEach((cyl) => {
+    const activeFirst = sortCylindersActiveFirst(cylinders)
+    // Pass 1: register primary serial identifiers (active/in-use cylinders take precedence over SWAPPED rows)
+    activeFirst.forEach((cyl) => {
       const sOld = normalizeSerial(cyl.Serial_OLD)
       const sNow = normalizeSerial(cyl.Serial_NOW)
       const sId = cyl.id ? String(cyl.id).toUpperCase() : ''
-      if (sOld) map.set(sOld, cyl)
-      if (sNow) map.set(sNow, cyl)
-      if (sId) map.set(sId, cyl)
+      if (sOld && !map.has(sOld)) map.set(sOld, cyl)
+      if (sNow && !map.has(sNow)) map.set(sNow, cyl)
+      if (sId && !map.has(sId)) map.set(sId, cyl)
     })
     // Pass 2: register current active NewMC (prioritize Machine_Ref "in-use" and non-SWAPPED cylinders over historical/swapped rows)
-    const activeFirst = sortCylindersActiveFirst(cylinders)
     activeFirst.forEach((cyl) => {
       const mcNew = normalizeMachine(cyl.NewMC)
       if (mcNew && !map.has(mcNew)) map.set(mcNew, cyl)
@@ -326,15 +326,18 @@ export default function NeedleCondition() {
     })
 
     const serialOld = cyl?.Serial_OLD || cyl?.Serial_NOW || ''
+    const scannedFallbackSerial = !cyl && !mcObj && !silent ? cleanCode : ''
     const machineMc = cyl?.NewMC || cyl?.Standard || mcObj?.Mc || mcObj?.Machine_MC || ''
     const location = cyl?.Location || mcObj?.Location || 'In-use'
     const resolvedType = normalizeCylinderType(cyl?.Type || mcObj?.Type)
 
-    if (serialOld) lastAutoSerialRef.current = serialOld
+    if (serialOld || scannedFallbackSerial) {
+      lastAutoSerialRef.current = serialOld || scannedFallbackSerial
+    }
 
     setFormData((prev) => ({
       ...prev,
-      serial: serialOld,
+      serial: serialOld || scannedFallbackSerial || prev.serial,
       machine_mc: machineMc || prev.machine_mc,
       location: location || prev.location,
       type: resolvedType || prev.type || 'Single Jersey',
@@ -346,10 +349,20 @@ export default function NeedleCondition() {
       counter_diff: prev.counter ? computeCounterDiff(prev.counter, prevCondition?.counter) : 0,
     }))
 
-    if (!silent || cyl || mcObj) {
+    if (cyl) {
       toast.success(
         'ดึงข้อมูลกระบอกอัตโนมัติสำเร็จ',
         `ซีเรียล: ${serialOld} · เครื่อง: ${machineMc || '—'} · ประเภท: ${resolvedType}`
+      )
+    } else if (mcObj) {
+      toast.success(
+        'ดึงข้อมูลเครื่องจักรสำเร็จ',
+        `เครื่อง: ${machineMc || '—'} · ประเภท: ${resolvedType}`
+      )
+    } else if (!silent) {
+      toast.warning(
+        'ไม่พบข้อมูลกระบอกในทะเบียน',
+        `กรอกซีเรียล ${cleanCode} ให้อัตโนมัติ กรุณาตรวจสอบเครื่องจักร`
       )
     }
   }

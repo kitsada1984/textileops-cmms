@@ -247,4 +247,29 @@ describe('webhook QR session flow', () => {
     expect(contactsSave).toBeTruthy()
     expect(JSON.parse(contactsSave[2]).some((c) => c.user_id === 'Cgroup1234567890abcdef')).toBe(true)
   })
+
+  it('OS-6: ignores legacy textileops-cmms.vercel.app app_base_url when generating LINE Magic Login link', async () => {
+    const { db } = makeDb({
+      settings: {
+        value: JSON.stringify({
+          channel_access_token: 'tok',
+          app_base_url: 'https://textileops-cmms.vercel.app',
+        }),
+      },
+      session: { value: JSON.stringify({ status: 'pending', created_at: Date.now() }) },
+      userRow: { id: 'u-admin', username: 'admin1', role: 'admin', status: 'active', line_user_id: 'U111' },
+    })
+    const fetchCalls = stubFetch({ displayName: 'Admin' })
+    const raw = JSON.stringify({ events: [qrEvent('เข้าสู่ระบบ TextileOps #ABC123')] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    const replyCall = fetchCalls.find((c) => String(c.url).includes('/message/reply'))
+    const replyStr = JSON.stringify(replyCall.body)
+    expect(replyStr).not.toContain('textileops-cmms.vercel.app')
+    expect(replyStr).toContain('https://x.test/api/auth/line/login?magic_token=')
+  })
 })

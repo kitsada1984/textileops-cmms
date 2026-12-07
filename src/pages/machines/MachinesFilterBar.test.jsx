@@ -159,4 +159,14 @@ describe('MachinesFilterBar', () => {
     expect(screen.queryByTestId('machines-filter-bar-content')).not.toBeInTheDocument()
     expect(localStorage.getItem('machines_filter_open')).toBe('false')
   })
+
+  it('OLD-4: renders desktop Add Machine button using existing mc_add translation key instead of missing mc_btn_add', () => {
+    const t = vi.fn((k) => (k === 'mc_add' ? 'เพิ่มเครื่องจักร' : k))
+    const logic = mockLogic({ t, canAdd: true })
+    render(<MachinesFilterBar logic={logic} />)
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+
+    expect(screen.getByRole('button', { name: 'เพิ่มเครื่องจักร' })).toBeInTheDocument()
+    expect(t).not.toHaveBeenCalledWith('mc_btn_add')
+  })
 })

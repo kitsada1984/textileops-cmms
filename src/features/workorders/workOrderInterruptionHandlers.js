@@ -8,6 +8,7 @@ import {
   updateRepairRequest,
   syncWorkOrderToRepairRequest,
   syncRepairWorkOrderRecord,
+  normalizeRepairRecord,
   encodeRepairProblemDescription,
   appendStatusHistoryEntry,
   parseStatusHistory,
@@ -196,6 +197,8 @@ export async function startInterruption({
   }
 
   let sourceSaved = false
+  let targetSaved = false
+  let pendingUpdatedTargetJob = null
   try {
     await saveJob(updatedJob)
     sourceSaved = true
@@ -226,28 +229,11 @@ export async function startInterruption({
         ...(targetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
       }
       await saveJob(updatedTargetJob)
-      syncWorkOrderToRepairRequest(updatedTargetJob, {
-        repairRequests,
-        repairsLoaded,
-        repairRequestApi,
-        onRepairChanged,
-      }).catch((err) => {
-        console.warn('[startInterruption] Reverse sync target job warning:', err)
-      })
+      targetSaved = true
+      pendingUpdatedTargetJob = updatedTargetJob
     }
 
-    // Reverse sync source job status (e.g. IN_PROGRESS -> WAITING_TECH) to linked repair request
-    // only after both source and target Work Order saves succeed.
-    syncWorkOrderToRepairRequest(updatedJob, {
-      repairRequests,
-      repairsLoaded,
-      repairRequestApi,
-      onRepairChanged,
-    }).catch((err) => {
-      console.warn('[startInterruption] Reverse sync source job warning:', err)
-    })
-
-    // Auto-approve the target repair request ONLY if it exists and is still PENDING
+    // Auto-approve or auto-assign the target repair request BEFORE triggering reverse WorkOrder syncs
     const targetReqId = newEntry.target_req_id
     if (targetReqId) {
       const OPEN_REPAIR_STATUSES = new Set([
@@ -312,17 +298,18 @@ export async function startInterruption({
             updated_at: nowIso,
           }
           if (nextReqStatus !== currentReqStatus && matchedReq) {
-            const nextHist = appendStatusHistoryEntry(parseStatusHistory(matchedReq), nextReqStatus, {
+            const normReq = normalizeRepairRecord(matchedReq) || matchedReq
+            const nextHist = appendStatusHistoryEntry(parseStatusHistory(normReq), nextReqStatus, {
               nowIso,
               techNames: patch.technician_name,
             })
-            patch.problem_description = encodeRepairProblemDescription(matchedReq.problem_description || '', {
-              Design: matchedReq.Design,
-              KI: matchedReq.KI,
-              roll_no: matchedReq.roll_no || matchedReq.RollNo,
-              priority: matchedReq.priority || 'ปกติ',
-              repair_type: matchedReq.repair_type || 'COMPLEX',
-              problem_cause: matchedReq.problem_cause,
+            patch.problem_description = encodeRepairProblemDescription(normReq.problem_description || '', {
+              Design: normReq.Design,
+              KI: normReq.KI,
+              roll_no: normReq.roll_no || normReq.RollNo,
+              priority: normReq.priority || 'ปกติ',
+              repair_type: normReq.repair_type || 'COMPLEX',
+              problem_cause: normReq.problem_cause,
               status_history: nextHist,
             })
           }
@@ -337,6 +324,26 @@ export async function startInterruption({
         }
       }
     }
+
+    // Reverse sync target & source WorkOrder statuses to linked repair requests only after all target updates succeed
+    if (pendingUpdatedTargetJob) {
+      syncWorkOrderToRepairRequest(pendingUpdatedTargetJob, {
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((err) => {
+        console.warn('[startInterruption] Reverse sync target job warning:', err)
+      })
+    }
+    syncWorkOrderToRepairRequest(updatedJob, {
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((err) => {
+      console.warn('[startInterruption] Reverse sync source job warning:', err)
+    })
 
     // Push LINE notification directly to pulled technicians (Non-blocking)
     if (techList.length > 0) {
@@ -355,6 +362,13 @@ export async function startInterruption({
     toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
     return newEntry.id
   } catch (err) {
+    if (targetSaved && targetJob) {
+      try {
+        await saveJob(targetJob)
+      } catch (targetRollbackErr) {
+        console.warn('[startInterruption] Rollback target job failed:', targetRollbackErr)
+      }
+    }
     if (sourceSaved) {
       try {
         await saveJob(interruptionJob)
@@ -451,17 +465,18 @@ async function releaseInterruptionTargets({
           updated_at: nowIso,
         }
         if (nextReqStatus !== reqStatus) {
-          const nextHist = appendStatusHistoryEntry(parseStatusHistory(matchedReq), nextReqStatus, {
+          const normReq = normalizeRepairRecord(matchedReq) || matchedReq
+          const nextHist = appendStatusHistoryEntry(parseStatusHistory(normReq), nextReqStatus, {
             nowIso,
             techNames: updatePayload.technician_name,
           })
-          updatePayload.problem_description = encodeRepairProblemDescription(matchedReq.problem_description || '', {
-            Design: matchedReq.Design,
-            KI: matchedReq.KI,
-            roll_no: matchedReq.roll_no || matchedReq.RollNo,
-            priority: matchedReq.priority || 'ปกติ',
-            repair_type: matchedReq.repair_type || 'COMPLEX',
-            problem_cause: matchedReq.problem_cause,
+          updatePayload.problem_description = encodeRepairProblemDescription(normReq.problem_description || '', {
+            Design: normReq.Design,
+            KI: normReq.KI,
+            roll_no: normReq.roll_no || normReq.RollNo,
+            priority: normReq.priority || 'ปกติ',
+            repair_type: normReq.repair_type || 'COMPLEX',
+            problem_cause: normReq.problem_cause,
             status_history: nextHist,
           })
         }

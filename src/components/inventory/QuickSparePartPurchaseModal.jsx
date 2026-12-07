@@ -216,6 +216,21 @@ export default function QuickSparePartPurchaseModal({
   const [formState, setFormState] = useState(() => buildInitialQuickPOState(initialPart))
   const [submitting, setSubmitting] = useState(false)
 
+  const canCreatePO = useMemo(() => {
+    if (!user) return false
+    if (user.role === 'admin') return true
+    if (user.role === 'viewer') return false
+    if (user.permissions !== undefined) {
+      let parsed = user.permissions
+      if (typeof parsed === 'string') {
+        try { parsed = JSON.parse(parsed) } catch { parsed = {} }
+      }
+      const list = parsed?.purchasing
+      return Array.isArray(list) && list.includes('add')
+    }
+    return !user.role
+  }, [user])
+
   useEffect(() => {
     if (open) {
       setFormState(buildInitialQuickPOState(initialPart))
@@ -293,6 +308,10 @@ export default function QuickSparePartPurchaseModal({
   const handleSubmit = async (e) => {
     e?.preventDefault?.()
     if (submitting) return
+    if (!canCreatePO) {
+      toast.warning('ไม่มีสิทธิ์สั่งซื้อ', 'คุณไม่มีสิทธิ์สร้างใบสั่งซื้อ')
+      return
+    }
     const trimmedName = String(formState.partName || '').trim()
     const qtyNum = toNumber(formState.qty)
     if (!trimmedName) {

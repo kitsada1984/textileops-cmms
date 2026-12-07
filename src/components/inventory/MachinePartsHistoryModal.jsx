@@ -21,6 +21,8 @@ import {
   getStockTxnDate,
   formatStockTxnDate,
 } from '../../utils/stockMovementMC'
+import { getSignedStockDelta } from '../../utils/inventory'
+import { renderStockTxnTypeCell } from '../../features/stock/stockCellRender.jsx'
 
 export default function MachinePartsHistoryModal({
   open,
@@ -203,8 +205,15 @@ export default function MachinePartsHistoryModal({
                   ) : (
                     filteredTxs.map((tx, idx) => {
                       const qty = Math.abs(Number(tx.Qty_Change || tx.Quantity || 0))
+                      const signedDelta = getSignedStockDelta(tx.TXN_Type, tx.Qty_Change ?? tx.Quantity ?? 0)
+                      const signedPrefix = signedDelta > 0 ? '+' : signedDelta < 0 ? '-' : ''
+                      const qtyColorCls =
+                        signedDelta > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : signedDelta < 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-600 dark:text-slate-300'
                       const unitPrice = Number(tx.Unit_Price || 0)
-                      const isIssue = tx.TXN_Type === 'ISSUE' || tx.TXN_Type === 'USE'
                       return (
                         <tr
                           key={tx._id || tx.id || idx}
@@ -217,15 +226,7 @@ export default function MachinePartsHistoryModal({
                             {formatStockTxnDate(getStockTxnDate(tx))}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                isIssue
-                                  ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20'
-                                  : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
-                              }`}
-                            >
-                              {tx.TXN_Type === 'RECEIVE' ? 'รับเข้า' : tx.TXN_Type === 'ADJUST' ? 'ปรับปรุง' : 'เบิกใช้'}
-                            </span>
+                            {renderStockTxnTypeCell(tx.TXN_Type)}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap font-mono font-bold text-blue-600 dark:text-blue-400">
                             {tx.Part_Code}
@@ -233,8 +234,8 @@ export default function MachinePartsHistoryModal({
                           <td className="py-2 px-3 text-slate-700 dark:text-slate-200 max-w-[200px] truncate">
                             {tx.Part_Name_EN || tx.Part_Name_TH || '—'}
                           </td>
-                          <td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap text-rose-600 dark:text-rose-400">
-                            -{qty} {tx.Unit || ''}
+                          <td className={`py-2 px-3 text-right font-mono font-bold whitespace-nowrap ${qtyColorCls}`}>
+                            {signedPrefix}{Math.abs(signedDelta)} {tx.Unit || ''}
                           </td>
                           <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
                             {unitPrice > 0 ? `฿${(qty * unitPrice).toLocaleString()}` : '—'}

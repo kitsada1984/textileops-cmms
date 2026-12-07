@@ -1,6 +1,6 @@
 import { Ban, CalendarClock, Check, Trash2 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, isActiveTechnician, parseAssignedTechList } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
 import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
@@ -212,7 +212,7 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                         currentRepairId: linkedRepair?.id || linkedRepair?._id || linkedRepair?.request_no || null,
                       })
                       const originalTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-                      return technicians.filter((t) => t.Status !== 'INACTIVE').map((t, i) => {
+                      return technicians.filter((t) => dailyLogTechs.includes(t.Name) || isActiveTechnician(t)).map((t, i) => {
                         const cleanName = String(t.Name || '').trim()
                         const isSel = dailyLogTechs.includes(cleanName) || dailyLogTechs.includes(t.Name)
                         const badge = getTechnicianBadgeInfo(cleanName, availMap, {

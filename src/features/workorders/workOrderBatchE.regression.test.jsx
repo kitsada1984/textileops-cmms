@@ -262,4 +262,27 @@ describe('Batch E — Post-27-Fix WorkOrders Regression Guards', () => {
     )
     expect(screen.getByTitle('ล้างตัวกรองทั้งหมด')).toBeInTheDocument()
   })
+
+  it('OS-8: RepairRequests filters out technicians with status: INACTIVE or Active: false from techOptions', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          { id: 99, request_no: 'RR202609-0099', status: 'PENDING', repair_type: 'COMPLEX', machine_mc: 'MC-10', created_at: '2026-09-01T10:00:00Z' },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[
+          { Name: 'ช่างใช้งาน', Status: 'ACTIVE' },
+          { Name: 'ช่างปิดstatus', Status: 'ACTIVE', status: 'INACTIVE' },
+          { Name: 'ช่างปิดactive', Status: 'ACTIVE', Active: false },
+        ]}
+        passedJobs={[]}
+      />
+    )
+    const editBtns = await screen.findAllByTitle('แก้ไข')
+    fireEvent.click(editBtns[0])
+    expect(screen.getByRole('option', { name: /ช่างใช้งาน/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /ช่างปิดstatus/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /ช่างปิดactive/ })).not.toBeInTheDocument()
+  })
 })

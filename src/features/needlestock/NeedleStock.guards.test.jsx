@@ -174,4 +174,18 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalled()
   })
+
+  it('OS-5: does NOT resurrect initialNeedleSetsData when NeedleSetAPI.list() and NeedleHistoryAPI.list() return empty in a fresh browser', async () => {
+    localStorage.clear()
+    NeedleSetAPI.list.mockResolvedValueOnce([])
+    mocks.liveLogs = []
+
+    render(<NeedleStock />)
+    await waitFor(() => {
+      expect(NeedleSetAPI.list).toHaveBeenCalled()
+    })
+
+    // Bundled initialNeedleSetsData starts with NS-0001 / DG-341M; list must remain empty instead of resurrecting samples
+    expect(screen.queryByText('NS-0001')).not.toBeInTheDocument()
+  })
 })
