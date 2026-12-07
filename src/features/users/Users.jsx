@@ -101,9 +101,10 @@ export default function UsersPage() {
       }
       setModal(false)
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {

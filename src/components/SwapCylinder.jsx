@@ -629,7 +629,8 @@ export default function SwapCylinderModal({ open, onClose, data, onSwap }) {
       })
       handleClose()
     } catch (e) {
-      alert(e.message)
+      alert(e?.message || String(e || ''))
+    } finally {
       setSaving(false)
     }
   }

@@ -1,17 +1,23 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StockTransactionModal } from './StockTransactionModal'
+import { AddNewNeedleSetModal, UpdateGradeModal } from './needleSetModals'
 import { NeedleSetAPI } from '../../api/entities'
+import * as mediaUploader from '../../modules/media/mediaUploader'
 
 // Characterization tests: lock the transaction modal type-specific
 // fields before splitting them out of the modal component.
+
+const { mockToast } = vi.hoisted(() => ({
+  mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
 
 const sets = [
   { id: 's1', setId: 'SET-A-01', grade: 'เกรด A', machineId: 'MC-01', quantity: 10 },
 ]
 
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+  useToast: () => mockToast,
 }))
 
 function renderOpen() {
@@ -69,6 +75,79 @@ describe('StockTransactionModal characterization', () => {
       alertSpy.mockRestore()
       getSpy.mockRestore()
       updSpy.mockRestore()
+    }
+  })
+
+  it('drops stale uploadMedia result and resets spinner across close/reopen in StockTransactionModal, AddNewNeedleSetModal, and UpdateGradeModal', async () => {
+    vi.clearAllMocks()
+
+    // 1. StockTransactionModal
+    let resolveTxUpload
+    const spyTx = vi.spyOn(mediaUploader, 'uploadMedia').mockImplementationOnce(
+      () => new Promise((r) => { resolveTxUpload = r })
+    )
+    try {
+      const txProps = {
+        currentSet: sets[0],
+        needleSets: sets,
+        comboboxStore: {},
+        onLearnValues: () => {},
+        onSuccess: () => {},
+        onClose: () => {},
+      }
+      const { rerender, unmount } = render(<StockTransactionModal isOpen {...txProps} />)
+      const fileInput = document.querySelector('input[type="file"]')
+      fireEvent.change(fileInput, { target: { files: [new File(['a'], 'tx.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(spyTx).toHaveBeenCalledTimes(1))
+
+      rerender(<StockTransactionModal isOpen={false} {...txProps} />)
+      rerender(<StockTransactionModal isOpen {...txProps} />)
+      expect(document.querySelector('input[type="file"]')).not.toBeDisabled()
+
+      resolveTxUpload({ imageUrl: 'https://example.com/stale-tx.png' })
+      await new Promise((r) => setTimeout(r, 30))
+      expect(mockToast.success).not.toHaveBeenCalledWith(expect.stringContaining('อัปโหลด'), expect.anything())
+      expect(document.querySelector('img[src*="stale-tx"]')).toBeNull()
+      unmount()
+
+      // 2. AddNewNeedleSetModal
+      vi.clearAllMocks()
+      let resolveAddUpload
+      spyTx.mockImplementationOnce(() => new Promise((r) => { resolveAddUpload = r }))
+      const addProps = { needleSets: sets, comboboxStore: {}, onLearnValues: () => {}, onSuccess: () => {}, onClose: () => {} }
+      const { rerender: rerenderAdd, unmount: unmountAdd } = render(<AddNewNeedleSetModal isOpen {...addProps} />)
+      fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['b'], 'add.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(spyTx).toHaveBeenCalledTimes(1))
+
+      rerenderAdd(<AddNewNeedleSetModal isOpen={false} {...addProps} />)
+      rerenderAdd(<AddNewNeedleSetModal isOpen {...addProps} />)
+      expect(document.querySelector('input[type="file"]')).not.toBeDisabled()
+
+      resolveAddUpload({ imageUrl: 'https://example.com/stale-add.png' })
+      await new Promise((r) => setTimeout(r, 30))
+      expect(mockToast.success).not.toHaveBeenCalledWith(expect.stringContaining('อัปโหลด'), expect.anything())
+      expect(document.querySelector('img[src*="stale-add"]')).toBeNull()
+      unmountAdd()
+
+      // 3. UpdateGradeModal
+      vi.clearAllMocks()
+      let resolveGradeUpload
+      spyTx.mockImplementationOnce(() => new Promise((r) => { resolveGradeUpload = r }))
+      const gradeProps = { currentSet: sets[0], comboboxStore: {}, onLearnValues: () => {}, onSuccess: () => {}, onClose: () => {} }
+      const { rerender: rerenderGrade } = render(<UpdateGradeModal isOpen {...gradeProps} />)
+      fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['c'], 'grade.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(spyTx).toHaveBeenCalledTimes(1))
+
+      rerenderGrade(<UpdateGradeModal isOpen={false} {...gradeProps} />)
+      rerenderGrade(<UpdateGradeModal isOpen {...gradeProps} />)
+      expect(document.querySelector('input[type="file"]')).not.toBeDisabled()
+
+      resolveGradeUpload({ imageUrl: 'https://example.com/stale-grade.png' })
+      await new Promise((r) => setTimeout(r, 30))
+      expect(mockToast.success).not.toHaveBeenCalledWith(expect.stringContaining('อัปโหลด'), expect.anything())
+      expect(document.querySelector('img[src*="stale-grade"]')).toBeNull()
+    } finally {
+      spyTx.mockRestore()
     }
   })
 })

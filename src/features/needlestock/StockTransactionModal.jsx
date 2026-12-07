@@ -116,6 +116,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
   submittingRef.current = submitting
   const onClosePropRef = useRef(onCloseProp)
   onClosePropRef.current = onCloseProp
+  const uploadGenRef = useRef(0)
 
   const onClose = useCallback(() => {
     if (uploadedImagesRef.current.length > 0 && !submittingRef.current) {
@@ -129,9 +130,10 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
     onClosePropRef.current()
   }, [])
   useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
     if (!isOpen) return
     setUploadedImages([])
-    setUploadingImage(false)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const handleKeyDown = (e) => {
@@ -209,10 +211,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
     if (e.target) e.target.value = ''
     if (files.length === 0) return
 
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     let successCount = 0
     try {
       for (const file of files) {
+        if (uploadGenRef.current !== activeGen) return
         const customFileName = formatNeedleStockFileName(activeSet?.setId, movementType, file.name)
         try {
           const res = await uploadMedia(file, {
@@ -220,20 +224,24 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
             fileName: customFileName,
             fallbackToLocal: false,
           })
+          if (uploadGenRef.current !== activeGen) return
           const url = res.imageUrl || res.url
           if (!url) throw new Error('ไม่ได้รับ URL ตอบกลับจาก Google Drive')
           setUploadedImages(prev => [...prev, { url, name: customFileName }])
           successCount++
         } catch (uploadErr) {
+          if (uploadGenRef.current !== activeGen) return
           console.error('[NeedleStock] Upload failed for:', file.name, uploadErr)
-          toast.error('อัปโหลดรูปไม่สำเร็จ', `${file.name}: ${uploadErr.message || 'เชื่อมต่อ Google Drive ขัดข้อง'}`)
+          toast.error('อัปโหลดรูปไม่สำเร็จ', `${file.name}: ${uploadErr?.message || 'เชื่อมต่อ Google Drive ขัดข้อง'}`)
         }
       }
-      if (successCount > 0) {
+      if (uploadGenRef.current === activeGen && successCount > 0) {
         toast.success('อัปโหลดรูปขึ้น Google Drive สำเร็จ', 'อย่าลืมกดปุ่ม "ยืนยันทำรายการ" ด้านล่างเพื่อบันทึกข้อมูลเข้าระบบ')
       }
     } finally {
-      setUploadingImage(false)
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
   }
 

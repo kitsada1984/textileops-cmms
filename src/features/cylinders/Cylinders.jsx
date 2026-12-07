@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   RefreshCw,
   ArrowLeftRight,
@@ -98,6 +98,12 @@ export default function Cylinders() {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const uploadGenRef = useRef(0)
+
+  useEffect(() => {
+    uploadGenRef.current += 1
+    setUploadingImage(false)
+  }, [modal])
   const [swapOpen, setSwapOpen] = useState(false)
   const [swapCfgOpen, setSwapCfgOpen] = useState(false)
   const [openingSwap, setOpeningSwap] = useState(false)
@@ -727,9 +733,11 @@ export default function Cylinders() {
 
   const onPickImageFile = async (file) => {
     if (!file) return
+    const activeGen = uploadGenRef.current
     setUploadingImage(true)
     try {
       const { imageUrl } = await uploadMedia(file, { folderName: CYLINDER_IMAGE_FOLDER })
+      if (uploadGenRef.current !== activeGen) return
       setForm((prev) => ({
         ...prev,
         ImageUrl: imageUrl,
@@ -737,9 +745,14 @@ export default function Cylinders() {
       }))
       toast.success('อัปโหลดรูปสำเร็จ', `บันทึกไว้ในโฟลเดอร์ ${CYLINDER_IMAGE_FOLDER}`)
     } catch (e) {
-      toast.error('อัปโหลดรูปไม่สำเร็จ', e.message)
+      if (uploadGenRef.current === activeGen) {
+        toast.error('อัปโหลดรูปไม่สำเร็จ', e?.message || String(e || ''))
+      }
+    } finally {
+      if (uploadGenRef.current === activeGen) {
+        setUploadingImage(false)
+      }
     }
-    setUploadingImage(false)
   }
 
   const saveWithImageFallback = async (payload) => {
@@ -912,9 +925,10 @@ export default function Cylinders() {
       )
       setModal(false)
     } catch (e) {
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const del = async (id) => {

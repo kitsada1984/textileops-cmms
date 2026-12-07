@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import UsersPage from './Users'
 
@@ -54,5 +54,24 @@ describe('UsersPage username validation', () => {
 
     expect(mockToast.error).toHaveBeenCalledWith('ต้องระบุชื่อผู้ใช้')
     expect(mockSave).not.toHaveBeenCalled()
+  })
+
+  it('unlocks save button cleanly in finally even if save rejects with null error', async () => {
+    mockSave.mockRejectedValueOnce(null)
+    render(<UsersPage />)
+
+    fireEvent.click(screen.getAllByRole('button', { name: /เพิ่มผู้ใช้/ })[0])
+    fireEvent.change(await screen.findByPlaceholderText('เช่น john, tech01'), { target: { value: 'tech_lock_test' } })
+    fireEvent.change(screen.getByPlaceholderText('ระบุรหัสผ่าน'), { target: { value: 'pass1234' } })
+
+    const saveBtn = screen.getByRole('button', { name: 'save' })
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockSave).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'save' })).not.toBeDisabled()
+    })
   })
 })

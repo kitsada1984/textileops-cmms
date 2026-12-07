@@ -1,9 +1,14 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Cylinders from './Cylinders'
+import { uploadMedia } from '../../modules/media'
 
 // Characterization tests (plan Task 1): lock the LIST tab behavior before
 // splitting the main component. Same mock pattern as sibling tab tests.
+
+const { mockToast } = vi.hoisted(() => ({
+  mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'admin' } }),
@@ -18,7 +23,11 @@ vi.mock('../../contexts/DeviceViewContext', () => ({
 }))
 
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+  useToast: () => mockToast,
+}))
+
+vi.mock('../../modules/media', () => ({
+  uploadMedia: vi.fn(),
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
@@ -172,6 +181,54 @@ describe('Cylinders list tab characterization', () => {
           Comment: 'แก้ไขหมายเหตุใหม่',
         })
       )
+    })
+  })
+
+  it('drops stale uploadMedia result and resets uploading state when closing/reopening cylinder modal mid-upload', async () => {
+    let resolveUpload
+    uploadMedia.mockImplementationOnce(() => new Promise((r) => { resolveUpload = r }))
+
+    render(<Cylinders />)
+    await screen.findAllByText('CYL-2026-01')
+
+    fireEvent.click(screen.getByText('cyl_add'))
+    await screen.findByText(/เพิ่มข้อมูลกระบอกใหม่/)
+
+    const fileInput = document.querySelector('input[type="file"]')
+    expect(fileInput).toBeTruthy()
+    fireEvent.change(fileInput, { target: { files: [new File(['a'], 'cyl.png', { type: 'image/png' })] } })
+    await waitFor(() => expect(uploadMedia).toHaveBeenCalledTimes(1))
+
+    // Close modal mid-upload and reopen
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    fireEvent.click(screen.getByText('cyl_add'))
+    await screen.findByText(/เพิ่มข้อมูลกระบอกใหม่/)
+
+    const freshInput = document.querySelector('input[type="file"]')
+    expect(freshInput).not.toBeDisabled()
+
+    resolveUpload({ imageUrl: 'https://example.com/stale-cyl.png' })
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(mockToast.success).not.toHaveBeenCalledWith('อัปโหลดรูปสำเร็จ', expect.anything())
+    expect(screen.queryByText('https://example.com/stale-cyl.png')).toBeNull()
+  })
+
+  it('unlocks Save button in finally when save rejects with null error', async () => {
+    mockSave.mockRejectedValueOnce(null)
+    render(<Cylinders />)
+    await screen.findAllByText('CYL-2026-01')
+
+    fireEvent.click(screen.getAllByRole('button', { name: /แก้ไขข้อมูลกระบอก/i })[0])
+    await screen.findByText(/แก้ไขข้อมูลกระบอก/)
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockSave).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /save/i })).not.toBeDisabled()
     })
   })
 })
