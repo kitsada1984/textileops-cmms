@@ -316,4 +316,70 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(new Date(saved.EndTimestamp).getTime()).toBeGreaterThanOrEqual(new Date(saved.StartTimestamp).getTime())
     expect(saved.WorkingHoursDecimal).toBeGreaterThanOrEqual(0)
   })
+
+  it('start: links the interruption log on the live source job without overwriting concurrent status/technicians', async () => {
+    const staleSource = {
+      id: 'src-live-1',
+      Job_ID: 'JOB-SRC-1',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA, ช่างB',
+      Interruption_Logs: [
+        { id: 'INT-LINK', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const liveSource = {
+      ...staleSource,
+      Status: 'WAITING_TECH',
+      Technicians: 'ช่างB',
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      pendingInterruptionLink: { pulledFromJobId: 'src-live-1', interruptionLogId: 'INT-LINK' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const created = d.saveJob.mock.calls[0][0]
+    expect(workOrderApi.get).toHaveBeenCalledWith('src-live-1')
+    const linked = d.saveJob.mock.calls[1][0]
+    expect(linked.Status).toBe('WAITING_TECH')
+    expect(linked.Technicians).toBe('ช่างB')
+    expect(linked.Interruption_Logs).toHaveLength(1)
+    expect(linked.Interruption_Logs[0].target_job_id).toBe(created.Job_ID)
+    expect(d.setPendingInterruptionLink).toHaveBeenCalledWith(null)
+  })
+
+  it('start: surfaces a toast when linking the interruption log fails instead of swallowing it', async () => {
+    const liveSource = {
+      id: 'src-live-2',
+      Job_ID: 'JOB-SRC-2',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างB',
+      Interruption_Logs: [
+        { id: 'INT-LINK-2', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('link failed'))
+    const d = startDeps({
+      allJobs: [liveSource],
+      workOrderApi,
+      saveJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-live-2', interruptionLogId: 'INT-LINK-2' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.toast.error).toHaveBeenCalledWith('เชื่อมโยงงานแทรกไม่สำเร็จ', 'link failed')
+    // The newly created work order still succeeds and the form resets.
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
+  })
 })

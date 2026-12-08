@@ -1022,8 +1022,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     setReceiving(true)
     const rollbackOps = []
+    const poId = receiveItem.id || receiveItem._id
+    let claimHeld = false
     try {
-      const poId = receiveItem.id || receiveItem._id
+      // Claim the PO before reading/applying anything: a second tab/device must
+      // not be able to apply stock for the same PO concurrently.
+      if (poId && typeof PurchaseOrderAPI?.claimReceive === 'function') {
+        const claim = await PurchaseOrderAPI.claimReceive(poId)
+        claimHeld = Boolean(claim?.claimed)
+      }
+
       const livePO = await resolveLivePO(poId, receiveItem)
       if (!livePO) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
@@ -1085,6 +1093,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setReceiveItem(null)
       await load()
     } catch (e) {
+      if (e?.claimConflict || e?.status === 409) {
+        toast.warning(
+          'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น',
+          'มีผู้ใช้อีกคนกำลังรับสินค้าใบสั่งซื้อนี้อยู่ กรุณารอสักครู่ (ไม่เกิน 5 นาที) แล้วโหลดใหม่เพื่อลองอีกครั้ง'
+        )
+        await load().catch(() => {})
+        return
+      }
       if (rollbackOps.length > 0) {
         await rollbackInventoryOperations({
           sparePartApi: SparePartAPI,
@@ -1095,6 +1111,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       toast.error('เกิดข้อผิดพลาดในการรับสินค้า', e.message)
     } finally {
+      if (claimHeld && poId && typeof PurchaseOrderAPI?.releaseReceive === 'function') {
+        await PurchaseOrderAPI.releaseReceive(poId).catch(() => {})
+      }
       setReceiving(false)
     }
   }

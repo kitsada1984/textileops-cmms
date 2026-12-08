@@ -106,6 +106,28 @@ function isRepairOpenForMc(repair, mcNorm) {
   return rStatus !== 'COMPLETED' && rStatus !== 'CANCELLED' && rStatus !== 'REJECTED'
 }
 
+// Only genuinely open Repair Requests may be matched for an interruption.
+// COMPLETED / CANCELLED / REJECTED records must fall through to the normal
+// assigned-WorkOrder route instead of reopening a finished repair form.
+const OPEN_REPAIR_STATUS_VALUES = new Set(['PENDING', 'APPROVED', 'IN_PROGRESS', 'WAIT_PARTS'])
+
+export function isOpenRepairRequestStatus(status) {
+  const normalized = String(status || '').trim().toUpperCase()
+  if (!normalized) return false
+  return OPEN_REPAIR_STATUS_VALUES.has(normalized) || normalized.startsWith('WAITING_')
+}
+
+function findRepairRequestByRef({ repairRequests = [], reqId = '' } = {}) {
+  const reqNorm = String(reqId || '').trim()
+  if (!reqNorm || !Array.isArray(repairRequests)) return null
+  return repairRequests.find(
+    (r) =>
+      r &&
+      !isDeletedRecord(r) &&
+      (String(r.id ?? '') === reqNorm || String(r.request_no ?? '') === reqNorm)
+  ) || null
+}
+
 /**
  * Matches a non-completed Repair Request record for a given reqId or machine MC.
  */
@@ -117,7 +139,10 @@ export function findMatchingRepairRequest({ repairRequests = [], reqId = '', tar
   return (
     repairRequests.find((r) => {
       if (!r || isDeletedRecord(r)) return false
-      if (reqNorm) return String(r.id) === reqNorm || String(r.request_no) === reqNorm
+      if (reqNorm) {
+        const matchesRef = String(r.id) === reqNorm || String(r.request_no) === reqNorm
+        return matchesRef && isOpenRepairRequestStatus(r.status)
+      }
       return mcNorm ? isRepairOpenForMc(r, mcNorm) : false
     }) || null
   )
@@ -246,6 +271,14 @@ export function resolveInterruptionAcceptAction({
     ? findMatchingRepairRequest({ repairRequests, reqId: ctx.rawReqId, targetMc: ctx.finalMc })
     : null
 
+  // An explicit reqId that resolves to a closed Repair Request is not a valid
+  // interruption target; fall through to the assigned WorkOrder route instead
+  // of reopening the repair form for a finished repair.
+  const explicitReqRecord = String(ctx.rawReqId || '').trim()
+    ? findRepairRequestByRef({ repairRequests, reqId: ctx.rawReqId })
+    : null
+  const explicitReqIsClosed = Boolean(explicitReqRecord) && !isOpenRepairRequestStatus(explicitReqRecord.status)
+
   const effectiveJobType = resolveInterruptionJobType({
     urlJobType: ctx.urlJobType,
     logEntry,
@@ -254,7 +287,9 @@ export function resolveInterruptionAcceptAction({
     matchedRepairRequest: matchedRepair,
   })
 
-  const mustRouteToWorkOrder = hasExplicitWorkOrderTarget && !String(ctx.rawReqId || '').trim()
+  const mustRouteToWorkOrder =
+    explicitReqIsClosed ||
+    (hasExplicitWorkOrderTarget && !String(ctx.rawReqId || '').trim())
   if (mustRouteToWorkOrder || ASSIGNED_WORKORDER_ROUTE_TYPES.has(effectiveJobType)) {
     const woCode = getWorkOrderCode(targetWorkOrder)
     return {

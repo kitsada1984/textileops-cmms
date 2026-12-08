@@ -1,0 +1,197 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import Purchasing from './Purchasing'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+
+// Regression: a second tab/device must not apply stock for a PO whose receive
+// claim is held by another tab. The claim is always released in `finally`.
+
+const { seedOrders, mockState, mockToast } = vi.hoisted(() => ({
+  seedOrders: [
+    {
+      id: 'po-claim',
+      PO_Number: 'PO-2026-CLAIM',
+      Part_Code: 'SP-001',
+      Part_Name_EN: 'Bearing 6204',
+      Qty: 4,
+      Status: 'ORDERED',
+      Location_Store: 'Store',
+      Total_Amount: 400,
+    },
+  ],
+  mockState: {
+    orders: null,
+    parts: [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+    ],
+    save: vi.fn().mockResolvedValue({}),
+    remove: vi.fn().mockResolvedValue({}),
+    load: vi.fn().mockResolvedValue([]),
+    claimReceive: vi.fn(),
+    releaseReceive: vi.fn(),
+  },
+  mockToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    PurchaseOrderAPI: {
+      ...(actual.PurchaseOrderAPI || {}),
+      get: vi.fn().mockImplementation((id) =>
+        (mockState.orders ?? seedOrders).find((o) => (o.id || o._id) === id) || null
+      ),
+      claimReceive: (...args) => mockState.claimReceive(...args),
+      releaseReceive: (...args) => mockState.releaseReceive(...args),
+    },
+    SparePartAPI: {
+      list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
+      update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+      create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
+    },
+    StockTxnAPI: {
+      create: vi.fn().mockResolvedValue({ id: 'txn-1' }),
+    },
+  }
+})
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() }),
+}))
+
+vi.mock('../../contexts/LanguageContext', () => ({
+  useT: () => ({ t: (k) => k }),
+}))
+
+vi.mock('../../components/ui/Toast', () => ({
+  useToast: () => mockToast,
+}))
+
+vi.mock('../../hooks/usePagePerms', () => ({
+  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+}))
+
+vi.mock('../../hooks/useEntity', () => ({
+  default: (apiClient) => {
+    if (apiClient === SparePartAPI) {
+      return {
+        data: mockState.parts,
+        loading: false,
+        load: vi.fn().mockResolvedValue(mockState.parts),
+        save: vi.fn(),
+        remove: vi.fn(),
+      }
+    }
+    return {
+      data: mockState.orders ?? seedOrders,
+      loading: false,
+      load: mockState.load,
+      save: mockState.save,
+      remove: mockState.remove,
+    }
+  },
+}))
+
+vi.mock('../../api/realtimeSync', () => ({
+  useRealtimeTables: () => {},
+}))
+
+vi.mock('../../hooks/useWebBuilderMenu', () => ({
+  default: () => null,
+  useWebBuilderColumn: () => null,
+  useFieldOptions: (route, field, fallback) => fallback,
+}))
+
+async function openQuickReceiveAndConfirm() {
+  render(
+    <MemoryRouter>
+      <Purchasing />
+    </MemoryRouter>
+  )
+  const quickReceiveBtn = await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)')
+  fireEvent.click(quickReceiveBtn)
+  const confirmBtn = await screen.findByRole('button', { name: /ยืนยันรับของ/ })
+  fireEvent.click(confirmBtn)
+}
+
+describe('PO receive claim lock', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockState.orders = null
+    mockState.parts = [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+    ]
+    mockState.claimReceive.mockResolvedValue({ claimed: true, supported: true })
+    mockState.releaseReceive.mockResolvedValue({ released: true, supported: true })
+    window.print = vi.fn()
+    window.confirm = vi.fn().mockReturnValue(true)
+  })
+
+  it('aborts without touching stock when another tab holds the claim', async () => {
+    const conflict = Object.assign(new Error('PO is being received by another user'), {
+      status: 409,
+      claimConflict: true,
+    })
+    mockState.claimReceive.mockRejectedValueOnce(conflict)
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น',
+        expect.stringContaining('5 นาที')
+      )
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(SparePartAPI.create).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    expect(mockState.save).not.toHaveBeenCalled()
+    expect(mockState.releaseReceive).not.toHaveBeenCalled()
+  })
+
+  it('claims before applying stock and releases after a successful receive', async () => {
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
+        'sp-1',
+        expect.objectContaining({ Stock_Qty: 14 })
+      )
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' })
+      )
+      expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
+    })
+
+    const claimOrder = mockState.claimReceive.mock.invocationCallOrder[0]
+    const updateOrder = SparePartAPI.update.mock.invocationCallOrder[0]
+    expect(claimOrder).toBeLessThan(updateOrder)
+  })
+
+  it('releases the claim even when applying stock fails', async () => {
+    SparePartAPI.update.mockRejectedValueOnce(new Error('stock write failed'))
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+      expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
+    })
+  })
+})

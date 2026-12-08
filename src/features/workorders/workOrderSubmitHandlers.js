@@ -18,6 +18,54 @@ import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 // Every free variable of the original closure is an explicit deps field;
 // bodies run at call time exactly as before.
 
+// Link a newly created work order to the interruption log that spawned it.
+// The live source row is re-read first so only `Interruption_Logs` is patched
+// and concurrent status/technician edits are never overwritten.
+async function linkInterruptionTargetJob({
+  pendingInterruptionLink,
+  targetJobId,
+  allJobs = [],
+  workOrderApi = null,
+  saveJob,
+  toast,
+}) {
+  const sourceRef = pendingInterruptionLink?.pulledFromJobId
+  const logId = pendingInterruptionLink?.interruptionLogId
+  if (!sourceRef || !logId) return
+
+  const snapshot = (Array.isArray(allJobs) ? allJobs : []).find(
+    (j) =>
+      String(j?.id ?? '') === String(sourceRef) ||
+      String(j?.Job_ID ?? '') === String(sourceRef) ||
+      String(j?.['Job ID'] ?? '') === String(sourceRef) ||
+      String(j?.WO_ID ?? '') === String(sourceRef)
+  ) || null
+
+  let sourceJob = snapshot
+  if (typeof workOrderApi?.get === 'function') {
+    const liveId = snapshot?.id || sourceRef
+    try {
+      const live = await workOrderApi.get(liveId)
+      if (live) sourceJob = live
+    } catch (err) {
+      console.warn('[startJob] Live interruption source read failed; using snapshot:', err)
+    }
+  }
+  if (!sourceJob) return
+
+  const sourceLogs = getJobInterruptions(sourceJob)
+  if (!sourceLogs.some((entry) => entry && entry.id === logId)) return
+  const linkedLogs = sourceLogs.map((entry) =>
+    entry && entry.id === logId ? { ...entry, target_job_id: targetJobId } : entry
+  )
+
+  try {
+    await saveJob({ ...sourceJob, Interruption_Logs: linkedLogs })
+  } catch (err) {
+    toast.error('เชื่อมโยงงานแทรกไม่สำเร็จ', err.message)
+  }
+}
+
 // Was `const handleStartJob = async (e) => {...}`.
 export async function startJob({
   e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause,
@@ -26,6 +74,7 @@ export async function startJob({
   setComment, setStatus, setCreateModalOpen, toast,
   isWaitingTech = false, setIsWaitingTech = null,
   pendingInterruptionLink = null, setPendingInterruptionLink = null,
+  workOrderApi = null,
 }) {
   e?.preventDefault()
   if (submittingStart) return
@@ -108,20 +157,14 @@ export async function startJob({
 
     await saveJob(payload)
     if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
-      const sourceJob = (Array.isArray(allJobs) ? allJobs : []).find(
-        (j) =>
-          String(j?.id || '') === String(pendingInterruptionLink.pulledFromJobId) ||
-          String(j?.Job_ID || '') === String(pendingInterruptionLink.pulledFromJobId)
-      )
-      if (sourceJob) {
-        const sourceLogs = getJobInterruptions(sourceJob)
-        const linkedLogs = sourceLogs.map((entry) =>
-          entry && entry.id === pendingInterruptionLink.interruptionLogId
-            ? { ...entry, target_job_id: jobId }
-            : entry
-        )
-        await saveJob({ ...sourceJob, Interruption_Logs: linkedLogs }).catch(() => {})
-      }
+      await linkInterruptionTargetJob({
+        pendingInterruptionLink,
+        targetJobId: jobId,
+        allJobs,
+        workOrderApi,
+        saveJob,
+        toast,
+      })
       setPendingInterruptionLink?.(null)
     }
     toast.success('เปิดใบสั่งงานสำเร็จ', `${jobId} (${mc} - ${ki})`)

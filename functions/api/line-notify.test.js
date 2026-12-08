@@ -141,3 +141,190 @@ describe('functions/api/line-notify.js repair_new public guards', () => {
     expect(resViewerRepair.status).toBe(403)
   })
 })
+
+// ── Generic relay target allowlist (organization-configured recipients only) ──
+const TECH_LINE_ID = 'U11111111111111111111111111111111'
+const SUPERVISOR_LINE_ID = 'U22222222222222222222222222222222'
+const KEEPER_LINE_ID = 'U33333333333333333333333333333333'
+const USERS_TABLE_LINE_ID = 'U44444444444444444444444444444444'
+const GROUP_LINE_ID = 'C55555555555555555555555555555555'
+const ARBITRARY_LINE_ID = 'U99999999999999999999999999999999'
+
+const LINE_SETTINGS = {
+  channel_access_token: 'org-line-token',
+  target_group_id: GROUP_LINE_ID,
+  supervisors: [{ name: 'หัวหน้า', user_id: SUPERVISOR_LINE_ID }],
+  technicians: [{ name: 'หนึ่ง', user_id: TECH_LINE_ID }],
+  needle_keepers: [{ name: 'สโตร์', user_id: KEEPER_LINE_ID }],
+}
+
+function makeAllowlistDb({
+  settings = LINE_SETTINGS,
+  liveUser = { role: 'technician', status: 'active' },
+  users = [{ line_user_id: USERS_TABLE_LINE_ID }],
+  repairRow = null,
+  settingsThrow = false,
+} = {}) {
+  return {
+    prepare: vi.fn((sql) => {
+      const first = vi.fn(async () => {
+        if (sql.includes('FROM "repair_requests"')) return repairRow
+        if (sql.includes('FROM users')) return liveUser
+        if (sql.includes('FROM appconfigs')) {
+          if (settingsThrow) throw new Error('appconfigs unavailable')
+          return settings ? { value: JSON.stringify(settings) } : null
+        }
+        return null
+      })
+      const all = vi.fn(async () => {
+        if (sql.includes('FROM users')) return { results: users }
+        return { results: [] }
+      })
+      const run = vi.fn(async () => ({}))
+      return { first, all, run, bind: vi.fn(() => ({ first, all, run })) }
+    }),
+  }
+}
+
+function genericRequest(body, token) {
+  return new Request('https://test/api/line-notify', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      'CF-Connecting-IP': '1.2.3.4',
+    },
+    body: JSON.stringify(body),
+  })
+}
+
+describe('functions/api/line-notify.js generic relay target allowlist', () => {
+  let lineFetch
+
+  beforeEach(() => {
+    lineFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '{}',
+      json: async () => ({}),
+    }))
+    vi.stubGlobal('fetch', lineFetch)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('allows configured technician, group, keeper, supervisor, and users-table targets for a technician', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb() }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const targets = [
+      TECH_LINE_ID,
+      GROUP_LINE_ID,
+      KEEPER_LINE_ID,
+      SUPERVISOR_LINE_ID,
+      USERS_TABLE_LINE_ID,
+    ]
+
+    for (const targetId of targets) {
+      const res = await onRequestPost({
+        request: genericRequest({ type: 'text', targetId, textMessage: 'สวัสดี' }, token),
+        env,
+      })
+      expect(res.status).toBe(200)
+    }
+
+    expect(lineFetch).toHaveBeenCalledTimes(targets.length)
+    const sentTargets = lineFetch.mock.calls.map(([, init]) => JSON.parse(init.body).to)
+    expect(sentTargets).toEqual(targets)
+  })
+
+  it('denies an arbitrary U-target for a technician with 403 and no LINE push', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb() }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'flex', targetId: ARBITRARY_LINE_ID, textMessage: 'spoof' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/Forbidden/)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('allows an admin to send to an arbitrary target', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({ liveUser: { role: 'admin', status: 'active' } }),
+    }
+    const token = await createAuthToken(env, { uid: 'u-admin', role: 'admin' })
+
+    const res = await onRequestPost({
+      request: genericRequest(
+        { type: 'messaging', targetId: ARBITRARY_LINE_ID, messages: [{ type: 'text', text: 'hi' }] },
+        token
+      ),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(JSON.parse(lineFetch.mock.calls[0][1].body).to).toBe(ARBITRARY_LINE_ID)
+  })
+
+  it('fails closed when line_settings cannot be read', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb({ settingsThrow: true }) }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'text', targetId: TECH_LINE_ID, textMessage: 'hi' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when the database binding is unavailable', async () => {
+    const env = { AUTH_SECRET: 'sec' }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'text', targetId: TECH_LINE_ID, textMessage: 'hi' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps repair record verification before dispatch regardless of the generic allowlist', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        repairRow: { id: 'rr-pending', status: 'PENDING' },
+        settings: { ...LINE_SETTINGS, is_enabled: false },
+      }),
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const denied = await onRequestPost({
+      request: genericRequest({ type: 'repair_approve', request: { id: 'rr-pending' } }, token),
+      env,
+    })
+    expect(denied.status).toBe(400)
+
+    env.DB = makeAllowlistDb({
+      repairRow: { id: 'rr-done', status: 'COMPLETED' },
+      settings: { ...LINE_SETTINGS, is_enabled: false },
+    })
+    const verified = await onRequestPost({
+      request: genericRequest({ type: 'repair_complete', request: { id: 'rr-done' } }, token),
+      env,
+    })
+    expect(verified.status).toBe(200)
+    expect((await verified.json()).skipped).toBe(true)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+})

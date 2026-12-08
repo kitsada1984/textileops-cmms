@@ -297,6 +297,15 @@ export async function onRequestGet({ request, env }) {
   }
 }
 
+export async function cleanupExpiredLineAuthRows(db) {
+  if (!db?.prepare) return
+  try {
+    await db
+      .prepare("DELETE FROM appconfigs WHERE (key LIKE 'line_magic_%' OR key LIKE 'line_login_session_%') AND created_at < datetime('now', '-1 day')")
+      .run()
+  } catch {}
+}
+
 export async function onRequestPost({ request, env }) {
   const jsonHeaders = { ...CORS_HEADERS, 'Content-Type': 'application/json' }
   const db = getDb(env)
@@ -308,6 +317,8 @@ export async function onRequestPost({ request, env }) {
       headers: jsonHeaders,
     })
   }
+
+  cleanupExpiredLineAuthRows(db)
 
   try {
     let rawBody = ''

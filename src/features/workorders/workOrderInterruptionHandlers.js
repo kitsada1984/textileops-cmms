@@ -102,6 +102,26 @@ function getInterruptionLockKey(job) {
   return String(job?.id || job?.Job_ID || job?.['Job ID'] || job?.WO_ID || 'unknown')
 }
 
+// Re-read the source work order right before writing so interruption logs,
+// status and technicians are computed from the live row instead of the
+// render snapshot (which may be stale after a concurrent assignment/stop).
+async function readLiveSourceJob({ interruptionJob, workOrderApi }) {
+  const liveId =
+    interruptionJob?.id ||
+    interruptionJob?._id ||
+    interruptionJob?.Job_ID ||
+    interruptionJob?.['Job ID'] ||
+    interruptionJob?.WO_ID
+  if (!liveId || typeof workOrderApi?.get !== 'function') return interruptionJob
+  try {
+    const live = await workOrderApi.get(liveId)
+    return live || interruptionJob
+  } catch (err) {
+    console.warn('[interruption] Live source read failed; falling back to snapshot:', err)
+    return interruptionJob
+  }
+}
+
 export async function startInterruption({
   interruptionJob,
   canEdit = true,
@@ -122,6 +142,7 @@ export async function startInterruption({
   repairsLoaded = null,
   repairRequestApi = null,
   onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!interruptionJob || !canEdit) return
   if (isFinishedStatusValue(interruptionJob.Status || interruptionJob.status)) {
@@ -133,76 +154,82 @@ export async function startInterruption({
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
   inFlightInterruptionOps.add(lockKey)
 
-  const currentLogs = getJobInterruptions(interruptionJob)
-  const techList = Array.isArray(selectedTechs) ? selectedTechs : (selectedTechs ? [selectedTechs] : [])
-
-  const originalTechs = parseJobTechnicians(interruptionJob)
-  const remainingTechs = deductTechnicians(originalTechs, techList)
-  const effectiveNoTech = remainingTechs.length === 0 || Boolean(noTechRemaining)
-
-  const newEntry = {
-    id: targetInfo?.interruptionLogId || `INT-${Date.now()}`,
-    task_name: name,
-    technicians: techList,
-    pulled_techs: techList,
-    original_technicians: originalTechs,
-    remaining_technicians: remainingTechs,
-    no_tech_remaining: effectiveNoTech,
-    start_time: new Date().toISOString(),
-    end_time: null,
-    is_active: true,
-    status: techList.length > 0 ? 'PENDING_ACCEPT' : 'ACCEPTED',
-    accepted_at: techList.length > 0 ? null : new Date().toISOString(),
-    accepted_by: techList.length > 0 ? null : (user?.full_name || user?.username || 'ช่างประจำกะ'),
-    accepted_techs: [],
-    created_by: user?.full_name || user?.username || 'ช่างประจำกะ',
-    target_req_id:
-      targetInfo?.reqId ||
-      (targetJob?.source === 'REPAIR_REQUEST' ? targetJob?.reqId || targetJob?.id : null) ||
-      parseInterruptionTargetFromTitle(name).reqNo ||
-      null,
-    target_serial: targetInfo?.serial || targetJob?.cylinder_serial || null,
-    target_mc:
-      targetInfo?.mc ||
-      targetJob?.mc ||
-      targetJob?.MC ||
-      parseInterruptionTargetFromTitle(name).mc ||
-      null,
-    target_job_id:
-      targetInfo?.targetJobId ||
-      targetJob?.Job_ID ||
-      targetJob?.WO_ID ||
-      (targetJob?.source === 'WORK_ORDER' ? targetJob?.refId : null) ||
-      null,
-    target_job_type: (() => {
-      const rawType = targetInfo?.targetJobType || targetInfo?.jobType || targetJob?.JobType || targetJob?.jobType || null
-      return rawType ? String(rawType).trim().toUpperCase() : null
-    })(),
-  }
-
-  const nowIso = new Date().toISOString()
-  const updatedLogs = [...currentLogs, newEntry]
-  const nextSourceStatus = resolveAutoWaitingStatus({
-    currentStatus: interruptionJob.Status || interruptionJob.status || 'IN_PROGRESS',
-    technicians: remainingTechs,
-  })
-  const sourceHistory = appendStatusHistoryEntry(parseStatusHistory(interruptionJob), nextSourceStatus, {
-    nowIso,
-    techNames: remainingTechs,
-  })
-  const updatedJob = {
-    ...interruptionJob,
-    Status: nextSourceStatus,
-    StatusHistory: sourceHistory,
-    Technicians: remainingTechs.join(', '),
-    ...(interruptionJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
-    Interruption_Logs: updatedLogs,
-  }
-
+  let sourceJob = interruptionJob
   let sourceSaved = false
   let targetSaved = false
   let pendingUpdatedTargetJob = null
   try {
+    sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    if (isFinishedStatusValue(sourceJob.Status || sourceJob.status)) {
+      return toast.warning('ไม่สามารถเริ่มงานแทรกได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+    }
+
+    const currentLogs = getJobInterruptions(sourceJob)
+    const techList = Array.isArray(selectedTechs) ? selectedTechs : (selectedTechs ? [selectedTechs] : [])
+
+    const originalTechs = parseJobTechnicians(sourceJob)
+    const remainingTechs = deductTechnicians(originalTechs, techList)
+    const effectiveNoTech = remainingTechs.length === 0 || Boolean(noTechRemaining)
+
+    const newEntry = {
+      id: targetInfo?.interruptionLogId || `INT-${Date.now()}`,
+      task_name: name,
+      technicians: techList,
+      pulled_techs: techList,
+      original_technicians: originalTechs,
+      remaining_technicians: remainingTechs,
+      no_tech_remaining: effectiveNoTech,
+      start_time: new Date().toISOString(),
+      end_time: null,
+      is_active: true,
+      status: techList.length > 0 ? 'PENDING_ACCEPT' : 'ACCEPTED',
+      accepted_at: techList.length > 0 ? null : new Date().toISOString(),
+      accepted_by: techList.length > 0 ? null : (user?.full_name || user?.username || 'ช่างประจำกะ'),
+      accepted_techs: [],
+      created_by: user?.full_name || user?.username || 'ช่างประจำกะ',
+      target_req_id:
+        targetInfo?.reqId ||
+        (targetJob?.source === 'REPAIR_REQUEST' ? targetJob?.reqId || targetJob?.id : null) ||
+        parseInterruptionTargetFromTitle(name).reqNo ||
+        null,
+      target_serial: targetInfo?.serial || targetJob?.cylinder_serial || null,
+      target_mc:
+        targetInfo?.mc ||
+        targetJob?.mc ||
+        targetJob?.MC ||
+        parseInterruptionTargetFromTitle(name).mc ||
+        null,
+      target_job_id:
+        targetInfo?.targetJobId ||
+        targetJob?.Job_ID ||
+        targetJob?.WO_ID ||
+        (targetJob?.source === 'WORK_ORDER' ? targetJob?.refId : null) ||
+        null,
+      target_job_type: (() => {
+        const rawType = targetInfo?.targetJobType || targetInfo?.jobType || targetJob?.JobType || targetJob?.jobType || null
+        return rawType ? String(rawType).trim().toUpperCase() : null
+      })(),
+    }
+
+    const nowIso = new Date().toISOString()
+    const updatedLogs = [...currentLogs, newEntry]
+    const nextSourceStatus = resolveAutoWaitingStatus({
+      currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
+      technicians: remainingTechs,
+    })
+    const sourceHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextSourceStatus, {
+      nowIso,
+      techNames: remainingTechs,
+    })
+    const updatedJob = {
+      ...sourceJob,
+      Status: nextSourceStatus,
+      StatusHistory: sourceHistory,
+      Technicians: remainingTechs.join(', '),
+      ...(sourceJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
+      Interruption_Logs: updatedLogs,
+    }
+
     await saveJob(updatedJob)
     sourceSaved = true
     setInterruptionJob(updatedJob)
@@ -270,7 +297,7 @@ export async function startInterruption({
             {
               status: 'APPROVED',
               technician_name: assignedTech,
-              approval_notes: `[งานแทรก] ดึงช่าง ${assignedTech} จากเครื่อง ${interruptionJob.MC || '-'}`,
+              approval_notes: `[งานแทรก] ดึงช่าง ${assignedTech} จากเครื่อง ${sourceJob.MC || '-'}`,
               ...(needsApprovalStamp
                 ? {
                     approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
@@ -351,7 +378,7 @@ export async function startInterruption({
     // Push LINE notification directly to pulled technicians (Non-blocking)
     if (techList.length > 0) {
       notifyLineInterruptionAssigned({
-        job: interruptionJob,
+        job: sourceJob,
         logEntry: newEntry,
         pulledTechs: techList,
         extra: { technicians, systemUsers },
@@ -374,8 +401,8 @@ export async function startInterruption({
     }
     if (sourceSaved) {
       try {
-        await saveJob(interruptionJob)
-        setInterruptionJob(interruptionJob)
+        await saveJob(sourceJob)
+        setInterruptionJob(sourceJob)
       } catch (rollbackErr) {
         console.warn('[startInterruption] Rollback source job failed:', rollbackErr)
       }
@@ -512,62 +539,65 @@ export async function stopInterruption({
   repairsLoaded = null,
   repairRequestApi = null,
   onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!interruptionJob || !canEdit) return
   const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   inFlightInterruptionOps.add(lockKey)
-  const currentLogs = getJobInterruptions(interruptionJob)
-  const now = new Date()
-  const nowIso = now.toISOString()
-  let stoppedEntry = null
-
-  const updatedLogs = currentLogs.map((log) => {
-    const isMatch = logId ? log.id === logId : (log.is_active && !log.end_time)
-    if (isMatch) {
-      const start = new Date(log.start_time || log.created_at)
-      const diffMs = Math.max(0, now.getTime() - start.getTime())
-      const duration_minutes = Math.floor(diffMs / (1000 * 60))
-      const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
-      stoppedEntry = {
-        ...log,
-        end_time: nowIso,
-        resumed_at: nowIso,
-        duration_minutes,
-        duration_hours,
-        returned_to_pool: !returnTechsToJob,
-        is_active: false,
-      }
-      return stoppedEntry
-    }
-    return log
-  })
-
-  let updatedJob = { ...interruptionJob, Interruption_Logs: updatedLogs }
-
-  // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
-  if (returnTechsToJob && stoppedEntry?.pulled_techs?.length) {
-    const currentTechs = parseJobTechnicians(interruptionJob)
-    const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
-    const nextStatus = resolveAutoWaitingStatus({
-      currentStatus: interruptionJob.Status || interruptionJob.status || 'IN_PROGRESS',
-      technicians: restoredTechs,
-    })
-    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(interruptionJob), nextStatus, {
-      nowIso,
-      techNames: restoredTechs,
-    })
-    updatedJob = {
-      ...updatedJob,
-      Status: nextStatus,
-      StatusHistory: nextHistory,
-      Technicians: restoredTechs.join(', '),
-      ...(interruptionJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
-    }
-  }
-
+  let sourceJob = interruptionJob
   let sourceSaved = false
   try {
+    sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    const currentLogs = getJobInterruptions(sourceJob)
+    const now = new Date()
+    const nowIso = now.toISOString()
+    let stoppedEntry = null
+
+    const updatedLogs = currentLogs.map((log) => {
+      const isMatch = logId ? log.id === logId : (log.is_active && !log.end_time)
+      if (isMatch) {
+        const start = new Date(log.start_time || log.created_at)
+        const diffMs = Math.max(0, now.getTime() - start.getTime())
+        const duration_minutes = Math.floor(diffMs / (1000 * 60))
+        const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
+        stoppedEntry = {
+          ...log,
+          end_time: nowIso,
+          resumed_at: nowIso,
+          duration_minutes,
+          duration_hours,
+          returned_to_pool: !returnTechsToJob,
+          is_active: false,
+        }
+        return stoppedEntry
+      }
+      return log
+    })
+
+    let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
+
+    // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
+    if (returnTechsToJob && stoppedEntry?.pulled_techs?.length) {
+      const currentTechs = parseJobTechnicians(sourceJob)
+      const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
+      const nextStatus = resolveAutoWaitingStatus({
+        currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
+        technicians: restoredTechs,
+      })
+      const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextStatus, {
+        nowIso,
+        techNames: restoredTechs,
+      })
+      updatedJob = {
+        ...updatedJob,
+        Status: nextStatus,
+        StatusHistory: nextHistory,
+        Technicians: restoredTechs.join(', '),
+        ...(sourceJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
+      }
+    }
+
     await saveJob(updatedJob)
     sourceSaved = true
     setInterruptionJob(updatedJob)
@@ -600,8 +630,8 @@ export async function stopInterruption({
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
     if (sourceSaved) {
-      await saveJob(interruptionJob).catch(() => {})
-      setInterruptionJob(interruptionJob)
+      await saveJob(sourceJob).catch(() => {})
+      setInterruptionJob(sourceJob)
     }
     toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err.message)
   } finally {

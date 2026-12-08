@@ -9,6 +9,70 @@ import {
 import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './d1/rateLimit.js'
 
+function collectLineTargetsFromSettings(settings = {}) {
+  const ids = new Set()
+  const add = (value) => {
+    const id = String(value || '').trim()
+    if (/^[UCR][A-Za-z0-9_-]{8,}$/.test(id)) ids.add(id)
+  }
+  const addEntries = (entries) => {
+    if (!Array.isArray(entries)) return
+    entries.forEach((entry) => {
+      if (!entry) return
+      if (typeof entry === 'string') add(entry)
+      else {
+        add(entry.user_id)
+        add(entry.userId)
+        add(entry.chat_id)
+        add(entry.chatId)
+        add(entry.group_id)
+        add(entry.groupId)
+        add(entry.Line_ID)
+        add(entry.line_user_id)
+      }
+    })
+  }
+  add(settings.target_group_id)
+  add(settings.group_id)
+  add(settings.supervisor_group_id)
+  add(settings.technician_group_id)
+  add(settings.needle_keeper_group_id)
+  add(settings.needle_keeper_user_id)
+  addEntries(settings.supervisors)
+  addEntries(settings.technicians)
+  addEntries(settings.needle_keepers)
+  addEntries(settings.admins)
+  addEntries(settings.groups)
+  return ids
+}
+
+async function resolveAllowedLineTargets(db) {
+  const ids = new Set()
+  if (!db?.prepare) return ids
+  try {
+    const settingsRow = await db.prepare("SELECT value FROM appconfigs WHERE key = 'line_settings' LIMIT 1").first()
+    if (settingsRow?.value) {
+      const settings = JSON.parse(settingsRow.value)
+      collectLineTargetsFromSettings(settings).forEach((id) => ids.add(id))
+    }
+  } catch {}
+  try {
+    const techRow = await db.prepare("SELECT value FROM appconfigs WHERE key = 'technicians' LIMIT 1").first()
+    if (techRow?.value) {
+      const techs = JSON.parse(techRow.value)
+      if (Array.isArray(techs)) collectLineTargetsFromSettings({ technicians: techs }).forEach((id) => ids.add(id))
+    }
+  } catch {}
+  try {
+    const users = await db.prepare("SELECT line_user_id FROM users WHERE line_user_id IS NOT NULL AND line_user_id != ''").all()
+    ;(Array.isArray(users?.results) ? users.results : []).forEach((row) => {
+      const id = String(row?.line_user_id || '').trim()
+      if (/^[UCR][A-Za-z0-9_-]{8,}$/.test(id)) ids.add(id)
+    })
+  } catch {}
+  return ids
+}
+
 async function resolveRepairRecord(db, record = {}) {
   if (!db?.prepare) return null
   const id = record?.id
@@ -235,6 +299,20 @@ export async function onRequestPost(context) {
       notifyToken,   // For legacy LINE Notify fallback
       textMessage,   // Text string for LINE Notify or simple message
     } = body
+
+    if (['flex', 'messaging', 'text'].includes(type) && auth.role !== 'admin') {
+      const target = String(targetId || '').trim()
+      const allowedTargets = await resolveAllowedLineTargets(db)
+      if (!target || !allowedTargets.has(target)) {
+        return new Response(JSON.stringify({
+          ok: false,
+          error: 'Forbidden: target is not an organization LINE recipient',
+        }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
+    }
 
     let activeToken = token || env.LINE_CHANNEL_ACCESS_TOKEN
     let activeNotifyToken = notifyToken || env.LINE_NOTIFY_TOKEN

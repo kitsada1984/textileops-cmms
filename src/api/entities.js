@@ -766,12 +766,112 @@ async function updateSparePartStockCas(options = {}) {
   }
 }
 
+const PO_RECEIVE_CLAIM_ENDPOINT = '/api/d1/po-claim'
+const PO_RECEIVE_CLAIM_UNSUPPORTED_STATUSES = new Set([404, 405, 501])
+
+function poReceiveClaimError(message, { status, claim } = {}) {
+  const err = new Error(message)
+  if (status) err.status = status
+  if (claim !== undefined) err.claim = claim
+  err.claimConflict = status === 409
+  return err
+}
+
+function isPOReceiveClaimUnavailable(status, body) {
+  if (PO_RECEIVE_CLAIM_UNSUPPORTED_STATUSES.has(status)) return true
+  if (status < 500) return false
+  const msg = String(body?.error || '')
+  return /no such table|po_receive_claims|not implemented/i.test(msg)
+}
+
+async function postPOReceiveClaim(poId, action) {
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  const res = await fetch(PO_RECEIVE_CLAIM_ENDPOINT, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ poId, action }),
+  })
+  let body = null
+  try {
+    body = await res.json()
+  } catch {
+    body = null
+  }
+  return { res, body }
+}
+
+/**
+ * Claims a PO for quick receive before any stock is applied.
+ * Returns { claimed, supported }. When the endpoint is not deployed yet the
+ * caller falls back to the previous (unclaimed) path so dev/tests keep working.
+ * A live claim by anyone (including the same user in another tab) throws 409
+ * with `claimConflict = true`.
+ */
+async function claimPurchaseOrderReceive(poId) {
+  const id = String(poId || '').trim()
+  if (!id) return { claimed: false, supported: false }
+
+  let result
+  try {
+    result = await postPOReceiveClaim(id, 'claim')
+  } catch {
+    return { claimed: false, supported: false }
+  }
+
+  const { res, body } = result
+  if (isPOReceiveClaimUnavailable(res.status, body)) {
+    return { claimed: false, supported: false }
+  }
+  if (res.status === 409) {
+    throw poReceiveClaimError(body?.error || 'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น', {
+      status: 409,
+      claim: body?.claim || null,
+    })
+  }
+  if (!res.ok || body?.error) {
+    throw poReceiveClaimError(body?.error || `${res.status} ${res.statusText}`, { status: res.status })
+  }
+  return { claimed: true, supported: true, claim: body?.data || null }
+}
+
+/**
+ * Releases the caller's receive claim. Safe/idempotent: never deletes a claim
+ * held by another user. Falls back silently when the endpoint is unavailable.
+ */
+async function releasePurchaseOrderReceive(poId) {
+  const id = String(poId || '').trim()
+  if (!id) return { released: false, supported: false }
+
+  let result
+  try {
+    result = await postPOReceiveClaim(id, 'release')
+  } catch {
+    return { released: false, supported: false }
+  }
+
+  const { res, body } = result
+  if (isPOReceiveClaimUnavailable(res.status, body)) {
+    return { released: false, supported: false }
+  }
+  if (!res.ok || body?.error) {
+    throw poReceiveClaimError(body?.error || `${res.status} ${res.statusText}`, { status: res.status })
+  }
+  return { released: Boolean(body?.data?.released), supported: true }
+}
+
 export const SparePartAPI = {
   ...createEntityClient('spareparts'),
   updateStockCas: updateSparePartStockCas,
 }
 export const AuditLogAPI        = createEntityClient('auditlogs')
-export const PurchaseOrderAPI   = createEntityClient('purchaseorders')
+export const PurchaseOrderAPI   = {
+  ...createEntityClient('purchaseorders'),
+  claimReceive: claimPurchaseOrderReceive,
+  releaseReceive: releasePurchaseOrderReceive,
+}
 export const StockTxnAPI        = createEntityClient('stocktransactions')
 export const AppConfigAPI       = createEntityClient('appconfigs')
 export const UserAPI            = createEntityClient('users')

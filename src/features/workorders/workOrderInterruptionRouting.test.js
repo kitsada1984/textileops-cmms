@@ -4,6 +4,7 @@ import {
   inferJobTypeFromTaskName,
   extractWorkOrderRefFromTitle,
   findTargetWorkOrderForInterruption,
+  findMatchingRepairRequest,
   resolveInterruptionAcceptAction,
 } from './workOrderInterruptionRouting.js'
 
@@ -202,8 +203,7 @@ describe('workOrderInterruptionRouting', () => {
     })
   })
 
-  describe('Targeted Work Order interruption must not hijack an unrelated RepairRequest', () => {
-    it('routes a targeted REPAIR Work Order to WORKORDER_ASSIGNED and never auto-approves another open RR on the same machine', () => {
+  describe('Targeted Work Order interruption must not hijack an unrelated RepairRequest', () => {    it('routes a targeted REPAIR Work Order to WORKORDER_ASSIGNED and never auto-approves another open RR on the same machine', () => {
       const params = new URLSearchParams({
         action: 'accept_interrupt',
         targetJobId: 'JOB-REP-01',
@@ -268,6 +268,49 @@ describe('workOrderInterruptionRouting', () => {
       expect(res.routeType).toBe('REPAIR_FORM')
       expect(res.reqId).toBe('rr-machine')
       expect(res.shouldAutoApprove).toBe(false)
+    })
+  })
+
+  describe('Explicit reqId only matches open RepairRequests', () => {
+    it('findMatchingRepairRequest ignores COMPLETED / CANCELLED explicit reqIds but keeps open ones', () => {
+      const repairRequests = [
+        { id: 'rr-done', request_no: 'RR202612-0001', status: 'COMPLETED', machine_mc: 'MC-01' },
+        { id: 'rr-cancel', request_no: 'RR202612-0002', status: 'CANCELLED', machine_mc: 'MC-02' },
+        { id: 'rr-wait', request_no: 'RR202612-0003', status: 'WAITING_TECH', machine_mc: 'MC-03' },
+        { id: 'rr-approved', request_no: 'RR202612-0004', status: 'APPROVED', machine_mc: 'MC-04' },
+      ]
+
+      expect(findMatchingRepairRequest({ repairRequests, reqId: 'rr-done' })).toBeNull()
+      expect(findMatchingRepairRequest({ repairRequests, reqId: 'RR202612-0002' })).toBeNull()
+      expect(findMatchingRepairRequest({ repairRequests, reqId: 'rr-wait' })?.id).toBe('rr-wait')
+      expect(findMatchingRepairRequest({ repairRequests, reqId: 'RR202612-0004' })?.id).toBe('rr-approved')
+    })
+
+    it('routes an explicit COMPLETED / CANCELLED reqId to the assigned-WO route instead of the repair form', () => {
+      const repairRequests = [
+        { id: 'rr-done', request_no: 'RR202612-0001', status: 'COMPLETED', machine_mc: 'DP-341M', cylinder_serial: 'CY-1' },
+        { id: 'rr-cancel', request_no: 'RR202612-0002', status: 'CANCELLED', machine_mc: 'DP-341M', cylinder_serial: 'CY-2' },
+      ]
+
+      for (const reqId of ['rr-done', 'RR202612-0002']) {
+        const params = new URLSearchParams({
+          action: 'accept_interrupt',
+          reqId,
+          targetMc: 'DP-341M',
+          jobType: 'REPAIR',
+        })
+        const res = resolveInterruptionAcceptAction({
+          searchParams: params,
+          logEntry: { id: 'INT-CLOSED', task_name: '[งานแทรก] DP-341M: แจ้งซ่อม', target_job_type: 'REPAIR', target_mc: 'DP-341M' },
+          allJobs: [],
+          repairRequests,
+        })
+
+        expect(res.routeType).toBe('WORKORDER_ASSIGNED')
+        expect(res.jobType).toBe('REPAIR')
+        expect(res.shouldAutoApprove).toBeFalsy()
+        expect(res.url).toBeUndefined()
+      }
     })
   })
 })

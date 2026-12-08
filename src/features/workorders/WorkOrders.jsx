@@ -675,6 +675,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       repairsLoaded,
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
+      workOrderApi: WorkOrderAPI,
     })
     setInterruptionTargetInfo(null)
     return startedLogId || null
@@ -697,6 +698,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       repairsLoaded,
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
+      workOrderApi: WorkOrderAPI,
     })
   }
 
@@ -1216,7 +1218,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Start New Job
   const handleStartJob = async (e) => {
-    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink })
+    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink, workOrderApi: WorkOrderAPI })
   }
 
   // Open Complete Modal

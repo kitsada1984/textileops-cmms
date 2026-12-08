@@ -671,4 +671,103 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(repairModule.syncWorkOrderToRepairRequest).not.toHaveBeenCalled()
     expect(dFailBoth.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'rr deleted concurrently')
   })
+
+  it('start: reads the live source job so concurrent technician assignments are preserved', async () => {
+    const staleJob = {
+      ...job,
+      id: 'job-live-start',
+      Job_ID: 'JOB-LIVE-START',
+      Technicians: 'ช่าง1, ช่าง2',
+      Interruption_Logs: [],
+    }
+    const liveJob = {
+      ...staleJob,
+      Technicians: 'ช่าง1, ช่าง2, ช่าง4',
+      Status: 'WAITING_PARTS',
+      Interruption_Logs: [{ id: 'INT-CONCURRENT', task_name: 'งานเดิม', is_active: false, duration_minutes: 5 }],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+    const d = deps({
+      interruptionJob: staleJob,
+      interruptionTaskName: 'งานแทรกใหม่',
+      setInterruptionTaskName: vi.fn(),
+      workOrderApi,
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรกใหม่', selectedTechs: ['ช่าง1'] })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('job-live-start')
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Technicians).toBe('ช่าง2, ช่าง4')
+    expect(saved.Status).toBe('WAITING_PARTS')
+    expect(saved.Interruption_Logs.map((log) => log.id)).toEqual(['INT-CONCURRENT', expect.any(String)])
+    expect(saved.Interruption_Logs[0].duration_minutes).toBe(5)
+    expect(saved.Interruption_Logs[1].pulled_techs).toEqual(['ช่าง1'])
+  })
+
+  it('start: falls back to the render snapshot when the live source read fails', async () => {
+    const workOrderApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+    const d = deps({
+      interruptionTaskName: 'งานแทรกใหม่',
+      setInterruptionTaskName: vi.fn(),
+      workOrderApi,
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรกใหม่', selectedTechs: ['ช่าง1'] })
+
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Technicians).toBe('ช่าง2, ช่าง3')
+    expect(saved.Interruption_Logs).toHaveLength(1)
+  })
+
+  it('stop: reads the live source job so a concurrent assignment and another stopped log are preserved', async () => {
+    const activeA = {
+      id: 'INT-A',
+      task_name: 'งานแทรก A',
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      end_time: null,
+      is_active: true,
+    }
+    const activeB = {
+      id: 'INT-B',
+      task_name: 'งานแทรก B',
+      pulled_techs: ['ช่าง9'],
+      technicians: ['ช่าง9'],
+      start_time: new Date(Date.now() - 120000).toISOString(),
+      end_time: null,
+      is_active: true,
+    }
+    const staleJob = {
+      ...job,
+      id: 'job-live-stop',
+      Job_ID: 'JOB-LIVE-STOP',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง2',
+      Interruption_Logs: [activeA, activeB],
+    }
+    const liveJob = {
+      ...staleJob,
+      Status: 'WAITING_TECH',
+      Technicians: 'ช่าง4',
+      Interruption_Logs: [
+        activeA,
+        { ...activeB, is_active: false, end_time: new Date().toISOString(), duration_minutes: 7 },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+    const d = deps({ interruptionJob: staleJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-A', returnTechsToJob: true })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('job-live-stop')
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Technicians).toBe('ช่าง4, ช่าง1')
+    expect(saved.Status).toBe('IN_PROGRESS')
+    expect(saved.Interruption_Logs[0].is_active).toBe(false)
+    expect(saved.Interruption_Logs[1].is_active).toBe(false)
+    expect(saved.Interruption_Logs[1].duration_minutes).toBe(7)
+  })
 })
