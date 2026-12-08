@@ -22,6 +22,7 @@ import html2canvas from 'html2canvas'
 import gemmaLogo from '../../assets/logo-gemma.png'
 import { openInDesktopPrintWindow } from '../../utils/pdfDesktopViewer'
 import { THAI_MONTHS, getItemDayRange, getStatusMeta, resolveEffectiveActualEnd } from './PMMonthlyScheduleView'
+import { matchesLocation } from './monthlyPlanGenerate'
 import { REPORT_TABLE, buildReportFilename } from '../ui/reportTheme'
 
 export default function PMMonthlyPrintModal({
@@ -73,11 +74,11 @@ export default function PMMonthlyPrintModal({
   const filteredPrintItems = useMemo(() => {
     const rawFilter = String(locationFilter || '').trim()
     if (!rawFilter || rawFilter === 'ALL') return items
-    const allowedLocs = new Set(
-      rawFilter.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
-    )
-    if (allowedLocs.size === 0) return items
-    return items.filter((item) => allowedLocs.has(String(item.location || '').trim().toUpperCase()))
+    const allowedLocs = rawFilter.split(',').map((s) => s.trim()).filter(Boolean)
+    if (allowedLocs.length === 0) return items
+    // Reuse the shared alias-aware matcher so GK1/GMK1 (and other aliases) never
+    // produce an empty printout when the schedule stores the short form.
+    return items.filter((item) => matchesLocation(item.location, allowedLocs))
   }, [items, locationFilter])
 
   // Handlers

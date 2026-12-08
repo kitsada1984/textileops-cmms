@@ -147,7 +147,7 @@ export function MonthlyGenerateModal({ generateModalOpen, setGenerateModalOpen, 
                 <div className="flex items-center justify-between">
                   <span>จำนวนบล็อกแผนงานในเดือนนี้:</span>
                   <span className="font-bold font-mono text-blue-600 dark:text-blue-400">
-                    {`${Math.floor(getMonthlyWorkingDays(selectedYear, selectedMonth).length / genDaysPerMachine)} บล็อก (${genDaysPerMachine} วัน/บล็อก)`}
+                    {`${Math.ceil(getMonthlyWorkingDays(selectedYear, selectedMonth).length / genDaysPerMachine)} บล็อก (${genDaysPerMachine} วัน/บล็อก)`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between pt-1 border-t border-slate-200/80 dark:border-slate-700/80">

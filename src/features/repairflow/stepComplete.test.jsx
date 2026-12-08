@@ -111,7 +111,8 @@ describe('StepComplete characterization', () => {
     })
     expect(completeRepairRequest).toHaveBeenCalledWith(
       'r1',
-      expect.objectContaining({ parts_used: expect.stringContaining('เข็ม') })
+      expect.objectContaining({ parts_used: expect.stringContaining('เข็ม') }),
+      { expectedStatus: 'APPROVED' }
     )
     expect(SparePartAPI.update).not.toHaveBeenCalled()
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
@@ -152,7 +153,8 @@ describe('StepComplete characterization', () => {
     await waitFor(() => {
       expect(completeRepairRequest).toHaveBeenCalledWith(
         'r-dye',
-        expect.objectContaining({ status: 'WAITING_DYE_TEST' })
+        expect.objectContaining({ status: 'WAITING_DYE_TEST' }),
+        { expectedStatus: 'APPROVED' }
       )
     })
   })
@@ -258,7 +260,8 @@ describe('StepComplete characterization', () => {
         expect.objectContaining({
           parts_used: expect.stringContaining('BLT-07'),
           interruption_logs: [expect.objectContaining({ id: 'int-1', is_active: false })],
-        })
+        }),
+        { expectedStatus: 'IN_PROGRESS' }
       )
       expect(WorkOrderAPI.update).toHaveBeenCalledWith(
         'wo-77',

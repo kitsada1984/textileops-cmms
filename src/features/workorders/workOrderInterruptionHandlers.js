@@ -124,6 +124,9 @@ export async function startInterruption({
   onRepairChanged = null,
 }) {
   if (!interruptionJob || !canEdit) return
+  if (isFinishedStatusValue(interruptionJob.Status || interruptionJob.status)) {
+    return toast.warning('ไม่สามารถเริ่มงานแทรกได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+  }
   const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   const name = (taskName || interruptionTaskName || '').trim()
@@ -688,12 +691,22 @@ export async function deleteInterruption({
   onRepairChanged = null,
 }) {
   if (!interruptionJob || !canDelete) return
+  if (logId === undefined || logId === null || logId === '') return
+  const currentLogs = getJobInterruptions(interruptionJob)
+  const matchesEntry = (log, idx) => {
+    if (!log) return false
+    if (String(logId).startsWith('idx:')) return `idx:${idx}` === String(logId)
+    return (
+      (log.id !== undefined && log.id !== null && String(log.id) === String(logId)) ||
+      (log.timestamp !== undefined && log.timestamp !== null && String(log.timestamp) === String(logId))
+    )
+  }
+  const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
+  if (!logToDelete) return
   const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   inFlightInterruptionOps.add(lockKey)
-  const currentLogs = getJobInterruptions(interruptionJob)
-  const logToDelete = currentLogs.find((log) => log.id === logId)
-  const updatedLogs = currentLogs.filter((log) => log.id !== logId)
+  const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
   const updatedJob = { ...interruptionJob, Interruption_Logs: updatedLogs }
 
   try {

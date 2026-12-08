@@ -1070,7 +1070,7 @@ export default function PMMonthlyScheduleView({
       plannedStartDate: defaultBlock.startDate,
       plannedEndDate: defaultBlock.endDate,
       assignedTech: '',
-      workingDays: 3,
+      workingDays: daysPerMachine,
       status: 'SCHEDULED',
     })
     setAddEditModalOpen(true)
@@ -1087,7 +1087,7 @@ export default function PMMonthlyScheduleView({
       plannedStartDate: item.plannedStartDate || '',
       plannedEndDate: item.plannedEndDate || '',
       assignedTech: item.assignedTech || '',
-      workingDays: item.workingDays || 3,
+      workingDays: item.workingDays || daysPerMachine,
       status: item.status || 'SCHEDULED',
     })
     setAddEditModalOpen(true)
@@ -1134,7 +1134,7 @@ export default function PMMonthlyScheduleView({
             plannedStartDate: editItemForm.plannedStartDate,
             plannedEndDate: editItemForm.plannedEndDate,
             assignedTech: editItemForm.assignedTech,
-            workingDays: editItemForm.workingDays || 3,
+            workingDays: editItemForm.workingDays || daysPerMachine,
             status: editItemForm.status,
             isOnTime: nextIsOnTime,
             updatedAt: new Date().toISOString(),
@@ -1157,7 +1157,7 @@ export default function PMMonthlyScheduleView({
         actualTech: '',
         status: editItemForm.status || 'SCHEDULED',
         notes: '',
-        workingDays: editItemForm.workingDays || 3,
+        workingDays: editItemForm.workingDays || daysPerMachine,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }

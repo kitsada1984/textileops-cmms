@@ -27,14 +27,38 @@ export function resolveDailyLogJob(allJobs, dailyLogJob) {
   )
 }
 
+function haveSameTechnicians(left = [], right = []) {
+  if (left.length !== right.length) return false
+  const a = [...left].sort()
+  const b = [...right].sort()
+  return a.every((name, idx) => name === b[idx])
+}
+
 function buildDailyLogSavePayload({
-  currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
+  currentJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
 }) {
   const existingLogs = getJobDailyLogs(currentJob)
-  const validSelectedTechs = parseAssignedTechList(dailyLogTechs)
   const currentMeta = getWorkOrderStatusMeta(currentJob.Status)
-  const requestedMeta = getWorkOrderStatusMeta(dailyLogStatus || currentJob.Status || 'IN_PROGRESS')
-  const effectiveTechs = Array.isArray(dailyLogTechs) ? validSelectedTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  const liveTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+
+  // The modal captured technicians/status when it opened. If the user did not
+  // change them, keep the live job values so a concurrent assignment/reassignment
+  // is never reverted by an unrelated daily-log save.
+  const snapshotTechs = dailyLogJob
+    ? parseAssignedTechList(dailyLogJob.Technicians || dailyLogJob.Tech || '')
+    : liveTechs
+  const selectedTechs = Array.isArray(dailyLogTechs)
+    ? parseAssignedTechList(dailyLogTechs)
+    : liveTechs
+  const userEditedTechs = Array.isArray(dailyLogTechs) && !haveSameTechnicians(selectedTechs, snapshotTechs)
+  const effectiveTechs = userEditedTechs ? selectedTechs : liveTechs
+
+  const snapshotMeta = dailyLogJob ? getWorkOrderStatusMeta(dailyLogJob.Status) : currentMeta
+  const requestedMetaRaw = getWorkOrderStatusMeta(
+    dailyLogStatus || snapshotMeta.value || currentJob.Status || 'IN_PROGRESS'
+  )
+  const userEditedStatus = Boolean(dailyLogStatus) && requestedMetaRaw.value !== snapshotMeta.value
+  const requestedMeta = userEditedStatus ? requestedMetaRaw : currentMeta
   const resolvedStatus = resolveAutoWaitingStatus({
     currentStatus: requestedMeta.value,
     technicians: effectiveTechs,
@@ -127,7 +151,7 @@ export async function saveDailyLog({
   }
   const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
   const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
-    currentJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
+    currentJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
   })
   if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(currentJob, user)) {
     toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(currentJob, user))

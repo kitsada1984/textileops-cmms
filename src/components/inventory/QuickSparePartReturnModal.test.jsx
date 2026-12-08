@@ -9,6 +9,8 @@ vi.mock('../../api/entities', () => ({
   },
   SparePartAPI: {
     update: vi.fn().mockResolvedValue({ id: 'sp-1', Stock_Qty: 12 }),
+    updateStockCas: vi.fn(),
+    get: vi.fn(),
   },
   StockTxnAPI: {
     create: vi.fn().mockResolvedValue({ id: 'txn-1', TXN_Type: 'RETURN' }),
@@ -47,6 +49,14 @@ describe('QuickSparePartReturnModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    SparePartAPI.get.mockResolvedValue({ ...samplePart })
+    SparePartAPI.updateStockCas.mockImplementation(async ({ id, expectedStock, nextStock, status, part }) => ({
+      data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+      previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+      expectedStock,
+      nextStock,
+      retried: false,
+    }))
   })
 
   it('renders return modal with part details and projected stock correctly', () => {
@@ -105,10 +115,11 @@ describe('QuickSparePartReturnModal', () => {
     fireEvent.click(submitBtn)
 
     await waitFor(() => {
-      // Check SparePartAPI.update called with new stock (10 + 2 = 12)
-      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({
-        Stock_Qty: 12,
-        Status: 'IN_STOCK',
+      // Atomic CAS computes 10 + 2 = 12 from the live stock snapshot
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'sp-1',
+        expectedStock: 10,
+        nextStock: 12,
       }))
 
       // Check StockTxnAPI.create called with TXN_Type: 'RETURN'
@@ -147,13 +158,10 @@ describe('QuickSparePartReturnModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /ยืนยันคืนเข้าสต็อก/ }))
 
     await waitFor(() => {
-      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
-        1,
-        'sp-1',
-        expect.objectContaining({ Stock_Qty: 12 })
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 12 })
       )
-      expect(SparePartAPI.update).toHaveBeenNthCalledWith(
-        2,
+      expect(SparePartAPI.update).toHaveBeenCalledWith(
         'sp-1',
         expect.objectContaining({ Stock_Qty: 10 })
       )

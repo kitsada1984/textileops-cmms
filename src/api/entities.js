@@ -1,5 +1,7 @@
 import { createEntityClient } from './supabaseClient'
-import { db } from './dbClient'
+import { db, getActiveDbProvider } from './dbClient'
+import { getAuthToken } from './d1Client'
+import { toNumber } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
@@ -619,7 +621,155 @@ export const NeedleConditionAPI = {
 }
 
 export const ChecklistConfigAPI = createEntityClient('checklist_configs')
-export const SparePartAPI       = createEntityClient('spareparts')
+
+const STOCK_CAS_ENDPOINT = '/api/d1/stock-cas'
+
+async function readStockCasJson(res) {
+  try {
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+function stockCasError(message, { status, current, stale = false } = {}) {
+  const err = new Error(message)
+  if (status) err.status = status
+  if (current !== undefined) err.current = current
+  if (stale) err.stale = true
+  return err
+}
+
+async function postStockCasAttempt({ id, expectedStock, nextStock, status, fields }) {
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  const payload = { id, expectedStock, stockQty: nextStock, status }
+  if (fields && Object.keys(fields).length > 0) payload.fields = fields
+
+  const res = await fetch(STOCK_CAS_ENDPOINT, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  const body = await readStockCasJson(res)
+
+  if (res.status === 409) {
+    return { conflict: true, current: body?.current || null, error: body?.error || '' }
+  }
+  if (!res.ok || body?.error) {
+    throw stockCasError(body?.error || `${res.status} ${res.statusText}`, {
+      status: res.status,
+      current: body?.current,
+    })
+  }
+  return { conflict: false, data: body?.data ?? null }
+}
+
+/**
+ * Atomic conditional stock update for spareparts.
+ *
+ * The caller passes the stock it computed from (expectedStock) and the desired
+ * stock (nextStock). If another client changed the row in between, the server
+ * returns 409, this helper re-reads the live part, asks `recompute(live)` for a
+ * new expected/next pair, and retries exactly once. If the retry also loses (or
+ * the recompute throws, e.g. insufficient stock), the error is surfaced instead
+ * of overwriting the concurrent writer.
+ *
+ * Returns { data, previousPart, expectedStock, nextStock, retried }.
+ */
+async function updateSparePartStockCas(options = {}) {
+  const id = String(options.id || '').trim()
+  if (!id) throw stockCasError('ต้องระบุรหัสอะไหล่สำหรับปรับสต็อก', { status: 400 })
+
+  let expectedStock = toNumber(options.expectedStock)
+  let nextStock = toNumber(options.nextStock)
+  let status = String(options.status || '').trim()
+  const partSnapshot = options.part || null
+  const recompute = typeof options.recompute === 'function' ? options.recompute : null
+  let fields = options.fields && typeof options.fields === 'object' ? { ...options.fields } : null
+
+  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
+    throw stockCasError('จำนวนสต็อกสำหรับปรับไม่ถูกต้อง', { status: 400 })
+  }
+  if (!status) throw stockCasError('ต้องระบุสถานะสต็อก', { status: 400 })
+
+  // Supabase remains a development-only fallback; production is D1 and uses CAS.
+  if (getActiveDbProvider() !== 'd1') {
+    const saved = await SparePartAPI.update(id, {
+      ...(partSnapshot || {}),
+      ...(fields || {}),
+      Stock_Qty: nextStock,
+      Status: status,
+    })
+    return {
+      data: saved,
+      previousPart: { ...(partSnapshot || saved || { id }), id, Stock_Qty: expectedStock },
+      expectedStock,
+      nextStock,
+      retried: false,
+    }
+  }
+
+  let attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields })
+  let retried = false
+  let previousPart = { ...(partSnapshot || {}), id, Stock_Qty: expectedStock }
+
+  if (attempt.conflict) {
+    retried = true
+    let live
+    try {
+      live = await SparePartAPI.get(id)
+    } catch {
+      live = null
+    }
+    if (!live) {
+      throw stockCasError(`ไม่พบข้อมูลอะไหล่ ${id} ในระบบ (อาจถูกลบไปแล้ว)`, {
+        status: 404,
+        stale: true,
+      })
+    }
+    if (!recompute) {
+      throw stockCasError(
+        `สต็อกถูกแก้ไขโดยผู้ใช้อื่น (ล่าสุด ${toNumber(live.Stock_Qty)}${live.Unit ? ` ${live.Unit}` : ''}) กรุณาตรวจสอบแล้วลองใหม่`,
+        { status: 409, current: live, stale: true }
+      )
+    }
+
+    const rec = recompute(live) || {}
+    expectedStock = toNumber(rec.expectedStock ?? live.Stock_Qty)
+    nextStock = toNumber(rec.nextStock ?? expectedStock)
+    status = String(rec.status || status).trim()
+    if (rec.fields && typeof rec.fields === 'object') fields = { ...rec.fields }
+    previousPart = { ...live, id, Stock_Qty: expectedStock }
+
+    if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
+      throw stockCasError('จำนวนสต็อกหลังคำนวณใหม่ไม่ถูกต้อง', { status: 409, current: live, stale: true })
+    }
+
+    attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields })
+    if (attempt.conflict) {
+      throw stockCasError(
+        `สต็อกถูกแก้ไขซ้ำระหว่างบันทึก (ล่าสุด ${toNumber(attempt.current?.Stock_Qty ?? live.Stock_Qty)}) กรุณาลองใหม่อีกครั้ง`,
+        { status: 409, current: attempt.current || live, stale: true }
+      )
+    }
+  }
+
+  return {
+    data: attempt.data,
+    previousPart,
+    expectedStock,
+    nextStock,
+    retried,
+  }
+}
+
+export const SparePartAPI = {
+  ...createEntityClient('spareparts'),
+  updateStockCas: updateSparePartStockCas,
+}
 export const AuditLogAPI        = createEntityClient('auditlogs')
 export const PurchaseOrderAPI   = createEntityClient('purchaseorders')
 export const StockTxnAPI        = createEntityClient('stocktransactions')
@@ -1026,9 +1176,10 @@ export const NeedleHistoryAPI = {
       Tracks_Requested: norm.tracksRequested,
     }
 
+    let insertedToTable = false
     try {
       const res = await db.from('needle_history_logs').insert([payload])
-      assertCloudMutationResult(res, { allowSchemaFallback: false })
+      insertedToTable = assertCloudMutationResult(res, { allowSchemaFallback: false }) === true
     } catch (e) {
       if (isMissingSchemaOrTableError(e)) {
         try {
@@ -1053,7 +1204,7 @@ export const NeedleHistoryAPI = {
             Stock_Detail: norm.stockDetail,
           }
           const coreRes = await db.from('needle_history_logs').insert([corePayload])
-          assertCloudMutationResult(coreRes, { allowSchemaFallback: true })
+          insertedToTable = assertCloudMutationResult(coreRes, { allowSchemaFallback: true }) === true
         } catch (fallbackErr) {
           rethrowUnlessSchemaFallback(fallbackErr, true)
           console.warn('[NeedleHistoryAPI] Fallback core insert failed:', fallbackErr)
@@ -1064,14 +1215,50 @@ export const NeedleHistoryAPI = {
       }
     }
 
-    const currentLogs = await NeedleHistoryAPI.list()
-    const updated = [norm, ...currentLogs.filter((l) => l.id !== norm.id && l.logId !== norm.id)]
-    try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
-    await saveSystemConfig('needle_history_logs', updated, {
-      legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
-      localCacheKey: 'textileops_tbl_needle_history_logs',
-    })
-    return norm
+    let previousLocalCache = null
+    try {
+      previousLocalCache = typeof localStorage !== 'undefined'
+        ? localStorage.getItem('textileops_tbl_needle_history_logs')
+        : null
+    } catch {}
+
+    try {
+      const currentLogs = await NeedleHistoryAPI.list()
+      const updated = [norm, ...currentLogs.filter((l) => l.id !== norm.id && l.logId !== norm.id)]
+      try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
+      await saveSystemConfig('needle_history_logs', updated, {
+        legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
+        localCacheKey: 'textileops_tbl_needle_history_logs',
+      })
+      return norm
+    } catch (postInsertErr) {
+      // The history row is inserted before the appconfig/local mirror. If that
+      // mirror write fails, callers roll back the needle set — so the ledger
+      // row must be removed too or it becomes an orphan.
+      let rollbackFailed = false
+      if (insertedToTable) {
+        try {
+          const rollbackRes = await db.from('needle_history_logs').delete().eq('id', norm.id)
+          assertCloudMutationResult(rollbackRes, { allowSchemaFallback: true })
+        } catch (rollbackErr) {
+          rollbackFailed = true
+          console.warn('[NeedleHistoryAPI] Failed to roll back inserted history row:', rollbackErr)
+        }
+      }
+
+      try {
+        if (previousLocalCache === null) {
+          localStorage.removeItem('textileops_tbl_needle_history_logs')
+        } else {
+          localStorage.setItem('textileops_tbl_needle_history_logs', previousLocalCache)
+        }
+      } catch {}
+
+      if (rollbackFailed && postInsertErr && typeof postInsertErr === 'object') {
+        try { postInsertErr.orphanHistoryLogId = norm.id } catch {}
+      }
+      throw postInsertErr
+    }
   },
   deleteManyByIds: async (ids = []) => {
     const idSet = new Set((Array.isArray(ids) ? ids : []).filter(Boolean))
@@ -1242,6 +1429,56 @@ export function formatMinutesToThai(totalMinutes = 0) {
   if (hours > 0) parts.push(`${hours} ชม.`)
   if (minutes > 0 || hours === 0) parts.push(`${minutes} นาที`)
   return parts.join(' ')
+}
+
+/**
+ * Calculates only the in-shift overlap of interruption logs. Net working time
+ * must not be reduced by interruptions that occurred outside the 08:00-20:00
+ * shift or on Sunday; those periods are already excluded from working time.
+ */
+export function calculateShiftInterruptionMinutes(
+  interruptionLogs = [],
+  jobStart,
+  jobEnd,
+  shiftStartHour = 8,
+  shiftEndHour = 20,
+  excludeSunday = true
+) {
+  let logs = interruptionLogs
+  if (typeof logs === 'string') {
+    try { logs = JSON.parse(logs) } catch { logs = [] }
+  }
+  if (!Array.isArray(logs) || logs.length === 0) return 0
+  const jobStartMs = new Date(jobStart).getTime()
+  const jobEndMs = new Date(jobEnd).getTime()
+  if (!Number.isFinite(jobStartMs) || !Number.isFinite(jobEndMs) || jobEndMs <= jobStartMs) return 0
+
+  let totalMinutes = 0
+  logs.forEach((log) => {
+    if (!log) return
+    const startMs = new Date(log.start_time || log.StartTime || log.created_at || '').getTime()
+    if (!Number.isFinite(startMs)) return
+    const explicitEnd = log.end_time || log.EndTime
+    let endMs = explicitEnd ? new Date(explicitEnd).getTime() : NaN
+    if (!Number.isFinite(endMs)) {
+      const durationMinutes = Number(log.duration_minutes) || (Number(log.duration_hours) * 60) || 0
+      if (durationMinutes > 0) endMs = startMs + durationMinutes * 60000
+      else if (log.is_active === true) endMs = Date.now()
+    }
+    if (!Number.isFinite(endMs) || endMs <= startMs) return
+
+    const clippedStart = new Date(Math.max(jobStartMs, startMs))
+    const clippedEnd = new Date(Math.min(jobEndMs, endMs))
+    if (clippedEnd <= clippedStart) return
+    totalMinutes += calculateShiftWorkingMinutes(
+      clippedStart,
+      clippedEnd,
+      shiftStartHour,
+      shiftEndHour,
+      excludeSunday
+    )
+  })
+  return totalMinutes
 }
 
 /**
@@ -1478,9 +1715,17 @@ export function calculateDuration(
 
   // 4. Interruption / Lost Time deduction
   const { totalMinutes: lostMinutes, lostHoursDecimal, lostDurationText, activeLog } = calculateInterruptionTotal(interruptionLogs)
+  const lostShiftMinutes = calculateShiftInterruptionMinutes(
+    interruptionLogs,
+    start,
+    end,
+    shiftStartHour,
+    shiftEndHour,
+    excludeSunday
+  )
 
-  // 5. Net working time = workingShiftMinutes - lostMinutes
-  const netMinutes = Math.max(0, workingShiftMinutes - lostMinutes)
+  // 5. Net working time = in-shift work minus only in-shift interruptions
+  const netMinutes = Math.max(0, workingShiftMinutes - lostShiftMinutes)
   const netHoursDecimal = Math.round((netMinutes / 60) * 100) / 100
   const netDurationText = formatMinutesToThai(netMinutes)
 

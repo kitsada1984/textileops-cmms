@@ -113,23 +113,35 @@ export default function QuickSparePartReturnModal({
       const latestNextStock = latestStock + returnQty
       const nextStatus = getPartStockStatus(latestNextStock, latestPart?.Min_Qty ?? part.Min_Qty)
 
-      // 1. Update SparePart stock
-      await SparePartAPI.update(targetPartId, {
-        ...latestPart,
-        Stock_Qty: latestNextStock,
-        Status: nextStatus,
+      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      const cas = await SparePartAPI.updateStockCas({
+        id: targetPartId,
+        part: latestPart,
+        expectedStock: latestStock,
+        nextStock: latestNextStock,
+        status: nextStatus,
+        recompute: (livePart) => {
+          const retryExpected = toNumber(livePart?.Stock_Qty)
+          const retryNext = retryExpected + returnQty
+          return {
+            expectedStock: retryExpected,
+            nextStock: retryNext,
+            status: getPartStockStatus(retryNext, livePart?.Min_Qty ?? part.Min_Qty),
+          }
+        },
       })
-      updatedPartSnapshot = { ...latestPart, id: targetPartId }
+      updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
+      const partForTxn = cas.data || latestPart
 
       // 2. Record Stock Transaction (RETURN)
       const dateObj = new Date()
       const txnPayload = buildStockTxnRecord({
         txnType: 'RETURN',
-        part: latestPart,
+        part: partForTxn,
         partId: targetPartId,
-        qtyBefore: latestStock,
+        qtyBefore: cas.expectedStock,
         qtyChange: returnQty,
-        qtyAfter: latestNextStock,
+        qtyAfter: cas.nextStock,
         reference: reference.trim() || 'คืนอะไหล่',
         referenceType: 'MANUAL',
         performedBy: performedBy.trim() || user?.name || user?.username || 'ผู้คืน',
@@ -141,9 +153,9 @@ export default function QuickSparePartReturnModal({
 
       toast.success(
         'คืนอะไหล่สำเร็จ',
-        `คืน ${part.Part_Code} จำนวน ${returnQty} ${part.Unit || ''} เข้าคลัง ${part.Location_Store || 'หลัก'} ยอดใหม่: ${latestNextStock}`
+        `คืน ${part.Part_Code} จำนวน ${returnQty} ${part.Unit || ''} เข้าคลัง ${part.Location_Store || 'หลัก'} ยอดใหม่: ${cas.nextStock}`
       )
-      onSuccess?.({ partId: targetPartId, nextStock: latestNextStock, txn: txnPayload })
+      onSuccess?.({ partId: targetPartId, nextStock: cas.nextStock, txn: txnPayload })
       onClose()
     } catch (err) {
       if (updatedPartSnapshot) {

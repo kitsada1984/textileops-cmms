@@ -6,6 +6,8 @@ import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 vi.mock('../../api/entities', () => ({
   SparePartAPI: {
     update: vi.fn().mockResolvedValue({ id: 'sp-1', Stock_Qty: 3 }),
+    updateStockCas: vi.fn(),
+    get: vi.fn(),
   },
   StockTxnAPI: {
     create: vi.fn().mockResolvedValue({ id: 'txn-1', TXN_Type: 'ADJUST' }),
@@ -57,6 +59,14 @@ describe('QuickSparePartStockModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    SparePartAPI.get.mockResolvedValue(currentPart)
+    SparePartAPI.updateStockCas.mockImplementation(async ({ id, expectedStock, nextStock, status, part }) => ({
+      data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+      previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+      expectedStock,
+      nextStock,
+      retried: false,
+    }))
   })
 
   it('renders multi-warehouse stock calculation and health gauge', () => {
@@ -111,7 +121,7 @@ describe('QuickSparePartStockModal', () => {
     expect(onReorder).toHaveBeenCalledWith(currentPart)
   })
 
-  it('handles matched physical count without stock adjustment (confirming accuracy)', () => {
+  it('handles matched physical count without stock adjustment (confirming accuracy)', async () => {
     const onClose = vi.fn()
     render(
       <QuickSparePartStockModal
@@ -128,13 +138,54 @@ describe('QuickSparePartStockModal', () => {
     const confirmBtn = screen.getByRole('button', { name: /ยืนยันยอดสต็อกถูกต้อง/ })
     fireEvent.click(confirmBtn)
 
-    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(mockToast.info).toHaveBeenCalledWith(
+        'ยอดสต็อกถูกต้อง',
+        expect.stringContaining('SP-201 ยอดในระบบตรงกับสต็อกจริง (5 ลูก)')
+      )
+    })
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
-    expect(mockToast.info).toHaveBeenCalledWith(
-      'ยอดสต็อกถูกต้อง',
-      expect.stringContaining('SP-201 ยอดในระบบตรงกับสต็อกจริง (5 ลูก)')
-    )
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('re-reads live stock before closing a stale "matches system" audit', async () => {
+    SparePartAPI.get.mockResolvedValueOnce({ ...currentPart, Stock_Qty: 3 })
+    const onClose = vi.fn()
+    const onSuccess = vi.fn()
+
+    render(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={currentPart}
+        allPartsData={allParts}
+        onSuccess={onSuccess}
+      />
+    )
+
+    // Stale prop says 5 = counted, but the live row is 3. The submit must
+    // re-read before deciding there is nothing to adjust.
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยอดสต็อกถูกต้อง/ }))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'sp-1',
+        expectedStock: 3,
+        nextStock: 5,
+      }))
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+        TXN_Type: 'ADJUST',
+        Qty_Before: 3,
+        Qty_Change: 2,
+        Qty_After: 5,
+      }))
+      expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({
+        partId: 'sp-1',
+        nextStock: 5,
+      }))
+      expect(onClose).toHaveBeenCalled()
+    })
   })
 
   it('submits physical stock adjustment when deficit (countedStock < currentStock)', async () => {
@@ -167,9 +218,11 @@ describe('QuickSparePartStockModal', () => {
     fireEvent.click(submitBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({
-        Stock_Qty: 3,
-        Status: 'LOW_STOCK', // 3 <= minStock (4)
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'sp-1',
+        expectedStock: 5,
+        nextStock: 3,
+        status: 'LOW_STOCK', // 3 <= minStock (4)
       }))
 
       expect(StockTxnAPI.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -222,9 +275,11 @@ describe('QuickSparePartStockModal', () => {
     fireEvent.click(submitBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.update).toHaveBeenCalledWith('sp-1', expect.objectContaining({
-        Stock_Qty: 8,
-        Status: 'IN_STOCK', // 8 > minStock (4)
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'sp-1',
+        expectedStock: 5,
+        nextStock: 8,
+        status: 'IN_STOCK', // 8 > minStock (4)
       }))
 
       expect(StockTxnAPI.create).toHaveBeenCalledWith(expect.objectContaining({

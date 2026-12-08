@@ -258,6 +258,7 @@ export function getPMCycleValue(row) {
 const SYNTHETIC_PM_FIELDS = [
   '__hasPMPlan',
   '__latestCenterCheck',
+  '__effectiveStatus',
   'Countdown_Days',
   'PM_Type_DB',
   'PM_Cycle_Select',
@@ -377,4 +378,65 @@ export function resolvePmEffectiveStatus(plan, todayStr = format(new Date(), 'yy
     return 'OVERDUE'
   }
   return rawStatus
+}
+
+/**
+ * Adds the derived display status without mutating the stored row. `Status`
+ * stays exactly as persisted; `__effectiveStatus` is UI-only and stripped
+ * before a save.
+ */
+export function withPmEffectiveStatus(rows = [], todayStr = format(new Date(), 'yyyy-MM-dd')) {
+  return (Array.isArray(rows) ? rows : []).map((row) => ({
+    ...row,
+    __effectiveStatus: resolvePmEffectiveStatus(row, todayStr),
+  }))
+}
+
+/** Filter matcher for the derived PM status (OVERDUE included). */
+export function matchesPmStatusFilter(row, value) {
+  if (!value || (Array.isArray(value) && value.length === 0) || value === 'ALL') return true
+  const effective = String(row?.__effectiveStatus || resolvePmEffectiveStatus(row)).trim().toUpperCase()
+  const list = Array.isArray(value) ? value : [value]
+  return list.some((v) => effective === String(v).trim().toUpperCase())
+}
+
+/** Picks the PM plan a center-check belongs to: exact Machine_KI first, Machine_MC only as fallback. */
+export function pickCenterCheckPMPlan(plans = [], { mc = '', serial = '', machineType = 'Single' } = {}) {
+  const normalizeCode = (val) => String(val || '').toUpperCase().replace(/\s+/g, '').replace(/-/g, '').trim()
+  const normalizeS = (val) => String(val || '').toUpperCase().replace(/\s+/g, '').trim()
+  const normalizePlanType = (val) => {
+    const t = String(val || '').trim().toLowerCase()
+    if (t.startsWith('d') || t === 'double jersey') return 'Double'
+    if (t.startsWith('s') || t === 'single jersey') return 'Single'
+    return '' // legacy plan without a type — still matchable
+  }
+
+  const targetMc = String(mc || '').trim()
+  const targetSerial = String(serial || '').trim()
+  const type = String(machineType || 'Single').trim()
+
+  let best = null
+  let bestScore = -1
+
+  for (const plan of Array.isArray(plans) ? plans : []) {
+    const serialMatch = targetSerial && normalizeS(plan.Machine_KI) === normalizeS(targetSerial)
+    const mcMatch = targetMc && normalizeCode(plan.Machine_MC) === normalizeCode(targetMc)
+    if (!serialMatch && !mcMatch) continue
+
+    const planType = normalizePlanType(plan.Type)
+    if (planType && planType !== type) continue
+
+    const score =
+      (serialMatch ? 8 : 0) +
+      (mcMatch ? 4 : 0) +
+      (planType === type ? 2 : 0) +
+      (!planType ? 1 : 0)
+
+    if (score > bestScore) {
+      best = plan
+      bestScore = score
+    }
+  }
+
+  return best
 }

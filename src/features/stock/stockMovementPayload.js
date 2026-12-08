@@ -79,16 +79,14 @@ export function buildSparePartPayloadFromMovement(
 
 export function resolveStockTxnTargetPart(allParts, txnRow = {}, { strictLocation = false } = {}) {
   const list = Array.isArray(allParts) ? allParts : []
-  const wantedCode = String(txnRow?.Part_Code || '').trim().toLowerCase()
   const targetLoc = normalizeWarehouseName(txnRow?.Location_Store).toLowerCase()
 
+  // The ledger row's Part_ID is the strongest identity link. A part may have
+  // been moved to another warehouse after the transaction was recorded, so the
+  // stored Location_Store must not disqualify a live Part_ID match.
   if (txnRow?.Part_ID) {
     const byId = list.find((p) => String(p.id || p._id) === String(txnRow.Part_ID))
-    if (byId) {
-      const sameCode = !wantedCode || String(byId.Part_Code || '').trim().toLowerCase() === wantedCode
-      const sameLoc = !strictLocation || !targetLoc || normalizeWarehouseName(byId.Location_Store).toLowerCase() === targetLoc
-      if (sameCode && sameLoc) return byId
-    }
+    if (byId) return byId
   }
 
   return findExistingSparePart(list, txnRow?.Part_Code, targetLoc, { strictLocation })
@@ -113,7 +111,11 @@ function planSamePartEdit({ targetPart, nextForm, originalTxn, prevDelta, nextDe
   })
   const partId = targetPart.id || targetPart._id
   const logicalBefore = toNumber(targetPart.Stock_Qty) - prevDelta
-  const partUpdates = [{ id: partId, payload: buildSparePartPayloadFromMovement(targetPart, nextForm, after, getStatus) }]
+  const partUpdates = [{
+    id: partId,
+    expectedStock: toNumber(targetPart.Stock_Qty),
+    payload: buildSparePartPayloadFromMovement(targetPart, nextForm, after, getStatus),
+  }]
 
   return { partUpdates, partCreate: null, before: logicalBefore, after, partId }
 }
@@ -130,6 +132,7 @@ function planDistinctPartEdit({ prevPart, nextPart, nextForm, prevDelta, nextDel
     })
     partUpdates.push({
       id: prevPart.id || prevPart._id,
+      expectedStock: toNumber(prevPart.Stock_Qty),
       payload: { ...prevPart, Stock_Qty: prevAfter, Status: getStatus(prevAfter, prevPart.Min_Qty) },
     })
   }
@@ -147,6 +150,7 @@ function planDistinctPartEdit({ prevPart, nextPart, nextForm, prevDelta, nextDel
   if (nextPart && nextDelta !== 0) {
     partUpdates.push({
       id: nextPart.id || nextPart._id,
+      expectedStock: toNumber(nextPart.Stock_Qty),
       payload: buildSparePartPayloadFromMovement(nextPart, nextForm, after, getStatus),
     })
   }
@@ -160,6 +164,29 @@ function planDistinctPartEdit({ prevPart, nextPart, nextForm, prevDelta, nextDel
   }
 }
 
+function resolveNextStockTxnPart(list, originalTxn, nextForm, nextLoc) {
+  // When the user did not change Part_Code/Location_Store, the transaction
+  // still points at the same part even if that part has since moved warehouse.
+  // Resolve the live part by Part_ID first in that case; only a genuine
+  // part/warehouse change should fall back to code+location matching.
+  const identityUnchanged =
+    String(nextForm?.Part_Code || '').trim().toLowerCase() ===
+      String(originalTxn?.Part_Code || '').trim().toLowerCase() &&
+    nextLoc.toLowerCase() === normalizeWarehouseName(originalTxn?.Location_Store).toLowerCase()
+
+  if (identityUnchanged) {
+    return resolveStockTxnTargetPart(
+      list,
+      { ...nextForm, Part_ID: nextForm?.Part_ID || originalTxn?.Part_ID },
+      { strictLocation: Boolean(nextLoc) }
+    )
+  }
+
+  return findExistingSparePart(list, nextForm?.Part_Code, nextLoc.toLowerCase(), {
+    strictLocation: Boolean(nextLoc),
+  })
+}
+
 export function planStockTxnEditReconciliation({ originalTxn, nextForm, allParts, getStatus }) {
   const list = Array.isArray(allParts) ? allParts : []
   const prevLoc = normalizeWarehouseName(originalTxn?.Location_Store)
@@ -168,9 +195,7 @@ export function planStockTxnEditReconciliation({ originalTxn, nextForm, allParts
   const nextDelta = getSignedStockDelta(nextForm?.TXN_Type, nextForm?.Qty_Change)
 
   const prevPart = resolveStockTxnTargetPart(list, originalTxn, { strictLocation: Boolean(prevLoc) })
-  const nextPart = findExistingSparePart(list, nextForm?.Part_Code, nextLoc.toLowerCase(), {
-    strictLocation: Boolean(nextLoc),
-  })
+  const nextPart = resolveNextStockTxnPart(list, originalTxn, nextForm, nextLoc)
 
   const prevId = String(prevPart?.id || prevPart?._id || '')
   const nextId = String(nextPart?.id || nextPart?._id || '')
@@ -179,4 +204,42 @@ export function planStockTxnEditReconciliation({ originalTxn, nextForm, allParts
   }
 
   return planDistinctPartEdit({ prevPart, nextPart, nextForm, prevDelta, nextDelta, allParts: list, getStatus })
+}
+
+/**
+ * Plans the stock reversal for deleting a stock ledger row.
+ * Returns null for zero-delta rows (nothing to reverse) and throws when the
+ * target spare part no longer exists, so callers MUST abort the delete instead
+ * of removing the ledger row without reversing stock.
+ */
+export function planStockTxnDeleteReversal({ txn, allParts, getStatus }) {
+  const delta = getSignedStockDelta(txn?.TXN_Type, txn?.Qty_Change)
+  if (delta === 0) return null
+
+  const list = Array.isArray(allParts) ? allParts : []
+  const hasLoc = Boolean(String(txn?.Location_Store || '').trim())
+  const targetPart = resolveStockTxnTargetPart(list, txn, { strictLocation: hasLoc })
+  if (!targetPart) {
+    const loc = normalizeWarehouseName(txn?.Location_Store)
+    throw new Error(
+      `ไม่พบอะไหล่ ${txn?.Part_Code || ''}${loc ? ` ในคลัง "${loc}"` : ''} ในระบบ จึงไม่สามารถย้อนสต๊อกได้`
+    )
+  }
+
+  const { after } = computeValidatedStockTransition({
+    before: targetPart.Stock_Qty,
+    delta: -delta,
+    label: targetPart.Part_Code || txn?.Part_Code,
+  })
+
+  return {
+    partId: targetPart.id || targetPart._id,
+    previousPart: { ...targetPart },
+    payload: {
+      ...targetPart,
+      Stock_Qty: after,
+      Status: getStatus(after, targetPart.Min_Qty),
+    },
+    after,
+  }
 }

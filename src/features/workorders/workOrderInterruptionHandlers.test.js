@@ -53,6 +53,34 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.saveJob).not.toHaveBeenCalled()
   })
 
+  it('start: blocks COMPLETED and CANCELLED jobs so no active log is added after EndTimestamp', async () => {
+    const statuses = ['COMPLETED', 'CANCELLED', 'เสร็จสิ้น', 'ยกเลิก']
+    const results = await Promise.all(
+      statuses.map(async (status, idx) => {
+        const d = deps({
+          interruptionJob: {
+            ...job,
+            id: `job-finished-${idx}`,
+            Job_ID: `JOB-FINISHED-${idx}`,
+            Status: status,
+            EndTimestamp: '2026-12-01T10:00:00.000Z',
+          },
+          interruptionTaskName: 'งานแทรกหลังจบงาน',
+          setInterruptionTaskName: vi.fn(),
+        })
+
+        await startInterruption({ ...d, taskName: 'งานแทรกหลังจบงาน' })
+        return d
+      })
+    )
+
+    results.forEach((d) => {
+      expect(d.saveJob).not.toHaveBeenCalled()
+      expect(d.setInterruptionJob).not.toHaveBeenCalled()
+      expect(d.toast.warning).toHaveBeenCalled()
+    })
+  })
+
   it('start: warns on empty name and saves on valid name', async () => {
     const d = deps({ interruptionTaskName: '  ', setInterruptionTaskName: vi.fn() })
 
@@ -235,6 +263,40 @@ describe('workOrderInterruptionHandlers behavior', () => {
       'ลบรายการงานแทรกแล้ว',
       expect.stringContaining('คืนช่าง ช่าง1 สู่ส่วนกลาง')
     )
+  })
+
+  it('delete: no-ops when logId is missing so it cannot wipe every id-less log', async () => {
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Interruption_Logs: [
+          { task_name: 'legacy log A' },
+          { task_name: 'legacy log B' },
+        ],
+      },
+    })
+
+    await deleteInterruption({ ...d, logId: undefined })
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  it('delete: removes exactly one id-less log via its idx key', async () => {
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Interruption_Logs: [
+          { task_name: 'legacy log A' },
+          { task_name: 'legacy log B' },
+        ],
+      },
+    })
+
+    await deleteInterruption({ ...d, logId: 'idx:1' })
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Interruption_Logs).toHaveLength(1)
+    expect(saved.Interruption_Logs[0].task_name).toBe('legacy log A')
+    expect(d.toast.success).toHaveBeenCalled()
   })
 
   it('stop: only closes the matching logId and restores its own pulled_techs when multiple interruptions are active', async () => {

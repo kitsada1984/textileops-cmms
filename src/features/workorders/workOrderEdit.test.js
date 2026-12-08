@@ -171,6 +171,37 @@ describe('workOrderEdit characterization', () => {
     expect(toast2.error).toHaveBeenCalled()
   })
 
+  it('saveEditJob: authorizes completion against the live job, not the stale modal snapshot', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const staleJob = {
+      id: 'j-live-auth', Job_ID: 'JOB-LIVE-AUTH', Status: 'COMPLETED', _prevStatus: 'IN_PROGRESS',
+      Comment: 'ซ่อม', Technicians: 'ช่างA',
+    }
+    const liveJob = { ...staleJob, Technicians: 'ช่างB' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob: staleJob,
+      editTechs: ['ช่างA'],
+      user: { role: 'technician', full_name: 'ช่างA' },
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn(),
+      cylinders: [],
+      toast,
+      workOrderApi,
+    })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('j-live-auth')
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+  })
+
   it('saveEditJob: no-ops without a job, saves and closes on success', async () => {
     const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
     const saveJob = vi.fn().mockResolvedValue({})

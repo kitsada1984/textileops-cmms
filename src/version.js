@@ -1,5 +1,5 @@
-export const APP_VERSION = 'v1.3.440'
-export const APP_BUILD_DATE = '2026-12-07'
+export const APP_VERSION = 'v1.3.441'
+export const APP_BUILD_DATE = '2026-12-08'
 export const APP_NAME = 'TextileOps CMMS'
 export const APP_SUBTITLE = 'Gemma Knits CMMS Platform'
 export const COMPANY_NAME_TH = 'บริษัท เจมม่านิต จำกัด'

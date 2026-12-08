@@ -358,6 +358,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         await NeedleHistoryAPI.create(newLogData)
       } catch (histErr) {
         await NeedleSetAPI.update(targetSetId, latestSet).catch(() => {})
+        // NeedleHistoryAPI.create rolls back its own DB insert on mirror
+        // failure. If that rollback itself failed, it flags the orphan id so
+        // this compensating path can retry the cleanup before surfacing error.
+        if (histErr?.orphanHistoryLogId && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+          await NeedleHistoryAPI.deleteManyByIds([histErr.orphanHistoryLogId]).catch(() => {})
+        }
         throw histErr
       }
 

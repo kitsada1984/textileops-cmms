@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, X } from 'lucide-react'
-import { format } from 'date-fns'
+import { endOfWeek, format, startOfWeek } from 'date-fns'
 import { parseValidDate } from '../../utils/safeDate'
 
 export const STATUS_CONFIG = {
@@ -311,11 +311,9 @@ export function matchesTimeFilter(itemDateStr, filter) {
   }
 
   if (filter === 'week') {
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const oneWeekAgo = new Date(startOfToday)
-    oneWeekAgo.setDate(startOfToday.getDate() - 6)
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
-    return dateObj >= oneWeekAgo && dateObj <= endOfToday
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 })
+    const weekEnd = endOfWeek(now, { weekStartsOn: 1 })
+    return dateObj >= weekStart && dateObj <= weekEnd
   }
 
   if (filter === 'month') {

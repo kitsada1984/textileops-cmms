@@ -267,7 +267,7 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
  * @returns {Promise<{ ok: boolean, data: object }>}
  */
 export async function completeRepairRequest(id, completionPayload, options = {}) {
-  const { skipNotification = false } = options
+  const { skipNotification = false, expectedStatus = null } = options
   const requestedStatus = completionPayload.status || 'COMPLETED'
   const targetRepairStatus = mapWorkOrderStatusToRepairStatus(requestedStatus) || 'COMPLETED'
   const isCompleted = targetRepairStatus === 'COMPLETED'
@@ -296,12 +296,18 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   const idField = isReqNo ? 'request_no' : 'id'
 
   const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
-    const q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id).select()
+    let q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id)
+    if (expectedStatus) q = q.eq('status', expectedStatus)
+    q = q.select()
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
   if (!updatedData) {
-    throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
+    throw new Error(
+      expectedStatus
+        ? 'สถานะใบแจ้งซ่อมเปลี่ยนไปแล้ว (อาจถูกยกเลิก/ปฏิเสธ/ปิดงาน) กรุณารีเฟรชแล้วลองใหม่'
+        : 'ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)'
+    )
   }
 
   let resolvedProblemDesc = completionPayload.problem_description

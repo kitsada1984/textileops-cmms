@@ -26,12 +26,14 @@ import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUti
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
 import {
   buildCylinderInspectionSync,
+  shouldApplyCylinderInspectionSync,
   sortInspectionsNewestFirst,
   sortCylindersActiveFirst,
   findMatchingCylinderBySerial,
   normalizeCylinderType,
   getCylinderTypeOptions,
 } from '../../utils/needleConditionSync'
+import { isMissingRowError } from '../../utils/inventory'
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
 
 import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine, parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
@@ -668,12 +670,24 @@ export default function NeedleCondition() {
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
-            const currentCylDate = String(matchingCyl.Last_Check_Date || '').slice(0, 10)
-            if (!currentCylDate || docDateStr >= currentCylDate) {
+            // Re-read the live cylinder so a stale list snapshot cannot roll
+            // Last_Check_Date/Status back after a concurrent swap/inspection.
+            let liveCyl = matchingCyl
+            try {
+              if (typeof CylinderAPI.get === 'function') {
+                liveCyl = (await CylinderAPI.get(cylId)) || matchingCyl
+              }
+            } catch (liveErr) {
+              // Missing live row → skip the sync; transient read failure falls
+              // back to the snapshot so the feature keeps working offline.
+              if (isMissingRowError(liveErr)) liveCyl = null
+              else liveCyl = matchingCyl
+            }
+            if (liveCyl && shouldApplyCylinderInspectionSync(liveCyl.Last_Check_Date, docDateStr)) {
               const updateFields = buildCylinderInspectionSync({
                 docDate: docDateStr,
                 inspectionStatus: payload.status,
-                currentStatus: matchingCyl.Status_Now,
+                currentStatus: liveCyl.Status_Now,
               })
               await CylinderAPI.update(cylId, updateFields)
             }

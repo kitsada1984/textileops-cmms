@@ -108,6 +108,37 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(result.netDurationText).toBe('15 ชม. 6 นาที')
   })
 
+  it('calculateDuration deducts only the in-shift overlap of an interruption', () => {
+    const start = new Date(2026, 9, 29, 8, 0, 0)
+    const end = new Date(2026, 9, 29, 12, 0, 0)
+    const logs = [{
+      start_time: new Date(2026, 9, 29, 11, 0, 0).toISOString(),
+      end_time: new Date(2026, 9, 29, 13, 0, 0).toISOString(),
+      is_active: false,
+    }]
+
+    const result = calculateDuration(start, end, logs)
+
+    expect(result.grossHoursDecimal).toBe(4)
+    expect(result.lostHoursDecimal).toBe(2)
+    expect(result.netHoursDecimal).toBe(3)
+  })
+
+  it('does not deduct an interruption that is entirely outside the working shift', () => {
+    const start = new Date(2026, 9, 29, 8, 0, 0)
+    const end = new Date(2026, 9, 29, 12, 0, 0)
+    const logs = [{
+      start_time: new Date(2026, 9, 29, 20, 0, 0).toISOString(),
+      end_time: new Date(2026, 9, 29, 22, 0, 0).toISOString(),
+      is_active: false,
+    }]
+
+    const result = calculateDuration(start, end, logs)
+
+    expect(result.lostHoursDecimal).toBe(2)
+    expect(result.netHoursDecimal).toBe(4)
+  })
+
   it('calculateDuration handles weekend shift spanning Saturday to Monday', () => {
     // Saturday 18:00 to Monday 10:00
     // Sat: 18:00 - 20:00 = 2 hrs (120m)

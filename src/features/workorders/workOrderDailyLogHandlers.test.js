@@ -127,6 +127,55 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(d.saveJob).not.toHaveBeenCalled()
   })
 
+  it('save: preserves live technicians/status when the modal values were not edited (concurrent assignment not reverted)', async () => {
+    const snapshot = { id: 'job-1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { id: 'job-1', Job_ID: 'JOB-001', Status: 'WAITING_PARTS', Technicians: 'ช่างB' }
+    const ok = deps({
+      dailyLogJob: snapshot,
+      allJobs: [live],
+      dailyLogDetails: 'อัปเดตความคืบหน้าหลังบ้าน',
+      dailyLogDate: '2026-12-08',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(ok)
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('WAITING_PARTS')
+    expect(payload.Technicians).toBe('ช่างB')
+    expect(payload.Tech).toBe('ช่างB')
+    const entry = JSON.parse(payload.DailyLogs)[0]
+    expect(entry.techs).toEqual(['ช่างB'])
+    expect(entry.previousStatus).toBe('WAITING_PARTS')
+  })
+
+  it('save: still applies explicitly edited status/technicians over the live job', async () => {
+    const snapshot = { id: 'job-1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { id: 'job-1', Job_ID: 'JOB-001', Status: 'WAITING_PARTS', Technicians: 'ช่างB' }
+    const ok = deps({
+      dailyLogJob: snapshot,
+      allJobs: [live],
+      dailyLogDetails: 'ย้ายช่างและปรับสถานะ',
+      dailyLogDate: '2026-12-08',
+      dailyLogStatus: 'WAITING_DYE_TEST',
+      dailyLogTechs: ['ช่างC'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(ok)
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('WAITING_DYE_TEST')
+    expect(payload.Technicians).toBe('ช่างC')
+    expect(payload.Tech).toBe('ช่างC')
+  })
+
   it('save: clears EndDate and EndTimestamp when reopening a COMPLETED job back to active', async () => {
     const compJob = {
       id: 'job-c',

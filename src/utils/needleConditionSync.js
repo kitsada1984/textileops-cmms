@@ -98,6 +98,22 @@ const toTime = (value) => {
 }
 
 /**
+ * Guards the inspection → cylinder write-back. An older inspection must never
+ * overwrite a newer Last_Check_Date (or release/flag a cylinder from stale
+ * data), so callers pass the LIVE cylinder date, not a list snapshot.
+ */
+export function shouldApplyCylinderInspectionSync(currentLastCheckDate, incomingDocDate) {
+  const incoming = String(incomingDocDate || '').slice(0, 10)
+  if (!incoming) return false
+  const incomingTime = toTime(incoming)
+  if (!incomingTime) return false
+  const current = String(currentLastCheckDate || '').slice(0, 10)
+  const currentTime = toTime(current)
+  if (!currentTime) return true
+  return incomingTime >= currentTime
+}
+
+/**
  * Newest inspection first: by inspection date, then by save time. Without the
  * save-time tiebreak two inspections on the same day kept their insertion
  * order, so the older (worse) result stayed on screen as "the latest".

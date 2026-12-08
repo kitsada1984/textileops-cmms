@@ -24,6 +24,8 @@ import {
   buildTechnicianPreset,
   buildSupervisorPreset,
   buildViewerPreset,
+  isLastActiveAdmin,
+  wouldRemoveLastActiveAdmin,
   EMPTY,
 } from './userParts.jsx'
 
@@ -76,6 +78,9 @@ export default function UsersPage() {
     if (!normalizedUsername) return toast.error('ต้องระบุชื่อผู้ใช้')
     const isEdit = !!(form._id || form.id)
     if (!isEdit && !form.password && !form.line_user_id) return toast.error('ต้องระบุรหัสผ่านสำหรับผู้ใช้ใหม่')
+    if (isEdit && wouldRemoveLastActiveAdmin(users, form._id || form.id, form.role, form.status)) {
+      return toast.error('ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน')
+    }
     setSaving(true)
     try {
       const payload = {
@@ -108,6 +113,7 @@ export default function UsersPage() {
   }
 
   const del = async (id) => {
+    if (isLastActiveAdmin(users, id)) return toast.error('ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน')
     if (!confirm('ยืนยันการลบผู้ใช้นี้?')) return
     try { await remove(id); toast.success('ลบผู้ใช้สำเร็จ') }
     catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }

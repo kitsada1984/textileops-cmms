@@ -59,6 +59,7 @@ export default function PMPlanActionButtons({
         totalCount={totalCount}
         valueGetters={{
           Type: (row) => row?.Type || (getPMCylinderType ? getPMCylinderType(row) : row?.Type),
+          Status: (row) => row?.__effectiveStatus || row?.Status,
           PM_Type: formatPMCycle,
           Countdown_Days: (row) => getPMCountdown(row?.Next_PM_Date).label,
           ImageUrl: getPMImageUrl,

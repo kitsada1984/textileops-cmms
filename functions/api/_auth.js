@@ -165,16 +165,25 @@ export async function resolveLiveAuthUser(db, auth) {
   if (!auth) return null
   if (!db?.prepare || !auth.uid) return auth
   try {
-    const stmt = db.prepare('SELECT role, status FROM users WHERE id = ?')
+    const stmt = db.prepare('SELECT role, status, permissions FROM users WHERE id = ?')
     const bound = stmt?.bind?.(auth.uid)
     if (typeof bound?.first !== 'function') return auth
     const row = await bound.first()
     if (row === undefined) return auth
     if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+    let permissions = {}
+    try {
+      permissions = typeof row.permissions === 'string'
+        ? JSON.parse(row.permissions)
+        : (row.permissions || {})
+    } catch {
+      permissions = {}
+    }
     return {
       ...auth,
       role: row.role || auth.role,
       status: row.status || 'active',
+      permissions: permissions && typeof permissions === 'object' ? permissions : {},
     }
   } catch {
     return auth

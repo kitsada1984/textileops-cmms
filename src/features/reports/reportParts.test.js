@@ -46,6 +46,17 @@ describe('reportParts buildWorkOrderSlices & status coverage', () => {
     expect(byKey.CANCELLED).toBe(1)
   })
 
+  it('uses the current Monday-Sunday calendar week, not a rolling seven days', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 9, 12, 0, 0)) // Wed 9 Dec 2026
+
+    expect(matchesTimeFilter('2026-12-02', 'week')).toBe(false)
+    expect(matchesTimeFilter('2026-12-07', 'week')).toBe(true)
+    expect(matchesTimeFilter('2026-12-09', 'week')).toBe(true)
+    expect(matchesTimeFilter('2026-12-13', 'week')).toBe(true)
+    expect(matchesTimeFilter('2026-12-14', 'week')).toBe(false)
+  })
+
   it('parses UTC ISO and SQLite timestamps in local timezone inside matchesTimeFilter', () => {
     vi.useFakeTimers()
     const localMorning = new Date(2026, 11, 6, 1, 0, 0) // Dec 6 01:00 local (in UTC+7 = 2026-12-05T18:00:00.000Z)

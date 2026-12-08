@@ -61,6 +61,8 @@ import {
   buildCenterCheckLookup,
   resolveCenterCheckForPlan,
   shouldOverrideLastPMWithCenterCheck,
+  withPmEffectiveStatus,
+  matchesPmStatusFilter,
   stripSyntheticPMFields,
 } from './pmHelpers.jsx'
 import { PMTabNav } from './pmTabNav.jsx'
@@ -108,6 +110,9 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const quickCycleLocksRef = useRef(new Set())
+  // Snapshot of the editable date/status fields when the modal opened, used to
+  // tell a real user edit apart from a stale form value on concurrent saves.
+  const editInitialRef = useRef(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   useEffect(() => {
@@ -562,6 +567,18 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }
   }
 
+  // Live-read a PM plan before writing so a stale list snapshot can never
+  // overwrite a newer date saved by another user/session.
+  const fetchLivePMPlan = async (id) => {
+    if (!id || typeof PMPlanAPI.get !== 'function') return null
+    try {
+      return await PMPlanAPI.get(id)
+    } catch {
+      // Missing or unreadable live row — callers fall back to their snapshot.
+      return null
+    }
+  }
+
   // ⚡ Auto-Sync & Backfill latest inspection dates from Center Check records
   const syncLatestFromCenterCheck = async () => {
     if ((!canAdd && !canEdit) || syncingRef.current || syncingPM) return
@@ -592,19 +609,23 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         })
 
         if (latestCC) {
-          const currentLastDate = plan.Last_PM_Date || ''
-          const cycleDays = resolvePMCycleDays(plan, 90)
-          const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', plan.Next_PM_Date || '')
+          const planId = plan.id || plan._id
+          // Re-read the live plan: `data` may predate a concurrent save/edit.
+          const livePlan = await fetchLivePMPlan(planId)
+          if (!livePlan) continue
+
+          const currentLastDate = livePlan.Last_PM_Date || ''
+          const cycleDays = resolvePMCycleDays(livePlan, 90)
+          const computedNextDate = addDaysFormattedSafe(latestCC.doc_date, cycleDays, 'yyyy-MM-dd', livePlan.Next_PM_Date || '')
           const shouldAdvanceDate = shouldOverrideLastPMWithCenterCheck(currentLastDate, latestCC.doc_date)
           const currentDateObj = parseValidDate(currentLastDate)
           const ccDateObj = parseValidDate(latestCC.doc_date)
           const isSameDateMissingNext = Boolean(
-            !plan.Next_PM_Date && currentDateObj && ccDateObj && currentDateObj.getTime() === ccDateObj.getTime()
+            !livePlan.Next_PM_Date && currentDateObj && ccDateObj && currentDateObj.getTime() === ccDateObj.getTime()
           )
 
           if (shouldAdvanceDate || isSameDateMissingNext) {
-            const planId = plan.id || plan._id
-            const cleanRemark = stripImageUrlMeta(plan.Remark || '')
+            const cleanRemark = stripImageUrlMeta(livePlan.Remark || '')
               .split('\n')
               .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
               .join('\n')
@@ -618,10 +639,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             await updatePMWithLocationFallback(planId, {
               Last_PM_Date: latestCC.doc_date,
               Next_PM_Date: computedNextDate,
-              Assigned_Tech: latestCC.mechanic || plan.Assigned_Tech || 'ช.หนึ่ง',
-              Remark: appendPMImageMeta(updatedRemark, getPMImageUrl(plan)),
+              Assigned_Tech: latestCC.mechanic || livePlan.Assigned_Tech || 'ช.หนึ่ง',
+              Remark: appendPMImageMeta(updatedRemark, getPMImageUrl(livePlan)),
               Status: 'COMPLETED',
-              Location: latestCC.location || plan.Location || '',
+              Location: latestCC.location || livePlan.Location || '',
               updated_at: new Date().toISOString(),
             })
 
@@ -630,9 +651,9 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               await AuditLogAPI.create({
                 Module: 'PM',
                 ActionType: 'BACKFILL_PM_LAST_DATE',
-                RecordID: plan.Machine_KI || plan.Machine_MC,
+                RecordID: livePlan.Machine_KI || livePlan.Machine_MC,
                 FieldName: 'Last_PM_Date',
-                OldValue: JSON.stringify({ Last_PM_Date: currentLastDate, Next_PM_Date: plan.Next_PM_Date }),
+                OldValue: JSON.stringify({ Last_PM_Date: currentLastDate, Next_PM_Date: livePlan.Next_PM_Date }),
                 NewValue: JSON.stringify({ Last_PM_Date: latestCC.doc_date, Next_PM_Date: computedNextDate }),
                 User: user?.full_name || user?.username || 'system',
                 Comment: `ซิงค์วัน PM ล่าสุดจากประวัติเช็คศูนย์ ${latestCC.doc_no} (${latestCC.doc_date})`,
@@ -698,7 +719,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     )
   )
 
-  const normalizedRows = searched.map((p) => ({
+  const normalizedRows = withPmEffectiveStatus(searched.map((p) => ({
     ...p,
     Machine_MC: getPMMachine(p),
     Location: getPMLocation(p),
@@ -706,7 +727,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     PM_Type: getPMCycleValue(p),
     PM_Type_DB: p.PM_Type,
     Countdown_Days: getPMCountdown(p.Next_PM_Date).days,
-  }))
+  })), format(new Date(), 'yyyy-MM-dd'))
 
   const typeSummary = useMemo(() => {
     const counts = { total: normalizedRows.length, S: 0, D: 0, Jac: 0, other: 0 }
@@ -905,7 +926,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       }
     }
     if (key === 'Status') {
-      return { key, label, sortable: true, filter: { type: 'select', opts: PM_STATUS.map((s) => ({ value: s.value, label: s.label })) } }
+      return {
+        key,
+        label,
+        sortable: true,
+        getValue: (row) => row.__effectiveStatus || row.Status,
+        filter: { type: 'select', opts: PM_STATUS.map((s) => ({ value: s.value, label: s.label })) },
+        matcher: matchesPmStatusFilter,
+      }
     }
     if (key === 'Priority') {
       return { key, label, sortable: true, filter: { type: 'select', opts: WO_PRIORITY.map((s) => ({ value: s.value, label: s.label })) } }
@@ -933,14 +961,21 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   const openEdit = (p) => {
     const rawDays = resolvePMCycleDays(p, 90)
     const isStandard = [30, 60, 90, 120].includes(rawDays)
-    setForm({
+    const nextForm = {
       ...p,
       PM_Cycle_Select: isStandard ? String(rawDays) : 'CUSTOM',
       Custom_PM_Days: isStandard ? '' : String(rawDays),
       Frequency_Value: rawDays,
       ImageUrl: getPMImageUrl(p),
       Remark: stripImageUrlMeta(p.Remark),
-    })
+    }
+    editInitialRef.current = {
+      id: p.id || p._id,
+      Last_PM_Date: nextForm.Last_PM_Date || '',
+      Next_PM_Date: nextForm.Next_PM_Date || '',
+      Status: nextForm.Status || '',
+    }
+    setForm(nextForm)
     setModal(true)
     setDetailRec(null)
   }
@@ -998,20 +1033,25 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     if (lockKey && quickCycleLocksRef.current.has(lockKey)) return
     if (lockKey) quickCycleLocksRef.current.add(lockKey)
 
-    const baseDate = parseValidDate(row.Last_PM_Date) || startOfDay(new Date())
-    const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
-
-    const oldRow = row
-    const payload = stripSyntheticPMFields({
-      ...row,
-      Frequency_Type: 'CALENDAR',
-      Frequency_Value: newDays,
-      PM_Type: 'RUNTIME',
-      Next_PM_Date: newNextDate,
-      Remark: appendPMImageMeta(row.Remark, getPMImageUrl(row)),
-    })
-
     try {
+      // Quick-cycle only changes the PM frequency. Re-read the plan so the
+      // replayed payload cannot roll Last/Next PM dates or Status back to the
+      // stale table snapshot.
+      const livePlan = await fetchLivePMPlan(row.id || row._id)
+      const baseRow = livePlan || row
+      const baseDate = parseValidDate(baseRow.Last_PM_Date) || startOfDay(new Date())
+      const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
+
+      const oldRow = row
+      const payload = stripSyntheticPMFields({
+        ...baseRow,
+        Frequency_Type: 'CALENDAR',
+        Frequency_Value: newDays,
+        PM_Type: 'RUNTIME',
+        Next_PM_Date: newNextDate,
+        Remark: appendPMImageMeta(baseRow.Remark, getPMImageUrl(baseRow)),
+      })
+
       await saveWithImageFallback(payload)
       await createPMLog({
         actionType: 'EDIT_PLAN',
@@ -1099,6 +1139,35 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       const sourceLocation = String(cyl?.Location || form.Location || '').trim()
       const oldRow = data.find((row) => (row.id || row._id) === (form.id || form._id)) || null
       const cleanForm = stripSyntheticPMFields(form)
+
+      if (isEdit) {
+        // Re-read live dates/status so a save from a long-open modal cannot
+        // move a concurrently updated plan backwards.
+        const livePlan = await fetchLivePMPlan(form.id || form._id)
+        if (livePlan) {
+          const initial = editInitialRef.current || {}
+          const lastDateDirty = String(form.Last_PM_Date || '') !== String(initial.Last_PM_Date || '')
+          const nextDateDirty = String(form.Next_PM_Date || '') !== String(initial.Next_PM_Date || '')
+          const statusDirty = String(form.Status || '') !== String(initial.Status || '')
+          const cycleChanged = Number(cycleDays) !== Number(resolvePMCycleDays(livePlan, 90))
+
+          if (!lastDateDirty) {
+            cleanForm.Last_PM_Date = livePlan.Last_PM_Date ?? cleanForm.Last_PM_Date
+            if (cycleChanged) {
+              // The cycle change was calculated from the stale snapshot; redo
+              // it from the live Last_PM_Date so Next_PM_Date stays consistent.
+              const liveBaseDate = parseValidDate(cleanForm.Last_PM_Date) || startOfDay(new Date())
+              cleanForm.Next_PM_Date = format(addDays(liveBaseDate, cycleDays), 'yyyy-MM-dd')
+            } else if (!nextDateDirty) {
+              cleanForm.Next_PM_Date = livePlan.Next_PM_Date ?? cleanForm.Next_PM_Date
+            }
+          } else if (!nextDateDirty) {
+            cleanForm.Next_PM_Date = livePlan.Next_PM_Date ?? cleanForm.Next_PM_Date
+          }
+          if (!statusDirty) cleanForm.Status = livePlan.Status ?? cleanForm.Status
+        }
+      }
+
       const payload = stripSyntheticPMFields({
         ...cleanForm,
         Machine_MC: sourceMachine,
@@ -1284,12 +1353,12 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       )
     }
 
+    if (col.field === 'Status') return <StatusBadge value={row.__effectiveStatus || val} />
+
     if (col.type === 'select') {
       const optColor = col.options?.find((o) => o.value === val || o.label === val)?.color
       if (optColor) return <StatusBadge value={val} color={optColor} />
     }
-
-    if (col.field === 'Status') return <StatusBadge value={val} />
     if (col.field === 'Priority') return <StatusBadge value={val} />
     if (col.field === 'PM_Type') {
       const days = Number(row.Frequency_Value) || Number(row.PM_Type) || 0
@@ -1330,7 +1399,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     if (col.type === 'date' || col.field.includes('Date')) {
       try {
         return (
-          <span className={`text-xs font-mono ${row.Status === 'OVERDUE' && col.field === 'Next_PM_Date' ? 'text-red-500 font-bold' : 'text-slate-600 dark:text-slate-400'}`}>
+          <span className={`text-xs font-mono ${(row.__effectiveStatus || row.Status) === 'OVERDUE' && col.field === 'Next_PM_Date' ? 'text-red-500 font-bold' : 'text-slate-600 dark:text-slate-400'}`}>
             {format(new Date(val), 'dd/MM/yyyy')}
           </span>
         )

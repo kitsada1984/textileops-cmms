@@ -81,6 +81,7 @@ import {
   normalizeOptions,
   CylinderCard,
   buildSwapAuditEntry,
+  buildCylinderEditPayload,
 } from './cylinderParts.jsx'
 import { CylindersMobileView } from './CylindersMobileView.jsx'
 
@@ -99,6 +100,8 @@ export default function Cylinders() {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
+  // Initial edit-form snapshot so save only writes fields the user touched.
+  const editInitialRef = useRef(null)
   const importingBatchRef = useRef(false)
   const swappingRef = useRef(false)
   const [uploadingImage, setUploadingImage] = useState(false)
@@ -725,7 +728,9 @@ export default function Cylinders() {
 
   const openEdit = (c) => {
     setSelectedImportMcKey('')
-    setForm({ ...c, ImageUrl: getCylinderImageUrl(c), Comment: stripCylinderImageMeta(c.Comment) })
+    const nextForm = { ...c, ImageUrl: getCylinderImageUrl(c), Comment: stripCylinderImageMeta(c.Comment) }
+    editInitialRef.current = { ...nextForm }
+    setForm(nextForm)
     setModal(true)
     setDetailRec(null)
   }
@@ -869,25 +874,43 @@ export default function Cylinders() {
     savingRef.current = true
     setSaving(true)
     const editId = form._id || form.id
-    const origCyl = isEdit ? data.find((c) => (c._id || c.id) === editId) : null
+    let origCyl = isEdit ? data.find((c) => (c._id || c.id) === editId) : null
 
     try {
+      let formToSave = form
+      if (isEdit) {
+        // Re-read the live row: the list snapshot may predate a concurrent
+        // swap/inspection. Only fields the user actually edited are replayed.
+        let liveCyl = null
+        try {
+          if (typeof CylinderAPI.get === 'function') liveCyl = await CylinderAPI.get(editId)
+        } catch {
+          // Missing or unreadable live row: keep the form values as the
+          // fallback and let the update report any real persistence error.
+          liveCyl = null
+        }
+        if (liveCyl) {
+          origCyl = liveCyl
+          formToSave = buildCylinderEditPayload(liveCyl, form, editInitialRef.current || {})
+        }
+      }
+
       await saveWithImageFallback({
-        ...form,
-        Comment: appendCylinderImageMeta(form.Comment, form.ImageUrl),
+        ...formToSave,
+        Comment: appendCylinderImageMeta(formToSave.Comment, formToSave.ImageUrl),
       })
 
       if (isEdit && origCyl) {
-        const mcChanged = (origCyl.NewMC || '') !== (form.NewMC || '')
-        const locChanged = (origCyl.Location || '') !== (form.Location || '')
-        const serialChanged = (origCyl.Serial_NOW || '') !== (form.Serial_NOW || '')
+        const mcChanged = (origCyl.NewMC || '') !== (formToSave.NewMC || '')
+        const locChanged = (origCyl.Location || '') !== (formToSave.Location || '')
+        const serialChanged = (origCyl.Serial_NOW || '') !== (formToSave.Serial_NOW || '')
 
         if (mcChanged || locChanged || serialChanged) {
           try {
             await AuditLogAPI.create({
               Module: 'CYLINDERS',
               ActionType: 'UPDATE',
-              RecordID: form.Serial_NOW || editId,
+              RecordID: formToSave.Serial_NOW || editId,
               FieldName: mcChanged ? 'MachineChange' : 'CylinderUpdate',
               OldValue: JSON.stringify({
                 Location: origCyl.Location || '',
@@ -909,27 +932,27 @@ export default function Cylinders() {
                 standard: origCyl.Standard || '',
               }),
               NewValue: JSON.stringify({
-                Location: form.Location || '',
-                NewMC: form.NewMC || '',
-                Standard: form.Standard || '',
-                Serial_NOW: form.Serial_NOW || '',
-                Serial_OLD: form.Serial_OLD || '',
-                Feeder: form.Feeder || '',
-                Type: form.Type || '',
-                Diameter: form.Diameter || '',
-                Gauge: form.Gauge || '',
-                Needle: form.Needle || '',
-                Manufacturer: form.Manufacturer || '',
-                Machine_Ref: form.Machine_Ref || '',
-                Comment: stripCylinderImageMeta(form.Comment || ''),
-                mc: form.NewMC || '',
-                loc: form.Location || '',
-                serial: form.Serial_NOW || '',
-                standard: form.Standard || '',
+                Location: formToSave.Location || '',
+                NewMC: formToSave.NewMC || '',
+                Standard: formToSave.Standard || '',
+                Serial_NOW: formToSave.Serial_NOW || '',
+                Serial_OLD: formToSave.Serial_OLD || '',
+                Feeder: formToSave.Feeder || '',
+                Type: formToSave.Type || '',
+                Diameter: formToSave.Diameter || '',
+                Gauge: formToSave.Gauge || '',
+                Needle: formToSave.Needle || '',
+                Manufacturer: formToSave.Manufacturer || '',
+                Machine_Ref: formToSave.Machine_Ref || '',
+                Comment: stripCylinderImageMeta(formToSave.Comment || ''),
+                mc: formToSave.NewMC || '',
+                loc: formToSave.Location || '',
+                serial: formToSave.Serial_NOW || '',
+                standard: formToSave.Standard || '',
               }),
               Comment: mcChanged
-                ? `เปลี่ยนเครื่องจักรสำหรับกระบอก ${form.Serial_NOW}: จาก ${origCyl.NewMC || '—'} ➔ ${form.NewMC || '—'}`
-                : `อัปเดตข้อมูลกระบอก ${form.Serial_NOW} (ตำแหน่ง: ${origCyl.Location || '—'} ➔ ${form.Location || '—'})`,
+                ? `เปลี่ยนเครื่องจักรสำหรับกระบอก ${formToSave.Serial_NOW}: จาก ${origCyl.NewMC || '—'} ➔ ${formToSave.NewMC || '—'}`
+                : `อัปเดตข้อมูลกระบอก ${formToSave.Serial_NOW} (ตำแหน่ง: ${origCyl.Location || '—'} ➔ ${formToSave.Location || '—'})`,
             })
             loadAuditLogs?.()
           } catch {}

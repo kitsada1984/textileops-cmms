@@ -174,7 +174,9 @@ function buildRepairFormRoute({ matchedRepair, rawReqId, rawSerial, finalMc, tec
       jobType: 'REPAIR',
       reqId: resolvedReqId,
       serial: redirectSerial,
-      shouldAutoApprove: matchedRepair?.status === 'PENDING',
+      // Only an explicitly requested RepairRequest may be auto-approved.
+      // A machine-matched RR is never assumed to be the interruption target.
+      shouldAutoApprove: Boolean(rawReqId) && matchedRepair?.status === 'PENDING',
       url: `/repair/${encodeURIComponent(redirectSerial)}?req=${encodeURIComponent(resolvedReqId)}&step=complete`,
     }
   }
@@ -228,8 +230,18 @@ export function resolveInterruptionAcceptAction({
   const woType = normalizeJobType(targetWorkOrder?.JobType || targetWorkOrder?.Job_Type || targetWorkOrder?.job_type)
   const preType = normalizeJobType(ctx.urlJobType) || normalizeJobType(logEntry?.target_job_type) || woType
 
-  // Skip auto-matching an open RR on the machine if the interruption is explicitly for DESIGN/PM/SETUP
-  const shouldMatchRepair = !ASSIGNED_WORKORDER_ROUTE_TYPES.has(preType)
+  // A targeted Work Order (explicit target_job_id or JOB-/WO- ref in the title)
+  // always routes to Work Order assignment, even for REPAIR. Never machine-match
+  // an unrelated open RepairRequest in that case; only an explicit reqId may
+  // still resolve to the repair form.
+  const explicitWorkOrderRef = String(
+    ctx.rawTargetJobId || extractWorkOrderRefFromTitle(logEntry?.task_name) || ''
+  ).trim()
+  const hasExplicitWorkOrderTarget = Boolean(explicitWorkOrderRef)
+
+  const shouldMatchRepair = hasExplicitWorkOrderTarget
+    ? Boolean(String(ctx.rawReqId || '').trim())
+    : !ASSIGNED_WORKORDER_ROUTE_TYPES.has(preType)
   const matchedRepair = shouldMatchRepair
     ? findMatchingRepairRequest({ repairRequests, reqId: ctx.rawReqId, targetMc: ctx.finalMc })
     : null
@@ -242,13 +254,14 @@ export function resolveInterruptionAcceptAction({
     matchedRepairRequest: matchedRepair,
   })
 
-  if (ASSIGNED_WORKORDER_ROUTE_TYPES.has(effectiveJobType)) {
+  const mustRouteToWorkOrder = hasExplicitWorkOrderTarget && !String(ctx.rawReqId || '').trim()
+  if (mustRouteToWorkOrder || ASSIGNED_WORKORDER_ROUTE_TYPES.has(effectiveJobType)) {
     const woCode = getWorkOrderCode(targetWorkOrder)
     return {
       routeType: 'WORKORDER_ASSIGNED',
       jobType: effectiveJobType,
-      targetJobId: woCode || ctx.rawTargetJobId,
-      searchQuery: woCode || ctx.rawTargetJobId || ctx.finalMc || ctx.techName || '',
+      targetJobId: woCode || explicitWorkOrderRef,
+      searchQuery: woCode || explicitWorkOrderRef || ctx.finalMc || ctx.techName || '',
     }
   }
 

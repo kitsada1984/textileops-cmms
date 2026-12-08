@@ -301,6 +301,49 @@ export function CylinderCard({
   )
 }
 
+/** Fields a concurrent swap/inspection can change; stale form values must not replay them. */
+export const CYLINDER_CONCURRENT_GUARD_FIELDS = [
+  'Last_Check_Date',
+  'Status_Now',
+  'NewMC',
+  'Location',
+  'Serial_NOW',
+  'Serial_OLD',
+  'Machine_Ref',
+]
+
+const sameFieldValue = (a, b) => String(a ?? '') === String(b ?? '')
+
+/**
+ * Merges an edit form onto the LIVE cylinder row.
+ * Only fields the user actually changed (compared with the modal's initial
+ * snapshot) overwrite live values, so saving an old modal cannot undo a
+ * concurrent swap or inspection. Guard fields absent from the snapshot are
+ * always taken from the live row.
+ */
+export function buildCylinderEditPayload(liveCylinder = {}, formValues = {}, initialValues = {}) {
+  const live = liveCylinder && typeof liveCylinder === 'object' ? liveCylinder : {}
+  const form = formValues && typeof formValues === 'object' ? formValues : {}
+  const initial = initialValues && typeof initialValues === 'object' ? initialValues : {}
+  const guard = new Set(CYLINDER_CONCURRENT_GUARD_FIELDS)
+  const merged = { ...live }
+
+  for (const key of Object.keys(form)) {
+    if (key === 'id' || key === '_id') continue
+    const hasInitial = Object.prototype.hasOwnProperty.call(initial, key)
+    const userChanged = hasInitial
+      ? !sameFieldValue(form[key], initial[key])
+      : !guard.has(key)
+    if (userChanged || !Object.prototype.hasOwnProperty.call(live, key)) {
+      merged[key] = form[key]
+    }
+  }
+
+  merged.id = live.id || form.id
+  merged._id = live._id || form._id
+  return merged
+}
+
 export function sanitizeCylinderSnapshot(c) {
   return (!c ? null : {
         id: c.id || c._id || '',

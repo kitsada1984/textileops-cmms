@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SpareParts from './SpareParts'
-import { StockTxnAPI } from '../../api/entities'
+import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 
 // Characterization tests: lock SpareParts stats behavior before
 // splitting presentational blocks out of the main component.
@@ -12,10 +12,19 @@ const seedParts = [
   { id: 'p3', Part_Code: 'SP-003', Part_Name_EN: 'Belt X-01', Part_Name: 'สายพาน X-01', Stock_Qty: 3, Min_Qty: 1, Unit_Price: 5500, ImageUrl: 'https://drive.google.com/file/d/abc', Remark: 'ของแท้ เบิกศูนย์\nImageUrl: https://drive.google.com/file/d/abc' },
 ]
 
+const { saveMock, toastWarningMock } = vi.hoisted(() => ({
+  saveMock: vi.fn(),
+  toastWarningMock: vi.fn(),
+}))
+
 vi.mock('../../api/entities', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
+    SparePartAPI: {
+      ...(actual.SparePartAPI || {}),
+      get: vi.fn(),
+    },
     StockTxnAPI: {
       create: vi.fn().mockResolvedValue({ id: 'txn-auto' }),
     },
@@ -37,7 +46,12 @@ vi.mock('../../contexts/LanguageContext', () => ({
 }))
 
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: toastWarningMock,
+    info: vi.fn(),
+  }),
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
@@ -49,7 +63,7 @@ vi.mock('../../hooks/useEntity', () => ({
     data: seedParts,
     loading: false,
     load: vi.fn(),
-    save: vi.fn(),
+    save: saveMock,
     remove: vi.fn(),
   }),
 }))
@@ -67,6 +81,7 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
 describe('SpareParts characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    SparePartAPI.get.mockResolvedValue(seedParts[0])
     window.print = vi.fn()
   })
 
@@ -153,6 +168,77 @@ describe('SpareParts characterization', () => {
         })
       )
     })
+  })
+
+  it('preserves live stock and logs no ADJUST when only name/remark changed', async () => {
+    SparePartAPI.get.mockResolvedValueOnce({
+      ...seedParts[0],
+      Stock_Qty: 4,
+      Status: 'IN_STOCK',
+    })
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+
+    fireEvent.change(screen.getByLabelText(/sp_th_name_en/), {
+      target: { value: 'Needle S-01 updated' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalled()
+    })
+    const payload = saveMock.mock.calls[0][0]
+    expect(payload.Part_Name_EN).toBe('Needle S-01 updated')
+    // Live stock (4) wins over the stale form value (10); no phantom ADJUST.
+    expect(payload.Stock_Qty).toBe(4)
+    expect(payload.Status).toBe('IN_STOCK')
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('rejects a cleared Stock_Qty instead of silently saving it as 0', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+
+    const stockInput = screen.getByLabelText('sp_th_stock')
+    fireEvent.change(stockInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(toastWarningMock).toHaveBeenCalled()
+    })
+    expect(saveMock).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('still accepts an explicitly entered 0 Stock_Qty', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalled()
+    })
+    expect(saveMock.mock.calls[0][0].Stock_Qty).toBe(0)
+    expect(StockTxnAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        TXN_Type: 'ADJUST',
+        Qty_Before: 10,
+        Qty_Change: -10,
+        Qty_After: 0,
+      })
+    )
   })
 
   it('places the 4 utility buttons (ค้นหาด้วยรูป, อัปเดต Sheet, พิมพ์รายงาน A4, จัดการหมวดหมู่) in a single-row slide strip directly under sub-menu and above stats', async () => {

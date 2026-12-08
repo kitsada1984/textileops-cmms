@@ -12,6 +12,7 @@ import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyS
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
+import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 
 // Stateful submit handlers moved verbatim out of the WorkOrders component.
 // Every free variable of the original closure is an explicit deps field;
@@ -181,7 +182,11 @@ export async function completeJob({
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (compSubmitting) return
-  if (!compJob || !compEndDate || !compEndTime) return
+  if (!compJob) return
+  if (!compEndDate || !compEndTime) {
+    toast.warning('กรุณาระบุวันและเวลาจบงาน', 'ต้องเลือกวันที่และเวลาจบงานก่อนยืนยัน')
+    return
+  }
   const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
   const latestCompJob = (Array.isArray(allJobs) && targetId
     ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
@@ -287,7 +292,7 @@ const inFlightQuickStatus = new Set()
 // Was `const handleQuickStatusChange = async (job, nextStatusCode) => {...}`.
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
-  saveJob, toast, user, cylinders,
+  saveJob, toast, user, cylinders, allJobs = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
 }) {
   if (!job || !canEdit) return
@@ -310,9 +315,23 @@ export async function quickStatusChange({
 
   try {
     const existingTechs = parseAssignedTechList(job.Technicians || job.Tech || '')
-    if (!currentMeta.isCompleted && nextMeta.value === 'IN_PROGRESS' && existingTechs.length === 0) {
-      toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
-      return
+    if (!currentMeta.isCompleted && nextMeta.value === 'IN_PROGRESS') {
+      if (existingTechs.length === 0) {
+        toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
+        return
+      }
+      const availability = buildTechnicianAvailabilityMap({
+        allJobs,
+        repairRequests,
+        currentJobId: lockKey,
+      })
+      const busyTech = existingTechs.find((name) => availability[name]?.isBusy)
+      if (busyTech) {
+        const info = availability[busyTech]
+        const mcLabel = info?.machineMc ? ` (ติดเครื่อง ${info.machineMc})` : ''
+        toast.warning('ช่างไม่ว่าง', `${busyTech} กำลังติดงานอื่นอยู่${mcLabel} กรุณาใช้ระบบแทรกงานหรือเลือกช่างที่ว่าง`)
+        return
+      }
     }
     const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
     const isSwitchingToWaitingTech = nextMeta.value === 'WAITING_TECH'

@@ -131,6 +131,15 @@ export function summarizeMachineParts(transactions = []) {
 
   transactions.forEach((tx) => {
     totalTransactions += 1
+
+    // Usage means parts actually consumed by the machine. RETURN/RECEIVE and
+    // stock corrections (ADJUST) move stock but are not consumption. Rows with
+    // no TXN_Type are legacy records and keep the previous count-everything
+    // behaviour so historical totals do not disappear.
+    const txnType = String(tx?.TXN_Type || '').trim().toUpperCase()
+    const isUsage = !txnType || txnType === 'ISSUE' || txnType === 'SCRAP'
+    if (!isUsage) return
+
     const qty = Math.abs(toNumber(tx.Qty_Change ?? tx.Quantity, 0))
     const unitPrice = toNumber(tx.Unit_Price, 0)
     const cost = qty * unitPrice

@@ -2,8 +2,20 @@ import { describe, it, expect } from 'vitest'
 import {
   isRepairSyncedWorkOrder,
   isPendingWorkOrder,
+  isOverdueWorkOrder,
   isPendingRepairRequest,
 } from './Dashboard'
+
+describe('Dashboard - isOverdueWorkOrder', () => {
+  it('derives overdue from SLA for open jobs instead of a stored OVERDUE status', () => {
+    const start = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+    const base = { Status: 'IN_PROGRESS', JobType: 'REPAIR', Technicians: 'ช่างเอ', StartTimestamp: start }
+
+    expect(isOverdueWorkOrder(base)).toBe(true)
+    expect(isOverdueWorkOrder({ ...base, Status: 'OVERDUE' })).toBe(true)
+    expect(isOverdueWorkOrder({ ...base, Status: 'COMPLETED' })).toBe(false)
+  })
+})
 
 describe('Dashboard - isRepairSyncedWorkOrder', () => {
   it('returns false for null, undefined, or empty objects', () => {

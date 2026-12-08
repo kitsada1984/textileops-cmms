@@ -203,6 +203,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
       ...orig.CylinderAPI,
       __kind: 'cylinder',
       list: vi.fn(),
+      get: vi.fn(async (id) => mockState.cylinders.find((c) => (c.id || c._id) === id) || null),
       update: vi.fn().mockResolvedValue({}),
     },
     MachineAPI: {

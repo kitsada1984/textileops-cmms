@@ -49,6 +49,7 @@ export default function Reports() {
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [timeFilter, setTimeFilter] = useState('all') // 'all' | 'today' | 'week' | 'month'
 
   const [rawData, setRawData] = useState({
@@ -79,17 +80,26 @@ export default function Reports() {
         SparePartAPI.list(),
       ])
 
-      const machines = m.status === 'fulfilled' ? (m.value?.data || m.value || []) : []
-      const rawWO = w.status === 'fulfilled' ? (w.value?.data || w.value || []) : []
-      const workorders = rawWO
-        .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
-        .map(normalizeWorkOrderRow)
-      const pmplans = p.status === 'fulfilled' ? (p.value?.data || p.value || []) : []
-      const spareparts = s.status === 'fulfilled' ? (s.value?.data || s.value || []) : []
+      const failed = []
+      const resolveRows = (result, label, previous) => {
+        if (result.status === 'fulfilled') return result.value?.data || result.value || []
+        failed.push(label)
+        return previous
+      }
 
-      setRawData({ machines, workorders, pmplans, spareparts })
+      const rawWO = resolveRows(w, 'ใบสั่งงาน', rawData.workorders)
+      setRawData({
+        machines: resolveRows(m, 'เครื่องจักร', rawData.machines),
+        workorders: rawWO
+          .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
+          .map(normalizeWorkOrderRow),
+        pmplans: resolveRows(p, 'แผน PM', rawData.pmplans),
+        spareparts: resolveRows(s, 'อะไหล่', rawData.spareparts),
+      })
+      setLoadError(failed.length ? `โหลดข้อมูลไม่สำเร็จ: ${failed.join(', ')}` : '')
     } catch (err) {
       console.error('Failed to load reports data:', err)
+      setLoadError('โหลดข้อมูลรายงานไม่สำเร็จ')
     } finally {
       if (!silent) setLoading(false)
       setRefreshing(false)
@@ -268,6 +278,13 @@ export default function Reports() {
         handlePrint={handlePrint}
         onOpenDesktopWindow={handleOpenDesktopWindow}
       />
+
+      {loadError && (
+        <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 flex items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button type="button" className="btn-outline text-xs" onClick={() => fetchData(true)}>ลองใหม่</button>
+        </div>
+      )}
 
       {/* Printable Document Header (Only shows in Print Mode) */}
       <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4">

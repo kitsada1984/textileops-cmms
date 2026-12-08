@@ -1192,7 +1192,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         machine_mc: fallbackMc || request.machine_mc,
         cylinder_serial: fallbackSerial || request.cylinder_serial,
         ...(encodedProblem ? { problem_description: encodedProblem } : {}),
-      })
+      }, { expectedStatus: request.status || null })
 
       // 4. Bidirectional WorkOrder Sync (merge Comment meta instead of wiping daily_logs, avoid create on list() error)
       try {

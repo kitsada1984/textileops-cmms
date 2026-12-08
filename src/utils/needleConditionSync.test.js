@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildCylinderInspectionSync,
+  shouldApplyCylinderInspectionSync,
   sortInspectionsNewestFirst,
   CYLINDER_NEEDS_SERVICE,
   CYLINDER_STANDARD,
@@ -53,6 +54,29 @@ describe('buildCylinderInspectionSync', () => {
   it('ignores a missing date but still applies the status rule', () => {
     expect(buildCylinderInspectionSync({ inspectionStatus: 'สึกมาก(ควรเปลี่ยน)' }))
       .toEqual({ Status_Now: CYLINDER_NEEDS_SERVICE })
+  })
+})
+
+describe('shouldApplyCylinderInspectionSync', () => {
+  it('accepts a newer or same-day inspection', () => {
+    expect(shouldApplyCylinderInspectionSync('2026-09-01', '2026-09-29')).toBe(true)
+    expect(shouldApplyCylinderInspectionSync('2026-09-29', '2026-09-29')).toBe(true)
+  })
+
+  it('refuses an older inspection so a stale form cannot move the date backwards', () => {
+    expect(shouldApplyCylinderInspectionSync('2026-12-01', '2026-11-30')).toBe(false)
+    expect(shouldApplyCylinderInspectionSync('2099-01-01', '2026-12-08')).toBe(false)
+  })
+
+  it('accepts any valid date when the live cylinder has none', () => {
+    expect(shouldApplyCylinderInspectionSync('', '2026-09-01')).toBe(true)
+    expect(shouldApplyCylinderInspectionSync(null, '2026-09-01')).toBe(true)
+  })
+
+  it('rejects a missing or invalid incoming date', () => {
+    expect(shouldApplyCylinderInspectionSync('2026-09-01', '')).toBe(false)
+    expect(shouldApplyCylinderInspectionSync('2026-09-01', null)).toBe(false)
+    expect(shouldApplyCylinderInspectionSync('2026-09-01', 'not-a-date')).toBe(false)
   })
 })
 

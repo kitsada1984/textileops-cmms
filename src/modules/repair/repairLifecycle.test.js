@@ -245,6 +245,23 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(telegramUtils.notifyCompleted).toHaveBeenCalled()
     expect(lineUtils.notifyLineCompleted).toHaveBeenCalled()
   })
+  it('completeRepairRequest refuses to overwrite a repair whose status changed', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    const statusEq = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle }),
+    })
+    const idEq = vi.fn().mockReturnValue({
+      eq: statusEq,
+      select: vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle }),
+    })
+    supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: idEq }) })
+
+    await expect(
+      completeRepairRequest(401, { status: 'COMPLETED', repair_details: 'done' }, { expectedStatus: 'APPROVED' })
+    ).rejects.toThrow('สถานะใบแจ้งซ่อมเปลี่ยนไปแล้ว')
+    expect(statusEq).toHaveBeenCalledWith('status', 'APPROVED')
+  })
+
   it('sanitizeRepairRequestPayload strips raw_problem_description and in-memory UI fields', () => {
     const dirty = {
       id: 'RR001',

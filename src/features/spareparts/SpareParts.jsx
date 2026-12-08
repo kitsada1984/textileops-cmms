@@ -166,6 +166,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [deletingId, setDeletingId] = useState(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
+  const stockQtyAtOpenRef = useRef(null)
   useEffect(() => {
     uploadGenRef.current += 1
     setUploadingImage(false)
@@ -611,11 +612,13 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   }, [search, filterSort.filters])
 
   const openNew = () => {
+    stockQtyAtOpenRef.current = null
     setForm({ ...EMPTY, Part_Code: generatePartCode(data) })
     setModal(true)
   }
 
   const openEdit = (p) => {
+    stockQtyAtOpenRef.current = toNumber(p.Stock_Qty)
     setForm({
       ...p,
       Compatible_Machines: Array.isArray(p.Compatible_Machines)
@@ -742,8 +745,15 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       toast.warning('กรุณากรอกข้อมูล', t('sp_req'))
       return
     }
-    if (toNumber(form.Stock_Qty) < 0 || toNumber(form.Min_Qty) < 0 || toNumber(form.Unit_Price) < 0) {
-      toast.warning('ค่าตัวเลขไม่ถูกต้อง', 'จำนวนคงเหลือ จุดสั่งซื้อขั้นต่ำ และราคาต่อหน่วยต้องไม่ติดลบ')
+    const stockInput = form.Stock_Qty
+    const stockInputBlank =
+      stockInput === null || stockInput === undefined || String(stockInput).trim() === ''
+    if (stockInputBlank || !Number.isFinite(Number(stockInput)) || toNumber(stockInput) < 0) {
+      toast.warning('ค่าตัวเลขไม่ถูกต้อง', 'กรุณาระบุจำนวนคงเหลือเป็นตัวเลข (หากไม่มีให้กรอก 0)')
+      return
+    }
+    if (toNumber(form.Min_Qty) < 0 || toNumber(form.Unit_Price) < 0) {
+      toast.warning('ค่าตัวเลขไม่ถูกต้อง', 'จุดสั่งซื้อขั้นต่ำ และราคาต่อหน่วยต้องไม่ติดลบ')
       return
     }
 
@@ -762,16 +772,6 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       return
     }
 
-    const nextStatus = getSparePartStatus(form)
-    const payload = buildSparePartImagePayload({
-      ...form,
-      Stock_Qty: toNumber(form.Stock_Qty),
-      Min_Qty: toNumber(form.Min_Qty),
-      Unit_Price: toNumber(form.Unit_Price),
-      Status: nextStatus,
-      Compatible_Machines: form.Compatible_Machines
-        ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],
-    })
     setSaving(true)
     const editId = form._id || form.id
     const isEdit = Boolean(editId)
@@ -790,6 +790,28 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         }
         existingBeforeSave = livePart
       }
+
+      // A metadata-only edit must not rewind stock changed by another user.
+      // Only a stock value the user actually changed in this modal becomes an
+      // ADJUST; otherwise keep the live Stock_Qty/Status and log no delta.
+      const openedStockQty = stockQtyAtOpenRef.current
+      const stockWasEdited =
+        !isEdit || openedStockQty === null || openedStockQty === undefined
+          ? true
+          : toNumber(form.Stock_Qty) !== toNumber(openedStockQty)
+      const effectiveStockQty = isEdit && !stockWasEdited
+        ? toNumber(existingBeforeSave?.Stock_Qty)
+        : toNumber(form.Stock_Qty)
+      const nextStatus = getPartStockStatus(effectiveStockQty, form.Min_Qty)
+      const payload = buildSparePartImagePayload({
+        ...form,
+        Stock_Qty: effectiveStockQty,
+        Min_Qty: toNumber(form.Min_Qty),
+        Unit_Price: toNumber(form.Unit_Price),
+        Status: nextStatus,
+        Compatible_Machines: form.Compatible_Machines
+          ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],
+      })
       const saveOutcome = await saveWithColumnFallback(payload)
       const savedPart = saveOutcome?.savedRecord || payload
       const removedColumns = saveOutcome?.removedColumns || []

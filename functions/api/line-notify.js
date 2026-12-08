@@ -9,6 +9,19 @@ import {
 import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './d1/rateLimit.js'
 
+async function resolveRepairRecord(db, record = {}) {
+  if (!db?.prepare) return null
+  const id = record?.id
+  const requestNo = record?.request_no
+  if (id !== undefined && id !== null && String(id).trim()) {
+    return db.prepare('SELECT * FROM "repair_requests" WHERE "id" = ? LIMIT 1').bind(id).first()
+  }
+  if (requestNo !== undefined && requestNo !== null && String(requestNo).trim()) {
+    return db.prepare('SELECT * FROM "repair_requests" WHERE "request_no" = ? LIMIT 1').bind(requestNo).first()
+  }
+  return null
+}
+
 export async function onRequestOptions(context) {
   return new Response(null, {
     status: 204,
@@ -170,16 +183,36 @@ export async function onRequestPost(context) {
       })
     }
 
-    if (body.type === 'repair_approve') {
-      const res = await dispatchServerRepairNotification(db, env, 'approve', body.request || body.record)
-      return new Response(JSON.stringify(res), {
-        status: res.ok ? 200 : (res.skipped ? 200 : 400),
-        headers: jsonHeaders,
-      })
-    }
-
-    if (body.type === 'repair_complete') {
-      const res = await dispatchServerRepairNotification(db, env, 'complete', body.request || body.record)
+    if (body.type === 'repair_approve' || body.type === 'repair_complete') {
+      const verifiedRecord = await resolveRepairRecord(db, body.request || body.record)
+      if (!verifiedRecord) {
+        return new Response(JSON.stringify({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }), {
+          status: 404,
+          headers: jsonHeaders,
+        })
+      }
+      const rawStatus = String(verifiedRecord.status || '').trim()
+      const status = rawStatus.toUpperCase()
+      const approvedStatuses = new Set(['APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'อนุมัติแล้ว'])
+      const completedStatuses = new Set(['COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ'])
+      if (body.type === 'repair_complete' && !completedStatuses.has(status) && !completedStatuses.has(rawStatus)) {
+        return new Response(JSON.stringify({ ok: false, error: 'ใบแจ้งซ่อมยังไม่เสร็จสิ้น' }), {
+          status: 400,
+          headers: jsonHeaders,
+        })
+      }
+      if (body.type === 'repair_approve' && !approvedStatuses.has(status)) {
+        return new Response(JSON.stringify({ ok: false, error: 'ใบแจ้งซ่อมยังไม่อยู่ในสถานะที่อนุมัติได้' }), {
+          status: 400,
+          headers: jsonHeaders,
+        })
+      }
+      const res = await dispatchServerRepairNotification(
+        db,
+        env,
+        body.type === 'repair_approve' ? 'approve' : 'complete',
+        verifiedRecord
+      )
       return new Response(JSON.stringify(res), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
         headers: jsonHeaders,

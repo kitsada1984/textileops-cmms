@@ -84,8 +84,8 @@ import {
 import {
   findExistingSparePart,
   buildSparePartPayloadFromMovement,
-  resolveStockTxnTargetPart,
   planStockTxnEditReconciliation,
+  planStockTxnDeleteReversal,
 } from './stockMovementPayload.js'
 import {
   resolveStockCellValue,
@@ -98,6 +98,27 @@ import {
 } from './stockCellRender.jsx'
 import { StockInventoryTable } from './StockInventoryTable.jsx'
 import QuickSparePartIssueModal from '../../components/inventory/QuickSparePartIssueModal'
+
+const STOCK_CAS_METADATA_KEYS = [
+  'Part_Name_TH',
+  'Part_Name_EN',
+  'Category',
+  'Unit',
+  'Unit_Price',
+  'Location_Store',
+  'Min_Qty',
+  'Supplier',
+  'Remark',
+]
+
+function buildChangedMetadataFields(next, previous) {
+  const fields = {}
+  for (const key of STOCK_CAS_METADATA_KEYS) {
+    if (next?.[key] === undefined) continue
+    if (next[key] !== previous?.[key]) fields[key] = next[key]
+  }
+  return fields
+}
 
 
 export default function StockMovement() {
@@ -378,28 +399,55 @@ export default function StockMovement() {
       throw new Error(`ไม่พบอะไหล่ ${partCode}${payload.Location_Store ? ` ในคลัง "${payload.Location_Store}"` : ''} ในระบบ`)
     }
 
-    const { before, after } = computeValidatedStockTransition({
+    const { before: initialBefore, after: initialAfter } = computeValidatedStockTransition({
       before: existing?.Stock_Qty,
       delta,
       label: partCode,
     })
+    let before = initialBefore
+    let after = initialAfter
     const partPayload = buildSparePartPayloadFromMovement(existing, payload, after, getPartStockStatus, {
       allParts,
     })
 
-    const saved = existing
-      ? await SparePartAPI.update(existing.id || existing._id, partPayload)
-      : await SparePartAPI.create(partPayload)
-    if (Array.isArray(operations)) {
-      if (existing) {
-        operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart: { ...existing } })
-      } else if (saved?.id || saved?._id) {
+    let saved
+    if (existing) {
+      const existingId = existing.id || existing._id
+      const cas = await SparePartAPI.updateStockCas({
+        id: existingId,
+        part: existing,
+        expectedStock: toNumber(existing.Stock_Qty),
+        nextStock: after,
+        status: partPayload.Status,
+        fields: buildChangedMetadataFields(partPayload, existing),
+        recompute: (livePart) => {
+          const { after: retryAfter } = computeValidatedStockTransition({
+            before: livePart?.Stock_Qty,
+            delta,
+            label: livePart?.Part_Code || partCode,
+          })
+          return {
+            expectedStock: toNumber(livePart?.Stock_Qty),
+            nextStock: retryAfter,
+            status: getPartStockStatus(retryAfter, livePart?.Min_Qty),
+          }
+        },
+      })
+      before = cas.expectedStock
+      after = cas.nextStock
+      saved = cas.data
+      if (Array.isArray(operations)) {
+        operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart } })
+      }
+    } else {
+      saved = await SparePartAPI.create(partPayload)
+      if (Array.isArray(operations) && (saved?.id || saved?._id)) {
         operations.push({ kind: 'createPart', id: saved.id || saved._id })
       }
     }
 
     await loadParts()
-    return { before, after, partId: saved.id || saved._id || existing?.id || null }
+    return { before, after, partId: saved?.id || saved?._id || existing?.id || null }
   }
 
   const commitStockEditToSpareParts = async (originalTxn, nextForm, operations = null) => {
@@ -411,11 +459,41 @@ export default function StockMovement() {
       getStatus: getPartStockStatus,
     })
 
+    let appliedBefore = plan.before
+    let appliedAfter = plan.after
     for (const upd of plan.partUpdates) {
       const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
-      await SparePartAPI.update(upd.id, upd.payload)
-      if (Array.isArray(operations) && prevPart) {
-        operations.push({ kind: 'updatePart', id: upd.id, previousPart: { ...prevPart } })
+      const expectedStock = upd.expectedStock !== undefined
+        ? toNumber(upd.expectedStock)
+        : toNumber(prevPart?.Stock_Qty)
+      const nextStock = toNumber(upd.payload?.Stock_Qty)
+      const delta = nextStock - expectedStock
+      const cas = await SparePartAPI.updateStockCas({
+        id: upd.id,
+        part: prevPart || upd.payload,
+        expectedStock,
+        nextStock,
+        status: upd.payload?.Status || getPartStockStatus(nextStock, prevPart?.Min_Qty),
+        fields: buildChangedMetadataFields(upd.payload, prevPart),
+        recompute: (livePart) => {
+          const { after: retryAfter } = computeValidatedStockTransition({
+            before: livePart?.Stock_Qty,
+            delta,
+            label: livePart?.Part_Code || upd.payload?.Part_Code,
+          })
+          return {
+            expectedStock: toNumber(livePart?.Stock_Qty),
+            nextStock: retryAfter,
+            status: getPartStockStatus(retryAfter, livePart?.Min_Qty),
+          }
+        },
+      })
+      if (String(upd.id) === String(plan.partId)) {
+        appliedBefore = cas.expectedStock
+        appliedAfter = cas.nextStock
+      }
+      if (Array.isArray(operations)) {
+        operations.push({ kind: 'updatePart', id: upd.id, previousPart: { ...cas.previousPart } })
       }
     }
 
@@ -433,51 +511,29 @@ export default function StockMovement() {
     }
 
     return {
-      before: plan.before,
-      after: plan.after,
+      before: appliedBefore,
+      after: appliedAfter,
       partId: resolvedPartId ?? originalTxn.Part_ID ?? null,
     }
   }
 
   const validateReverseDeletedStockTxn = async (targetTxn) => {
-    const delta = getSignedStockDelta(targetTxn.TXN_Type, targetTxn.Qty_Change)
-    if (delta === 0) return
-
     const allParts = await SparePartAPI.list()
-    const hasLoc = Boolean(String(targetTxn.Location_Store || '').trim())
-    const existing = resolveStockTxnTargetPart(allParts, targetTxn, { strictLocation: hasLoc })
-    if (!existing) return
-
-    computeValidatedStockTransition({
-      before: existing.Stock_Qty,
-      delta: -delta,
-      label: existing.Part_Code || targetTxn.Part_Code,
-    })
+    planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
   }
 
   const reverseDeletedStockTxn = async (targetTxn, operations = null) => {
-    const delta = getSignedStockDelta(targetTxn.TXN_Type, targetTxn.Qty_Change)
-    if (delta === 0) return
-
     const allParts = await SparePartAPI.list()
-    const hasLoc = Boolean(String(targetTxn.Location_Store || '').trim())
-    const existing = resolveStockTxnTargetPart(allParts, targetTxn, { strictLocation: hasLoc })
-    if (!existing) return
-
-    const { after } = computeValidatedStockTransition({
-      before: existing.Stock_Qty,
-      delta: -delta,
-      label: existing.Part_Code || targetTxn.Part_Code,
+    const plan = planStockTxnDeleteReversal({
+      txn: targetTxn,
+      allParts,
+      getStatus: getPartStockStatus,
     })
+    if (!plan) return
 
-    const previousPart = { ...existing }
-    await SparePartAPI.update(existing.id || existing._id, {
-      ...existing,
-      Stock_Qty: after,
-      Status: getPartStockStatus(after, existing.Min_Qty),
-    })
+    await SparePartAPI.update(plan.partId, plan.payload)
     if (Array.isArray(operations)) {
-      operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart })
+      operations.push({ kind: 'updatePart', id: plan.partId, previousPart: plan.previousPart })
     }
     await loadParts()
   }
@@ -609,6 +665,13 @@ export default function StockMovement() {
       if (!targetTxn) {
         toast.warning('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
         await load()
+        return false
+      }
+      if (String(targetTxn.Reference_Type || '').trim().toUpperCase() === 'PO') {
+        toast.warning(
+          'ไม่สามารถลบรายการนี้ได้',
+          'รายการนี้มาจากใบสั่งซื้อ (PO) กรุณายกเลิกใบสั่งซื้อแทน เพื่อให้ย้อนสต๊อกได้อย่างถูกต้อง'
+        )
         return false
       }
       await validateReverseDeletedStockTxn(targetTxn)

@@ -5,7 +5,7 @@ import { format } from 'date-fns'
 import { calculateDuration, calculateInterruptionTotal, formatMinutesToThai, RepairRequestAPI } from '../../api/entities'
 import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining, parseInterruptionTargetFromTitle } from './workOrderPendingMachines'
 import { resolveDailyLogJob } from './workOrderDailyLogHandlers'
-import { approveRepairRequest } from '../../modules/repair/repairLifecycle'
+import { approveRepairRequest, syncRepairWorkOrderRecord } from '../../modules/repair/repairLifecycle'
 import { isPrivilegedStaff } from './workOrderPermissions'
 import { InterruptionTechSelector } from './InterruptionTechSelector'
 import { InterruptionPendingMachinesList } from './InterruptionPendingMachinesList'
@@ -93,6 +93,7 @@ export function WorkOrdersInterruptionModal({
         approved_at: new Date().toISOString(),
       })
       const updatedReq = res?.data || { ...req, status: 'APPROVED', technician_name: techName }
+      const woSyncRes = await syncRepairWorkOrderRecord(updatedReq).catch(() => ({ action: 'none' }))
       setLocalRepairRequests((prev) =>
         prev.map((r) =>
           r.id === req.id || r.request_no === req.request_no
@@ -100,7 +101,7 @@ export function WorkOrdersInterruptionModal({
             : r
         )
       )
-      onRepairChanged?.({ type: 'update', record: updatedReq, woSyncAction: 'none' })
+      onRepairChanged?.({ type: 'update', record: updatedReq, woSyncAction: woSyncRes?.action || 'none' })
     } catch (err) {
       console.warn('Manual approve error:', err)
     } finally {
@@ -696,7 +697,7 @@ export function WorkOrdersInterruptionModal({
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleDeleteInterruption(item.id)}
+                                onClick={() => handleDeleteInterruption(item.id || item.timestamp || `idx:${idx}`)}
                                 className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                                 title="ลบรายการนี้"
                               >

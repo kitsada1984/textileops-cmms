@@ -201,4 +201,73 @@ describe('workOrderInterruptionRouting', () => {
       expect(res.searchQuery).toBe('ช่างสมชาย')
     })
   })
+
+  describe('Targeted Work Order interruption must not hijack an unrelated RepairRequest', () => {
+    it('routes a targeted REPAIR Work Order to WORKORDER_ASSIGNED and never auto-approves another open RR on the same machine', () => {
+      const params = new URLSearchParams({
+        action: 'accept_interrupt',
+        targetJobId: 'JOB-REP-01',
+        targetMc: 'MC-77',
+        jobType: 'REPAIR',
+      })
+      const allJobs = [
+        { id: 'wo-rep', Job_ID: 'JOB-REP-01', MC: 'MC-77', JobType: 'REPAIR', Status: 'IN_PROGRESS', Technicians: 'ช่างสมชาย' },
+      ]
+      const repairRequests = [
+        { id: 'rr-unrelated', request_no: 'RR202612-0777', machine_mc: 'MC-77', cylinder_serial: 'CY-77', status: 'PENDING' },
+      ]
+
+      const res = resolveInterruptionAcceptAction({
+        searchParams: params,
+        logEntry: { id: 'INT-REP', task_name: 'ซ่อมเครื่อง MC-77', target_job_id: 'JOB-REP-01', target_job_type: 'REPAIR', target_mc: 'MC-77' },
+        allJobs,
+        repairRequests,
+      })
+
+      expect(res.routeType).toBe('WORKORDER_ASSIGNED')
+      expect(res.jobType).toBe('REPAIR')
+      expect(res.targetJobId).toBe('JOB-REP-01')
+      expect(res.searchQuery).toBe('JOB-REP-01')
+      expect(res.shouldAutoApprove).toBeFalsy()
+      expect(res.url).toBeUndefined()
+    })
+
+    it('honors target_job_id stored on the log entry even when the work order list has not loaded it yet', () => {
+      const params = new URLSearchParams({
+        action: 'accept_interrupt',
+        targetMc: 'MC-78',
+        jobType: 'REPAIR',
+      })
+
+      const res = resolveInterruptionAcceptAction({
+        searchParams: params,
+        logEntry: { id: 'INT-REP-2', task_name: 'ซ่อมเครื่อง MC-78', target_job_id: 'JOB-REP-02', target_job_type: 'REPAIR', target_mc: 'MC-78' },
+        allJobs: [],
+        repairRequests: [
+          { id: 'rr-unrelated-2', machine_mc: 'MC-78', status: 'PENDING', cylinder_serial: 'CY-78' },
+        ],
+      })
+
+      expect(res.routeType).toBe('WORKORDER_ASSIGNED')
+      expect(res.targetJobId).toBe('JOB-REP-02')
+      expect(res.shouldAutoApprove).toBeFalsy()
+    })
+
+    it('does not auto-approve a machine-matched PENDING RR when no reqId was explicitly supplied', () => {
+      const params = new URLSearchParams({ action: 'accept_interrupt', targetMc: 'DP-341M' })
+
+      const res = resolveInterruptionAcceptAction({
+        searchParams: params,
+        logEntry: { id: 'INT-MACHINE', task_name: 'ซ่อมเครื่อง DP-341M', target_mc: 'DP-341M' },
+        allJobs: [],
+        repairRequests: [
+          { id: 'rr-machine', request_no: 'RR202612-0888', machine_mc: 'DP-341M', cylinder_serial: 'CY-888', status: 'PENDING' },
+        ],
+      })
+
+      expect(res.routeType).toBe('REPAIR_FORM')
+      expect(res.reqId).toBe('rr-machine')
+      expect(res.shouldAutoApprove).toBe(false)
+    })
+  })
 })

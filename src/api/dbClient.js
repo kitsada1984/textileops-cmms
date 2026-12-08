@@ -4,25 +4,34 @@
 import { supabase } from '../supabase'
 import { d1 } from './d1Client'
 
-export function getActiveDbProvider() {
-  if (typeof window !== 'undefined') {
-    // 1. URL parameter override (e.g. ?db=d1 or ?db=supabase)
-    const params = new URLSearchParams(window.location.search)
-    const urlDb = params.get('db')
-    if (urlDb === 'd1' || urlDb === 'supabase') {
-      sessionStorage.setItem('textileops_db_provider', urlDb)
-      return urlDb
-    }
+export function resolveDbProvider({ urlDb = '', stored = '', envProvider = '', allowOverride = false } = {}) {
+  if (allowOverride && (urlDb === 'd1' || urlDb === 'supabase')) return urlDb
+  if (allowOverride && (stored === 'd1' || stored === 'supabase')) return stored
+  return envProvider === 'supabase' ? 'supabase' : 'd1'
+}
 
-    // 2. Session / LocalStorage override
-    const stored = sessionStorage.getItem('textileops_db_provider') || localStorage.getItem('textileops_db_provider')
-    if (stored === 'd1' || stored === 'supabase') {
-      return stored
+export function getActiveDbProvider() {
+  let urlDb = ''
+  let stored = ''
+  // Provider switching is a development/migration tool only. Production must
+  // never let a URL or localStorage value move the app to the legacy backend.
+  const allowOverride = Boolean(import.meta.env.DEV)
+
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search)
+    urlDb = params.get('db') || ''
+    stored = sessionStorage.getItem('textileops_db_provider') || localStorage.getItem('textileops_db_provider') || ''
+    if (allowOverride && (urlDb === 'd1' || urlDb === 'supabase')) {
+      sessionStorage.setItem('textileops_db_provider', urlDb)
     }
   }
 
-  // 3. Default to env var or fallback to supabase for production safety
-  return import.meta.env.VITE_DB_PROVIDER === 'd1' ? 'd1' : 'supabase'
+  return resolveDbProvider({
+    urlDb,
+    stored,
+    envProvider: import.meta.env.VITE_DB_PROVIDER,
+    allowOverride,
+  })
 }
 
 export function setDbProvider(provider) {

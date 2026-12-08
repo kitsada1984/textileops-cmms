@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   dbRows: [],
   appConfigLogs: [],
   failExtraColsOnFirstInsert: true,
+  failAppConfigUpsert: false,
+  failTableDelete: false,
 }))
 
 vi.mock('./dbClient', async (importOriginal) => {
@@ -29,6 +31,9 @@ vi.mock('./dbClient', async (importOriginal) => {
         },
         delete: () => ({
           eq: async (col, val) => {
+            if (mocks.failTableDelete) {
+              return { error: { message: 'D1_ERROR: delete failed' } }
+            }
             mocks.dbRows = mocks.dbRows.filter((r) => r[col] !== val)
             return { error: null }
           },
@@ -48,6 +53,9 @@ vi.mock('./dbClient', async (importOriginal) => {
         upsert: async (arg) => {
           const row = Array.isArray(arg) ? arg[0] : arg
           if (row?.key === 'needle_history_logs') {
+            if (mocks.failAppConfigUpsert) {
+              return { data: null, error: { message: 'AppConfig write failed' } }
+            }
             mocks.appConfigLogs = JSON.parse(row.value || '[]')
           }
           return { data: [row], error: null }
@@ -79,6 +87,8 @@ describe('NeedleHistoryAPI D1 6-column metadata round-trip (#12)', () => {
     mocks.dbRows = []
     mocks.appConfigLogs = []
     mocks.failExtraColsOnFirstInsert = true
+    mocks.failAppConfigUpsert = false
+    mocks.failTableDelete = false
   })
 
   it('preserves Movement_Type, Request_ID, Request_No, Shift, Issuer_Name, Tracks_Requested across list() when D1 strips extra columns', async () => {
@@ -106,5 +116,46 @@ describe('NeedleHistoryAPI D1 6-column metadata round-trip (#12)', () => {
     expect(found.shift).toBe('กะดึก')
     expect(found.issuerName).toBe('วิชัย')
     expect(found.tracksRequested).toEqual({ dial: { t1: 20 } })
+  })
+
+  it('rolls back the inserted row and local mirror when the appconfig mirror write fails', async () => {
+    mocks.failAppConfigUpsert = true
+
+    await expect(
+      NeedleHistoryAPI.create({
+        id: 'LOG-ATOMIC-1',
+        setId: 'NS-001',
+        actionType: 'ISSUE',
+        movementType: 'OUT',
+        quantity: 5,
+      })
+    ).rejects.toThrow(/AppConfig write failed/)
+
+    expect(mocks.dbRows).toEqual([])
+    expect(mocks.appConfigLogs).toEqual([])
+    expect(localStorage.getItem('textileops_tbl_needle_history_logs')).toBeNull()
+  })
+
+  it('flags the orphan id when its own DB rollback also fails so callers can retry cleanup', async () => {
+    mocks.failAppConfigUpsert = true
+    mocks.failTableDelete = true
+
+    let caught = null
+    try {
+      await NeedleHistoryAPI.create({
+        id: 'LOG-ATOMIC-2',
+        setId: 'NS-001',
+        actionType: 'ISSUE',
+        movementType: 'OUT',
+        quantity: 3,
+      })
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught?.message).toMatch(/AppConfig write failed/)
+    expect(caught?.orphanHistoryLogId).toBe('LOG-ATOMIC-2')
+    // The row is still present because the rollback delete was simulated as failing.
+    expect(mocks.dbRows.some((r) => r.id === 'LOG-ATOMIC-2')).toBe(true)
   })
 })

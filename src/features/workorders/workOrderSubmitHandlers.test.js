@@ -227,6 +227,28 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(t.warning).toHaveBeenCalled()
   })
 
+  it('quickStatusChange: blocks resuming when an assigned tech is busy on another machine', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = { id: 'r4', Job_ID: 'JOB-R4', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ' }
+    const busyElsewhere = { id: 'r5', Job_ID: 'JOB-R5', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ', MC: 'MC-02' }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [job, busyElsewhere],
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.any(String))
+  })
+
   it('start: blocks non-assigned regular user from direct-creating COMPLETED job', async () => {
     const d = startDeps({
       status: 'COMPLETED',
@@ -236,6 +258,26 @@ describe('workOrderSubmitHandlers behavior', () => {
     await startJob(d)
     expect(d.saveJob).not.toHaveBeenCalled()
     expect(d.toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
+  })
+
+  it('complete: warns instead of silently returning when date/time is missing', async () => {
+    const t = toast()
+    const saveJob = vi.fn()
+    await completeJob({
+      compJob: { id: 'j-empty', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ' },
+      compEndDate: '',
+      compEndTime: '',
+      compSubmitting: false,
+      cylinders: [],
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin' },
+    })
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('กรุณาระบุวันและเวลาจบงาน', expect.any(String))
   })
 
   it('complete: clamps same-minute completion so EndTimestamp is never before StartTimestamp', async () => {

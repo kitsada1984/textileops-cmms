@@ -32,6 +32,7 @@ import {
   NeedleConditionAPI,
   NeedleSetAPI,
   NeedleHistoryAPI,
+  calculateSlaPerformance,
   isSystemWorkOrder,
 } from '../../api/entities'
 
@@ -222,6 +223,16 @@ export function isPendingWorkOrder(wo) {
   if (status === 'COMPLETED' || rawStatus === 'เสร็จสิ้น') return false
   if (status === 'CANCELLED' || rawStatus === 'ยกเลิก') return false
   return true
+}
+
+/**
+ * Work orders are stored with workflow statuses (IN_PROGRESS/WAITING_.../COMPLETED),
+ * never OVERDUE. Derive overdue from the canonical SLA calculation instead.
+ */
+export function isOverdueWorkOrder(wo) {
+  if (!isPendingWorkOrder(wo)) return false
+  const sla = calculateSlaPerformance(wo)
+  return Boolean(sla && !sla.isCancelled && !sla.isOnTime)
 }
 
 /**

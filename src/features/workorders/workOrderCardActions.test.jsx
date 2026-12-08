@@ -70,6 +70,21 @@ describe('WorkOrderCardActions characterization', () => {
     expect(screen.getByText('บันทึกจบงานแล้ว')).toBeInTheDocument()
   })
 
+  it('hides the interruption action on completed jobs so a new log cannot start after EndTimestamp', () => {
+    render(
+      <WorkOrderCardActions
+        job={{ ...job, Status: 'COMPLETED' }}
+        sla={sla}
+        isCompleted={true}
+        dailyLogs={[]}
+        canEdit
+        canDelete
+      />
+    )
+
+    expect(screen.queryByTitle('บันทึกงานแทรก')).toBeNull()
+  })
+
   it('applies uniform 40x40px sizing classes to tool buttons', () => {
     renderFooter()
 

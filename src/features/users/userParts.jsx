@@ -3,6 +3,24 @@ import { PERM_ACTIONS } from '../../contexts/AuthContext'
 export const ROLES = ['admin', 'supervisor', 'technician', 'viewer', 'user']
 export const USER_STATUS = ['active', 'inactive']
 
+function isActiveAdmin(user) {
+  return Boolean(user) && user.role === 'admin' && (user.status || 'active') !== 'inactive'
+}
+
+/** Prevents leaving the system without any active administrator. */
+export function isLastActiveAdmin(users = [], targetId = null) {
+  const list = Array.isArray(users) ? users : []
+  const admins = list.filter(isActiveAdmin)
+  if (admins.length !== 1) return false
+  const onlyId = admins[0]?.id || admins[0]?._id
+  return Boolean(targetId) && String(onlyId) === String(targetId)
+}
+
+export function wouldRemoveLastActiveAdmin(users = [], targetId = null, nextRole = 'admin', nextStatus = 'active') {
+  if (!isLastActiveAdmin(users, targetId)) return false
+  return nextRole !== 'admin' || nextStatus === 'inactive'
+}
+
 const MENU_GROUPS = [
   {
     label: 'ภาพรวม',

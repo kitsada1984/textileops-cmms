@@ -52,6 +52,7 @@ import {
   formatDateTime,
   isRepairSyncedWorkOrder,
   isPendingWorkOrder,
+  isOverdueWorkOrder,
   isPendingRepairRequest,
   getWorkOrderBadgeClass,
   getWorkOrderBadgeLabel,
@@ -65,6 +66,7 @@ export default function Dashboard() {
   const toast = useToast()
   const [stats, setStats] = useState({})
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [syncingAll, setSyncingAll] = useState(false)
   const [selectedRepair, setSelectedRepair] = useState(null)
   const [selectedWO, setSelectedWO] = useState(null)
@@ -89,6 +91,19 @@ export default function Dashboard() {
         SparePartAPI.list(),
         RepairRequestAPI.list(),
       ])
+      const failedSources = [
+        ['เครื่องจักร', m],
+        ['ใบสั่งงาน', w],
+        ['แผน PM', p],
+        ['อะไหล่', s],
+        ['งานแจ้งซ่อม', r],
+      ].filter(([, result]) => result.status === 'rejected').map(([label]) => label)
+      if (failedSources.length > 0) {
+        setLoadError(`โหลดข้อมูลแดชบอร์ดไม่สำเร็จ: ${failedSources.join(', ')}`)
+        return
+      }
+      setLoadError('')
+
       const machines       = m.status === 'fulfilled' ? (m.value?.data || m.value || []) : []
       const rawWO          = w.status === 'fulfilled' ? (w.value?.data || w.value || []) : []
       const validWorkorders = rawWO
@@ -121,7 +136,7 @@ export default function Dashboard() {
         breakdown: machines.filter((x) => x.Status === 'BREAKDOWN').length,
         running: machines.filter((x) => x.Status === 'RUNNING').length,
         openWO: dashboardWorkorders.filter(isPendingWorkOrder).length,
-        overdueWO: dashboardWorkorders.filter((x) => x.Status === 'OVERDUE').length,
+        overdueWO: dashboardWorkorders.filter(isOverdueWorkOrder).length,
         pmScheduled: pm.filter((x) => resolvePmEffectiveStatus(x) === 'SCHEDULED').length,
         pmOverdue: pm.filter((x) => resolvePmEffectiveStatus(x) === 'OVERDUE').length,
         lowStock: parts.filter((x) => x.Status === 'LOW_STOCK').length,
@@ -230,6 +245,13 @@ export default function Dashboard() {
           {syncingAll ? 'กำลังอัปเดต Sheet ALL...' : 'อัปเดต Sheet ALL'}
         </button>
       </div>
+
+      {loadError && (
+        <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 flex items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button type="button" className="btn-outline text-xs" onClick={() => loadDashboardData()}>ลองใหม่</button>
+        </div>
+      )}
 
       {/* ── LOW LINE QUOTA ALERT BANNER (< 10%) ───────────────────────────────── */}
       {lineQuotaAlert && (

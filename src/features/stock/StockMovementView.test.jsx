@@ -65,6 +65,15 @@ vi.mock('../../api/entities', async (importOriginal) => {
       __kind: 'sparepart',
       list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
       update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+      updateStockCas: vi.fn().mockImplementation(({ id, expectedStock, nextStock, status, part }) =>
+        Promise.resolve({
+          data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+          previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+          expectedStock,
+          nextStock,
+          retried: false,
+        })
+      ),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
     },
   }
@@ -290,5 +299,137 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.update).toHaveBeenCalledTimes(2)
     expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(7)
     expect(SparePartAPI.update.mock.calls[1][1].Stock_Qty).toBe(10)
+  })
+
+  it('edits a transaction whose part moved warehouse without creating a duplicate part', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'GMK-1', Stock_Qty: 7, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-moved',
+        TXN_ID: 'SM-20261201-001',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalled()
+    })
+    // The live Part_ID still points at the moved part, so no duplicate copy is
+    // created at the stale warehouse and no phantom stock update is applied.
+    expect(SparePartAPI.create).not.toHaveBeenCalled()
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+  })
+
+  it('edits transaction quantity through the atomic stock CAS helper', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-qty',
+        TXN_ID: 'SM-20261201-002',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(await screen.findByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '5' } })
+
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sp-1',
+          expectedStock: 10,
+          nextStock: 12,
+          status: 'IN_STOCK',
+        })
+      )
+      expect(mockState.save).toHaveBeenCalled()
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(SparePartAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('aborts deletion and keeps the ledger row when its target part cannot be found', async () => {
+    mockState.parts = []
+    mockState.txns = [
+      {
+        id: 'tx-orphan',
+        TXN_ID: 'SM-20261202-001',
+        TXN_Type: 'ISSUE',
+        Part_Code: 'SP-999',
+        Location_Store: 'Store',
+        Qty_Change: 2,
+        created_date: '2026-12-02',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('ไม่สามารถย้อนสต๊อกได้')
+      )
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(mockState.remove).not.toHaveBeenCalled()
+  })
+
+  it('blocks deletion of PO receipt rows so PO cancel/delete cannot reverse stock twice', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-po-receipt',
+        TXN_ID: 'SM-20261203-001',
+        TXN_Type: 'RECEIVE',
+        Reference_Type: 'PO',
+        Reference: 'PO-2026-001',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        created_date: '2026-12-03',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ไม่สามารถลบรายการนี้ได้',
+        expect.stringContaining('ยกเลิกใบสั่งซื้อ')
+      )
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(mockState.remove).not.toHaveBeenCalled()
   })
 })

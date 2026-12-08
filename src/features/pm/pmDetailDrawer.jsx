@@ -14,7 +14,7 @@ export function PMDetailDrawer({ detailRec, setDetailRec, canEdit, canDelete, op
             subtitle={detailRec ? `${detailRec.Machine_KI || ''} · ${detailRec.Type || getPMCylinderType(detailRec) || 'กระบอก'}` : ''}
             icon={Calendar}
             accentColor="#2563eb"
-            badge={detailRec && <StatusBadge value={detailRec.Status} />}
+            badge={detailRec && <StatusBadge value={detailRec.__effectiveStatus || detailRec.Status} />}
             canEdit={canEdit && detailRec?.__hasPMPlan}
             canDelete={canDelete && detailRec?.__hasPMPlan}
             onPdf={() => setPdfItem(detailRec)}

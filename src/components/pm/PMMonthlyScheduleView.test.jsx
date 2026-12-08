@@ -386,6 +386,24 @@ describe('PMMonthlyScheduleView UI Component', () => {
       expect(screen.getAllByText(new RegExp(name)).length).toBeGreaterThan(0)
     })
   })
+
+  it('manual add stores the configured daysPerMachine instead of hard-coded 3', async () => {
+    localStorage.setItem('pm_monthly_days_per_machine', '2')
+    render(<PMMonthlyScheduleView machinesList={mockMachines} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /เพิ่มเครื่องในแผน/ }))
+    const mcInput = await screen.findByPlaceholderText('เช่น MC-01')
+    fireEvent.change(mcInput, { target: { value: 'MC-02' } })
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/ }))
+
+    const now = new Date()
+    const monthKeyNow = `pm_monthly_schedule_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem(monthKeyNow) || '[]')
+      const added = saved.find((item) => item.mc === 'MC-02')
+      expect(added?.workingDays).toBe(2)
+    })
+  }, 20000)
 })
 
 describe('syncWorkOrdersToMonthlyPlan - PM Work Order Auto-Sync', () => {
@@ -997,10 +1015,11 @@ describe('Configurable Days Per Machine (1, 2, 3, 4, 5 days/machine)', () => {
     const twoDaysBtn = screen.getByRole('button', { name: /^2 วัน$/ })
     fireEvent.click(twoDaysBtn)
 
-    // Verify dynamic block calculation in summary box (for a working-day month: workingDays / 2 blocks)
+    // Verify dynamic block calculation in summary box (matches buildDayBlocks:
+    // a partial trailing block still counts as a block).
     const now = new Date()
     const workingDays = getMonthlyWorkingDays(now.getFullYear(), now.getMonth() + 1)
-    const expectedBlocks = Math.floor(workingDays.length / 2)
+    const expectedBlocks = Math.ceil(workingDays.length / 2)
     expect(screen.getByText(new RegExp(`${expectedBlocks} บล็อก`))).toBeInTheDocument()
 
     // Confirm button

@@ -33,9 +33,10 @@ import { useToast } from '../../components/ui/Toast'
 import { uploadImageToGoogleDrive } from '../../utils/googleDriveUpload'
 import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
-import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays } from './pmHelpers.jsx'
+import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays, pickCenterCheckPMPlan } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
-import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial } from '../../utils/needleConditionSync'
+import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial, shouldApplyCylinderInspectionSync } from '../../utils/needleConditionSync'
+import { isMissingRowError } from '../../utils/inventory'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
 import { sendPMReportLineNotification } from '../../utils/line'
 import { CENTER_CHECK_IMAGE_FOLDER } from './centerCheckParts.jsx'
@@ -777,13 +778,25 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
-            const currentCylDate = String(matchingCyl.Last_Check_Date || '').slice(0, 10)
-            if (!currentCylDate || docDateStr >= currentCylDate) {
+            // Re-read the live cylinder: the list snapshot may predate a
+            // concurrent inspection/swap. Never overwrite a newer date.
+            let liveCyl = matchingCyl
+            try {
+              if (typeof CylinderAPI.get === 'function') {
+                liveCyl = (await CylinderAPI.get(cylId)) || matchingCyl
+              }
+            } catch (liveErr) {
+              // Missing live row → skip the sync; transient read failure falls
+              // back to the snapshot so the feature keeps working offline.
+              if (isMissingRowError(liveErr)) liveCyl = null
+              else liveCyl = matchingCyl
+            }
+            if (liveCyl && shouldApplyCylinderInspectionSync(liveCyl.Last_Check_Date, docDateStr)) {
               const updateFields = buildCylinderInspectionSync({
                 docDate: docDateStr,
                 inspectionStatus: payload.needle_cond,
                 forceWorn: payload.status === 'ไม่ผ่าน' || payload.status === 'FAILED',
-                currentStatus: matchingCyl.Status_Now,
+                currentStatus: liveCyl.Status_Now,
               })
               await CylinderAPI.update(cylId, updateFields)
             }
@@ -807,28 +820,11 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             ? 'Single'
             : (payload.type || formType || 'Single')
 
-        const normalizeCode = (val) => String(val || '').toUpperCase().replace(/\s+/g, '').replace(/-/g, '').trim()
-        const normalizeS = (val) => String(val || '').toUpperCase().replace(/\s+/g, '').trim()
-        const normalizePlanType = (val) => {
-          const t = String(val || '').trim().toLowerCase()
-          if (t.startsWith('d') || t === 'double jersey') return 'Double'
-          if (t.startsWith('s') || t === 'single jersey') return 'Single'
-          return '' // legacy plan without a type — still matchable
-        }
-
-        const matchingPlan = (Array.isArray(pmPlansList) ? pmPlansList : [])
-          .filter((p) => {
-            const mcMatch = targetMc && normalizeCode(p.Machine_MC) === normalizeCode(targetMc)
-            const serialMatch = targetSerialClean && normalizeS(p.Machine_KI) === normalizeS(targetSerialClean)
-            return mcMatch || serialMatch
-          })
-          .filter((p) => {
-            const planType = normalizePlanType(p.Type)
-            return !planType || planType === machineType
-          })
-          // prefer plans whose type already matches exactly over legacy untyped ones
-          .sort((a, b) => (normalizePlanType(b.Type) === machineType ? 1 : 0) - (normalizePlanType(a.Type) === machineType ? 1 : 0))
-          [0]
+        const matchingPlan = pickCenterCheckPMPlan(pmPlansList, {
+          mc: targetMc,
+          serial: targetSerialClean,
+          machineType,
+        })
 
         const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
         const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')

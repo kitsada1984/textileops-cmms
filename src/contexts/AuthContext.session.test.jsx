@@ -27,6 +27,7 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
 
   beforeEach(() => {
     localStorage.clear()
+    window.history.replaceState({}, '', '/')
   })
 
   afterEach(() => {
@@ -83,5 +84,47 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
 
     expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
     expect(localStorage.getItem('app_user')).toBeNull()
+  })
+
+  it('never trusts line_user from the URL when the token is invalid', async () => {
+    window.history.replaceState({}, '', '/?line_token=forged&line_user=' + encodeURIComponent(JSON.stringify({ id: 'ghost', username: 'ghost', role: 'admin' })))
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Invalid or expired token' }),
+    })
+
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={() => {}} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
+    })
+    expect(localStorage.getItem('app_user')).toBeNull()
+  })
+
+  it('hydrates the LINE user from /auth/me, not from the URL payload', async () => {
+    window.history.replaceState({}, '', '/?line_token=valid-token&line_user=' + encodeURIComponent(JSON.stringify({ id: 'ghost', username: 'ghost', role: 'admin' })))
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, user: { id: 'u1', username: 'lineuser', role: 'technician', permissions: {} } }),
+    })
+
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={() => {}} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('lineuser')
+    })
+    const stored = JSON.parse(localStorage.getItem('app_user'))
+    expect(stored.role).toBe('technician')
+    expect(stored.username).toBe('lineuser')
   })
 })

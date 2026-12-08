@@ -666,9 +666,20 @@ export async function saveEditJob({
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
     const wasCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
 
-    if (isCompleted && !wasCompleted && !canUserCompleteJob(editJob, user)) {
-      toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(editJob, user))
-      return
+    if (isCompleted && !wasCompleted) {
+      let authJob = editJob
+      const liveId = editJob.id || editJob._id || editJob.Job_ID || editJob.WO_ID
+      if (liveId && typeof workOrderApi?.get === 'function') {
+        try {
+          authJob = (await workOrderApi.get(liveId)) || editJob
+        } catch {
+          authJob = editJob
+        }
+      }
+      if (!canUserCompleteJob(authJob, user)) {
+        toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(authJob, user))
+        return
+      }
     }
 
     const isCancelled = payload.Status === 'CANCELLED' || payload.Status === 'ยกเลิก'

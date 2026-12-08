@@ -1260,7 +1260,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const handleQuickStatusChange = async (job, nextStatusCode) => {
     await quickStatusChange({
       job, nextStatusCode, canEdit, openCompleteModal,
-      saveJob, toast, user, cylinders,
+      saveJob, toast, user, cylinders, allJobs,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
     })
   }

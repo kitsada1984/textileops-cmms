@@ -321,6 +321,8 @@ function buildPublicSpareInsertPayload({ record, tracks }, requestNo, now = new 
 const SECRET_SUBFIELD_RE = /^(.*_)?(token|secret|api_?key|client_secret|password|private(_key)?)$/i
 const SECRET_ROW_KEYS = new Set(['cfg_cloudflare_api_token'])
 const JSON_SECRET_KEYS = new Set(['line_settings', 'telegram_settings', 'gemini_settings'])
+const PII_APP_CONFIG_KEYS = new Set(['technicians', 'line_contacts'])
+const TECHNICIAN_SAFE_FIELDS = new Set(['id', 'Technician_ID', 'Name', 'name', 'SkillLevel', 'Specialization', 'Status'])
 
 const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic)_/i
 
@@ -334,6 +336,9 @@ export function isSecretAppConfigKey(key) {
 // Redact secret subfields inside known JSON config values.
 // Returns the (possibly unchanged) value, or null when the whole row is secret.
 export function redactAppConfigValue(key, value) {
+  if (PII_APP_CONFIG_KEYS.has(String(key))) {
+    return redactPiiAppConfigValue(key, value)
+  }
   if (!JSON_SECRET_KEYS.has(String(key))) {
     return isSecretAppConfigKey(key) ? null : value
   }
@@ -350,6 +355,30 @@ export function redactAppConfigValue(key, value) {
     if (SECRET_SUBFIELD_RE.test(k)) delete out[k]
   }
   return JSON.stringify(out)
+}
+
+function redactPiiAppConfigValue(key, value) {
+  if (!PII_APP_CONFIG_KEYS.has(String(key)) || typeof value !== 'string') return value
+  let parsed
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    return value
+  }
+  if (!Array.isArray(parsed)) return value
+  const safe = parsed.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry
+    const out = {}
+    for (const [field, fieldValue] of Object.entries(entry)) {
+      if (String(key) === 'technicians') {
+        if (TECHNICIAN_SAFE_FIELDS.has(field)) out[field] = fieldValue
+      } else if (!/user_id|line_id|phone|telegram|chat_id/i.test(field)) {
+        out[field] = fieldValue
+      }
+    }
+    return out
+  })
+  return JSON.stringify(safe)
 }
 
 function stripHashFields(row) {
@@ -396,8 +425,14 @@ function extractAppConfigKeys(data, filters) {
   const push = (v) => {
     if (typeof v === 'string' && v) keys.push(v)
   }
-  if (Array.isArray(data)) data.forEach((d) => push(getRecordAppConfigKey(d)))
-  else push(getRecordAppConfigKey(data))
+  if (Array.isArray(data)) {
+    data.forEach((d) => {
+      if (typeof d === 'string') push(d)
+      else push(getRecordAppConfigKey(d))
+    })
+  } else {
+    push(getRecordAppConfigKey(data))
+  }
   if (Array.isArray(filters)) {
     for (const f of filters) {
       if (String(f?.column || '').toLowerCase() === 'key') {
@@ -409,19 +444,68 @@ function extractAppConfigKeys(data, filters) {
   return keys
 }
 
+// Tables whose writes are additionally governed by a menu permission.
+// Other operational tables keep the existing role gate so existing staff flows
+// are not changed without an explicit permission migration.
+const WRITE_PERMISSION_BY_TABLE = {
+  purchaseorders: 'purchasing',
+}
+
+function requiredPermissionAction(action) {
+  if (action === 'insert') return 'add'
+  if (action === 'delete') return 'delete'
+  return 'edit'
+}
+
 // Write gate: admin can write anything; viewer nothing;
-// other roles cannot touch users table, and cannot touch secret appconfig keys
+// other roles cannot touch users table or secret appconfig keys
 // (prevents both secret theft via overwrite and secret clobbering via redacted read-back).
-export function canWriteTable(role, table, action, keysOrData, filters) {
+// Audit logs are append-only for non-admins; purchasing requires the matching menu action.
+export function canWriteTable(role, table, action, keysOrData, filters, permissions = null) {
   if (role === 'admin') return true
   if (role === 'viewer') return false
   const normTable = String(table || '').toLowerCase()
   if (normTable === 'users') return false
+  if (normTable === 'auditlogs' && ['update', 'delete', 'upsert'].includes(action)) return false
   if (normTable === 'appconfigs') {
-    const keys = Array.isArray(keysOrData) ? keysOrData : extractAppConfigKeys(keysOrData, filters)
+    const keys = extractAppConfigKeys(keysOrData, filters)
     if (keys.some(isSecretAppConfigKey)) return false
   }
+  const requiredMenu = WRITE_PERMISSION_BY_TABLE[normTable]
+  if (requiredMenu && permissions && typeof permissions === 'object') {
+    const granted = permissions[requiredMenu]
+    if (!Array.isArray(granted) || !granted.includes(requiredPermissionAction(action))) return false
+  }
   return true
+}
+
+function extractEqFilterValue(filters, column) {
+  if (!Array.isArray(filters)) return ''
+  const match = filters.find((f) => {
+    const col = String(f?.column || '').trim().toLowerCase()
+    const op = String(f?.op || 'eq').trim().toLowerCase()
+    return col === column && (op === 'eq' || op === 'is')
+  })
+  return match?.value !== undefined && match?.value !== null ? String(match.value) : ''
+}
+
+async function wouldRemoveLastActiveAdmin(db, action, data, filters) {
+  if (action !== 'update' && action !== 'delete') return false
+  try {
+    const stmt = db.prepare("SELECT id, role, status FROM users WHERE role = 'admin' AND (status IS NULL OR status != 'inactive')")
+    const bound = typeof stmt?.bind === 'function' ? stmt.bind() : stmt
+    const res = await bound.all()
+    const admins = Array.isArray(res?.results) ? res.results : []
+    if (admins.length !== 1) return false
+    const targetId = extractEqFilterValue(filters, 'id')
+    if (!targetId || String(admins[0].id) !== targetId) return false
+    if (action === 'delete') return true
+    const nextRole = data?.role ?? admins[0].role
+    const nextStatus = data?.status ?? admins[0].status
+    return nextRole !== 'admin' || nextStatus === 'inactive'
+  } catch {
+    return false
+  }
 }
 
 // Count oracle guard: non-admins may not filter COUNT(*) on password hashes or appconfigs values/secrets.
@@ -601,6 +685,10 @@ export async function onRequestPost(context) {
       return jr({ data: null, error: 'Table not accessible' }, 403)
     }
 
+    if (normTable === 'users' && auth?.role === 'admin' && await wouldRemoveLastActiveAdmin(db, normAction, data, filters)) {
+      return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+    }
+
     // Defense-in-depth: บล็อกคำสั่งแก้ไข/ลบ/เพิ่ม สำหรับบทบาท viewer
     if (auth?.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
       return jr({
@@ -612,7 +700,7 @@ export async function onRequestPost(context) {
     // Secret guard: non-admin may not write users table or secret appconfig keys.
     // Public inserts were already restricted to one table + insert (see auth gate above).
     if (!publicRepairInsert && !publicSpareInsert && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
-      if (!canWriteTable(auth?.role, normTable, normAction, data, filters)) {
+      if (!canWriteTable(auth?.role, normTable, normAction, data, filters, auth?.permissions)) {
         return jr({
           data: null,
           error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
@@ -1104,6 +1192,11 @@ export async function onRequestPost(context) {
     return jr({ data: null, error: `Unsupported action: ${action}` }, 400)
   } catch (err) {
     console.error('D1 Query Error:', err)
-    return jr({ data: null, error: err.message }, 500)
+    const message = String(err?.message || '')
+    const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)|no such column/i.test(message)
+    return jr(
+      { data: null, error: isClientError ? 'Invalid request' : 'เกิดข้อผิดพลาดของระบบ' },
+      isClientError ? 400 : 500
+    )
   }
 }

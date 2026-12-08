@@ -116,23 +116,38 @@ export default function QuickSparePartIssueModal({
       })
       const nextStatus = getPartStockStatus(nextStock, latestPart?.Min_Qty ?? part.Min_Qty)
 
-      // 1. Update SparePart stock
-      await SparePartAPI.update(targetPartId, {
-        ...latestPart,
-        Stock_Qty: nextStock,
-        Status: nextStatus,
+      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      const cas = await SparePartAPI.updateStockCas({
+        id: targetPartId,
+        part: latestPart,
+        expectedStock: latestStock,
+        nextStock,
+        status: nextStatus,
+        recompute: (livePart) => {
+          const { after: retryNext } = computeValidatedStockTransition({
+            before: livePart?.Stock_Qty,
+            delta: -issueQty,
+            label: livePart?.Part_Code || part.Part_Code,
+          })
+          return {
+            expectedStock: toNumber(livePart?.Stock_Qty),
+            nextStock: retryNext,
+            status: getPartStockStatus(retryNext, livePart?.Min_Qty ?? part.Min_Qty),
+          }
+        },
       })
-      updatedPartSnapshot = { ...latestPart, id: targetPartId }
+      updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
+      const partForTxn = cas.data || latestPart
 
       // 2. Record Stock Transaction (ISSUE)
       const dateObj = new Date()
       const txnPayload = buildStockTxnRecord({
         txnType: 'ISSUE',
-        part: latestPart,
+        part: partForTxn,
         partId: targetPartId,
-        qtyBefore: latestStock,
+        qtyBefore: cas.expectedStock,
         qtyChange: issueQty,
-        qtyAfter: nextStock,
+        qtyAfter: cas.nextStock,
         reference: reference.trim(),
         referenceType: 'MANUAL',
         performedBy: performedBy.trim() || user?.name || user?.username || 'ผู้เบิก',
@@ -146,7 +161,7 @@ export default function QuickSparePartIssueModal({
         'เบิกอะไหล่สำเร็จ',
         `เบิก ${part.Part_Code} (${part.Part_Name_EN || ''}) จำนวน ${issueQty} ${part.Unit || ''} ให้เครื่อง ${mc}`
       )
-      onSuccess?.({ partId: targetPartId, nextStock, txn: txnPayload })
+      onSuccess?.({ partId: targetPartId, nextStock: cas.nextStock, txn: txnPayload })
       onClose()
     } catch (err) {
       if (updatedPartSnapshot) {

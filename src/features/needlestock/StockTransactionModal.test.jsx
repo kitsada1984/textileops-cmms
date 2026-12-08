@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StockTransactionModal } from './StockTransactionModal'
 import { AddNewNeedleSetModal, UpdateGradeModal } from './needleSetModals'
-import { NeedleSetAPI } from '../../api/entities'
+import { NeedleHistoryAPI, NeedleSetAPI } from '../../api/entities'
 import * as mediaUploader from '../../modules/media/mediaUploader'
 
 // Characterization tests: lock the transaction modal type-specific
@@ -151,8 +151,56 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
-  it('#6 & #19: aborts StockTransactionModal / UpdateGradeModal when getById returns null and blocks rapid double-submit', async () => {
+  it('rolls back the needle set and retries orphaned history cleanup when create fails after insert', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
+    const updSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const orphanErr = Object.assign(new Error('AppConfig write failed'), {
+      orphanHistoryLogId: 'LOG-ORPHAN-1',
+    })
+    const createSpy = vi.spyOn(NeedleHistoryAPI, 'create').mockRejectedValueOnce(orphanErr)
+    const delSpy = vi.spyOn(NeedleHistoryAPI, 'deleteManyByIds').mockResolvedValue(true)
+
+    try {
+      const onSuccess = vi.fn()
+      render(
+        <StockTransactionModal
+          isOpen
+          onClose={() => {}}
+          currentSet={sets[0]}
+          needleSets={sets}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={onSuccess}
+        />
+      )
+
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => {
+        expect(createSpy).toHaveBeenCalled()
+        expect(updSpy).toHaveBeenCalledTimes(2)
+        expect(delSpy).toHaveBeenCalledWith(['LOG-ORPHAN-1'])
+        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('AppConfig write failed'))
+      })
+
+      // First write applies the transaction (10 + 5), second restores live set (10).
+      expect(updSpy.mock.calls[0][1]).toEqual(expect.objectContaining({ quantity: 15 }))
+      expect(updSpy.mock.calls[1][1]).toEqual(expect.objectContaining({ quantity: 10 }))
+      expect(onSuccess).not.toHaveBeenCalled()
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      updSpy.mockRestore()
+      createSpy.mockRestore()
+      delSpy.mockRestore()
+    }
+  })
+
+  it('#6 & #19: aborts StockTransactionModal / UpdateGradeModal when getById returns null and blocks rapid double-submit', async () => {    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue(null)
     const updSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
     try {

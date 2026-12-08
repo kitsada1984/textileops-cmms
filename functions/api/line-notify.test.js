@@ -41,6 +41,32 @@ describe('functions/api/line-notify.js repair_new public guards', () => {
     vi.unstubAllGlobals()
   })
 
+  it('rejects a forged repair_complete that does not match a COMPLETED server record', async () => {
+    const token = await createAuthToken({ AUTH_SECRET: 'sec' }, { uid: 'u-tech', role: 'technician' })
+    const db = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => {
+            if (sql.includes('FROM users')) return { role: 'technician', status: 'active' }
+            if (sql.includes('FROM "repair_requests"')) return { id: 'rr-real', status: 'PENDING' }
+            return null
+          }),
+          all: vi.fn(async () => ({ results: [] })),
+          run: vi.fn(async () => ({})),
+        })),
+      })),
+    }
+    const res = await onRequestPost({
+      request: new Request('https://test/api/line-notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ type: 'repair_complete', request: { id: 'rr-real', status: 'COMPLETED' } }),
+      }),
+      env: { DB: db, AUTH_SECRET: 'sec' },
+    })
+    expect(res.status).toBe(400)
+  })
+
   it('rejects unauthenticated repair_new replay when the repair is already COMPLETED or CANCELLED', async () => {
     const db = makeDb({
       repairRow: { id: 'rr-done', request_no: 'RR202612-0001', status: 'COMPLETED', completed_at: '2026-12-01T10:00:00Z' },

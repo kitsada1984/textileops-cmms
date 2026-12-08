@@ -129,12 +129,6 @@ export default function QuickSparePartStockModal({
       return
     }
 
-    if (!isDiscrepant) {
-      toast.info('ยอดสต็อกถูกต้อง', `${part.Part_Code} ยอดในระบบตรงกับสต็อกจริง (${currentStock} ${part.Unit || ''})`)
-      onClose()
-      return
-    }
-
     setSubmitting(true)
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
@@ -152,27 +146,41 @@ export default function QuickSparePartStockModal({
 
       const nextStatus = getPartStockStatus(countedStock, latestPart?.Min_Qty ?? part.Min_Qty)
 
-      // 1. Update SparePart stock
-      await SparePartAPI.update(targetPartId, {
-        ...latestPart,
-        Stock_Qty: countedStock,
-        Status: nextStatus,
+      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      const cas = await SparePartAPI.updateStockCas({
+        id: targetPartId,
+        part: latestPart,
+        expectedStock: latestStock,
+        nextStock: countedStock,
+        status: nextStatus,
+        recompute: (livePart) => ({
+          expectedStock: toNumber(livePart?.Stock_Qty),
+          nextStock: countedStock,
+          status: getPartStockStatus(countedStock, livePart?.Min_Qty ?? part.Min_Qty),
+        }),
       })
+      const appliedDiff = cas.nextStock - cas.expectedStock
+      if (appliedDiff === 0) {
+        toast.info('ยอดสต็อกถูกต้อง', `${part.Part_Code} ยอดในระบบตรงกับสต็อกจริง (${cas.nextStock} ${part.Unit || ''})`)
+        onClose()
+        return
+      }
+      const partForTxn = cas.data || latestPart
 
       // 2. Record StockTxn (ADJUST) with compensating rollback on failure
       const dateObj = new Date()
-      const diffFormatted = latestDiff > 0 ? `+${latestDiff}` : `${latestDiff}`
+      const diffFormatted = appliedDiff > 0 ? `+${appliedDiff}` : `${appliedDiff}`
       const txnPayload = buildStockTxnRecord({
         txnType: 'ADJUST',
-        part: latestPart,
+        part: partForTxn,
         partId: targetPartId,
-        qtyBefore: latestStock,
-        qtyChange: latestDiff,
-        qtyAfter: countedStock,
+        qtyBefore: cas.expectedStock,
+        qtyChange: appliedDiff,
+        qtyAfter: cas.nextStock,
         reference: 'เช็คสต๊อก',
         referenceType: 'AUDIT',
         performedBy: performedBy.trim() || userName || 'ผู้ตรวจนับ',
-        note: `เช็คสต๊อกจริง: เดิม ${latestStock} นับได้ ${countedStock} (${diffFormatted} ${part.Unit || ''}) - ${note.trim()}`,
+        note: `เช็คสต๊อกจริง: เดิม ${cas.expectedStock} นับได้ ${cas.nextStock} (${diffFormatted} ${part.Unit || ''}) - ${note.trim()}`,
         date: dateObj,
       })
 
@@ -182,16 +190,16 @@ export default function QuickSparePartStockModal({
         await rollbackSparePartMutation({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
-          previousPart: latestPart,
+          previousPart: cas.previousPart,
         }).catch(() => {})
         throw txnErr
       }
 
       toast.success(
         'ปรับยอดสต็อกสำเร็จ',
-        `อัปเดต ${part.Part_Code} เป็น ${countedStock} ${part.Unit || ''} (บันทึก: เช็คสต๊อก ${diffFormatted})`
+        `อัปเดต ${part.Part_Code} เป็น ${cas.nextStock} ${part.Unit || ''} (บันทึก: เช็คสต๊อก ${diffFormatted})`
       )
-      onSuccess?.({ partId: targetPartId, nextStock: countedStock, txn: txnPayload })
+      onSuccess?.({ partId: targetPartId, nextStock: cas.nextStock, txn: txnPayload })
       onClose()
     } catch (err) {
       toast.error('ปรับยอดสต็อกไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการบันทึก')

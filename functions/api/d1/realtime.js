@@ -19,7 +19,8 @@ export async function onRequestGet(context) {
     })
   }
 
-  let auth = await verifyAuthToken(env, getBearerToken(request))
+  const rawToken = getBearerToken(request)
+  let auth = await verifyAuthToken(env, rawToken)
   if (auth) auth = await resolveLiveAuthUser(db, auth)
   if (!auth || auth._inactive) {
     return new Response(JSON.stringify({ error: 'Unauthorized: missing or invalid token' }), {
@@ -90,9 +91,23 @@ export async function onRequestGet(context) {
       await db.prepare('CREATE INDEX IF NOT EXISTS idx_d1_change_log_id ON _d1_change_log (id)').run()
     } catch {}
 
+    let authCheckCycles = 0
+
     const pollNext = async () => {
       if (isAborted) return
       try {
+        // A long-lived stream must not keep privileges after the account is
+        // deactivated or the token expires. Re-check roughly every 30 seconds.
+        authCheckCycles += 1
+        if (authCheckCycles % 15 === 0) {
+          const verified = await verifyAuthToken(env, rawToken)
+          const live = verified ? await resolveLiveAuthUser(db, verified) : null
+          if (!live || live._inactive) {
+            abortStream()
+            return
+          }
+        }
+
         let sql = 'SELECT id, table_name, action, record_id, data, created_at FROM _d1_change_log WHERE id > ?'
         const params = [currentSinceId]
 

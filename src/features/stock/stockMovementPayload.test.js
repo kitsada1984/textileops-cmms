@@ -4,6 +4,7 @@ import {
   buildSparePartPayloadFromMovement,
   resolveStockTxnTargetPart,
   planStockTxnEditReconciliation,
+  planStockTxnDeleteReversal,
 } from './stockMovementPayload'
 import { buildStockPayload } from './stockMovementHelpers.jsx'
 import { getStockTxnDate, toInputDateValue } from '../../utils/stockMovementMC'
@@ -173,5 +174,98 @@ describe('stockMovementPayload characterization', () => {
     // Simulate D1 persistence stripping non-schema created_date and Date
     const d1Reloaded = { id: 'tx-1', created_at: payload.created_at, Note: payload.Note }
     expect(toInputDateValue(getStockTxnDate(d1Reloaded))).toBe('2026-12-05')
+  })
+
+  describe('part moved warehouse after the ledger row was written', () => {
+    const movedParts = [
+      { id: 'a', Part_Code: 'SP-001', Location_Store: 'GMK-1', Stock_Qty: 7, Min_Qty: 2 },
+    ]
+    const statusFn = (qty) => (qty <= 0 ? 'OUT_OF_STOCK' : 'IN_STOCK')
+    const originalTxn = {
+      id: 't-moved',
+      Part_ID: 'a',
+      Part_Code: 'SP-001',
+      Location_Store: 'Store',
+      TXN_Type: 'RECEIVE',
+      Qty_Change: 3,
+    }
+
+    it('trusts a live Part_ID match regardless of the recorded Location_Store', () => {
+      expect(
+        resolveStockTxnTargetPart(
+          movedParts,
+          { Part_ID: 'a', Part_Code: 'SP-001', Location_Store: 'Store' },
+          { strictLocation: true }
+        ).id
+      ).toBe('a')
+
+      // Fallback still happens when no Part_ID match exists.
+      expect(
+        resolveStockTxnTargetPart(
+          movedParts,
+          { Part_ID: 'deleted', Part_Code: 'SP-001', Location_Store: 'GMK-1' },
+          { strictLocation: true }
+        ).id
+      ).toBe('a')
+    })
+
+    it('edits the moved part instead of creating a duplicate warehouse copy', () => {
+      const plan = planStockTxnEditReconciliation({
+        originalTxn,
+        nextForm: { ...originalTxn, Qty_Change: 5 },
+        allParts: movedParts,
+        getStatus: statusFn,
+      })
+
+      expect(plan.partCreate).toBeNull()
+      expect(plan.partUpdates).toHaveLength(1)
+      expect(plan.partUpdates[0].id).toBe('a')
+      // Live stock is 7; removing the old +3 and applying the new +5 nets +2.
+      expect(plan.partUpdates[0].payload.Stock_Qty).toBe(9)
+    })
+
+    it('metadata-only edit does not create or update any part', () => {
+      const plan = planStockTxnEditReconciliation({
+        originalTxn,
+        nextForm: { ...originalTxn, Note: 'updated text' },
+        allParts: movedParts,
+        getStatus: statusFn,
+      })
+
+      expect(plan.partCreate).toBeNull()
+      expect(plan.partUpdates).toHaveLength(0)
+    })
+
+    it('plans delete reversal against the live moved part', () => {
+      const plan = planStockTxnDeleteReversal({
+        txn: originalTxn,
+        allParts: movedParts,
+        getStatus: statusFn,
+      })
+
+      expect(plan.partId).toBe('a')
+      expect(plan.payload.Stock_Qty).toBe(4) // 7 - 3
+      expect(plan.after).toBe(4)
+    })
+
+    it('refuses to plan delete reversal when no live part matches', () => {
+      expect(() =>
+        planStockTxnDeleteReversal({
+          txn: { ...originalTxn, Part_ID: 'gone' },
+          allParts: [],
+          getStatus: statusFn,
+        })
+      ).toThrow(/ไม่สามารถย้อนสต๊อกได้/)
+    })
+
+    it('does not throw for zero-delta rows (nothing to reverse)', () => {
+      expect(
+        planStockTxnDeleteReversal({
+          txn: { ...originalTxn, TXN_Type: 'ADJUST', Qty_Change: 0 },
+          allParts: [],
+          getStatus: statusFn,
+        })
+      ).toBeNull()
+    })
   })
 })

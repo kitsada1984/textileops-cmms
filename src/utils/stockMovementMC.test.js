@@ -146,6 +146,30 @@ describe('stockMovementMC utility', () => {
       expect(summary.partBreakdown[0].totalQty).toBe(5)
       expect(summary.partBreakdown[0].lastDate).toBe('2026-06-05T10:00:00Z')
     })
+
+    it('counts only ISSUE and SCRAP as usage, not RETURN/RECEIVE/ADJUST', () => {
+      const txs = [
+        { TXN_Type: 'ISSUE', Part_Code: 'SP-001', Qty_Change: 2, Unit_Price: 10 },
+        { TXN_Type: 'SCRAP', Part_Code: 'SP-001', Qty_Change: 1, Unit_Price: 10 },
+        { TXN_Type: 'RETURN', Part_Code: 'SP-002', Qty_Change: 5, Unit_Price: 10 },
+        { TXN_Type: 'RECEIVE', Part_Code: 'SP-003', Qty_Change: 4, Unit_Price: 10 },
+        { TXN_Type: 'ADJUST', Part_Code: 'SP-004', Qty_Change: 7, Unit_Price: 10 },
+        { TXN_Type: 'ADJUST', Part_Code: 'SP-005', Qty_Change: -3, Unit_Price: 10 },
+      ]
+
+      const summary = summarizeMachineParts(txs)
+      expect(summary.totalTransactions).toBe(6)
+      expect(summary.totalQty).toBe(3)
+      expect(summary.totalCost).toBe(30)
+      expect(summary.uniquePartsCount).toBe(1)
+      expect(summary.partBreakdown).toHaveLength(1)
+      expect(summary.partBreakdown[0]).toMatchObject({
+        partCode: 'SP-001',
+        totalQty: 3,
+        totalCost: 30,
+        count: 2,
+      })
+    })
   })
 
   describe('extractDateFromTxnId', () => {

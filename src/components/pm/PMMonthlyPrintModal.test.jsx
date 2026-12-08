@@ -152,6 +152,29 @@ describe('PMMonthlyPrintModal', () => {
     expect(screen.getByText('ผู้อนุมัติ (Approved By)')).toBeInTheDocument()
   })
 
+  it('matches location aliases (GK1 vs GMK1) instead of filtering the PDF to blank', () => {
+    const aliasItems = [
+      { ...MOCK_ITEMS[0], id: 'PMSCH-202611-ALIAS', mc: 'ALIAS-MC', ki: '11111', location: 'GK1' },
+      { ...MOCK_ITEMS[0], id: 'PMSCH-202611-OTHER', mc: 'OTHER-MC', ki: '22222', location: 'GK4' },
+    ]
+
+    render(
+      <PMMonthlyPrintModal
+        open={true}
+        onClose={vi.fn()}
+        year={2026}
+        month={11}
+        items={aliasItems}
+        stats={MOCK_STATS}
+        daysPerMachine={3}
+        locationFilter="GMK1"
+      />
+    )
+
+    expect(screen.getByText('ALIAS-MC')).toBeInTheDocument()
+    expect(screen.queryByText('OTHER-MC')).not.toBeInTheDocument()
+  })
+
   it('triggers window.print when print button is clicked', () => {
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
 

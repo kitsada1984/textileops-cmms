@@ -3,6 +3,9 @@ import {
   buildCenterCheckLookup,
   resolveCenterCheckForPlan,
   resolvePmEffectiveStatus,
+  withPmEffectiveStatus,
+  matchesPmStatusFilter,
+  pickCenterCheckPMPlan,
   shouldOverrideLastPMWithCenterCheck,
   stripSyntheticPMFields,
 } from './pmHelpers.jsx'
@@ -63,5 +66,61 @@ describe('pmHelpers center-check matching & synthetic field sanitization', () =>
     expect(resolvePmEffectiveStatus({ Status: 'SCHEDULED', Next_PM_Date: '2026-11-01' }, '2026-12-04')).toBe('OVERDUE')
     expect(resolvePmEffectiveStatus({ Status: 'SCHEDULED', Next_PM_Date: '2026-12-20' }, '2026-12-04')).toBe('SCHEDULED')
     expect(resolvePmEffectiveStatus({ Status: 'COMPLETED', Next_PM_Date: '2026-11-01' }, '2026-12-04')).toBe('COMPLETED')
+  })
+
+  it('adds the effective status for display without mutating stored rows or persisting it', () => {
+    const rows = [
+      { id: 'pm-1', Status: 'SCHEDULED', Next_PM_Date: '2026-11-01' },
+      { id: 'pm-2', Status: 'COMPLETED', Next_PM_Date: '2026-11-01' },
+    ]
+    const out = withPmEffectiveStatus(rows, '2026-12-04')
+
+    expect(out[0].Status).toBe('SCHEDULED')
+    expect(out[0].__effectiveStatus).toBe('OVERDUE')
+    expect(out[1].__effectiveStatus).toBe('COMPLETED')
+    expect(rows[0]).not.toHaveProperty('__effectiveStatus')
+    expect(stripSyntheticPMFields(out[0])).not.toHaveProperty('__effectiveStatus')
+    expect(stripSyntheticPMFields(out[0]).Status).toBe('SCHEDULED')
+  })
+
+  it('filters by the effective status, including OVERDUE for past-due SCHEDULED plans', () => {
+    const [row] = withPmEffectiveStatus(
+      [{ id: 'pm-1', Status: 'SCHEDULED', Next_PM_Date: '2026-11-01' }],
+      '2026-12-04'
+    )
+
+    expect(matchesPmStatusFilter(row, 'OVERDUE')).toBe(true)
+    expect(matchesPmStatusFilter(row, ['OVERDUE'])).toBe(true)
+    expect(matchesPmStatusFilter(row, 'SCHEDULED')).toBe(false)
+    expect(matchesPmStatusFilter(row, 'ALL')).toBe(true)
+    expect(matchesPmStatusFilter(row, [])).toBe(true)
+  })
+
+  it('prefers an exact Machine_KI match over a Machine_MC match when plans share the MC', () => {
+    const plans = [
+      { id: 'by-mc', Machine_MC: 'MC-01', Machine_KI: 'SN-AAA', Type: 'Single' },
+      { id: 'by-serial', Machine_MC: 'MC-01', Machine_KI: 'SN-01', Type: 'Single' },
+    ]
+
+    const picked = pickCenterCheckPMPlan(plans, { mc: 'MC-01', serial: 'SN-01', machineType: 'Single' })
+    expect(picked?.id).toBe('by-serial')
+  })
+
+  it('falls back to Machine_MC only when no plan matches the serial', () => {
+    const plans = [
+      { id: 'by-mc', Machine_MC: 'MC-01', Machine_KI: 'SN-AAA', Type: 'Single' },
+      { id: 'by-serial', Machine_MC: 'MC-02', Machine_KI: 'SN-01', Type: 'Single' },
+    ]
+
+    expect(pickCenterCheckPMPlan(plans, { mc: 'MC-01', serial: 'SN-999', machineType: 'Single' })?.id).toBe('by-mc')
+  })
+
+  it('keeps the machine-type filter when falling back to Machine_MC', () => {
+    const plans = [
+      { id: 'wrong-type', Machine_MC: 'MC-01', Machine_KI: 'SN-AAA', Type: 'Double' },
+      { id: 'right-type', Machine_MC: 'MC-01', Machine_KI: 'SN-BBB', Type: 'Single' },
+    ]
+
+    expect(pickCenterCheckPMPlan(plans, { mc: 'MC-01', serial: 'SN-999', machineType: 'Single' })?.id).toBe('right-type')
   })
 })

@@ -69,7 +69,7 @@ export function WorkOrderCardActions({
         {/* Uniform 40x40 px Tool Buttons */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Interruption / Lost Time */}
-          {!isDeleted && !isCancelled && canEdit && (
+          {!isDeleted && !isCancelled && !isCompleted && canEdit && (
             <button
               type="button"
               onClick={() => onInterruption(job)}

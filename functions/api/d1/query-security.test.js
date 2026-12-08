@@ -59,6 +59,44 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('admin', 'appconfigs', 'upsert', ['line_settings'])).toBe(true)
   })
 
+  it('keeps audit logs append-only for non-admins and permission-gates purchasing writes', () => {
+    expect(canWriteTable('technician', 'auditlogs', 'insert')).toBe(true)
+    expect(canWriteTable('technician', 'auditlogs', 'update')).toBe(false)
+    expect(canWriteTable('technician', 'auditlogs', 'delete')).toBe(false)
+    expect(canWriteTable('technician', 'auditlogs', 'upsert')).toBe(false)
+    expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], { purchasing: ['view'] })).toBe(false)
+    expect(canWriteTable('technician', 'purchaseorders', 'delete', {}, [], { purchasing: ['view'] })).toBe(false)
+    expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], { purchasing: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'purchaseorders', 'delete', {}, [], { purchasing: ['view', 'delete'] })).toBe(true)
+  })
+
+  it('extracts secret keys from array payloads instead of stringifying records', () => {
+    expect(canWriteTable('technician', 'appconfigs', 'insert', [{ key: 'line_settings', value: '{}' }])).toBe(false)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', [{ key: 'technicians', value: '[]' }])).toBe(true)
+  })
+
+  it('redacts technician and line-contact PII for non-admin readers', () => {
+    const technicians = {
+      key: 'technicians',
+      value: JSON.stringify([
+        { id: 't1', Name: 'A', SkillLevel: 'Senior', Phone: '0800000000', Line_ID: 'U123', Telegram_ID: 'tg1' },
+      ]),
+    }
+    const safeTech = JSON.parse(sanitizeRowForRole('appconfigs', { ...technicians }, 'viewer').value)[0]
+    expect(safeTech.Name).toBe('A')
+    expect(safeTech.Phone).toBeUndefined()
+    expect(safeTech.Line_ID).toBeUndefined()
+    expect(safeTech.Telegram_ID).toBeUndefined()
+
+    const contacts = {
+      key: 'line_contacts',
+      value: JSON.stringify([{ user_id: 'U999', name: 'Contact', picture_url: 'p' }]),
+    }
+    const safeContact = JSON.parse(sanitizeRowForRole('appconfigs', { ...contacts }, 'viewer').value)[0]
+    expect(safeContact.name).toBe('Contact')
+    expect(safeContact.user_id).toBeUndefined()
+  })
+
   it('redactAppConfigValue is a pure redactor', () => {
     expect(redactAppConfigValue('technicians', '[]')).toBe('[]')
     expect(redactAppConfigValue('cfg_cloudflare_api_token', 'tok')).toBeNull()
@@ -82,6 +120,64 @@ describe('query.js server-side data guards (TDD)', () => {
     const out = sanitizeRowForRole('appconfigs', upperCfg, 'viewer')
     expect(JSON.parse(out.VALUE).channel_secret).toBeUndefined()
     expect(sanitizeRowForRole('appconfigs', { KEY: 'cfg_cloudflare_api_token', VALUE: 'tok' }, 'viewer')).toBeNull()
+  })
+
+  it('returns 400 instead of 500 for invalid client filter operators', async () => {
+    const db = {
+      prepare: vi.fn(() => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => ({ role: 'admin', status: 'active', permissions: {} })),
+          all: vi.fn(async () => ({ results: [] })),
+          run: vi.fn(async () => ({})),
+        })),
+      })),
+    }
+    const env = { AUTH_SECRET: 'test-sec', DB: db }
+    const token = await createAuthToken(env, { uid: 'admin-1', role: 'admin' })
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          table: 'machines',
+          action: 'select',
+          filters: [{ column: 'id', op: 'nope', value: 1 }],
+        }),
+      }),
+      env,
+    })
+    expect(res.status).toBe(400)
+    const json = await res.json()
+    expect(json.error).toBe('Invalid request')
+  })
+
+  it('blocks deleting the last active admin through the query API', async () => {
+    const db = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => ({ role: 'admin', status: 'active', permissions: {} })),
+          all: vi.fn(async () => ({
+            results: sql.includes('FROM users') ? [{ id: 'admin-1', role: 'admin', status: 'active' }] : [],
+          })),
+          run: vi.fn(async () => ({})),
+        })),
+      })),
+    }
+    const env = { AUTH_SECRET: 'test-sec', DB: db }
+    const adminToken = await createAuthToken(env, { uid: 'admin-1', role: 'admin' })
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          table: 'users',
+          action: 'delete',
+          filters: [{ column: 'id', op: 'eq', value: 'admin-1' }],
+        }),
+      }),
+      env,
+    })
+    expect(res.status).toBe(409)
   })
 
   it('blocks non-admin COUNT(*) oracle filters on users password hashes and appconfigs value/secrets', async () => {
