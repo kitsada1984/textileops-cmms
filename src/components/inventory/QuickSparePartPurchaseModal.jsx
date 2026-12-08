@@ -82,14 +82,29 @@ async function applyImmediateReceiptToSparePart({
   const after = before + qtyDelta
   const nextStatus = getPartStockStatus(after, latestPart.Min_Qty)
 
-  await SparePartAPI.update(targetId, {
-    ...latestPart,
-    Supplier: latestPart.Supplier || supplier || '',
-    Stock_Qty: after,
-    Status: nextStatus,
-  })
+  let previousPart = latestPart
+  if (typeof SparePartAPI.updateStockCas === 'function') {
+    const cas = await SparePartAPI.updateStockCas({
+      id: targetId,
+      part: latestPart,
+      expectedStock: before,
+      nextStock: after,
+      status: nextStatus,
+      fields: {
+        Supplier: latestPart.Supplier || supplier || '',
+      },
+    })
+    previousPart = cas.previousPart || latestPart
+  } else {
+    await SparePartAPI.update(targetId, {
+      ...latestPart,
+      Supplier: latestPart.Supplier || supplier || '',
+      Stock_Qty: after,
+      Status: nextStatus,
+    })
+  }
   if (Array.isArray(operations)) {
-    operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...latestPart, id: targetId } })
+    operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...previousPart, id: targetId } })
   }
 
   const createdTxn = await StockTxnAPI.create(

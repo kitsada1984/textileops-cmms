@@ -124,14 +124,36 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
     date,
   })
   if (!plan) return false
-  await SparePartAPI.update(plan.partId, plan.partUpdatePayload)
+  const nextStock = toNumber(plan.partUpdatePayload.Stock_Qty)
+  const nextStatus = plan.partUpdatePayload.Status
+  const casFields = {}
+  const CAS_METADATA_FIELDS = ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']
+  for (const key of CAS_METADATA_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(plan.partUpdatePayload, key)) {
+      casFields[key] = plan.partUpdatePayload[key]
+    }
+  }
+  let previousPart = latestPart
+  if (typeof SparePartAPI.updateStockCas === 'function') {
+    const cas = await SparePartAPI.updateStockCas({
+      id: plan.partId,
+      part: latestPart,
+      expectedStock: actualSystemStock,
+      nextStock,
+      status: nextStatus,
+      fields: casFields,
+    })
+    previousPart = cas.previousPart || latestPart
+  } else {
+    await SparePartAPI.update(plan.partId, plan.partUpdatePayload)
+  }
   try {
     await StockTxnAPI.create(plan.stockTxnPayload)
   } catch (txnErr) {
     await rollbackSparePartMutation({
       sparePartApi: SparePartAPI,
       stockTxnApi: StockTxnAPI,
-      previousPart: latestPart,
+      previousPart,
     }).catch(() => {})
     throw txnErr
   }

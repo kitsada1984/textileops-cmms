@@ -280,6 +280,29 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(lineFetch).not.toHaveBeenCalled()
   })
 
+  it('allows a work-order editor to use the org LINE Notify token for assignment flows', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        liveUser: {
+          role: 'technician',
+          status: 'active',
+          permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+        },
+      }),
+      LINE_NOTIFY_TOKEN: 'org-notify-token',
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'notify', textMessage: 'มอบหมายงาน' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(lineFetch).toHaveBeenCalledTimes(1)
+  })
+
   it('denies non-admin org LINE Notify when no explicit token is supplied', async () => {
     const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb(), LINE_NOTIFY_TOKEN: 'org-notify-token' }
     const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })

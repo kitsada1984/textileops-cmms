@@ -137,9 +137,8 @@ describe('StockMovement characterization', () => {
     fireEvent.click(delBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.update).toHaveBeenCalledWith(
-        'sp-1',
-        expect.objectContaining({ Stock_Qty: 13, Status: 'IN_STOCK' })
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 13 })
       )
       expect(mockState.remove).toHaveBeenCalledWith('tx-del-1')
     })
@@ -246,9 +245,14 @@ describe('StockMovement characterization', () => {
     mockState.parts = [{ ...basePart }]
 
     const callOrder = []
-    SparePartAPI.update.mockImplementationOnce(async (id, payload) => {
+    SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => {
       callOrder.push('spareUpdate')
-      return { id, ...payload }
+      return {
+        data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+        previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+        expectedStock,
+        nextStock,
+      }
     })
     mockState.remove.mockImplementationOnce(async () => {
       callOrder.push('removeTxn')
@@ -262,16 +266,15 @@ describe('StockMovement characterization', () => {
       expect(mockState.remove).toHaveBeenCalledWith('t-del-atomic')
     })
     expect(callOrder).toEqual(['spareUpdate', 'removeTxn'])
-    expect(SparePartAPI.update).toHaveBeenCalledWith(
-      'sp-1',
-      expect.objectContaining({ Stock_Qty: 7 })
+    expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sp-1', nextStock: 7 })
     )
     unmount()
 
     // Case B: stock reversal fails -> remove(id) must NOT run
     vi.clearAllMocks()
     mockState.parts = [{ ...basePart }]
-    SparePartAPI.update.mockRejectedValueOnce(new Error('stock update boom'))
+    SparePartAPI.updateStockCas.mockRejectedValueOnce(new Error('stock update boom'))
 
     const { unmount: unmountB } = render(<StockMovement />)
     fireEvent.click(await screen.findByTitle('ลบรายการ'))
@@ -285,9 +288,13 @@ describe('StockMovement characterization', () => {
     // Case C: stock reversal succeeds (10 -> 7) then remove(id) rejects -> rollback restores Stock_Qty: 10
     vi.clearAllMocks()
     mockState.parts = [{ ...basePart }]
-    SparePartAPI.update
-      .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
-      .mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+    SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => ({
+      data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+      previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+      expectedStock,
+      nextStock,
+    }))
+    SparePartAPI.update.mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
     mockState.remove.mockRejectedValueOnce(new Error('delete row failed'))
 
     render(<StockMovement />)
@@ -296,9 +303,10 @@ describe('StockMovement characterization', () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalled()
     })
-    expect(SparePartAPI.update).toHaveBeenCalledTimes(2)
-    expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(7)
-    expect(SparePartAPI.update.mock.calls[1][1].Stock_Qty).toBe(10)
+    expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(1)
+    expect(SparePartAPI.updateStockCas.mock.calls[0][0].nextStock).toBe(7)
+    expect(SparePartAPI.update).toHaveBeenCalledTimes(1)
+    expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(10)
   })
 
   it('edits a transaction whose part moved warehouse without creating a duplicate part', async () => {

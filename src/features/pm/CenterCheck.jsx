@@ -854,13 +854,21 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
 
         if (matchingPlan) {
-          const currentLastDate = String(matchingPlan.Last_PM_Date || '').slice(0, 10)
+          const planId = matchingPlan.id || matchingPlan._id
+          let livePlan = matchingPlan
+          try {
+            if (planId && typeof PMPlanAPI.get === 'function') {
+              livePlan = (await PMPlanAPI.get(planId)) || matchingPlan
+            }
+          } catch {
+            livePlan = matchingPlan
+          }
+          const currentLastDate = String(livePlan.Last_PM_Date || '').slice(0, 10)
           const shouldAdvance =
             shouldOverrideLastPMWithCenterCheck(currentLastDate, lastPmDate) ||
-            (currentLastDate === lastPmDate && !matchingPlan.Next_PM_Date)
+            (currentLastDate === lastPmDate && !livePlan.Next_PM_Date)
           if (shouldAdvance) {
-            const planId = matchingPlan.id || matchingPlan._id
-            const cleanRemark = String(matchingPlan.Remark || '')
+            const cleanRemark = String(livePlan.Remark || '')
               .split('\n')
               .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
               .join('\n')
@@ -877,7 +885,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
               Status: 'COMPLETED',
               Type: machineType,
               Remark: updatedRemark,
-              Location: payload.location || matchingPlan.Location || '',
+              Location: payload.location || livePlan.Location || '',
               updated_at: new Date().toISOString(),
             }
             try {

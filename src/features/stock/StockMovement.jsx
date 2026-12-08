@@ -531,9 +531,28 @@ export default function StockMovement() {
     })
     if (!plan) return
 
-    await SparePartAPI.update(plan.partId, plan.payload)
+    const expectedStock = toNumber(plan.previousPart?.Stock_Qty)
+    const nextStock = toNumber(plan.payload?.Stock_Qty)
+    const casFields = {}
+    for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
+      if (Object.prototype.hasOwnProperty.call(plan.payload || {}, key)) casFields[key] = plan.payload[key]
+    }
+    let previousPart = plan.previousPart
+    if (typeof SparePartAPI.updateStockCas === 'function') {
+      const cas = await SparePartAPI.updateStockCas({
+        id: plan.partId,
+        part: plan.previousPart,
+        expectedStock,
+        nextStock,
+        status: plan.payload?.Status,
+        fields: casFields,
+      })
+      previousPart = cas.previousPart || plan.previousPart
+    } else {
+      await SparePartAPI.update(plan.partId, plan.payload)
+    }
     if (Array.isArray(operations)) {
-      operations.push({ kind: 'updatePart', id: plan.partId, previousPart: plan.previousPart })
+      operations.push({ kind: 'updatePart', id: plan.partId, previousPart })
     }
     await loadParts()
   }

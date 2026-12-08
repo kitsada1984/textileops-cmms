@@ -345,16 +345,21 @@ export async function onRequestPost(context) {
     }
 
     // The org LINE Notify token is server-side only. Non-admins may use
-    // `notify` solely with a token they supply themselves; otherwise any
-    // non-viewer could spam the organization notify room.
+    // `notify` with their own token, or for work-order/interruption assignment
+    // if they have live work-order write permission (the legacy client flow
+    // does not carry a token in D1 mode). Other non-admins are blocked.
     if (type === 'notify' && auth.role !== 'admin' && !String(notifyToken || '').trim()) {
-      return new Response(JSON.stringify({
-        ok: false,
-        error: 'Forbidden: LINE Notify with the organization token requires admin',
-      }), {
-        status: 403,
-        headers: jsonHeaders,
-      })
+      const workorderActions = Array.isArray(auth.permissions?.workorders) ? auth.permissions.workorders : []
+      const canNotifyWorkorder = workorderActions.includes('add') || workorderActions.includes('edit')
+      if (!canNotifyWorkorder) {
+        return new Response(JSON.stringify({
+          ok: false,
+          error: 'Forbidden: LINE Notify with the organization token requires admin or work-order write permission',
+        }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
     }
 
     let activeToken = token || env.LINE_CHANNEL_ACCESS_TOKEN
