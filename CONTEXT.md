@@ -54,6 +54,7 @@
 
 1. **Verify Unit Tests:** รัน `npm test` เพื่อให้แน่ใจว่า Test Suites ทั้งหมดผ่าน 100%
 2. **Bump Version (3 จุดพร้อมกัน):**
+   - `npm run ship` จะ bump patch version อัตโนมัติก่อน test/build/deploy ทุกครั้ง (`--no-bump` ใช้เฉพาะ hotfix ที่ตั้งใจใช้เวอร์ชันเดิม)
    - `src/version.js` (`APP_VERSION`)
    - `package.json` (`version`)
    - `public/sw.js` (`CACHE_NAME`)

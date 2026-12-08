@@ -8,13 +8,22 @@ import https from 'https'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
 
-const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'))
-const version = `v${pkg.version}`
-
 const args = process.argv.slice(2)
 const isQuick = args.includes('--quick') || args.includes('--no-test') || process.env.SKIP_TESTS === '1'
-const filteredArgs = args.filter(a => a !== '--quick' && a !== '--no-test')
+const shouldBump = !args.includes('--no-bump') && process.env.SKIP_VERSION_BUMP !== '1'
+const filteredArgs = args.filter(a => !['--quick', '--no-test', '--no-bump'].includes(a))
 const customMsg = filteredArgs.join(' ').trim()
+
+// Every release deploy gets a fresh patch version before tests/build/deploy.
+// Use --no-bump only for an intentional hotfix that reuses the current version.
+if (shouldBump) {
+  console.log('🔖 Step 0: Auto-bumping patch version...')
+  execSync('node scripts/bump-version.mjs', { cwd: rootDir, stdio: 'inherit' })
+  console.log('  ✓ Version bumped\n')
+}
+
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'))
+const version = `v${pkg.version}`
 const commitMsg = customMsg || `release: ${version} (${new Date().toISOString().slice(0, 10)})`
 
 function verifyLiveVersion(targetVersion, timeoutMs = 8000) {
@@ -67,7 +76,11 @@ async function main() {
     // Step 2: Build
     console.log('🔨 Step 2: Building production bundle (npm run build)...')
     execSync('npm run build', { cwd: rootDir, stdio: 'inherit', timeout: 120000 })
-    console.log('  ✓ Build succeeded\n')
+    const builtSw = fs.readFileSync(path.join(rootDir, 'dist', 'sw.js'), 'utf8')
+    if (!builtSw.includes(`textileops-${version}`)) {
+      throw new Error(`Built dist/sw.js does not contain ${version}; bump version before build`)
+    }
+    console.log(`  ✓ Build succeeded (${version})\n`)
 
     // Step 3: Git commit & push (non-blocking with strict timeout and prompt disabled)
     console.log('📦 Step 3: Synchronizing with GitHub...')
