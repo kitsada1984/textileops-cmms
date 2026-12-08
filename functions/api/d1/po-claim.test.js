@@ -5,8 +5,9 @@ import { createAuthToken } from '../_auth.js'
 const AUTH_SECRET = 'po-claim-test-secret'
 const FIVE_MINUTES_MS = 5 * 60 * 1000
 
-function makeDb({ claims = [], role = 'admin', status = 'active' } = {}) {
+function makeDb({ claims = [], role = 'admin', status = 'active', permissions = {} } = {}) {
   const state = { claims: claims.map((c) => ({ ...c })), prepared: [] }
+  const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
 
   const db = {
     prepare(sql) {
@@ -16,7 +17,7 @@ function makeDb({ claims = [], role = 'admin', status = 'active' } = {}) {
           return {
             async first() {
               if (sql.startsWith('SELECT role, status, permissions')) {
-                return { role, status, permissions: '{}' }
+                return { role, status, permissions: permissionsJson }
               }
               if (sql.startsWith('SELECT po_id, claimed_at, claimed_by FROM po_receive_claims')) {
                 const row = state.claims.find((c) => String(c.po_id) === String(args[0]))
@@ -113,6 +114,63 @@ describe('po-claim endpoint', () => {
     const { res } = await post({ poId: 'po-1', action: 'claim' }, db, token)
     expect(res.status).toBe(403)
     expect(state.claims).toHaveLength(0)
+  })
+
+  it('denies a technician without purchasing permission', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { workorders: ['view', 'add', 'edit'], spareparts: ['view', 'edit'] },
+    })
+    const token = await tokenFor({ uid: 'u-tech', role: 'technician' })
+    const { res } = await post({ poId: 'po-1', action: 'claim' }, db, token)
+
+    expect(res.status).toBe(403)
+    expect(state.claims).toHaveLength(0)
+    expect(state.prepared.some((sql) => sql.startsWith('INSERT INTO po_receive_claims'))).toBe(false)
+  })
+
+  it('denies a purchasing viewer (view-only permissions)', async () => {
+    const { db, state } = makeDb({
+      role: 'supervisor',
+      permissions: { purchasing: ['view'] },
+    })
+    const token = await tokenFor({ uid: 'u-sup', role: 'supervisor' })
+    const { res } = await post({ poId: 'po-1', action: 'claim' }, db, token)
+
+    expect(res.status).toBe(403)
+    expect(state.claims).toHaveLength(0)
+  })
+
+  it('allows a non-admin purchasing editor', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { purchasing: ['view', 'edit'] },
+    })
+    const token = await tokenFor({ uid: 'u-tech', role: 'technician' })
+    const { res, body } = await post({ poId: 'po-1', action: 'claim' }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(body.data).toEqual(expect.objectContaining({ po_id: 'po-1', claimed_by: 'u-tech' }))
+    expect(state.claims).toHaveLength(1)
+  })
+
+  it('allows a non-admin purchasing adder', async () => {
+    const { db } = makeDb({
+      role: 'supervisor',
+      permissions: { purchasing: ['view', 'add'] },
+    })
+    const token = await tokenFor({ uid: 'u-sup', role: 'supervisor' })
+    const { res } = await post({ poId: 'po-1', action: 'claim' }, db, token)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('allows an admin without explicit permissions', async () => {
+    const { db } = makeDb({ role: 'admin', permissions: {} })
+    const token = await tokenFor({ uid: 'u-admin', role: 'admin' })
+    const { res } = await post({ poId: 'po-1', action: 'claim' }, db, token)
+
+    expect(res.status).toBe(200)
   })
 
   it('validates poId and action', async () => {

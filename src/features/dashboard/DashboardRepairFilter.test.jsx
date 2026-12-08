@@ -3,6 +3,7 @@ import {
   isRepairSyncedWorkOrder,
   isPendingWorkOrder,
   isOverdueWorkOrder,
+  resolveKpiTargets,
   isPendingRepairRequest,
 } from './Dashboard'
 
@@ -14,6 +15,45 @@ describe('Dashboard - isOverdueWorkOrder', () => {
     expect(isOverdueWorkOrder(base)).toBe(true)
     expect(isOverdueWorkOrder({ ...base, Status: 'OVERDUE' })).toBe(true)
     expect(isOverdueWorkOrder({ ...base, Status: 'COMPLETED' })).toBe(false)
+  })
+
+  it('applies caller-supplied KPI targets instead of the calculator defaults', () => {
+    const job = { Status: 'IN_PROGRESS', Technicians: 'ช่างเอ', WorkingHoursDecimal: 30 }
+
+    expect(isOverdueWorkOrder(job)).toBe(true)
+    expect(isOverdueWorkOrder(job, { REPAIR: 3 })).toBe(false)
+    expect(isOverdueWorkOrder({ ...job, JobType: 'PM' }, { REPAIR: 3, PM: 4 })).toBe(false)
+  })
+})
+
+describe('Dashboard - resolveKpiTargets', () => {
+  it('prefers saved remote KPI rows over defaults and localStorage', () => {
+    const targets = resolveKpiTargets(
+      [
+        { Key: 'kpi_target_repair', Value: '2.5' },
+        { Key: 'kpi_target_pm', Value: '4' },
+        { Key: 'kpi_target_pm', Value: '0' }, // invalid must not override
+      ],
+      JSON.stringify({ REPAIR: 9, DESIGN: 9, PM: 9, SETUP: 9 })
+    )
+
+    expect(targets).toEqual({ REPAIR: 2.5, DESIGN: 3.0, PM: 4, SETUP: 1.0 })
+  })
+
+  it('falls back to localStorage only when the remote list is empty or unavailable', () => {
+    const stored = JSON.stringify({ REPAIR: 2, DESIGN: 5, PM: 3, SETUP: 1.5 })
+
+    expect(resolveKpiTargets([], stored)).toEqual({ REPAIR: 2, DESIGN: 5, PM: 3, SETUP: 1.5 })
+    expect(resolveKpiTargets(undefined, stored)).toEqual({ REPAIR: 2, DESIGN: 5, PM: 3, SETUP: 1.5 })
+  })
+
+  it('ignores malformed localStorage and non-positive values', () => {
+    expect(resolveKpiTargets([], '{bad json')).toEqual({
+      REPAIR: 1.0, DESIGN: 3.0, PM: 2.0, SETUP: 1.0,
+    })
+    expect(resolveKpiTargets([], JSON.stringify({ REPAIR: -1, DESIGN: 0 }))).toEqual({
+      REPAIR: 1.0, DESIGN: 3.0, PM: 2.0, SETUP: 1.0,
+    })
   })
 })
 

@@ -640,13 +640,14 @@ function stockCasError(message, { status, current, stale = false } = {}) {
   return err
 }
 
-async function postStockCasAttempt({ id, expectedStock, nextStock, status, fields }) {
+async function postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn }) {
   const token = getAuthToken()
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
 
   const payload = { id, expectedStock, stockQty: nextStock, status }
   if (fields && Object.keys(fields).length > 0) payload.fields = fields
+  if (txn && typeof txn === 'object') payload.txn = txn
 
   const res = await fetch(STOCK_CAS_ENDPOINT, {
     method: 'POST',
@@ -678,6 +679,11 @@ async function postStockCasAttempt({ id, expectedStock, nextStock, status, field
  * of overwriting the concurrent writer.
  *
  * Returns { data, previousPart, expectedStock, nextStock, retried }.
+ *
+ * `options.txn` ({ TXN_Type, Reference, Reference_Type, Note, Performed_By })
+ * makes the D1 endpoint insert the StockTxn ledger row in the SAME atomic batch
+ * as the stock update. Callers that pass `txn` MUST NOT create that StockTxn
+ * separately through StockTxnAPI, or the movement will be double-counted.
  */
 async function updateSparePartStockCas(options = {}) {
   const id = String(options.id || '').trim()
@@ -689,6 +695,7 @@ async function updateSparePartStockCas(options = {}) {
   const partSnapshot = options.part || null
   const recompute = typeof options.recompute === 'function' ? options.recompute : null
   let fields = options.fields && typeof options.fields === 'object' ? { ...options.fields } : null
+  const txn = options.txn && typeof options.txn === 'object' ? { ...options.txn } : null
 
   if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
     throw stockCasError('จำนวนสต็อกสำหรับปรับไม่ถูกต้อง', { status: 400 })
@@ -696,6 +703,7 @@ async function updateSparePartStockCas(options = {}) {
   if (!status) throw stockCasError('ต้องระบุสถานะสต็อก', { status: 400 })
 
   // Supabase remains a development-only fallback; production is D1 and uses CAS.
+  // The atomic `txn` ledger insert is D1-only, so this fallback ignores `txn`.
   if (getActiveDbProvider() !== 'd1') {
     const saved = await SparePartAPI.update(id, {
       ...(partSnapshot || {}),
@@ -712,7 +720,7 @@ async function updateSparePartStockCas(options = {}) {
     }
   }
 
-  let attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields })
+  let attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn })
   let retried = false
   let previousPart = { ...(partSnapshot || {}), id, Stock_Qty: expectedStock }
 
@@ -748,7 +756,7 @@ async function updateSparePartStockCas(options = {}) {
       throw stockCasError('จำนวนสต็อกหลังคำนวณใหม่ไม่ถูกต้อง', { status: 409, current: live, stale: true })
     }
 
-    attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields })
+    attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn })
     if (attempt.conflict) {
       throw stockCasError(
         `สต็อกถูกแก้ไขซ้ำระหว่างบันทึก (ล่าสุด ${toNumber(attempt.current?.Stock_Qty ?? live.Stock_Qty)}) กรุณาลองใหม่อีกครั้ง`,
@@ -805,6 +813,8 @@ async function postPOReceiveClaim(poId, action) {
 
 /**
  * Claims a PO for quick receive before any stock is applied.
+ * The server requires admin or live `purchasing` add/edit permission; other
+ * non-viewer roles receive 403 and no claim is taken.
  * Returns { claimed, supported }. When the endpoint is not deployed yet the
  * caller falls back to the previous (unclaimed) path so dev/tests keep working.
  * A live claim by anyone (including the same user in another tab) throws 409

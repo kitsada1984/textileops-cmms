@@ -314,6 +314,19 @@ export async function onRequestPost(context) {
       }
     }
 
+    // The org LINE Notify token is server-side only. Non-admins may use
+    // `notify` solely with a token they supply themselves; otherwise any
+    // non-viewer could spam the organization notify room.
+    if (type === 'notify' && auth.role !== 'admin' && !String(notifyToken || '').trim()) {
+      return new Response(JSON.stringify({
+        ok: false,
+        error: 'Forbidden: LINE Notify with the organization token requires admin',
+      }), {
+        status: 403,
+        headers: jsonHeaders,
+      })
+    }
+
     let activeToken = token || env.LINE_CHANNEL_ACCESS_TOKEN
     let activeNotifyToken = notifyToken || env.LINE_NOTIFY_TOKEN
 

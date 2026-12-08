@@ -1,7 +1,9 @@
 // functions/api/d1/stock-cas.js
 // Cloudflare Pages Function: atomic conditional stock update for spareparts.
 // Prevents two clients that read the same stock from both writing a stale value.
-// SECURITY: authenticated Bearer token + live role check; no raw SQL from input.
+// SECURITY: authenticated Bearer token + live role/permission check; no raw SQL
+// from input. Successful writes also produce an audit row, and an optional
+// ledger row can be committed in the same atomic D1 batch.
 
 import {
   corsHeaders,
@@ -25,8 +27,82 @@ const STOCK_CAS_METADATA_FIELDS = new Set([
   'Remark',
 ])
 
+// Menus that grant stock-writing ability. `purchasing` is included because PO
+// receiving adjusts sparepart stock; `stock` covers stock movement screens.
+const STOCK_WRITE_MENUS = ['spareparts', 'stock', 'purchasing']
+const STOCK_TXN_ALLOWED_FIELDS = new Set([
+  'TXN_Type',
+  'Reference',
+  'Reference_Type',
+  'Note',
+  'Performed_By',
+])
+const MAX_TXN_TYPE_LENGTH = 50
+const MAX_TXN_TEXT_LENGTH = 500
+const MAX_TXN_REFERENCE_TYPE_LENGTH = 50
+
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
+}
+
+/**
+ * Shared write-permission rule for D1 endpoints.
+ * Admin can always write. Everyone else must have `add` or `edit` granted on at
+ * least one of the supplied menu keys in their live `users.permissions` JSON.
+ */
+export function hasMenuWritePermission(auth, menuKeys = []) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  const permissions = auth?.permissions && typeof auth.permissions === 'object' ? auth.permissions : {}
+  const keys = Array.isArray(menuKeys) ? menuKeys : [menuKeys]
+  return keys.some((menu) => {
+    const actions = permissions[menu]
+    return Array.isArray(actions) && (actions.includes('add') || actions.includes('edit'))
+  })
+}
+
+function parseStockTxn(input) {
+  if (input === undefined || input === null) return { value: null }
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    return { error: 'txn must be an object' }
+  }
+
+  const txnType = String(input.TXN_Type ?? '').trim()
+  if (!txnType) return { error: 'txn.TXN_Type is required' }
+  if (txnType.length > MAX_TXN_TYPE_LENGTH) return { error: 'txn.TXN_Type is too long' }
+
+  const txn = {
+    TXN_Type: txnType,
+    Reference: '',
+    Reference_Type: 'MANUAL',
+    Note: '',
+    Performed_By: '',
+  }
+
+  for (const [key, value] of Object.entries(input)) {
+    if (!STOCK_TXN_ALLOWED_FIELDS.has(key)) {
+      return { error: `Field not allowed in txn: ${key}` }
+    }
+    if (key === 'TXN_Type') continue
+    if (value !== null && typeof value === 'object') {
+      return { error: `Field value must be a primitive in txn: ${key}` }
+    }
+    txn[key] = value === null || value === undefined ? '' : String(value).trim()
+  }
+
+  if (txn.Reference_Type.length > MAX_TXN_REFERENCE_TYPE_LENGTH) {
+    return { error: 'txn.Reference_Type is too long' }
+  }
+  for (const key of ['Reference', 'Note', 'Performed_By']) {
+    if (txn[key].length > MAX_TXN_TEXT_LENGTH) {
+      return { error: `txn.${key} is too long` }
+    }
+  }
+  // Mirror buildStockTxnRecord's default so server-created ledger rows stay
+  // consistent with browser-created ones.
+  if (!txn.Reference_Type) txn.Reference_Type = 'MANUAL'
+
+  return { value: txn }
 }
 
 function parseStockCasBody(body = {}) {
@@ -58,7 +134,30 @@ function parseStockCasBody(body = {}) {
     }
   }
 
-  return { value: { id, expectedStock, stockQty, status, fields } }
+  const txn = parseStockTxn(body?.txn)
+  if (txn.error) return { error: txn.error }
+
+  return { value: { id, expectedStock, stockQty, status, fields, txn: txn.value } }
+}
+
+function newRowId() {
+  return crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`
+}
+
+function pad(value, size = 2) {
+  return String(value).padStart(size, '0')
+}
+
+// Server-side ledger id. Keeps the client `SM-YYYYMMDD-...` date prefix that
+// getStockTxnDate parses, plus random entropy so two same-millisecond writes
+// can never collide with the unique TXN_ID index.
+function generateStockTxnId(date = new Date()) {
+  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`
+  const time = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}${pad(date.getMilliseconds(), 3)}`
+  const entropy = Math.random().toString(36).slice(2, 6).padEnd(4, '0')
+  return `SM-${stamp}-${time}${entropy}`
 }
 
 async function logRealtimeEvent(db, record) {
@@ -100,14 +199,24 @@ export async function onRequestPost(context) {
       403
     )
   }
+  if (!hasMenuWritePermission(auth, STOCK_WRITE_MENUS)) {
+    return jr(
+      {
+        data: null,
+        error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูอะไหล่ / เคลื่อนไหวสต็อก / จัดซื้อ',
+      },
+      403
+    )
+  }
 
   const parsed = parseStockCasBody(body)
   if (parsed.error) {
     return jr({ data: null, error: parsed.error }, 400)
   }
 
-  const { id, expectedStock, stockQty, status, fields } = parsed.value
+  const { id, expectedStock, stockQty, status, fields, txn } = parsed.value
   const now = new Date().toISOString()
+  const actor = String(auth.username || auth.full_name || auth.uid || 'system')
 
   try {
     const fieldEntries = Object.entries(fields)
@@ -123,12 +232,77 @@ export async function onRequestPost(context) {
     // Single atomic statement: the row only updates when the stock the caller
     // computed from is still the live stock. A concurrent writer makes this
     // return no row, which is surfaced as 409 instead of overwriting.
-    const updateRes = await db
-      .prepare(
-        `UPDATE spareparts SET ${setClauses.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`
+    const statements = [
+      db
+        .prepare(
+          `UPDATE spareparts SET ${setClauses.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`
+        )
+        .bind(...binds),
+    ]
+
+    // Follow-up rows commit in the SAME D1 batch as the stock update. They are
+    // guarded by the post-UPDATE row state (`Stock_Qty` + `updated_at` written
+    // above), so a lost CAS inserts neither an audit row nor a ledger row.
+    // We deliberately avoid SQLite `changes()` because D1 does not guarantee it
+    // across statements.
+    const guardSql = 'WHERE id = ? AND Stock_Qty = ? AND updated_at = ?'
+    const guardBinds = [id, stockQty, now]
+
+    const auditId = newRowId()
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
+           SELECT ?, 'STOCK', 'ADJUST', ?, 'Stock_Qty', ?, ?, ?, ?, ?
+           FROM spareparts ${guardSql}`
+        )
+        .bind(
+          auditId,
+          String(id),
+          JSON.stringify({ Qty_Before: expectedStock }),
+          JSON.stringify({ Qty_After: stockQty }),
+          actor,
+          `ปรับสต็อกผ่าน atomic CAS: ${expectedStock} → ${stockQty}`,
+          now,
+          ...guardBinds
+        )
+    )
+
+    if (txn) {
+      // Callers that pass `txn` MUST NOT create the StockTxn separately: this
+      // row is committed atomically with the stock update.
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO stocktransactions (
+               id, TXN_ID, TXN_Type, Part_ID, Part_Code, Part_Name_EN,
+               Qty_Before, Qty_Change, Qty_After, Unit, Unit_Price,
+               Reference, Reference_Type, Location_Store, Performed_By, Note,
+               Category, created_at
+             )
+             SELECT ?, ?, ?, id, Part_Code, COALESCE(Part_Name_EN, Part_Name_TH),
+                    ?, ?, ?, Unit, Unit_Price, ?, ?, Location_Store, ?, ?, Category, ?
+             FROM spareparts ${guardSql}`
+          )
+          .bind(
+            newRowId(),
+            generateStockTxnId(new Date(now)),
+            txn.TXN_Type,
+            expectedStock,
+            stockQty - expectedStock,
+            stockQty,
+            txn.Reference,
+            txn.Reference_Type,
+            txn.Performed_By || actor,
+            txn.Note,
+            now,
+            ...guardBinds
+          )
       )
-      .bind(...binds)
-      .all()
+    }
+
+    const batchResults = await db.batch(statements)
+    const updateRes = Array.isArray(batchResults) ? batchResults[0] : null
     const updated = Array.isArray(updateRes?.results) ? updateRes.results[0] : null
 
     if (updated) {

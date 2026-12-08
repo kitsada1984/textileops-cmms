@@ -27,6 +27,7 @@ import {
   PurchaseOrderAPI,
   StockTxnAPI,
   RepairRequestAPI,
+  KpiSettingsAPI,
   DesignBomAPI,
   NeedleConditionAPI,
   NeedleSetAPI,
@@ -53,6 +54,7 @@ import {
   isRepairSyncedWorkOrder,
   isPendingWorkOrder,
   isOverdueWorkOrder,
+  resolveKpiTargets,
   isPendingRepairRequest,
   getWorkOrderBadgeClass,
   getWorkOrderBadgeLabel,
@@ -84,12 +86,13 @@ export default function Dashboard() {
           }
         })
         .catch(() => {})
-      const [m, w, p, s, r] = await Promise.allSettled([
+      const [m, w, p, s, r, k] = await Promise.allSettled([
         MachineAPI.list(),
         WorkOrderAPI.list(),
         PMPlanAPI.list(),
         SparePartAPI.list(),
         RepairRequestAPI.list(),
+        KpiSettingsAPI.list(),
       ])
       const failedSources = [
         ['เครื่องจักร', m],
@@ -125,6 +128,13 @@ export default function Dashboard() {
         .filter(isPendingWorkOrder)
         .sort((a, b) => new Date(b.StartDate || b.DateStart || b.created_at || 0) - new Date(a.StartDate || a.DateStart || a.created_at || 0))
 
+      // Keep the Dashboard's overdue KPI consistent with WorkOrders: use the
+      // same saved SLA targets instead of calculateSlaPerformance defaults.
+      const kpiTargets = resolveKpiTargets(
+        k.status === 'fulfilled' ? (k.value?.data || k.value || []) : [],
+        typeof localStorage !== 'undefined' ? localStorage.getItem('txops_kpi_targets') : null
+      )
+
       const pendingApprove = repairRequests.filter((x) => x.status === 'PENDING').length
       const inProgressRepairs = repairRequests.filter((x) => x.status === 'IN_PROGRESS').length
       const waitPartsRepairs = repairRequests.filter(
@@ -136,7 +146,7 @@ export default function Dashboard() {
         breakdown: machines.filter((x) => x.Status === 'BREAKDOWN').length,
         running: machines.filter((x) => x.Status === 'RUNNING').length,
         openWO: dashboardWorkorders.filter(isPendingWorkOrder).length,
-        overdueWO: dashboardWorkorders.filter(isOverdueWorkOrder).length,
+        overdueWO: dashboardWorkorders.filter((wo) => isOverdueWorkOrder(wo, kpiTargets)).length,
         pmScheduled: pm.filter((x) => resolvePmEffectiveStatus(x) === 'SCHEDULED').length,
         pmOverdue: pm.filter((x) => resolvePmEffectiveStatus(x) === 'OVERDUE').length,
         lowStock: parts.filter((x) => x.Status === 'LOW_STOCK').length,

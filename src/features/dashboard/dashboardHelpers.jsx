@@ -226,12 +226,72 @@ export function isPendingWorkOrder(wo) {
 }
 
 /**
+ * Default SLA targets in days, matching WorkOrders' KPI settings.
+ */
+export const DEFAULT_KPI_TARGETS = {
+  REPAIR: 1.0,
+  DESIGN: 3.0,
+  PM: 2.0,
+  SETUP: 1.0,
+}
+
+const KPI_TARGET_KEYS = {
+  kpi_target_repair: 'REPAIR',
+  kpi_target_design: 'DESIGN',
+  kpi_target_pm: 'PM',
+  kpi_target_setup: 'SETUP',
+}
+
+/**
+ * Resolves SLA targets exactly like WorkOrders.loadTechData: remote KPI rows
+ * win; the localStorage cache is only used when the remote list is missing or
+ * empty. Invalid/non-positive values never override a default.
+ *
+ * @param {Array} settingsRows - KpiSettingsAPI.list() rows ({ Key, Value })
+ * @param {string|object|null} storedRaw - localStorage['txops_kpi_targets']
+ * @returns {{REPAIR:number, DESIGN:number, PM:number, SETUP:number}}
+ */
+export function resolveKpiTargets(settingsRows = [], storedRaw = null) {
+  const map = { ...DEFAULT_KPI_TARGETS }
+  let hasRemoteUpdate = false
+
+  if (Array.isArray(settingsRows)) {
+    settingsRows.forEach((item) => {
+      const key = KPI_TARGET_KEYS[item?.Key]
+      if (!key) return
+      const value = parseFloat(item.Value)
+      if (Number.isFinite(value) && value > 0) {
+        map[key] = value
+        hasRemoteUpdate = true
+      }
+    })
+  }
+
+  const shouldUseStored = !hasRemoteUpdate && (!Array.isArray(settingsRows) || settingsRows.length === 0)
+  if (shouldUseStored && storedRaw) {
+    try {
+      const parsed = typeof storedRaw === 'string' ? JSON.parse(storedRaw) : storedRaw
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(KPI_TARGET_KEYS).forEach((key) => {
+          const target = KPI_TARGET_KEYS[key]
+          const value = parseFloat(parsed[target])
+          if (Number.isFinite(value) && value > 0) map[target] = value
+        })
+      }
+    } catch {}
+  }
+
+  return map
+}
+
+/**
  * Work orders are stored with workflow statuses (IN_PROGRESS/WAITING_.../COMPLETED),
  * never OVERDUE. Derive overdue from the canonical SLA calculation instead.
+ * Pass the live KPI targets so Dashboard and WorkOrders agree.
  */
-export function isOverdueWorkOrder(wo) {
+export function isOverdueWorkOrder(wo, kpiTargets = undefined) {
   if (!isPendingWorkOrder(wo)) return false
-  const sla = calculateSlaPerformance(wo)
+  const sla = calculateSlaPerformance(wo, kpiTargets)
   return Boolean(sla && !sla.isCancelled && !sla.isOnTime)
 }
 

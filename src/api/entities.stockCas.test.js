@@ -169,4 +169,60 @@ describe('SparePartAPI.updateStockCas', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('forwards an optional txn payload so the server writes the ledger atomically', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'sp-1', Stock_Qty: 7, Status: 'LOW_STOCK' } }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const txn = {
+      TXN_Type: 'ISSUE',
+      Reference: 'DP-341M',
+      Reference_Type: 'MANUAL',
+      Note: 'เบิกใช้งาน',
+      Performed_By: 'aeh',
+    }
+
+    const result = await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      part: { id: 'sp-1', Stock_Qty: 10 },
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'LOW_STOCK',
+      txn,
+    })
+
+    expect(result.data.Stock_Qty).toBe(7)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.txn).toEqual(txn)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the same txn payload when retrying after a 409 conflict', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'stale', current: { id: 'sp-1', Stock_Qty: 8 } }, 409))
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'sp-1', Stock_Qty: 5, Status: 'IN_STOCK' } }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.spyOn(SparePartAPI, 'get').mockResolvedValue({ id: 'sp-1', Stock_Qty: 8 })
+
+    const txn = { TXN_Type: 'ISSUE', Reference: 'DP-341M' }
+    await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+      txn,
+      recompute: (live) => ({
+        expectedStock: live.Stock_Qty,
+        nextStock: live.Stock_Qty - 3,
+        status: 'IN_STOCK',
+      }),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).txn).toEqual(txn)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).txn).toEqual(txn)
+  })
 })

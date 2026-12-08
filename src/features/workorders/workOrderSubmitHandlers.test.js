@@ -249,6 +249,143 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(t.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.any(String))
   })
 
+  it('quickStatusChange: a WO linked to its own repair request is not blocked by that request', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const repairRequestApi = { update: vi.fn().mockResolvedValue({}) }
+    const job = {
+      id: 'wo-linked',
+      Job_ID: 'JOB-RR-1',
+      WO_ID: 'WO-RR202612-0001',
+      Status: 'WAITING_PARTS',
+      JobType: 'REPAIR',
+      Technicians: 'ช่างเอ',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR202612-0001',
+        req_id: 'rr-1',
+      }),
+    }
+    const linkedRepair = {
+      id: 'rr-1',
+      request_no: 'RR202612-0001',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างเอ',
+      machine_mc: 'MC-01',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [job],
+      repairRequests: [linkedRepair],
+      repairsLoaded: true,
+      repairRequestApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Status).toBe('IN_PROGRESS')
+    expect(t.warning).not.toHaveBeenCalledWith('ช่างไม่ว่าง', expect.anything())
+  })
+
+  it('quickStatusChange: WO-RR code links the repair even when Comment metadata is absent', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const repairRequestApi = { update: vi.fn().mockResolvedValue({}) }
+    const job = {
+      id: 'wo-code-linked',
+      WO_ID: 'WO-RR202612-0007',
+      Job_ID: 'JOB-RR-7',
+      Status: 'WAITING_PARTS',
+      JobType: 'REPAIR',
+      Technicians: 'ช่างเอ',
+    }
+    const linkedRepair = {
+      id: 'rr-7',
+      request_no: 'RR202612-0007',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างเอ',
+      machine_mc: 'MC-07',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [job],
+      repairRequests: [linkedRepair],
+      repairsLoaded: true,
+      repairRequestApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(t.warning).not.toHaveBeenCalledWith('ช่างไม่ว่าง', expect.anything())
+  })
+
+  it('quickStatusChange: an unrelated busy repair request still blocks the technician', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = {
+      id: 'wo-linked-2',
+      Job_ID: 'JOB-RR-2',
+      WO_ID: 'WO-RR202612-0002',
+      Status: 'WAITING_PARTS',
+      JobType: 'REPAIR',
+      Technicians: 'ช่างเอ',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR202612-0002',
+        req_id: 'rr-2',
+      }),
+    }
+    const linkedRepair = {
+      id: 'rr-2',
+      request_no: 'RR202612-0002',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างบี',
+    }
+    const unrelatedBusyRepair = {
+      id: 'rr-other',
+      request_no: 'RR202612-0099',
+      status: 'IN_PROGRESS',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างเอ',
+      machine_mc: 'MC-99',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [job],
+      repairRequests: [linkedRepair, unrelatedBusyRepair],
+      repairsLoaded: true,
+      repairRequestApi: { update: vi.fn() },
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.any(String))
+  })
+
   it('start: blocks non-assigned regular user from direct-creating COMPLETED job', async () => {
     const d = startDeps({
       status: 'COMPLETED',

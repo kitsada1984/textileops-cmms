@@ -319,8 +319,6 @@ export async function onRequestPost({ request, env }) {
     })
   }
 
-  cleanupExpiredLineAuthRows(db)
-
   try {
     let rawBody = ''
     try {
@@ -367,6 +365,10 @@ export async function onRequestPost({ request, env }) {
         headers: jsonHeaders,
       })
     }
+
+    // Authenticated webhook only: a forged/invalid-signature POST must never
+    // trigger database cleanup. Fire-and-forget; the helper swallows failures.
+    cleanupExpiredLineAuthRows(db)
 
     let contacts = []
     try {

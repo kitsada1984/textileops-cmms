@@ -10,10 +10,12 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
+import { hasMenuWritePermission } from './stock-cas.js'
 
 const MAX_PO_ID_LENGTH = 200
 const CLAIM_TTL_MS = 5 * 60 * 1000
 const ACTIONS = new Set(['claim', 'release'])
+const CLAIM_WRITE_MENUS = ['purchasing']
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -53,6 +55,14 @@ export async function onRequestPost(context) {
   if (auth.role === 'viewer') {
     return jr(
       { data: null, error: 'ไม่อนุญาต: บัญชีผู้ใช้นี้มีสิทธิ์ดูข้อมูลเท่านั้น (View Only)' },
+      403
+    )
+  }
+  // Claiming blocks the PO for other users, so it requires the same live
+  // purchasing write permission as the receive mutation itself.
+  if (!hasMenuWritePermission(auth, CLAIM_WRITE_MENUS)) {
+    return jr(
+      { data: null, error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูจัดซื้อ' },
       403
     )
   }

@@ -30,6 +30,12 @@ vi.mock('../../api/entities', async (importOriginal) => {
     ['WorkOrderAPI', [
       { id: 'w1', Status: 'OPEN', Job_ID: 'JOB-TEST-1', MC: 'MC-01', JobType: 'PM', Technicians: 'ช่างสมชาย' },
       { id: 'w2', Status: 'WAITING_TECH', Job_ID: 'JOB-TEST-2', MC: 'MC-02', JobType: 'SETUP', Problem: 'รอช่างเซ็ตอัพ' },
+      // 30 direct hours: overdue against the default 1-day REPAIR target,
+      // on time against the saved 3-day target below.
+      { id: 'w3', Status: 'IN_PROGRESS', Job_ID: 'JOB-TEST-3', MC: 'MC-03', Technicians: 'ช่างเอ', WorkingHoursDecimal: 30 },
+    ]],
+    ['KpiSettingsAPI', [
+      { Key: 'kpi_target_repair', Value: '3' },
     ]],
     ['RepairRequestAPI', [
       {
@@ -91,6 +97,14 @@ describe('Dashboard characterization', () => {
     renderDashboard()
 
     expect(await screen.findAllByText('JOB-TEST-1')).not.toHaveLength(0)
+  })
+
+  it('uses the saved KPI targets for the overdue count (same as WorkOrders)', async () => {
+    renderDashboard()
+
+    // JOB-TEST-3 is 30h old: overdue at the default 1-day REPAIR target but
+    // on time at the saved 3-day target, so the KPI must render 0.
+    expect(await screen.findAllByText('0 dash_overdue_sub')).not.toHaveLength(0)
   })
 
   it('displays WAITING_TECH work order with รอช่าง badge-yellow and opens drawer', async () => {

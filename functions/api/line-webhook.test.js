@@ -56,6 +56,11 @@ function makeDb(over = {}) {
       const ctx = { sql, args }
       return { first: () => first(ctx), run: () => run(ctx), all: async () => ({ results: [] }) }
     },
+    // Unbound statements (e.g. cleanupExpiredLineAuthRows) call run()/first()
+    // directly on the prepared statement.
+    first: () => first({ sql, args: [] }),
+    run: () => run({ sql, args: [] }),
+    all: async () => ({ results: [] }),
   })
   return { db: { prepare: vi.fn((sql) => bound(sql)) }, calls, first, run }
 }
@@ -99,6 +104,8 @@ describe('webhook signature gate', () => {
 
     expect(res.status).toBe(403)
     expect(calls.saves).toHaveLength(0)
+    // Forged POSTs must not reach the expired-session cleanup DELETE.
+    expect(calls.runs.some((sql) => sql.includes('DELETE FROM appconfigs'))).toBe(false)
   })
 
   it('falls back to the D1 channel secret when env has none', async () => {
@@ -123,6 +130,22 @@ describe('webhook signature gate', () => {
 
     expect(res.status).toBe(403)
     expect(calls.saves).toHaveLength(0)
+    expect(calls.runs.some((sql) => sql.includes('DELETE FROM appconfigs'))).toBe(false)
+  })
+
+  it('runs expired-session cleanup only after a valid signature', async () => {
+    const { db, calls } = makeDb({
+      settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
+    })
+    stubFetch()
+    const raw = JSON.stringify({ events: [qrEvent()] })
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    expect(calls.runs.some((sql) => sql.includes('DELETE FROM appconfigs'))).toBe(true)
   })
 })
 

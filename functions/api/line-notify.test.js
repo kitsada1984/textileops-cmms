@@ -254,6 +254,52 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(lineFetch).not.toHaveBeenCalled()
   })
 
+  it('denies non-admin org LINE Notify when no explicit token is supplied', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb(), LINE_NOTIFY_TOKEN: 'org-notify-token' }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'notify', textMessage: 'spam the org room' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/Forbidden/)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('allows an admin to use the organization LINE Notify token', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({ liveUser: { role: 'admin', status: 'active' } }),
+      LINE_NOTIFY_TOKEN: 'org-notify-token',
+    }
+    const token = await createAuthToken(env, { uid: 'u-admin', role: 'admin' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'notify', textMessage: 'แจ้งเตือนผู้ดูแล' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(lineFetch).toHaveBeenCalledTimes(1)
+    expect(lineFetch.mock.calls[0][0]).toBe('https://notify-api.line.me/api/notify')
+    expect(lineFetch.mock.calls[0][1].headers.Authorization).toBe('Bearer org-notify-token')
+  })
+
+  it('lets a non-admin use only a LINE Notify token they explicitly supply', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb(), LINE_NOTIFY_TOKEN: 'org-notify-token' }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'notify', notifyToken: 'personal-token', textMessage: 'hi' }, token),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(lineFetch.mock.calls[0][1].headers.Authorization).toBe('Bearer personal-token')
+  })
+
   it('allows an admin to send to an arbitrary target', async () => {
     const env = {
       AUTH_SECRET: 'sec',

@@ -9,7 +9,7 @@ import {
 } from './workOrderInterruptions.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
+import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, isWorkOrderLinkedToRepair } from '../../modules/repair'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
@@ -332,6 +332,28 @@ export async function completeJob({
 
 const inFlightQuickStatus = new Set()
 
+// The availability map must ignore the Repair Request that produced this work
+// order, otherwise its own technician blocks the WAITING_PARTS → IN_PROGRESS
+// transition ("ช่างไม่ว่าง" false positive). Resolve the linked RR the same way
+// the edit modal does (contract: `{ reqNo, reqId }`), with metadata/code
+// fallbacks for rows whose RR is not in the loaded list.
+export function resolveLinkedRepairRequestId(job, repairRequests = []) {
+  if (!job) return null
+  const linked = (Array.isArray(repairRequests) ? repairRequests : []).find(
+    (r) => r && isWorkOrderLinkedToRepair(job, { reqNo: r.request_no, reqId: r.id ?? r._id })
+  )
+  const linkedId = linked?.id ?? linked?._id ?? linked?.request_no ?? null
+  if (linkedId) return linkedId
+
+  const meta = job._rawRepairCommentMeta || null
+  const metaId = meta?.req_id ?? meta?.reqId ?? meta?.request_id ?? meta?.request_no ?? null
+  if (metaId) return metaId
+
+  const woCode = String(job.WO_ID || job.Job_ID || job.wo_id || '').trim().toUpperCase()
+  if (woCode.startsWith('WO-RR')) return woCode.slice(3)
+  return null
+}
+
 // Was `const handleQuickStatusChange = async (job, nextStatusCode) => {...}`.
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
@@ -367,6 +389,7 @@ export async function quickStatusChange({
         allJobs,
         repairRequests,
         currentJobId: lockKey,
+        currentRepairId: resolveLinkedRepairRequestId(job, repairRequests),
       })
       const busyTech = existingTechs.find((name) => availability[name]?.isBusy)
       if (busyTech) {
