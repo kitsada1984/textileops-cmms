@@ -108,6 +108,35 @@ describe('QuickSparePartIssueModal', () => {
     })
   })
 
+  it('does not create a duplicate StockTxn when the D1 CAS applied the ledger atomically', async () => {
+    SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => ({
+      data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+      previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+      expectedStock,
+      nextStock,
+      txnApplied: true,
+    }))
+
+    render(
+      <QuickSparePartIssueModal
+        open={true}
+        onClose={vi.fn()}
+        part={mockPart}
+        onSuccess={vi.fn()}
+      />
+    )
+    fireEvent.click(screen.getByText('ยืนยันการเบิกอะไหล่'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txn: expect.objectContaining({ TXN_Type: 'ISSUE' }),
+        })
+      )
+    })
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+  })
+
   it('prevents issuing more than available stock', () => {
     render(
       <QuickSparePartIssueModal

@@ -115,14 +115,24 @@ export default function QuickSparePartIssueModal({
         label: latestPart?.Part_Code || part.Part_Code,
       })
       const nextStatus = getPartStockStatus(nextStock, latestPart?.Min_Qty ?? part.Min_Qty)
+      const dateObj = new Date()
+      const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้เบิก'
+      const txnNote = appendMCMetaToNote(note.trim(), mc.trim(), dateObj.toISOString().slice(0, 10))
 
-      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      // 1. Atomic conditional stock update + ledger row in the same D1 batch.
       const cas = await SparePartAPI.updateStockCas({
         id: targetPartId,
         part: latestPart,
         expectedStock: latestStock,
         nextStock,
         status: nextStatus,
+        txn: {
+          TXN_Type: 'ISSUE',
+          Reference: reference.trim(),
+          Reference_Type: 'MANUAL',
+          Note: txnNote,
+          Performed_By: performedByValue,
+        },
         recompute: (livePart) => {
           const { after: retryNext } = computeValidatedStockTransition({
             before: livePart?.Stock_Qty,
@@ -139,8 +149,8 @@ export default function QuickSparePartIssueModal({
       updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
       const partForTxn = cas.data || latestPart
 
-      // 2. Record Stock Transaction (ISSUE)
-      const dateObj = new Date()
+      // 2. Build the callback payload; only create it separately when the
+      // backend could not apply the txn atomically (Supabase dev fallback).
       const txnPayload = buildStockTxnRecord({
         txnType: 'ISSUE',
         part: partForTxn,
@@ -150,12 +160,12 @@ export default function QuickSparePartIssueModal({
         qtyAfter: cas.nextStock,
         reference: reference.trim(),
         referenceType: 'MANUAL',
-        performedBy: performedBy.trim() || user?.name || user?.username || 'ผู้เบิก',
-        note: appendMCMetaToNote(note.trim(), mc.trim(), dateObj.toISOString().slice(0, 10)),
+        performedBy: performedByValue,
+        note: txnNote,
         date: dateObj,
       })
 
-      await StockTxnAPI.create(txnPayload)
+      if (!cas.txnApplied) await StockTxnAPI.create(txnPayload)
 
       toast.success(
         'เบิกอะไหล่สำเร็จ',

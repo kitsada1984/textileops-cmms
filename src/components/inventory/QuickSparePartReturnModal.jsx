@@ -112,14 +112,24 @@ export default function QuickSparePartReturnModal({
       const latestStock = toNumber(latestPart?.Stock_Qty)
       const latestNextStock = latestStock + returnQty
       const nextStatus = getPartStockStatus(latestNextStock, latestPart?.Min_Qty ?? part.Min_Qty)
+      const dateObj = new Date()
+      const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้คืน'
+      const txnNote = appendMCMetaToNote(note.trim() || 'คืนอะไหล่เข้าสต็อก', mc.trim(), dateObj.toISOString().slice(0, 10))
 
-      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      // 1. Atomic conditional stock update + ledger row in the same D1 batch.
       const cas = await SparePartAPI.updateStockCas({
         id: targetPartId,
         part: latestPart,
         expectedStock: latestStock,
         nextStock: latestNextStock,
         status: nextStatus,
+        txn: {
+          TXN_Type: 'RETURN',
+          Reference: reference.trim() || 'คืนอะไหล่',
+          Reference_Type: 'MANUAL',
+          Note: txnNote,
+          Performed_By: performedByValue,
+        },
         recompute: (livePart) => {
           const retryExpected = toNumber(livePart?.Stock_Qty)
           const retryNext = retryExpected + returnQty
@@ -133,8 +143,7 @@ export default function QuickSparePartReturnModal({
       updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
       const partForTxn = cas.data || latestPart
 
-      // 2. Record Stock Transaction (RETURN)
-      const dateObj = new Date()
+      // 2. Build callback payload; create separately only for non-atomic fallback.
       const txnPayload = buildStockTxnRecord({
         txnType: 'RETURN',
         part: partForTxn,
@@ -144,12 +153,12 @@ export default function QuickSparePartReturnModal({
         qtyAfter: cas.nextStock,
         reference: reference.trim() || 'คืนอะไหล่',
         referenceType: 'MANUAL',
-        performedBy: performedBy.trim() || user?.name || user?.username || 'ผู้คืน',
-        note: appendMCMetaToNote(note.trim() || 'คืนอะไหล่เข้าสต็อก', mc.trim(), dateObj.toISOString().slice(0, 10)),
+        performedBy: performedByValue,
+        note: txnNote,
         date: dateObj,
       })
 
-      await StockTxnAPI.create(txnPayload)
+      if (!cas.txnApplied) await StockTxnAPI.create(txnPayload)
 
       toast.success(
         'คืนอะไหล่สำเร็จ',

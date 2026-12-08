@@ -717,6 +717,7 @@ async function updateSparePartStockCas(options = {}) {
       expectedStock,
       nextStock,
       retried: false,
+      txnApplied: false,
     }
   }
 
@@ -771,6 +772,7 @@ async function updateSparePartStockCas(options = {}) {
     expectedStock,
     nextStock,
     retried,
+    txnApplied: Boolean(txn),
   }
 }
 

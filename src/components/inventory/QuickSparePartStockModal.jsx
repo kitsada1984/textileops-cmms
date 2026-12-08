@@ -145,14 +145,22 @@ export default function QuickSparePartStockModal({
       }
 
       const nextStatus = getPartStockStatus(countedStock, latestPart?.Min_Qty ?? part.Min_Qty)
+      const performedByValue = performedBy.trim() || userName || 'ผู้ตรวจนับ'
 
-      // 1. Atomic conditional stock update (409 -> re-read live and retry once)
+      // 1. Atomic conditional stock update + ledger row in the same D1 batch.
       const cas = await SparePartAPI.updateStockCas({
         id: targetPartId,
         part: latestPart,
         expectedStock: latestStock,
         nextStock: countedStock,
         status: nextStatus,
+        txn: {
+          TXN_Type: 'ADJUST',
+          Reference: 'เช็คสต๊อก',
+          Reference_Type: 'AUDIT',
+          Note: `เช็คสต๊อกจริง: นับได้ ${countedStock} - ${note.trim()}`,
+          Performed_By: performedByValue,
+        },
         recompute: (livePart) => ({
           expectedStock: toNumber(livePart?.Stock_Qty),
           nextStock: countedStock,
@@ -167,7 +175,7 @@ export default function QuickSparePartStockModal({
       }
       const partForTxn = cas.data || latestPart
 
-      // 2. Record StockTxn (ADJUST) with compensating rollback on failure
+      // 2. Build callback payload; create separately only for non-atomic fallback.
       const dateObj = new Date()
       const diffFormatted = appliedDiff > 0 ? `+${appliedDiff}` : `${appliedDiff}`
       const txnPayload = buildStockTxnRecord({
@@ -179,20 +187,22 @@ export default function QuickSparePartStockModal({
         qtyAfter: cas.nextStock,
         reference: 'เช็คสต๊อก',
         referenceType: 'AUDIT',
-        performedBy: performedBy.trim() || userName || 'ผู้ตรวจนับ',
+        performedBy: performedByValue,
         note: `เช็คสต๊อกจริง: เดิม ${cas.expectedStock} นับได้ ${cas.nextStock} (${diffFormatted} ${part.Unit || ''}) - ${note.trim()}`,
         date: dateObj,
       })
 
-      try {
-        await StockTxnAPI.create(txnPayload)
-      } catch (txnErr) {
-        await rollbackSparePartMutation({
-          sparePartApi: SparePartAPI,
-          stockTxnApi: StockTxnAPI,
-          previousPart: cas.previousPart,
-        }).catch(() => {})
-        throw txnErr
+      if (!cas.txnApplied) {
+        try {
+          await StockTxnAPI.create(txnPayload)
+        } catch (txnErr) {
+          await rollbackSparePartMutation({
+            sparePartApi: SparePartAPI,
+            stockTxnApi: StockTxnAPI,
+            previousPart: cas.previousPart,
+          }).catch(() => {})
+          throw txnErr
+        }
       }
 
       toast.success(
