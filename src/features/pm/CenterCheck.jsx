@@ -35,7 +35,7 @@ import initialCenterChecks from '../../data/initialCenterChecks.json'
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
 import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays, pickCenterCheckPMPlan } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
-import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial, shouldApplyCylinderInspectionSync } from '../../utils/needleConditionSync'
+import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial, shouldApplyCylinderInspectionSync, resolveInspectionOrderTimestamp } from '../../utils/needleConditionSync'
 import { isMissingRowError } from '../../utils/inventory'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
 import { sendPMReportLineNotification } from '../../utils/line'
@@ -755,6 +755,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       days_since_last: parseInt(formData.days_since_last, 10) || 0,
       timestamp: new Date().toISOString(),
     }
+    // D1's center_checks table has no default for created_at; stamp it on
+    // create so same-day ordering has an immutable identity.
+    if (!editingId) payload.created_at = payload.timestamp
 
     try {
       let savedCheck = null
@@ -785,13 +788,11 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             const existingCheck = editingId
               ? records.find((r) => (r.id || r._id) === editingId)
               : null
-            const incomingCheckAt =
-              existingCheck?.created_at ||
-              savedCheck?.created_at ||
-              existingCheck?.updated_at ||
-              savedCheck?.updated_at ||
-              payload.timestamp ||
-              new Date().toISOString()
+            const incomingCheckAt = resolveInspectionOrderTimestamp({
+              existingCheck,
+              savedCheck,
+              fallback: payload.timestamp || new Date().toISOString(),
+            })
             // Re-read the live cylinder: the list snapshot may predate a
             // concurrent inspection/swap. Never overwrite a newer date.
             let liveCyl = matchingCyl

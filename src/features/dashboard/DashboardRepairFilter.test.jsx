@@ -70,8 +70,9 @@ describe('Dashboard - isRepairSyncedWorkOrder', () => {
     expect(isRepairSyncedWorkOrder({ 'Job ID': 'wo-rr202610-0003' })).toBe(true)
   })
 
-  it('detects repair-synced work order by JobType === REPAIR', () => {
-    expect(isRepairSyncedWorkOrder({ JobType: 'REPAIR' })).toBe(true)
+  it('does not treat a normal REPAIR work order as repair-synced', () => {
+    expect(isRepairSyncedWorkOrder({ JobType: 'REPAIR', Job_ID: 'JOB-202610-0001' })).toBe(false)
+    expect(isRepairSyncedWorkOrder({ JobType: 'REPAIR', WO_ID: 'WO-RR202610-0001' })).toBe(true)
   })
 
   it('detects repair-synced work order by JSON metadata in Comment', () => {

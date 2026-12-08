@@ -132,7 +132,13 @@ export default function Dashboard() {
       // same saved SLA targets instead of calculateSlaPerformance defaults.
       const kpiTargets = resolveKpiTargets(
         k.status === 'fulfilled' ? (k.value?.data || k.value || []) : [],
-        typeof localStorage !== 'undefined' ? localStorage.getItem('txops_kpi_targets') : null
+        (() => {
+          try {
+            return typeof localStorage !== 'undefined' ? localStorage.getItem('txops_kpi_targets') : null
+          } catch {
+            return null
+          }
+        })()
       )
 
       const pendingApprove = repairRequests.filter((x) => x.status === 'PENDING').length
@@ -163,7 +169,7 @@ export default function Dashboard() {
     }
   }, [])
 
-  useRealtimeTables(['machines', 'workorders', 'pmplans', 'spareparts', 'repair_requests'], () => {
+  useRealtimeTables(['machines', 'workorders', 'pmplans', 'spareparts', 'repair_requests', 'kpi_settings'], () => {
     loadDashboardData({ silent: true })
   })
 

@@ -59,20 +59,21 @@ export async function onRequestPost(context) {
     )
   }
   // Claiming blocks the PO for other users, so it requires the same live
-  // purchasing write permission as the receive mutation itself.
-  if (!hasMenuWritePermission(auth, CLAIM_WRITE_MENUS)) {
+  // purchasing write permission as the receive mutation itself. Release is
+  // always allowed for the claim owner so a revoked permission cannot strand a
+  // lock until its TTL expires.
+  const parsed = parseClaimBody(body)
+  if (parsed.error) {
+    return jr({ data: null, error: parsed.error }, 400)
+  }
+  const { poId, action } = parsed.value
+  if (action === 'claim' && !hasMenuWritePermission(auth, CLAIM_WRITE_MENUS)) {
     return jr(
       { data: null, error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูจัดซื้อ' },
       403
     )
   }
 
-  const parsed = parseClaimBody(body)
-  if (parsed.error) {
-    return jr({ data: null, error: parsed.error }, 400)
-  }
-
-  const { poId, action } = parsed.value
   const claimedBy = String(auth.uid ?? auth.username ?? '').trim()
   if (!claimedBy) {
     return jr({ data: null, error: 'Unauthorized: token has no user identity' }, 401)

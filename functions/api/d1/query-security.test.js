@@ -65,7 +65,12 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('viewer', 'users', 'update')).toBe(false)
     expect(canWriteTable('technician', 'users', 'update')).toBe(false)
     expect(canWriteTable('admin', 'users', 'update')).toBe(true)
-    expect(canWriteTable('technician', 'spareparts', 'update')).toBe(true)
+    expect(canWriteTable('technician', 'spareparts', 'update')).toBe(false)
+    expect(canWriteTable('technician', 'spareparts', 'update', {}, [], { spareparts: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'spareparts', 'update', {}, [], { stock: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'spareparts', 'delete', {}, [], { spareparts: ['view', 'edit'] })).toBe(false)
+    expect(canWriteTable('technician', 'stocktransactions', 'delete', {}, [], { stock: ['view'] })).toBe(false)
+    expect(canWriteTable('technician', 'stocktransactions', 'delete', {}, [], { stock: ['view', 'delete'] })).toBe(true)
     expect(canWriteTable('viewer', 'spareparts', 'update')).toBe(false)
     expect(canWriteTable('technician', 'appconfigs', 'upsert', ['line_settings'])).toBe(false)
     expect(canWriteTable('technician', 'appconfigs', 'upsert', ['technicians'])).toBe(true)
@@ -78,6 +83,8 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('technician', 'auditlogs', 'delete')).toBe(false)
     expect(canWriteTable('technician', 'auditlogs', 'upsert')).toBe(false)
     expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], { purchasing: ['view'] })).toBe(false)
+    expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], null)).toBe(false)
+    expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], {})).toBe(false)
     expect(canWriteTable('technician', 'purchaseorders', 'delete', {}, [], { purchasing: ['view'] })).toBe(false)
     expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], { purchasing: ['view', 'edit'] })).toBe(true)
     expect(canWriteTable('technician', 'purchaseorders', 'delete', {}, [], { purchasing: ['view', 'delete'] })).toBe(true)
@@ -250,6 +257,33 @@ describe('query.js server-side data guards (TDD)', () => {
     await expect(
       wouldRemoveLastActiveAdmin(db, 'delete', null, [{ column: 'username', op: 'like', value: 'adm%' }])
     ).resolves.toBe(true)
+  })
+
+  it('blocks PascalCase role/status keys and bulk demotion of all admins', async () => {
+    const one = adminGuardDb([{ id: 'admin-1', username: 'Admin', role: 'admin', status: 'active' }])
+    await expect(
+      wouldRemoveLastActiveAdmin(one, 'update', { Role: 'viewer' }, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(one, 'update', { Status: 'inactive' }, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(true)
+
+    const two = adminGuardDb([
+      { id: 'admin-1', username: 'Admin1', role: 'admin', status: 'active' },
+      { id: 'admin-2', username: 'Admin2', role: 'admin', status: 'active' },
+    ])
+    await expect(
+      wouldRemoveLastActiveAdmin(two, 'update', { role: 'viewer' }, [{ column: 'id', op: 'in', value: ['admin-1', 'admin-2'] }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(two, 'delete', null, [{ column: 'id', op: 'in', value: ['admin-1', 'admin-2'] }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(two, 'update', { role: 'viewer' }, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(false)
+    await expect(
+      wouldRemoveLastActiveAdmin(two, 'delete', null, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(false)
   })
 
   it('returns 409 when the query API upsert demotes the last active admin', async () => {

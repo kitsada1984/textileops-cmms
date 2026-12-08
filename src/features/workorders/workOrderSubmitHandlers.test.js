@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { startJob, completeJob, quickStatusChange } from './workOrderSubmitHandlers'
+import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -333,6 +333,18 @@ describe('workOrderSubmitHandlers behavior', () => {
 
     expect(saveJob).toHaveBeenCalledTimes(1)
     expect(t.warning).not.toHaveBeenCalledWith('ช่างไม่ว่าง', expect.anything())
+  })
+
+  it('resolveLinkedRepairRequestId matches the availability map for _id-only repair rows', () => {
+    const linked = { _id: 'rr-mongo', request_no: 'RR-1', technician_name: 'ช่างเอ' }
+    const job = {
+      id: 'wo-1',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างเอ',
+      Comment: JSON.stringify({ synced_from_repair: true, req_id: 'rr-mongo' }),
+    }
+
+    expect(resolveLinkedRepairRequestId(job, [linked])).toBe('RR-1')
   })
 
   it('quickStatusChange: an unrelated busy repair request still blocks the technician', async () => {

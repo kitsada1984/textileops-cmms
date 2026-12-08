@@ -2,6 +2,7 @@ import { getJobInterruptions } from './workOrderInterruptions.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
+import { isMissingRowError } from '../../utils/inventory'
 import { notifyLineInterruptionAssigned } from '../../utils/line.js'
 import {
   approveRepairRequest,
@@ -140,9 +141,40 @@ async function readLiveTargetJob({ targetJob, workOrderApi }) {
     const live = await workOrderApi.get(liveId)
     return live || targetJob
   } catch (err) {
+    // A deleted target is not a transient failure: there is nothing to update,
+    // and falling back to the snapshot would try to resurrect a missing row.
+    if (isMissingRowError(err)) return null
     console.warn('[interruption] Live target read failed; falling back to snapshot:', err)
     return targetJob
   }
+}
+
+// Re-read a repair request right before an interruption writes its status or
+// technicians. A stale snapshot must not reopen a request another supervisor
+// already completed/cancelled.
+async function readLiveRepairRequest({ repairRequest, repairRequestApi }) {
+  if (!repairRequest) return null
+  const id = repairRequest.id ?? repairRequest._id ?? repairRequest.request_no
+  if (!id || !repairRequestApi) return repairRequest
+  try {
+    if (typeof repairRequestApi.getById === 'function') {
+      const row = await repairRequestApi.getById(id)
+      return row || repairRequest
+    }
+    if (typeof repairRequestApi.get === 'function') {
+      const row = await repairRequestApi.get(id)
+      return row || repairRequest
+    }
+    if (typeof repairRequestApi.list === 'function') {
+      const rows = await repairRequestApi.list()
+      return (Array.isArray(rows) ? rows : []).find(
+        (r) => r && (String(r.id ?? '') === String(id) || String(r.request_no ?? '') === String(id))
+      ) || repairRequest
+    }
+  } catch (err) {
+    console.warn('[interruption] Live repair-request read failed; falling back to snapshot:', err)
+  }
+  return repairRequest
 }
 
 export async function startInterruption({
@@ -266,7 +298,7 @@ export async function startInterruption({
     )
     if (isWorkOrderTarget && techList.length > 0) {
       const liveTargetJob = await readLiveTargetJob({ targetJob, workOrderApi })
-      if (!isFinishedStatusValue(liveTargetJob.Status || liveTargetJob.status)) {
+      if (liveTargetJob && !isFinishedStatusValue(liveTargetJob.Status || liveTargetJob.status)) {
         targetBaseline = liveTargetJob
         const existingTargetTechs = parseJobTechnicians(liveTargetJob)
         const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
@@ -305,12 +337,16 @@ export async function startInterruption({
         'WAITING_DYE_TEST',
       ])
       const targetReqKey = String(targetReqId).trim().toUpperCase()
-      const matchedReq = (Array.isArray(repairRequests) ? repairRequests : []).find(
+      const snapshotReq = (Array.isArray(repairRequests) ? repairRequests : []).find(
         (r) =>
           r &&
           (String(r.id ?? '').trim().toUpperCase() === targetReqKey ||
             String(r.request_no || '').trim().toUpperCase() === targetReqKey)
       )
+      const matchedReq = await readLiveRepairRequest({
+        repairRequest: snapshotReq || (targetJob?.source === 'REPAIR_REQUEST' ? targetJob : null),
+        repairRequestApi,
+      }) || snapshotReq
       const currentReqStatus = matchedReq
         ? String(matchedReq.status || 'PENDING').trim().toUpperCase()
         : (targetJob?.source === 'REPAIR_REQUEST' ? String(targetJob?.status || 'PENDING').trim().toUpperCase() : '')
@@ -465,7 +501,7 @@ async function releaseInterruptionTargets({
     )
     if (targetSnapshot) {
       const targetWo = await readLiveTargetJob({ targetJob: targetSnapshot, workOrderApi })
-      if (!isFinishedStatusValue(targetWo.Status || targetWo.status)) {
+      if (targetWo && !isFinishedStatusValue(targetWo.Status || targetWo.status)) {
         const targetTechs = parseJobTechnicians(targetWo)
         const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
         if (remainingTargetTechs.length !== targetTechs.length) {
@@ -508,12 +544,16 @@ async function releaseInterruptionTargets({
       } catch {}
     }
     const targetKey = String(targetReqId).trim().toUpperCase()
-    const matchedReq = candidates.find(
+    const snapshotReq = candidates.find(
       (r) =>
         r &&
         (String(r.id ?? '').trim().toUpperCase() === targetKey ||
           String(r.request_no || '').trim().toUpperCase() === targetKey)
     )
+    const matchedReq = await readLiveRepairRequest({
+      repairRequest: snapshotReq,
+      repairRequestApi,
+    }) || snapshotReq
     const reqStatus = String(matchedReq?.status || '').trim().toUpperCase()
     if (matchedReq && (reqStatus === 'APPROVED' || reqStatus === 'IN_PROGRESS')) {
       const reqTechs = parseAssignedTechList(matchedReq.technician_name || '')
@@ -752,10 +792,10 @@ export async function deleteInterruption({
   repairsLoaded = null,
   repairRequestApi = null,
   onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!interruptionJob || !canDelete) return
   if (logId === undefined || logId === null || logId === '') return
-  const currentLogs = getJobInterruptions(interruptionJob)
   const matchesEntry = (log, idx) => {
     if (!log) return false
     if (String(logId).startsWith('idx:')) return `idx:${idx}` === String(logId)
@@ -764,15 +804,18 @@ export async function deleteInterruption({
       (log.timestamp !== undefined && log.timestamp !== null && String(log.timestamp) === String(logId))
     )
   }
-  const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
-  if (!logToDelete) return
   const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   inFlightInterruptionOps.add(lockKey)
-  const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
-  const updatedJob = { ...interruptionJob, Interruption_Logs: updatedLogs }
 
   try {
+    const sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    const currentLogs = getJobInterruptions(sourceJob)
+    const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
+    if (!logToDelete) return
+    const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
+    const updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
+
     await saveJob(updatedJob)
     setInterruptionJob(updatedJob)
     if (logToDelete?.is_active) {
@@ -787,6 +830,7 @@ export async function deleteInterruption({
         repairsLoaded,
         repairRequestApi,
         onRepairChanged,
+        workOrderApi,
       })
     }
     const techNotice = logToDelete?.pulled_techs?.length

@@ -195,7 +195,12 @@ export async function verifyAuthToken(env, token) {
  */
 export async function resolveLiveAuthUser(db, auth) {
   if (!auth) return null
-  if (!db?.prepare || !auth.uid) return auth
+  // Session tokens always carry a user id. Purpose-specific tokens (for
+  // example the LINE OAuth `line_login_state` token) are signed by the same
+  // secret but must never be accepted as an authenticated session.
+  if (auth.purpose) return null
+  if (!auth.uid) return auth
+  if (!db?.prepare) return auth
   try {
     const stmt = db.prepare('SELECT role, status, permissions, token_version FROM users WHERE id = ?')
     const bound = stmt?.bind?.(auth.uid)
@@ -223,7 +228,33 @@ export async function resolveLiveAuthUser(db, auth) {
       permissions: permissions && typeof permissions === 'object' ? permissions : {},
     }
   } catch {
-    return auth
+    // The token_version column may be missing on a pre-migration deployment,
+    // or the DB may be temporarily unavailable. Try the pre-version query so
+    // role/status are still enforced; if even that fails, fail closed instead
+    // of accepting a token whose live state cannot be verified.
+    try {
+      const fallbackStmt = db.prepare('SELECT role, status, permissions FROM users WHERE id = ?')
+      const fallbackBound = fallbackStmt?.bind?.(auth.uid)
+      const row = typeof fallbackBound?.first === 'function' ? await fallbackBound.first() : undefined
+      if (row === undefined) return { ...auth, _inactive: true }
+      if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+      let permissions = {}
+      try {
+        permissions = typeof row.permissions === 'string'
+          ? JSON.parse(row.permissions)
+          : (row.permissions || {})
+      } catch {
+        permissions = {}
+      }
+      return {
+        ...auth,
+        role: row.role || auth.role,
+        status: row.status || 'active',
+        permissions: permissions && typeof permissions === 'object' ? permissions : {},
+      }
+    } catch {
+      return { ...auth, _inactive: true }
+    }
   }
 }
 

@@ -254,6 +254,32 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(lineFetch).not.toHaveBeenCalled()
   })
 
+  it('denies non-admin pm_report/center_check relays without PM write permission', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb() }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'pm_report', record: { mc: 'FAKE-1', serial: 'X', status: 'PASS' } }, token),
+      env,
+    })
+
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects authenticated repair_new content that is not backed by a DB row', async () => {
+    const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb() }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'repair_new', request: { machine_mc: 'FAKE-999', problem_description: 'spoof' } }, token),
+      env,
+    })
+
+    expect(res.status).toBe(400)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
   it('denies non-admin org LINE Notify when no explicit token is supplied', async () => {
     const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb(), LINE_NOTIFY_TOKEN: 'org-notify-token' }
     const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })

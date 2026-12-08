@@ -59,6 +59,7 @@ export function hasPerm(user, menuKey, action = 'view') {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)
   const sessionEpochRef = useRef(0)
+  const pendingLogoutRef = useRef(null)
 
   const logout = useCallback(() => {
     sessionEpochRef.current += 1
@@ -68,7 +69,7 @@ export function AuthProvider({ children }) {
     const token = getAuthToken()
     if (token && getActiveDbProvider() === 'd1') {
       try {
-        fetch('/api/d1/auth/logout', {
+        pendingLogoutRef.current = fetch('/api/d1/auth/logout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         }).catch(() => {})
@@ -262,6 +263,12 @@ export function AuthProvider({ children }) {
   }, [])
 
   const login = useCallback(async (username, password) => {
+    // A logout request may still be in flight; let it bump token_version before
+    // minting the new session token, otherwise the new token is born revoked.
+    if (pendingLogoutRef.current) {
+      await pendingLogoutRef.current.catch(() => {})
+      pendingLogoutRef.current = null
+    }
     sessionEpochRef.current += 1
     if (getActiveDbProvider() === 'd1') {
       // D1-native auth via Pages Function

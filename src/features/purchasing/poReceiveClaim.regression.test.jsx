@@ -194,4 +194,22 @@ describe('PO receive claim lock', () => {
       expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
     })
   })
+
+  it('claims before the edit-modal save applies stock and releases afterwards', async () => {
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    const qtyInput = (await screen.findAllByDisplayValue('4'))[0]
+    fireEvent.change(qtyInput, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockState.claimReceive).toHaveBeenCalledWith('po-claim')
+      expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
+    })
+  })
 })

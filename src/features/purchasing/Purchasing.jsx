@@ -82,6 +82,7 @@ import {
   isPOItemFullyApplied,
   doesPOItemMatchSelectedCode,
   buildPOReceiveKey,
+  buildPOReverseKey,
   appendPOReceiveKeyToNote,
   findStockTxnByReceiveKey,
   resolvePOReceiveReplay,
@@ -561,8 +562,32 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const findExistingReceiveTxn = async (receiveKey) => {
     if (!receiveKey || typeof StockTxnAPI?.list !== 'function') return null
-    const txns = await StockTxnAPI.list()
-    return findStockTxnByReceiveKey(txns, receiveKey)
+    try {
+      const txns = await StockTxnAPI.list()
+      return findStockTxnByReceiveKey(txns, receiveKey)
+    } catch (err) {
+      // A ledger read failure must not block a legitimate stock write; the
+      // caller still has the CAS/claim guard. Retry/conflict handling resumes
+      // when the ledger is readable again.
+      console.warn('[Purchasing] StockTxn replay lookup failed:', err?.message || err)
+      return null
+    }
+  }
+
+  // Every PO write that can change stock must use the same cross-device claim
+  // as quick receive; otherwise an edit-modal save or cancel can race a
+  // quick receive and apply the same quantity twice.
+  const claimPOForWrite = async (poId) => {
+    const id = String(poId || '').trim()
+    if (!id || typeof PurchaseOrderAPI?.claimReceive !== 'function') return false
+    const claim = await PurchaseOrderAPI.claimReceive(id)
+    return Boolean(claim?.claimed)
+  }
+
+  const releasePOClaim = async (poId) => {
+    const id = String(poId || '').trim()
+    if (!id || typeof PurchaseOrderAPI?.releaseReceive !== 'function') return
+    await PurchaseOrderAPI.releaseReceive(id).catch(() => {})
   }
 
   // A receive txn is created before an auto-created spare part exists, so its
@@ -611,7 +636,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // stock was written, or after stock was written but before the PO save.
     // Resolve it against the live stock before mutating anything.
     let existingReceiveTxn = null
-    if (receiveKey && delta > 0) {
+    if (receiveKey) {
       existingReceiveTxn = await findExistingReceiveTxn(receiveKey)
       if (existingReceiveTxn) {
         const liveStock = existing ? toNumber(existing.Stock_Qty) : 0
@@ -719,9 +744,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       return savedPart
     }
 
-    // Legacy / non-receive path (rollbacks, manual stock changes, or callers
-    // that did not supply a receive key): keep the historical stock-then-txn order.
-    if (!receiveKey || delta <= 0) {
+    // Legacy / non-receive path (manual stock changes or callers that did not
+    // supply an idempotency key): keep the historical stock-then-txn order.
+    if (!receiveKey) {
       const savedPart = await writePartStock()
       const createdTxn = await StockTxnAPI.create(buildTxnPayload(savedPart))
       const createdTxnId = createdTxn?.id || createdTxn?._id
@@ -743,24 +768,17 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     // New receive line: create the txn FIRST so a crash between the stock write
     // and the PO save can be replayed safely instead of double-applying stock.
+    // The txn is the recovery marker: never delete it here (the stock write may
+    // have committed even when its HTTP response was lost), and do not add it
+    // to the rollback journal. If the PO save later fails, rollback restores the
+    // stock but leaves the marker so a retry can apply it again deterministically.
     const pendingTxn = await StockTxnAPI.create(buildTxnPayload())
-    const pendingTxnId = pendingTxn?.id || pendingTxn?._id
-    try {
-      const savedPart = await writePartStock()
-      const repairedTxn = await backfillReceiveTxnPartId(
-        pendingTxn,
-        savedPart?.id || savedPart?._id
-      )
-      if (Array.isArray(operations) && pendingTxnId) {
-        operations.push({ kind: 'createTxn', id: pendingTxnId })
-      }
-      return { savedPart, txn: repairedTxn }
-    } catch (err) {
-      if (pendingTxnId && typeof StockTxnAPI?.delete === 'function') {
-        await StockTxnAPI.delete(pendingTxnId).catch(() => {})
-      }
-      throw err
-    }
+    const savedPart = await writePartStock()
+    const repairedTxn = await backfillReceiveTxnPartId(
+      pendingTxn,
+      savedPart?.id || savedPart?._id
+    )
+    return { savedPart, txn: repairedTxn }
   }
 
   const resolvePORollbackPlan = (po) => {
@@ -777,7 +795,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const sameCodeItems = poItems.filter((it) => String(it?.Part_Code || '').trim() === partCode)
       const matchedItem = exactMatch || (!locationStore && sameCodeItems.length === 1 ? sameCodeItems[0] : null)
       const targetLoc = locationStore || (matchedItem ? String(matchedItem.Location_Store || '').trim() : (exactMatch ? '' : (po?.Location_Store || po?.Warehouse || '')))
-      return { partCode, prevQty: toNumber(prevQty), matchedItem, targetLoc }
+      return { appliedKey, partCode, prevQty: toNumber(prevQty), matchedItem, targetLoc }
     })
   }
 
@@ -810,7 +828,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         ...(step.matchedItem || {}),
         Part_Code: step.partCode,
         Location_Store: step.targetLoc,
-      }, operations)
+      }, operations, {
+        receiveKey: buildPOReverseKey({
+          poId: po?.id || po?._id || '',
+          applyKey: step.appliedKey,
+          prevAppliedQty: step.prevQty,
+        }),
+      })
     }
     await loadParts()
     return true
@@ -932,13 +956,27 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           await updateSparePartStock(partCode, -prevQty, nextForm, {
             Part_Code: partCode,
             Location_Store: locationStore,
-          }, operations)
+          }, operations, {
+            receiveKey: buildPOReverseKey({
+              poId: nextForm?.id || nextForm?._id || currentRecord?.id || currentRecord?._id || '',
+              applyKey: prevKey,
+              prevAppliedQty: prevQty,
+              targetQty: 0,
+            }),
+          })
           delete nextAppliedItems[prevKey]
           modifiedAny = true
         } else if (matchedGroup && prevQty > matchedGroup.totalQty) {
           const delta = computeReceiveDelta(matchedGroup.totalQty, prevQty)
           if (delta !== 0) {
-            await updateSparePartStock(partCode, delta, nextForm, matchedGroup.item, operations)
+            await updateSparePartStock(partCode, delta, nextForm, matchedGroup.item, operations, {
+              receiveKey: buildPOReverseKey({
+                poId: nextForm?.id || nextForm?._id || currentRecord?.id || currentRecord?._id || '',
+                applyKey: prevKey,
+                prevAppliedQty: prevQty,
+                targetQty: matchedGroup.totalQty,
+              }),
+            })
           }
           if (matchedKey !== prevKey) {
             delete nextAppliedItems[prevKey]
@@ -1012,6 +1050,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     setSaving(true)
     const rollbackOps = []
+    let claimHeld = false
     try {
       const currentRecord = isEdit
         ? await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId))
@@ -1022,6 +1061,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         setModal(false)
         return
       }
+      if (isEdit) claimHeld = await claimPOForWrite(editId)
       const allParts = await SparePartAPI.list()
       const { updatedItems, createdCount } = await ensureMissingSparePartsForPO({
         items,
@@ -1076,6 +1116,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       toast.error('เกิดข้อผิดพลาด', e.message)
     } finally {
+      if (claimHeld) await releasePOClaim(editId)
       setSaving(false)
     }
   }
@@ -1085,6 +1126,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return false
     setDeletingId(id)
     const rollbackOps = []
+    let claimHeld = false
     try {
       const targetPO = await resolveLivePO(id, data.find((item) => (item.id || item._id) === id))
       if (!targetPO) {
@@ -1092,6 +1134,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load()
         return false
       }
+      if (canEdit) claimHeld = await claimPOForWrite(id)
       await validatePORollback(targetPO)
       await rollbackPOAppliedItems(targetPO, rollbackOps)
       await remove(id)
@@ -1109,6 +1152,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
       return false
     } finally {
+      if (claimHeld) await releasePOClaim(id)
       setDeletingId(null)
     }
   }
@@ -1254,6 +1298,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (cancellingPO || !cancelPOItem) return
     setCancellingPO(true)
     const rollbackOps = []
+    let claimHeld = false
     try {
       const cancelId = cancelPOItem.id || cancelPOItem._id
       const liveCancelPO = await resolveLivePO(cancelId, cancelPOItem)
@@ -1270,6 +1315,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load()
         return
       }
+      if (canEdit) claimHeld = await claimPOForWrite(cancelId)
       const todayStr = format(new Date(), 'yyyy-MM-dd')
       const cancelPayloadBase = buildCancelPOPayload({
         po: liveCancelPO,
@@ -1308,6 +1354,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       toast.error('เกิดข้อผิดพลาดในการยกเลิกใบสั่งซื้อ', e.message)
     } finally {
+      if (claimHeld) await releasePOClaim(cancelPOItem?.id || cancelPOItem?._id)
       setCancellingPO(false)
     }
   }

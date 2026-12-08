@@ -333,14 +333,6 @@ export async function onRequestPost({ request, env }) {
       body = {}
     }
 
-    const events = body.events || []
-    if (!Array.isArray(events) || events.length === 0) {
-      return new Response(JSON.stringify({ ok: true, message: 'No events to process' }), {
-        status: 200,
-        headers: jsonHeaders,
-      })
-    }
-
     const settings = (await getConfigValue(db, 'line_settings')) || {}
     let channelToken = settings.channel_access_token || env?.LINE_CHANNEL_ACCESS_TOKEN || ''
 
@@ -369,6 +361,14 @@ export async function onRequestPost({ request, env }) {
     // Authenticated webhook only: a forged/invalid-signature POST must never
     // trigger database cleanup. Fire-and-forget; the helper swallows failures.
     cleanupExpiredLineAuthRows(db)
+
+    const events = body.events || []
+    if (!Array.isArray(events) || events.length === 0) {
+      return new Response(JSON.stringify({ ok: true, message: 'No events to process' }), {
+        status: 200,
+        headers: jsonHeaders,
+      })
+    }
 
     let contacts = []
     try {

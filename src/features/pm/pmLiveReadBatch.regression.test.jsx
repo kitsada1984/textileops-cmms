@@ -362,6 +362,9 @@ describe('inspection → cylinder live-read guards', () => {
         Last_Check_At: expect.any(String),
       }))
     })
+    expect(CenterCheckAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+      created_at: expect.any(String),
+    }))
   }, 20000)
 
   it('CenterCheck syncs the plan with the exact Machine_KI when two plans share Machine_MC', async () => {

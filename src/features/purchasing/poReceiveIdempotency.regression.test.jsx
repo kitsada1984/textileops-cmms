@@ -6,6 +6,7 @@ import { SparePartAPI, StockTxnAPI } from '../../api/entities'
 import {
   appendPOReceiveKeyToNote,
   buildPOReceiveKey,
+  buildPOReverseKey,
   findStockTxnByReceiveKey,
   resolvePOReceiveReplay,
 } from './purchaseOrderUtils.jsx'
@@ -76,7 +77,10 @@ vi.mock('../../api/entities', async (importOriginal) => {
         mockState.txns = [...mockState.txns, created]
         return Promise.resolve(created)
       }),
-      delete: vi.fn().mockResolvedValue({}),
+      delete: vi.fn().mockImplementation((id) => {
+        mockState.txns = mockState.txns.filter((txn) => (txn.id || txn._id) !== id)
+        return Promise.resolve({})
+      }),
     },
   }
 })
@@ -228,6 +232,29 @@ describe('PO quick receive idempotency', () => {
     expect(mockState.parts[0].Stock_Qty).toBe(14)
   })
 
+  it('does not lose the receive marker when the stock write commits but its response rejects', async () => {
+    SparePartAPI.update.mockImplementationOnce(async (id, payload) => {
+      mockState.parts = mockState.parts.map((part) =>
+        (part.id || part._id) === id ? { ...part, ...payload } : part
+      )
+      throw new Error('stock write response lost')
+    })
+
+    await openQuickReceiveAndConfirm()
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันรับของ/ }))
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-a1', Status: 'RECEIVED' })
+      )
+    })
+    expect(mockState.parts[0].Stock_Qty).toBe(14)
+    expect(mockState.txns).toHaveLength(1)
+    expect(StockTxnAPI.create).toHaveBeenCalledTimes(1)
+  })
+
   it('crash after stock write but before PO save: retry skips stock and only saves the PO', async () => {
     mockState.txns = [pendingReceiveTxn()]
     mockState.parts = [{ ...mockState.parts[0], Stock_Qty: 14 }]
@@ -332,5 +359,43 @@ describe('PO receive key helpers', () => {
     expect(resolvePOReceiveReplay({ txn, liveStock: 10 }).action).toBe('apply')
     expect(resolvePOReceiveReplay({ txn, liveStock: 14 }).action).toBe('skip')
     expect(resolvePOReceiveReplay({ txn, liveStock: 12 }).action).toBe('conflict')
+  })
+
+  it('builds a stable reverse key and classifies a crash during rollback', () => {
+    const reverseKey = buildPOReverseKey({
+      poId: 'po-a1',
+      applyKey: 'SP-001::Store',
+      prevAppliedQty: 14,
+      targetQty: 10,
+    })
+    expect(reverseKey).toBe('PO_RECEIVE:po-a1:REVERSE:SP-001::Store:14:10')
+
+    const reverseTxn = pendingReceiveTxn({
+      Qty_Before: 14,
+      Qty_Change: -4,
+      Qty_After: 10,
+      Note: `rollback\n${reverseKey}`,
+    })
+    expect(findStockTxnByReceiveKey([reverseTxn], reverseKey)?.id).toBe(reverseTxn.id)
+    expect(resolvePOReceiveReplay({ txn: reverseTxn, liveStock: 14 }).action).toBe('apply')
+    expect(resolvePOReceiveReplay({ txn: reverseTxn, liveStock: 10 }).action).toBe('skip')
+    expect(resolvePOReceiveReplay({ txn: reverseTxn, liveStock: 12 }).action).toBe('conflict')
+  })
+
+  it('treats an already-reversed receive as consumed, but not a newer re-receive', () => {
+    const original = pendingReceiveTxn({ id: 'txn-original', created_at: '2026-12-08T08:00:00.000Z' })
+    const reverse = pendingReceiveTxn({
+      id: 'txn-reverse',
+      Qty_Before: 14,
+      Qty_Change: -4,
+      Qty_After: 10,
+      created_at: '2026-12-08T09:00:00.000Z',
+      Note: `rollback\n${buildPOReverseKey({ poId: 'po-a1', applyKey: 'SP-001::Store', prevAppliedQty: 14 })}`,
+    })
+
+    expect(findStockTxnByReceiveKey([original, reverse], RECEIVE_KEY)).toBeNull()
+
+    const reReceive = pendingReceiveTxn({ id: 'txn-new', created_at: '2026-12-08T10:00:00.000Z' })
+    expect(findStockTxnByReceiveKey([original, reverse, reReceive], RECEIVE_KEY)?.id).toBe('txn-new')
   })
 })

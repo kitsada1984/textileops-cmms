@@ -238,6 +238,22 @@ export function buildPOReceiveKey({
 }
 
 /**
+ * Stable key for a PO rollback / cancel pass. It shares the PO_RECEIVE prefix
+ * so the same replay resolver can distinguish "stock already reversed" from
+ * "reverse stock still pending", but uses a REVERSE: apply-key marker.
+ */
+export function buildPOReverseKey({ poId = '', applyKey = '', prevAppliedQty = 0, targetQty = 0 } = {}) {
+  const key = String(applyKey || '').trim()
+  if (!key) return ''
+  return buildPOReceiveKey({
+    poId,
+    applyKey: `REVERSE:${key}`,
+    prevAppliedQty,
+    targetQty,
+  })
+}
+
+/**
  * Appends a receive key to a StockTxn Note without duplicating it.
  * The key lives on its own line so locations containing spaces are safe.
  */
@@ -268,17 +284,65 @@ function txnSortTime(txn = {}) {
 }
 
 /**
+ * Parses a PO receive/reverse key into its identity + quantity snapshots.
+ * Quantities are the final two colon-separated segments; applyKey may itself
+ * contain colons (warehouse composite keys), so parse from the end.
+ */
+export function parsePOReceiveKey(key = '') {
+  const raw = String(key || '').trim()
+  if (!raw.startsWith(PO_RECEIVE_KEY_PREFIX)) return null
+  const rest = raw.slice(PO_RECEIVE_KEY_PREFIX.length)
+  const lastSep = rest.lastIndexOf(':')
+  if (lastSep <= 0) return null
+  const prevSep = rest.lastIndexOf(':', lastSep - 1)
+  if (prevSep <= 0) return null
+  const head = rest.slice(0, prevSep)
+  const firstSep = head.indexOf(':')
+  if (firstSep <= 0) return null
+  const poId = head.slice(0, firstSep)
+  let applyKey = head.slice(firstSep + 1)
+  const isReverse = applyKey.startsWith('REVERSE:')
+  if (isReverse) applyKey = applyKey.slice('REVERSE:'.length)
+  return {
+    poId,
+    applyKey,
+    prevAppliedQty: toNumber(rest.slice(prevSep + 1, lastSep)),
+    targetQty: toNumber(rest.slice(lastSep + 1)),
+    isReverse,
+  }
+}
+
+/**
  * Finds the StockTxn belonging to a receive key. When more than one exists
  * (e.g. a concurrent attempt raced before the claim lock was deployed) the
  * newest one is authoritative.
+ *
+ * A positive receive that has already been reversed (cancel / qty decrease) is
+ * considered consumed: re-receiving the same PO must create a fresh ledger row
+ * instead of replaying the old receive.
  */
 export function findStockTxnByReceiveKey(txns = [], receiveKey = '') {
   const key = String(receiveKey || '').trim()
   if (!key) return null
-  const matches = (Array.isArray(txns) ? txns : [])
-    .filter((txn) => extractPOReceiveKey(txn?.Note) === key)
-  if (matches.length <= 1) return matches[0] || null
-  return [...matches].sort((a, b) => txnSortTime(b) - txnSortTime(a))[0]
+  const list = Array.isArray(txns) ? txns : []
+  const matches = list.filter((txn) => extractPOReceiveKey(txn?.Note) === key)
+  if (matches.length === 0) return null
+  const candidate = matches.length === 1
+    ? matches[0]
+    : [...matches].sort((a, b) => txnSortTime(b) - txnSortTime(a))[0]
+  const parsed = parsePOReceiveKey(key)
+  if (!parsed || parsed.isReverse) return candidate
+
+  const candidateTime = txnSortTime(candidate)
+  const consumedByReverse = list.some((txn) => {
+    const reverseKey = extractPOReceiveKey(txn?.Note)
+    const reverse = parsePOReceiveKey(reverseKey)
+    if (!reverse?.isReverse) return false
+    if (reverse.poId !== parsed.poId || reverse.applyKey !== parsed.applyKey) return false
+    if (toNumber(reverse.prevAppliedQty) !== toNumber(candidate.Qty_After)) return false
+    return txnSortTime(txn) > candidateTime
+  })
+  return consumedByReverse ? null : candidate
 }
 
 /**

@@ -32,6 +32,7 @@ import {
   findMatchingCylinderBySerial,
   normalizeCylinderType,
   getCylinderTypeOptions,
+  resolveInspectionOrderTimestamp,
 } from '../../utils/needleConditionSync'
 import { isMissingRowError } from '../../utils/inventory'
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
@@ -677,12 +678,11 @@ export default function NeedleCondition() {
             const existingCondition = formData.id
               ? records.find((r) => r.id === formData.id)
               : null
-            const incomingCheckAt =
-              existingCondition?.created_at ||
-              savedCondition?.created_at ||
-              existingCondition?.updated_at ||
-              savedCondition?.updated_at ||
-              new Date().toISOString()
+            const incomingCheckAt = resolveInspectionOrderTimestamp({
+              existingCheck: existingCondition,
+              savedCheck: savedCondition,
+              fallback: new Date().toISOString(),
+            })
             // Re-read the live cylinder so a stale list snapshot cannot roll
             // Last_Check_Date/Status back after a concurrent swap/inspection.
             let liveCyl = matchingCyl

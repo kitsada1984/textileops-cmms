@@ -221,6 +221,28 @@ export async function onRequestPost(context) {
           status: 403,
           headers: jsonHeaders,
         })
+      } else {
+        // Authenticated relay: never trust client-supplied content. Resolve the
+        // repair row from D1 and dispatch that row, exactly like the public
+        // path, so a technician cannot push arbitrary text to supervisors.
+        const reqId = targetRecord?.id
+        const reqNo = targetRecord?.request_no
+        if (!db || (!reqId && !reqNo)) {
+          return new Response(JSON.stringify({ ok: false, error: 'Repair record id is required' }), {
+            status: 400,
+            headers: jsonHeaders,
+          })
+        }
+        const verified = reqId
+          ? await db.prepare('SELECT * FROM "repair_requests" WHERE "id" = ? LIMIT 1').bind(reqId).first()
+          : await db.prepare('SELECT * FROM "repair_requests" WHERE "request_no" = ? LIMIT 1').bind(reqNo).first()
+        if (!verified) {
+          return new Response(JSON.stringify({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }), {
+            status: 404,
+            headers: jsonHeaders,
+          })
+        }
+        targetRecord = verified
       }
       const res = await dispatchServerRepairNotification(db, env, 'new_repair', targetRecord, body.cylinder)
       return new Response(JSON.stringify(res), {
@@ -284,6 +306,14 @@ export async function onRequestPost(context) {
     }
 
     if (body.type === 'pm_report' || body.type === 'center_check') {
+      const pmActions = Array.isArray(auth.permissions?.pm) ? auth.permissions.pm : []
+      const canSendPm = auth.role === 'admin' || pmActions.includes('add') || pmActions.includes('edit')
+      if (!canSendPm) {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: PM write permission required' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
       const res = await dispatchServerPMNotification(db, env, body.record || body.request || body.data)
       return new Response(JSON.stringify(res), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),

@@ -124,6 +124,53 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
     expect(localStorage.getItem('textileops_auth_token')).toBeNull()
   })
 
+  it('waits for an in-flight logout before minting a new login token', async () => {
+    localStorage.setItem('app_user', JSON.stringify({ id: 'u1', username: 'admin1', role: 'admin' }))
+    localStorage.setItem('textileops_auth_token', 'tok-old')
+
+    let resolveLogout
+    const logoutPromise = new Promise((resolve) => { resolveLogout = resolve })
+    const fetchMock = vi.fn((url) => {
+      if (String(url) === '/api/d1/auth/logout') return logoutPromise
+      if (String(url) === '/api/d1/auth/me') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, user: { id: 'u1', username: 'admin1', role: 'admin' } }),
+        })
+      }
+      if (String(url) === '/api/d1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, token: 'tok-new', user: { id: 'u1', username: 'admin1', role: 'admin' } }),
+        })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) })
+    })
+    globalThis.fetch = fetchMock
+
+    let latestCtx
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={(ctx) => { latestCtx = ctx }} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('admin1'))
+
+    act(() => { latestCtx.logout() })
+    const loginPromise = latestCtx.login('admin1', 'pass')
+    await Promise.resolve()
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/d1/auth/login')).toBe(false)
+
+    resolveLogout({ ok: true, status: 200, json: async () => ({ ok: true }) })
+    await act(async () => { await loginPromise })
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/d1/auth/login')).toBe(true)
+  })
+
   it('never trusts line_user from the URL when the token is invalid', async () => {
     window.history.replaceState({}, '', '/?line_token=forged&line_user=' + encodeURIComponent(JSON.stringify({ id: 'ghost', username: 'ghost', role: 'admin' })))
     globalThis.fetch = vi.fn().mockResolvedValue({

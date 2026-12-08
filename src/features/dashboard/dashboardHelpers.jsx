@@ -204,7 +204,6 @@ export function isRepairSyncedWorkOrder(wo = {}) {
   if (!wo) return false
   const woId = String(wo.WO_ID || wo.Job_ID || wo['Job ID'] || '').toUpperCase()
   if (woId.startsWith('WO-RR')) return true
-  if (wo.JobType === 'REPAIR') return true
   const comment = String(wo.Comment || wo.comment || '')
   if (comment.includes('synced_from_repair') || (comment.includes('"request_no"') && comment.includes('"req_id"'))) return true
   const problem = String(wo.Problem || wo.problem || '')

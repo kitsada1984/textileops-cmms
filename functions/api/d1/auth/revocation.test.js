@@ -48,6 +48,9 @@ function liveDb(version, overrides = {}) {
         all: vi.fn(async () => ({ results: [] })),
         run: vi.fn(async () => {
           updates.push({ sql, args })
+          if (sql.includes('token_version')) {
+            row.token_version = Number(row.token_version || 0) + 1
+          }
           return {}
         }),
       })),
@@ -73,7 +76,7 @@ describe('token_version revocation (A5)', () => {
 
     const update = updates.find((u) => u.sql.startsWith('UPDATE users'))
     expect(update.sql).toContain('token_version')
-    expect(update.args).toContain(1)
+    expect(update.sql).toContain('COALESCE(token_version, 0) + 1')
 
     const oldPayload = await verifyAuthToken(ENV, oldToken)
     const newPayload = await verifyAuthToken(ENV, body.token)
@@ -89,6 +92,45 @@ describe('token_version revocation (A5)', () => {
     const accepted = await resolveLiveAuthUser(liveAfter, newPayload)
     expect(accepted._inactive).toBeUndefined()
     expect(accepted.role).toBe('admin')
+  })
+
+  it('rejects a revoked token on change-password instead of minting a fresh session', async () => {
+    const legacyHash = await sha256Hex('old-pass')
+    const revokedToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const { db } = liveDb(1, { password_hash: legacyHash, password_salt: null })
+
+    const res = await changePasswordPost({
+      request: postRequest({ currentPassword: 'old-pass', newPassword: 'new-pass-123' }, revokedToken),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(401)
+  })
+
+  it('fails closed when the live user lookup cannot be verified', async () => {
+    const token = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const db = { prepare: () => { throw new Error('db down') } }
+
+    const resolved = await resolveLiveAuthUser(db, await verifyAuthToken(ENV, token))
+    expect(resolved._inactive).toBe(true)
+  })
+
+  it('keeps role/status enforcement when token_version is not migrated yet', async () => {
+    const token = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const db = {
+      prepare: (sql) => ({
+        bind: () => ({
+          first: async () => {
+            if (String(sql).includes('token_version')) throw new Error('no such column: token_version')
+            return { role: 'technician', status: 'active', permissions: '{}' }
+          },
+        }),
+      }),
+    }
+
+    const resolved = await resolveLiveAuthUser(db, await verifyAuthToken(ENV, token))
+    expect(resolved._inactive).toBeUndefined()
+    expect(resolved.role).toBe('technician')
   })
 
   it('revokes the current token on logout', async () => {

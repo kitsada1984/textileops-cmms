@@ -10,7 +10,7 @@ import {
   getBearerToken,
   createAuthToken,
   getLiveTokenVersion,
-  normalizeTokenVersion,
+  resolveLiveAuthUser,
 } from '../../_auth.js'
 
 export async function onRequestOptions(context) {
@@ -26,6 +26,13 @@ export async function onRequestPost(context) {
 
   const payload = await verifyAuthToken(env, getBearerToken(request))
   if (!payload) return jr({ ok: false, error: 'Invalid or expired token' }, 401)
+
+  // A token revoked by logout / a previous password change must not be able
+  // to rotate credentials and mint a fresh session.
+  const liveAuth = await resolveLiveAuthUser(db, payload)
+  if (!liveAuth || liveAuth._inactive) {
+    return jr({ ok: false, error: 'Token revoked' }, 401)
+  }
 
   let body
   try {
@@ -53,13 +60,13 @@ export async function onRequestPost(context) {
 
     const upgraded = await hashPassword(newPassword)
     const now = new Date().toISOString()
-    const nextVersion = normalizeTokenVersion(await getLiveTokenVersion(db, payload.uid)) + 1
-    let effectiveVersion = nextVersion
+    let effectiveVersion = 0
     try {
       await db
-        .prepare('UPDATE users SET password_hash = ?, password_salt = ?, token_version = ?, updated_at = ? WHERE id = ?')
-        .bind(upgraded.hash, upgraded.salt, nextVersion, now, payload.uid)
+        .prepare('UPDATE users SET password_hash = ?, password_salt = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = ? WHERE id = ?')
+        .bind(upgraded.hash, upgraded.salt, now, payload.uid)
         .run()
+      effectiveVersion = await getLiveTokenVersion(db, payload.uid)
     } catch (err) {
       // Pre-migration deployment: keep password changes working, but issue a
       // version-0 token so it remains valid once the column is added.

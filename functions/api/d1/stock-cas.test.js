@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { onRequestPost } from './stock-cas.js'
 import { createAuthToken } from '../_auth.js'
 
@@ -98,6 +98,14 @@ function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {}
     if (sql.startsWith('UPDATE spareparts')) return executeUpdate(sql, args)
     if (sql.startsWith('INSERT INTO stocktransactions')) return executeInsertTxn(sql, args)
     if (sql.startsWith('INSERT INTO auditlogs')) return executeInsertAudit(sql, args)
+    if (sql.startsWith('DELETE FROM auditlogs')) {
+      state.auditLogs = state.auditLogs.filter((row) => String(row.id) !== String(args[0]))
+      return { results: [], meta: { changes: 1 } }
+    }
+    if (sql.startsWith('DELETE FROM stocktransactions')) {
+      state.txns = state.txns.filter((row) => String(row.id) !== String(args[0]))
+      return { results: [], meta: { changes: 1 } }
+    }
     return { results: [], meta: { changes: 0 } }
   }
 
@@ -116,6 +124,9 @@ function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {}
         return null
       },
       async run() {
+        if (sql.startsWith('DELETE FROM auditlogs') || sql.startsWith('DELETE FROM stocktransactions')) {
+          return executeStatement(sql, args)
+        }
         return { success: true, meta: { changes: 0 } }
       },
       async all() {
@@ -186,6 +197,18 @@ describe('stock-cas endpoint', () => {
 
     expect(res.status).toBe(403)
     expect(state.batchCalls).toHaveLength(0)
+    expect(state.rows[0].Stock_Qty).toBe(10)
+  })
+
+  it('denies a purchasing-only user from the generic stock CAS endpoint', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Stock_Qty: 10 }],
+      role: 'technician',
+      permissions: { purchasing: ['view', 'edit'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'technician' })
+    const { res } = await post({ id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK' }, db, token)
+    expect(res.status).toBe(403)
     expect(state.rows[0].Stock_Qty).toBe(10)
   })
 
@@ -304,6 +327,24 @@ describe('stock-cas endpoint', () => {
     expect(state.txns[0].TXN_ID).toMatch(/^SM-\d{8}-/)
   })
 
+  it('ignores a client-supplied Performed_By and uses the authenticated user', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Stock_Qty: 10, Part_Code: 'SP-001' }],
+      permissions: { spareparts: ['view', 'edit'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 9,
+      status: 'LOW_STOCK',
+      txn: { TXN_Type: 'ISSUE', Performed_By: 'someone-else' },
+    }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(state.txns[0].Performed_By).toBe('aeh')
+  })
+
   it('does not insert a StockTxn when the CAS loses the race', async () => {
     const { db, state } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 8 }] })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
@@ -406,6 +447,24 @@ describe('stock-cas endpoint', () => {
     expect(state.rows[0].Stock_Qty).toBe(winningStock)
     expect(loserResult.res.status).toBe(409)
     expect(loserResult.body.current.Stock_Qty).toBe(winningStock)
+  })
+
+  it('does not leave duplicate audit/txn rows when two writers land in the same millisecond', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T12:00:00.000Z'))
+    try {
+      const { db, state } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 10 }] })
+      const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+      const body = { id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK', txn: { TXN_Type: 'ADJUST' } }
+
+      const [first, second] = await Promise.all([post(body, db, token), post(body, db, token)])
+      const statuses = [first.res.status, second.res.status].sort()
+      expect(statuses).toEqual([200, 409])
+      expect(state.auditLogs).toHaveLength(1)
+      expect(state.txns).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('returns 404 when the part id no longer exists', async () => {

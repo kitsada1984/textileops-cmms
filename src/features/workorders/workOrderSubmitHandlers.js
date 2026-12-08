@@ -342,7 +342,8 @@ export function resolveLinkedRepairRequestId(job, repairRequests = []) {
   const linked = (Array.isArray(repairRequests) ? repairRequests : []).find(
     (r) => r && isWorkOrderLinkedToRepair(job, { reqNo: r.request_no, reqId: r.id ?? r._id })
   )
-  const linkedId = linked?.id ?? linked?._id ?? linked?.request_no ?? null
+  // Match buildTechnicianAvailabilityMap's exclusion key (`id || request_no`).
+  const linkedId = linked?.id ?? linked?.request_no ?? linked?._id ?? null
   if (linkedId) return linkedId
 
   const meta = job._rawRepairCommentMeta || null

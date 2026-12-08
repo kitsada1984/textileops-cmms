@@ -3,6 +3,7 @@ import {
   buildCylinderInspectionSync,
   shouldApplyCylinderInspectionSync,
   sortInspectionsNewestFirst,
+  resolveInspectionOrderTimestamp,
   CYLINDER_NEEDS_SERVICE,
   CYLINDER_STANDARD,
   WORN_NEEDLE_STATUSES,
@@ -180,6 +181,14 @@ describe('sortInspectionsNewestFirst', () => {
     expect(sortInspectionsNewestFirst(rows).map((r) => r.id)).toEqual(['b', 'a'])
   })
 
+  it('orders D1 space-format timestamps as UTC against ISO timestamps', () => {
+    const rows = [
+      { id: 'iso', doc_date: '2026-09-29', created_at: '2026-09-29T14:00:00.000Z' },
+      { id: 'd1', doc_date: '2026-09-29', created_at: '2026-09-29 14:30:00' },
+    ]
+    expect(sortInspectionsNewestFirst(rows).map((r) => r.id)).toEqual(['d1', 'iso'])
+  })
+
   it('sorts by inspection date first, then by time', () => {
     const rows = [
       { id: 'old', doc_date: '2026-09-01', created_at: '2026-09-28T10:00:00Z' },
@@ -277,5 +286,35 @@ describe('getCylinderTypeOptions', () => {
   it('handles invalid cylinders input safely', () => {
     expect(getCylinderTypeOptions(null)).toEqual(STANDARD_CYLINDER_TYPES)
     expect(getCylinderTypeOptions(undefined)).toEqual(STANDARD_CYLINDER_TYPES)
+  })
+})
+
+describe('resolveInspectionOrderTimestamp', () => {
+  it('uses the original timestamp when D1 created_at is NULL on an edit', () => {
+    const incoming = resolveInspectionOrderTimestamp({
+      existingCheck: { created_at: null, timestamp: '2026-12-08T08:00:00.000Z' },
+      savedCheck: { created_at: null, timestamp: '2026-12-08T08:00:00.000Z' },
+      fallback: '2026-12-08T11:00:00.000Z',
+    })
+
+    expect(incoming).toBe('2026-12-08T08:00:00.000Z')
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-12-08',
+      '2026-12-08',
+      '2026-12-08T10:00:00.000Z',
+      incoming
+    )).toBe(false)
+  })
+
+  it('uses created_at when present and falls back to now only for a brand-new row', () => {
+    expect(resolveInspectionOrderTimestamp({
+      existingCheck: { created_at: '2026-12-08T09:00:00.000Z' },
+      fallback: '2026-12-08T11:00:00.000Z',
+    })).toBe('2026-12-08T09:00:00.000Z')
+
+    expect(resolveInspectionOrderTimestamp({
+      savedCheck: { created_at: null, timestamp: null },
+      fallback: '2026-12-08T11:00:00.000Z',
+    })).toBe('2026-12-08T11:00:00.000Z')
   })
 })

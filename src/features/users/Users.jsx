@@ -94,6 +94,12 @@ export default function UsersPage() {
         const { salt, hash } = await hashSaltedPassword(form.password)
         payload.password_hash = hash
         payload.password_salt = salt
+        // An admin password reset must revoke the user's existing sessions.
+        if (isEdit) {
+          const targetId = form._id || form.id
+          const existing = users.find((u) => (u.id || u._id) === targetId)
+          payload.token_version = Number(existing?.token_version || 0) + 1
+        }
       }
       delete payload.password
       // Guard: permissions must always be a plain object — if it ever arrives

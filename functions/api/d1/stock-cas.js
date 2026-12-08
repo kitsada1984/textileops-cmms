@@ -27,9 +27,9 @@ const STOCK_CAS_METADATA_FIELDS = new Set([
   'Remark',
 ])
 
-// Menus that grant stock-writing ability. `purchasing` is included because PO
-// receiving adjusts sparepart stock; `stock` covers stock movement screens.
-const STOCK_WRITE_MENUS = ['spareparts', 'stock', 'purchasing']
+// Menus that grant stock-writing ability. PO receiving writes stock through
+// the purchasing permission on /api/d1/query, not this CAS endpoint.
+const STOCK_WRITE_MENUS = ['spareparts', 'stock']
 const STOCK_TXN_ALLOWED_FIELDS = new Set([
   'TXN_Type',
   'Reference',
@@ -203,7 +203,7 @@ export async function onRequestPost(context) {
     return jr(
       {
         data: null,
-        error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูอะไหล่ / เคลื่อนไหวสต็อก / จัดซื้อ',
+        error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูอะไหล่ / เคลื่อนไหวสต็อก',
       },
       403
     )
@@ -217,6 +217,9 @@ export async function onRequestPost(context) {
   const { id, expectedStock, stockQty, status, fields, txn } = parsed.value
   const now = new Date().toISOString()
   const actor = String(auth.username || auth.full_name || auth.uid || 'system')
+  // Ledger attribution must come from the authenticated session, never from
+  // a client-supplied Performed_By value.
+  if (txn) txn.Performed_By = actor
 
   try {
     const fieldEntries = Object.entries(fields)
@@ -249,6 +252,7 @@ export async function onRequestPost(context) {
     const guardBinds = [id, stockQty, now]
 
     const auditId = newRowId()
+    let txnRowId = null
     statements.push(
       db
         .prepare(
@@ -271,6 +275,7 @@ export async function onRequestPost(context) {
     if (txn) {
       // Callers that pass `txn` MUST NOT create the StockTxn separately: this
       // row is committed atomically with the stock update.
+      txnRowId = newRowId()
       statements.push(
         db
           .prepare(
@@ -285,7 +290,7 @@ export async function onRequestPost(context) {
              FROM spareparts ${guardSql}`
           )
           .bind(
-            newRowId(),
+            txnRowId,
             generateStockTxnId(new Date(now)),
             txn.TXN_Type,
             expectedStock,
@@ -308,6 +313,18 @@ export async function onRequestPost(context) {
     if (updated) {
       await logRealtimeEvent(db, updated)
       return jr({ data: updated, error: null }, 200)
+    }
+
+    // A same-millisecond loser can still match the winner's post-UPDATE row
+    // (`Stock_Qty` + `updated_at`) and insert duplicate follow-up rows. Remove
+    // the rows this request generated before returning 409.
+    try {
+      await db.prepare('DELETE FROM auditlogs WHERE id = ?').bind(auditId).run()
+      if (txnRowId) {
+        await db.prepare('DELETE FROM stocktransactions WHERE id = ?').bind(txnRowId).run()
+      }
+    } catch (cleanupErr) {
+      console.warn('Stock CAS conflict cleanup warning:', cleanupErr?.message)
     }
 
     const current = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(id).first()

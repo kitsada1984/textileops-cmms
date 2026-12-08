@@ -124,6 +124,31 @@ const toIsoTimestamp = (value) => {
 }
 
 /**
+ * Resolves the immutable ordering timestamp for an inspection.
+ *
+ * D1-created CenterCheck rows have `created_at = NULL` (the table has no
+ * default), so edits must fall back to the row's original `timestamp` before
+ * using "now". Otherwise an older same-day inspection edited later would look
+ * newer than the inspection that actually came after it.
+ */
+export function resolveInspectionOrderTimestamp({
+  existingCheck = null,
+  savedCheck = null,
+  fallback = '',
+} = {}) {
+  return (
+    existingCheck?.created_at ||
+    savedCheck?.created_at ||
+    existingCheck?.timestamp ||
+    savedCheck?.timestamp ||
+    existingCheck?.updated_at ||
+    savedCheck?.updated_at ||
+    fallback ||
+    ''
+  )
+}
+
+/**
  * Guards the inspection → cylinder write-back. An older inspection must never
  * overwrite a newer Last_Check_Date (or release/flag a cylinder from stale
  * data), so callers pass the LIVE cylinder date, not a list snapshot.
@@ -166,7 +191,7 @@ export function sortInspectionsNewestFirst(records = []) {
   return [...(Array.isArray(records) ? records : [])].sort((a, b) => {
     const dateDiff = toTime(b?.doc_date) - toTime(a?.doc_date)
     if (dateDiff !== 0) return dateDiff
-    return toTime(b?.created_at || b?.updated_at) - toTime(a?.created_at || a?.updated_at)
+    return toTimestamp(b?.created_at || b?.updated_at) - toTimestamp(a?.created_at || a?.updated_at)
   })
 }
 

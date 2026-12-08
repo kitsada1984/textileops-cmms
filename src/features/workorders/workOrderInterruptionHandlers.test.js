@@ -265,6 +265,33 @@ describe('workOrderInterruptionHandlers behavior', () => {
     )
   })
 
+  it('delete: re-reads the live source job so concurrent status/tech edits survive', async () => {
+    const snapshot = {
+      ...job,
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง1',
+      Interruption_Logs: [{ id: 'INT-9', pulled_techs: ['ช่าง1'], is_active: false }],
+    }
+    const live = {
+      ...snapshot,
+      Status: 'COMPLETED',
+      Technicians: 'ช่าง1, ช่าง2',
+    }
+    const d = deps({
+      interruptionJob: snapshot,
+      allJobs: [],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await deleteInterruption({ ...d, logId: 'INT-9' })
+
+    expect(d.saveJob).toHaveBeenCalledWith(expect.objectContaining({
+      Status: 'COMPLETED',
+      Technicians: 'ช่าง1, ช่าง2',
+      Interruption_Logs: [],
+    }))
+  })
+
   it('delete: no-ops when logId is missing so it cannot wipe every id-less log', async () => {
     const d = deps({
       interruptionJob: {
@@ -461,6 +488,35 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const patchArg = vi.mocked(repairModule.updateRepairRequest).mock.calls[0][1]
     expect(patchArg.approved_by).toBeUndefined()
     expect(patchArg.approved_at).toBeUndefined()
+  })
+
+  it('start: does not reopen a repair request that was completed after the snapshot', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+
+    const snapshotReq = {
+      id: 'rr-live-done',
+      request_no: 'RR202612-0099',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      approved_by: 'หัวหน้ากะเดิม',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงาน RR202612-0099',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [snapshotReq],
+      repairRequestApi: {
+        get: vi.fn().mockResolvedValue({ ...snapshotReq, status: 'COMPLETED' }),
+      },
+      targetInfo: { reqId: 'rr-live-done', mc: 'MC-22' },
+      targetJob: { source: 'REPAIR_REQUEST', id: 'rr-live-done', reqId: 'rr-live-done', status: 'APPROVED' },
+    })
+
+    await startInterruption(d)
+
+    expect(repairModule.approveRepairRequest).not.toHaveBeenCalled()
+    expect(repairModule.updateRepairRequest).not.toHaveBeenCalled()
   })
 
   it('#9: awaits RepairRequest approve/update, rolls back source interruption job on RR failure, and syncs status_history + WO-RR on WAITING_TECH -> IN_PROGRESS', async () => {
@@ -983,5 +1039,33 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(savedTarget.id).toBe('wo-target-fallback')
     expect(savedTarget.Technicians).toBe('')
     expect(savedTarget.Status).toBe('WAITING_TECH')
+  })
+
+  it('stop: skips a target that was deleted instead of resurrecting the snapshot', async () => {
+    const active = {
+      id: 'INT-TARGET-DELETED',
+      task_name: 'ไปช่วยเครื่อง MC-10',
+      pulled_techs: ['ช่าง1'],
+      target_job_id: 'wo-target-deleted',
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      is_active: true,
+    }
+    const snapshotTarget = { id: 'wo-target-deleted', Status: 'IN_PROGRESS', Technicians: 'ช่าง1' }
+    const sourceJob = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const missing = Object.assign(new Error('missing'), { code: 'PGRST116' })
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-deleted') return Promise.reject(missing)
+        if (id === 'job-1') return sourceJob
+        return null
+      }),
+    }
+    const d = deps({ interruptionJob: sourceJob, allJobs: [sourceJob, snapshotTarget], workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-TARGET-DELETED', returnTechsToJob: true })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('job-1')
+    expect(d.toast.success).toHaveBeenCalled()
   })
 })

@@ -448,7 +448,9 @@ function extractAppConfigKeys(data, filters) {
 // Other operational tables keep the existing role gate so existing staff flows
 // are not changed without an explicit permission migration.
 const WRITE_PERMISSION_BY_TABLE = {
-  purchaseorders: 'purchasing',
+  purchaseorders: ['purchasing'],
+  spareparts: ['spareparts', 'stock', 'purchasing'],
+  stocktransactions: ['stock', 'spareparts', 'purchasing'],
 }
 
 function requiredPermissionAction(action) {
@@ -471,16 +473,33 @@ export function canWriteTable(role, table, action, keysOrData, filters, permissi
     const keys = extractAppConfigKeys(keysOrData, filters)
     if (keys.some(isSecretAppConfigKey)) return false
   }
-  const requiredMenu = WRITE_PERMISSION_BY_TABLE[normTable]
-  if (requiredMenu && permissions && typeof permissions === 'object') {
-    const granted = permissions[requiredMenu]
-    if (!Array.isArray(granted) || !granted.includes(requiredPermissionAction(action))) return false
+  const requiredMenus = WRITE_PERMISSION_BY_TABLE[normTable]
+  if (requiredMenus) {
+    const menus = Array.isArray(requiredMenus) ? requiredMenus : [requiredMenus]
+    const actionName = requiredPermissionAction(action)
+    const granted = permissions && typeof permissions === 'object' && menus.some((menu) => {
+      const actions = permissions[menu]
+      return Array.isArray(actions) && actions.includes(actionName)
+    })
+    // Missing permissions must fail closed for stock/purchasing writes; a
+    // transient live-user read failure must not re-open the old any-non-viewer
+    // write path.
+    if (!granted) return false
   }
   return true
 }
 
 function hasOwnField(record, key) {
   return Boolean(record) && Object.prototype.hasOwnProperty.call(record, key)
+}
+
+function getFieldCaseInsensitive(record, key) {
+  if (!record || typeof record !== 'object') return { has: false, value: undefined }
+  const wanted = String(key).toLowerCase()
+  const actual = Object.keys(record).find((k) => k.toLowerCase() === wanted)
+  return actual === undefined
+    ? { has: false, value: undefined }
+    : { has: true, value: record[actual] }
 }
 
 function normalizeUsername(value) {
@@ -529,8 +548,10 @@ function filterTargetsAdmin(admin, filters) {
 // model untouched columns for partial updates (update) vs defaults for an
 // upsert record (absent keys do not change an existing row).
 function recordRemovesAdmin(record, currentRole, currentStatus) {
-  const nextRole = hasOwnField(record, 'role') ? record.role : currentRole
-  const nextStatus = hasOwnField(record, 'status') ? record.status : currentStatus
+  const roleField = getFieldCaseInsensitive(record, 'role')
+  const statusField = getFieldCaseInsensitive(record, 'status')
+  const nextRole = roleField.has ? roleField.value : currentRole
+  const nextStatus = statusField.has ? statusField.value : currentStatus
   return nextRole !== 'admin' || nextStatus === 'inactive'
 }
 
@@ -569,8 +590,10 @@ function dataCouldRemoveAdmin(action, data) {
   const records = Array.isArray(data) ? data : [data]
   return records.some((record) => {
     if (!record || typeof record !== 'object') return false
-    if (hasOwnField(record, 'role') && record.role !== 'admin') return true
-    if (hasOwnField(record, 'status') && record.status === 'inactive') return true
+    const roleField = getFieldCaseInsensitive(record, 'role')
+    const statusField = getFieldCaseInsensitive(record, 'status')
+    if (roleField.has && roleField.value !== 'admin') return true
+    if (statusField.has && statusField.value === 'inactive') return true
     return false
   })
 }
@@ -582,27 +605,40 @@ export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onCo
     const bound = typeof stmt?.bind === 'function' ? stmt.bind() : stmt
     const res = await bound.all()
     const admins = Array.isArray(res?.results) ? res.results : []
-    if (admins.length !== 1) return false
-    const admin = admins[0]
+    if (admins.length === 0) return false
 
     if (action === 'upsert') {
       const records = Array.isArray(data) ? data : [data]
-      return records.some((record) => {
-        if (!record || typeof record !== 'object') return false
-        if (!recordRemovesAdmin(record, 'admin', 'active')) return false
-        const target = upsertTargetsAdmin(record, onConflict, admin)
-        // null: no id/username/conflict value -> fail closed rather than risk
-        // an ON CONFLICT update against the only active admin.
-        return target === null ? true : target
-      })
+      const affectedAdminIds = new Set()
+      for (const record of records) {
+        if (!record || typeof record !== 'object') continue
+        if (!recordRemovesAdmin(record, 'admin', 'active')) continue
+        let identified = false
+        for (const admin of admins) {
+          const target = upsertTargetsAdmin(record, onConflict, admin)
+          // null: no id/username/conflict value -> fail closed rather than risk
+          // an ON CONFLICT update against an active admin.
+          if (target === null) return true
+          if (target) {
+            identified = true
+            affectedAdminIds.add(String(admin.id))
+          }
+        }
+        if (!identified) continue
+      }
+      return affectedAdminIds.size > 0 && affectedAdminIds.size >= admins.length
     }
 
-    const targetsAdmin = filterTargetsAdmin(admin, filters)
-    if (action === 'delete') return targetsAdmin === null ? true : targetsAdmin
-    if (!recordRemovesAdmin(data, admin.role, admin.status)) return false
-    // null: filters like role='admin' or a LIKE pattern cannot prove which row
-    // is affected, so a demotion/deactivation must fail closed.
-    return targetsAdmin === null ? true : targetsAdmin
+    if (action === 'update' && !recordRemovesAdmin(data, admins[0].role, admins[0].status)) {
+      return false
+    }
+
+    const affected = admins.map((admin) => filterTargetsAdmin(admin, filters))
+    // null: filters like role='admin' or a LIKE pattern cannot prove which rows
+    // are affected, so a demotion/deletion must fail closed.
+    if (affected.some((target) => target === null)) return true
+    const affectedCount = affected.filter(Boolean).length
+    return affectedCount > 0 && affectedCount >= admins.length
   } catch {
     // Cannot inspect the admin set: block only writes that could plausibly
     // remove admin capability rather than every users write.
@@ -730,7 +766,7 @@ export async function onRequestPost(context) {
   let auth = await verifyAuthToken(env, getBearerToken(request))
   if (auth) {
     auth = await resolveLiveAuthUser(db, auth)
-    if (auth._inactive) {
+    if (!auth || auth._inactive) {
       return jr({ data: null, error: 'Unauthorized: user not found or inactive' }, 401)
     }
   }

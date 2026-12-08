@@ -742,6 +742,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       repairsLoaded,
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
+      workOrderApi: WorkOrderAPI,
     })
   }
 
