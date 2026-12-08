@@ -731,13 +731,33 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     })
 
     const writePartStock = async () => {
-      const savedPart = existing
-        ? await SparePartAPI.update(existing.id || existing._id, partPayload)
-        : await SparePartAPI.create(partPayload)
-      if (Array.isArray(operations)) {
-        if (existing) {
-          operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart: { ...existing } })
-        } else if (savedPart?.id || savedPart?._id) {
+      const existingId = existing?.id || existing?._id
+      let savedPart
+      if (existing && typeof SparePartAPI.updateStockCas === 'function') {
+        const casFields = {}
+        for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
+          if (Object.prototype.hasOwnProperty.call(partPayload, key)) casFields[key] = partPayload[key]
+        }
+        const cas = await SparePartAPI.updateStockCas({
+          id: existingId,
+          part: existing,
+          expectedStock: before,
+          nextStock: after,
+          status: partPayload.Status,
+          fields: casFields,
+        })
+        savedPart = cas.data
+        if (Array.isArray(operations)) {
+          operations.push({ kind: 'updatePart', id: existingId, previousPart: cas.previousPart || { ...existing } })
+        }
+      } else if (existing) {
+        savedPart = await SparePartAPI.update(existingId, partPayload)
+        if (Array.isArray(operations)) {
+          operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...existing } })
+        }
+      } else {
+        savedPart = await SparePartAPI.create(partPayload)
+        if (Array.isArray(operations) && (savedPart?.id || savedPart?._id)) {
           operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id })
         }
       }

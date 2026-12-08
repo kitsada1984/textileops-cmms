@@ -99,7 +99,7 @@ export async function onRequestGet(context) {
         // A long-lived stream must not keep privileges after the account is
         // deactivated or the token expires. Re-check roughly every 30 seconds.
         authCheckCycles += 1
-        if (authCheckCycles % 15 === 0) {
+        if (authCheckCycles % 5 === 0) {
           const verified = await verifyAuthToken(env, rawToken)
           const live = verified ? await resolveLiveAuthUser(db, verified) : null
           if (!live || live._inactive) {
