@@ -304,6 +304,7 @@ export function CylinderCard({
 /** Fields a concurrent swap/inspection can change; stale form values must not replay them. */
 export const CYLINDER_CONCURRENT_GUARD_FIELDS = [
   'Last_Check_Date',
+  'Last_Check_At',
   'Status_Now',
   'NewMC',
   'Location',

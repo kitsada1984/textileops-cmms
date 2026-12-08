@@ -46,8 +46,11 @@ vi.mock('../../api/realtimeSync', () => ({
   },
 }))
 
+const setAuthTokenMock = vi.fn()
+
 vi.mock('../../api/d1Client', () => ({
   getAuthToken: () => 'tok-123',
+  setAuthToken: (...args) => setAuthTokenMock(...args),
 }))
 
 vi.mock('../../api/dbClient', () => ({
@@ -161,6 +164,25 @@ describe('SettingsPage guards', () => {
     })
 
     expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('unsaved-user-token')
+  })
+
+  it('stores the fresh token returned by change-password so the D1 session survives', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, token: 'fresh-token' }),
+    }))
+
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+
+    fireEvent.change(screen.getByPlaceholderText('กรอกรหัสผ่านปัจจุบัน'), { target: { value: 'old-pass' } })
+    fireEvent.change(screen.getByPlaceholderText('รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)'), { target: { value: 'new-pass' } })
+    fireEvent.change(screen.getByPlaceholderText('พิมพ์รหัสผ่านซ้ำ'), { target: { value: 'new-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: /set_pwd_btn/i }))
+
+    await waitFor(() => {
+      expect(setAuthTokenMock).toHaveBeenCalledWith('fresh-token')
+    })
   })
 
   it('does not mutate UI tg.admins state when saveTelegramSettingsDB fails in handleConfirmAdminAction', async () => {

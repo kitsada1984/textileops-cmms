@@ -1,0 +1,158 @@
+import { describe, it, expect, vi } from 'vitest'
+import {
+  createAuthToken,
+  verifyAuthToken,
+  resolveLiveAuthUser,
+  sha256Hex,
+} from '../../_auth.js'
+import { onRequestPost as changePasswordPost } from './change-password.js'
+import { onRequestPost as logoutPost } from './logout.js'
+import { onRequestGet as meGet } from './me.js'
+import { onRequestPost as loginPost } from './login.js'
+
+// A5: token_version revocation after password change / logout.
+const ENV = { AUTH_SECRET: 'revocation-test-secret' }
+
+function postRequest(body, token) {
+  return {
+    json: () => Promise.resolve(body),
+    headers: { get: (k) => (k.toLowerCase() === 'authorization' && token ? `Bearer ${token}` : null) },
+    url: 'https://x.test/api/d1/auth/logout',
+  }
+}
+
+function getRequest(token) {
+  return {
+    headers: { get: (k) => (k.toLowerCase() === 'authorization' && token ? `Bearer ${token}` : null) },
+    url: 'https://x.test/api/d1/auth/me',
+  }
+}
+
+// Minimal D1 stub: every SELECT returns the same live user row, UPDATEs are captured.
+function liveDb(version, overrides = {}) {
+  const row = {
+    id: 'u1',
+    username: 'alice',
+    full_name: 'Alice',
+    role: 'admin',
+    status: 'active',
+    permissions: '{}',
+    token_version: version,
+    ...overrides,
+  }
+  const updates = []
+  const db = {
+    prepare: vi.fn((sql) => ({
+      bind: vi.fn((...args) => ({
+        first: vi.fn(async () => row),
+        all: vi.fn(async () => ({ results: [] })),
+        run: vi.fn(async () => {
+          updates.push({ sql, args })
+          return {}
+        }),
+      })),
+    })),
+  }
+  return { db, updates }
+}
+
+describe('token_version revocation (A5)', () => {
+  it('rejects the old token and accepts the fresh one after a password change', async () => {
+    const legacyHash = await sha256Hex('old-pass')
+    const oldToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const { db, updates } = liveDb(0, { password_hash: legacyHash, password_salt: null })
+
+    const res = await changePasswordPost({
+      request: postRequest({ currentPassword: 'old-pass', newPassword: 'new-pass-123' }, oldToken),
+      env: { ...ENV, DB: db },
+    })
+    const body = await res.json()
+
+    expect(body.ok).toBe(true)
+    expect(body.token).toBeTruthy()
+
+    const update = updates.find((u) => u.sql.startsWith('UPDATE users'))
+    expect(update.sql).toContain('token_version')
+    expect(update.args).toContain(1)
+
+    const oldPayload = await verifyAuthToken(ENV, oldToken)
+    const newPayload = await verifyAuthToken(ENV, body.token)
+    expect(oldPayload.ver).toBe(0)
+    expect(newPayload.ver).toBe(1)
+
+    // Live DB now at version 1: old token is revoked, fresh token works.
+    const { db: liveAfter } = liveDb(1)
+    const revoked = await resolveLiveAuthUser(liveAfter, oldPayload)
+    expect(revoked._inactive).toBe(true)
+    expect(revoked._revoked).toBe(true)
+
+    const accepted = await resolveLiveAuthUser(liveAfter, newPayload)
+    expect(accepted._inactive).toBeUndefined()
+    expect(accepted.role).toBe('admin')
+  })
+
+  it('revokes the current token on logout', async () => {
+    const token = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const { db, updates } = liveDb(0)
+
+    const res = await logoutPost({ request: postRequest({}, token), env: { ...ENV, DB: db } })
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.ok).toBe(true)
+
+    const update = updates.find((u) => u.sql.startsWith('UPDATE users'))
+    expect(update.sql).toContain('COALESCE(token_version, 0) + 1')
+
+    const payload = await verifyAuthToken(ENV, token)
+    const { db: liveAfter } = liveDb(1)
+    const revoked = await resolveLiveAuthUser(liveAfter, payload)
+    expect(revoked._inactive).toBe(true)
+    expect(revoked._revoked).toBe(true)
+  })
+
+  it('accepts tokens without ver for legacy users at token_version 0', async () => {
+    const token = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin' })
+    const payload = await verifyAuthToken(ENV, token)
+    expect(payload.ver).toBeUndefined()
+
+    const { db } = liveDb(0)
+    const resolved = await resolveLiveAuthUser(db, payload)
+    expect(resolved._inactive).toBeUndefined()
+    expect(resolved.role).toBe('admin')
+
+    // Once the epoch moves, the legacy token is revoked like any other.
+    const { db: bumped } = liveDb(1)
+    expect((await resolveLiveAuthUser(bumped, payload))._revoked).toBe(true)
+  })
+
+  it('mints login tokens at the current token_version', async () => {
+    const legacyHash = await sha256Hex('pw1234')
+    const { db } = liveDb(4, { password_hash: legacyHash, password_salt: null })
+
+    const res = await loginPost({
+      request: postRequest({ username: 'alice', password: 'pw1234' }),
+      env: { ...ENV, DB: db },
+    })
+    const body = await res.json()
+
+    expect(body.ok).toBe(true)
+    expect((await verifyAuthToken(ENV, body.token)).ver).toBe(4)
+  })
+
+  it('rejects /me for a revoked token and refreshes role changes with ver', async () => {
+    const oldToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0 })
+    const { db: revokedDb } = liveDb(1)
+    const revokedRes = await meGet({ request: getRequest(oldToken), env: { ...ENV, DB: revokedDb } })
+    expect(revokedRes.status).toBe(401)
+
+    const roleToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'viewer', ver: 1 })
+    const { db: roleDb } = liveDb(1)
+    const okRes = await meGet({ request: getRequest(roleToken), env: { ...ENV, DB: roleDb } })
+    const okBody = await okRes.json()
+
+    expect(okRes.status).toBe(200)
+    expect(okBody.token).toBeTruthy()
+    expect((await verifyAuthToken(ENV, okBody.token)).ver).toBe(1)
+  })
+})

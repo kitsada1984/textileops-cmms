@@ -770,4 +770,218 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(saved.Interruption_Logs[1].is_active).toBe(false)
     expect(saved.Interruption_Logs[1].duration_minutes).toBe(7)
   })
+
+  it('start: reads the live target WorkOrder so concurrent technician/status edits are preserved', async () => {
+    const staleTarget = {
+      id: 'wo-target-live',
+      Job_ID: 'JOB-TARGET-LIVE',
+      MC: 'MC-05',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง4',
+    }
+    const liveTarget = {
+      ...staleTarget,
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่าง4, ช่าง7',
+    }
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-live') return liveTarget
+        if (id === 'job-1') return job
+        return null
+      }),
+    }
+    const d = deps({
+      interruptionTaskName: 'ไปช่วยเครื่อง MC-05',
+      setInterruptionTaskName: vi.fn(),
+      workOrderApi,
+    })
+
+    await startInterruption({
+      ...d,
+      taskName: 'ไปช่วยเครื่อง MC-05',
+      selectedTechs: ['ช่าง1'],
+      targetJob: staleTarget,
+    })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('wo-target-live')
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const savedTarget = d.saveJob.mock.calls[1][0]
+    expect(savedTarget.id).toBe('wo-target-live')
+    expect(savedTarget.Technicians).toBe('ช่าง4, ช่าง7, ช่าง1')
+    expect(savedTarget.Status).toBe('WAITING_PARTS')
+  })
+
+  it('start: does not overwrite a target WorkOrder that finished concurrently with the live read', async () => {
+    const staleTarget = {
+      id: 'wo-target-finished',
+      Job_ID: 'JOB-TARGET-FINISHED',
+      MC: 'MC-06',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง4',
+    }
+    const liveTarget = {
+      ...staleTarget,
+      Status: 'COMPLETED',
+      EndTimestamp: '2026-12-08T09:00:00.000Z',
+      Technicians: 'ช่าง4',
+    }
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-finished') return liveTarget
+        if (id === 'job-1') return job
+        return null
+      }),
+    }
+    const d = deps({
+      interruptionTaskName: 'ไปช่วยเครื่อง MC-06',
+      setInterruptionTaskName: vi.fn(),
+      workOrderApi,
+    })
+
+    await startInterruption({
+      ...d,
+      taskName: 'ไปช่วยเครื่อง MC-06',
+      selectedTechs: ['ช่าง1'],
+      targetJob: staleTarget,
+    })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('wo-target-finished')
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('job-1')
+    expect(d.toast.info).toHaveBeenCalled()
+  })
+
+  it('stop: reads the live target WorkOrder so concurrent target technician/status edits are preserved', async () => {
+    const active = {
+      id: 'INT-TARGET-LIVE',
+      task_name: 'ไปช่วยเครื่อง MC-07',
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      target_job_id: 'wo-target-stop',
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      is_active: true,
+    }
+    const staleTarget = {
+      id: 'wo-target-stop',
+      Job_ID: 'JOB-TARGET-STOP',
+      MC: 'MC-07',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง1',
+    }
+    const liveTarget = {
+      ...staleTarget,
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่าง1, ช่าง5',
+    }
+    const sourceJob = {
+      ...job,
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง2, ช่าง3',
+      Interruption_Logs: [active],
+    }
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-stop') return liveTarget
+        if (id === 'job-1') return sourceJob
+        return null
+      }),
+    }
+    const d = deps({ interruptionJob: sourceJob, allJobs: [sourceJob, staleTarget], workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-TARGET-LIVE', returnTechsToJob: true })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('wo-target-stop')
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const savedTarget = d.saveJob.mock.calls[1][0]
+    expect(savedTarget.id).toBe('wo-target-stop')
+    expect(savedTarget.Technicians).toBe('ช่าง5')
+    expect(savedTarget.Status).toBe('WAITING_PARTS')
+  })
+
+  it('stop: does not overwrite a target WorkOrder that is finished in the live row', async () => {
+    const active = {
+      id: 'INT-TARGET-DONE',
+      task_name: 'ไปช่วยเครื่อง MC-08',
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      target_job_id: 'wo-target-done',
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      is_active: true,
+    }
+    const staleTarget = {
+      id: 'wo-target-done',
+      Job_ID: 'JOB-TARGET-DONE',
+      MC: 'MC-08',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง1',
+    }
+    const liveTarget = {
+      ...staleTarget,
+      Status: 'CANCELLED',
+      Technicians: 'ช่าง1',
+    }
+    const sourceJob = {
+      ...job,
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [active],
+    }
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-done') return liveTarget
+        if (id === 'job-1') return sourceJob
+        return null
+      }),
+    }
+    const d = deps({ interruptionJob: sourceJob, allJobs: [sourceJob, staleTarget], workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-TARGET-DONE', returnTechsToJob: true })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('wo-target-done')
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('job-1')
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('stop: falls back to the snapshot target when the live target read throws', async () => {
+    const active = {
+      id: 'INT-TARGET-FALLBACK',
+      task_name: 'ไปช่วยเครื่อง MC-09',
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      target_job_id: 'wo-target-fallback',
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      is_active: true,
+    }
+    const snapshotTarget = {
+      id: 'wo-target-fallback',
+      Job_ID: 'JOB-TARGET-FALLBACK',
+      MC: 'MC-09',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่าง1',
+    }
+    const sourceJob = {
+      ...job,
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [active],
+    }
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'wo-target-fallback') return Promise.reject(new Error('offline'))
+        if (id === 'job-1') return sourceJob
+        return null
+      }),
+    }
+    const d = deps({ interruptionJob: sourceJob, allJobs: [sourceJob, snapshotTarget], workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-TARGET-FALLBACK', returnTechsToJob: true })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const savedTarget = d.saveJob.mock.calls[1][0]
+    expect(savedTarget.id).toBe('wo-target-fallback')
+    expect(savedTarget.Technicians).toBe('')
+    expect(savedTarget.Status).toBe('WAITING_TECH')
+  })
 })

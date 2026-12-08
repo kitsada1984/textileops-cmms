@@ -1,7 +1,7 @@
 // functions/api/auth/line/login.js
 // Cloudflare Pages Function: Initiate LINE Login (QR Bot Session + OAuth 2.1 + Magic Link Exchange)
 
-import { CORS_HEADERS, jsonResponse, createAuthToken } from '../../_auth.js'
+import { CORS_HEADERS, jsonResponse, createAuthToken, getLiveTokenVersion } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
 
 function getDb(env) {
@@ -194,11 +194,13 @@ export async function onRequestGet(context) {
       try { appUser.permissions = JSON.parse(appUser.permissions) } catch {}
     }
 
+    const ver = await getLiveTokenVersion(db, appUser.id)
     const freshToken = await createAuthToken(env, {
       uid: appUser.id,
       username: appUser.username,
       role: appUser.role,
       line_user_id: appUser.line_user_id,
+      ver,
     })
 
     const targetUrl = new URL(magicData.returnTo || '/', urlObj.origin)

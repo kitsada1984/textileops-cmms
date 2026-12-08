@@ -6,6 +6,7 @@ import {
   corsHeaders,
   createAuthToken,
   getBearerToken,
+  getLiveTokenVersion,
   resolveLiveAuthUser,
   verifyAuthToken,
   verifyLineSignature,
@@ -451,11 +452,13 @@ export async function onRequestPost({ request, env }) {
         }
 
         if (appUser && appUser.status !== 'inactive') {
+          const tokenVersion = await getLiveTokenVersion(db, appUser.id)
           const authToken = await createAuthToken(env, {
             uid: appUser.id,
             username: appUser.username,
             role: appUser.role,
             line_user_id: appUser.line_user_id,
+            ver: tokenVersion,
           })
 
           // Check if message contains a specific QR session code (e.g. #A8K2M9)

@@ -757,11 +757,12 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     }
 
     try {
+      let savedCheck = null
       if (editingId) {
-        await CenterCheckAPI.update(editingId, payload)
+        savedCheck = await CenterCheckAPI.update(editingId, payload)
         toast.success('อัปเดตใบบันทึกเช็คศูนย์สำเร็จ', `${payload.doc_no} (M/C: ${payload.mc})`)
       } else {
-        await CenterCheckAPI.create(payload)
+        savedCheck = await CenterCheckAPI.create(payload)
         toast.success('บันทึกการเช็คศูนย์เรียบร้อยแล้ว', `${payload.doc_no} (M/C: ${payload.mc})`)
       }
 
@@ -778,6 +779,19 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            // The inspection's own created_at is its ordering identity: a stale
+            // same-day form saved later must not leapfrog a newer inspection.
+            // Re-saving the same record compares equal and is still applied.
+            const existingCheck = editingId
+              ? records.find((r) => (r.id || r._id) === editingId)
+              : null
+            const incomingCheckAt =
+              existingCheck?.created_at ||
+              savedCheck?.created_at ||
+              existingCheck?.updated_at ||
+              savedCheck?.updated_at ||
+              payload.timestamp ||
+              new Date().toISOString()
             // Re-read the live cylinder: the list snapshot may predate a
             // concurrent inspection/swap. Never overwrite a newer date.
             let liveCyl = matchingCyl
@@ -791,9 +805,15 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
               if (isMissingRowError(liveErr)) liveCyl = null
               else liveCyl = matchingCyl
             }
-            if (liveCyl && shouldApplyCylinderInspectionSync(liveCyl.Last_Check_Date, docDateStr)) {
+            if (liveCyl && shouldApplyCylinderInspectionSync(
+              liveCyl.Last_Check_Date,
+              docDateStr,
+              liveCyl.Last_Check_At,
+              incomingCheckAt,
+            )) {
               const updateFields = buildCylinderInspectionSync({
                 docDate: docDateStr,
+                checkAt: incomingCheckAt,
                 inspectionStatus: payload.needle_cond,
                 forceWorn: payload.status === 'ไม่ผ่าน' || payload.status === 'FAILED',
                 currentStatus: liveCyl.Status_Now,

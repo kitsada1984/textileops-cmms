@@ -5,7 +5,7 @@ import { AiVisionSettings } from './aiVisionSettings.jsx'
 import { RepairIssueSettings } from './repairIssueSettings.jsx'
 import { AdminSecurityModal } from './adminSecurityModal.jsx'
 import { db, getActiveDbProvider } from '../../api/dbClient'
-import { getAuthToken } from '../../api/d1Client'
+import { getAuthToken, setAuthToken } from '../../api/d1Client'
 import {
   Save, Database, User, Shield,
   Smartphone, Download, Bell,
@@ -226,6 +226,9 @@ export default function SettingsPage() {
         if (!res.ok || !result.ok) {
           throw new Error(result.error || 'เปลี่ยนรหัสผ่านไม่สำเร็จ')
         }
+        // Password change bumps token_version and invalidates every old token;
+        // keep this session alive with the freshly issued one.
+        if (result.token) setAuthToken(result.token)
       } else {
         const { data: userRow, error: readErr } = await db
           .from('users')

@@ -5,9 +5,22 @@ import {
   sanitizeRowForRole,
   canWriteTable,
   canCountWithFilters,
+  wouldRemoveLastActiveAdmin,
   onRequestPost,
 } from './query.js'
 import { createAuthToken } from '../_auth.js'
+
+function adminGuardDb(admins = []) {
+  return {
+    prepare: vi.fn((sql) => ({
+      bind: vi.fn(() => ({
+        all: vi.fn(async () => ({ results: sql.includes('FROM users') ? admins : [] })),
+        first: vi.fn(async () => null),
+        run: vi.fn(async () => ({})),
+      })),
+    })),
+  }
+}
 
 describe('query.js server-side data guards (TDD)', () => {
   it('detects secret-bearing appconfig keys', () => {
@@ -173,6 +186,97 @@ describe('query.js server-side data guards (TDD)', () => {
           table: 'users',
           action: 'delete',
           filters: [{ column: 'id', op: 'eq', value: 'admin-1' }],
+        }),
+      }),
+      env,
+    })
+    expect(res.status).toBe(409)
+  })
+
+  it('blocks upsert demotion of the last active admin (id and username targets)', async () => {
+    const db = adminGuardDb([{ id: 'admin-1', username: 'Admin', role: 'admin', status: 'active' }])
+
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'upsert', { id: 'admin-1', role: 'viewer' }, [], 'id')
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'upsert', { username: ' ADMIN ', role: 'viewer' }, [], 'username')
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'upsert', { id: 'admin-1', status: 'inactive' }, [], 'id')
+    ).resolves.toBe(true)
+  })
+
+  it('blocks update/delete by id or case-insensitive username when it removes the last admin', async () => {
+    const db = adminGuardDb([{ id: 'admin-1', username: 'Admin', role: 'admin', status: 'active' }])
+
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'update', { role: 'viewer' }, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'update', { status: 'inactive' }, [{ column: 'username', op: 'eq', value: 'ADMIN' }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'delete', null, [{ column: 'username', op: 'eq', value: 'admin' }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'delete', null, [{ column: 'id', op: 'in', value: ['user-2', 'admin-1'] }])
+    ).resolves.toBe(true)
+  })
+
+  it('leaves other users and non-privilege edits unaffected', async () => {
+    const db = adminGuardDb([{ id: 'admin-1', username: 'Admin', role: 'admin', status: 'active' }])
+
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'update', { role: 'viewer' }, [{ column: 'id', op: 'eq', value: 'user-2' }])
+    ).resolves.toBe(false)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'delete', null, [{ column: 'id', op: 'eq', value: 'user-2' }])
+    ).resolves.toBe(false)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'update', { full_name: 'Renamed' }, [{ column: 'id', op: 'eq', value: 'admin-1' }])
+    ).resolves.toBe(false)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'upsert', { id: 'user-2', role: 'viewer' }, [], 'id')
+    ).resolves.toBe(false)
+  })
+
+  it('fails closed when a demotion cannot identify its target safely', async () => {
+    const db = adminGuardDb([{ id: 'admin-1', username: 'Admin', role: 'admin', status: 'active' }])
+
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'update', { role: 'viewer' }, [{ column: 'role', op: 'eq', value: 'admin' }])
+    ).resolves.toBe(true)
+    await expect(
+      wouldRemoveLastActiveAdmin(db, 'delete', null, [{ column: 'username', op: 'like', value: 'adm%' }])
+    ).resolves.toBe(true)
+  })
+
+  it('returns 409 when the query API upsert demotes the last active admin', async () => {
+    const db = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => ({ role: 'admin', status: 'active', permissions: {}, token_version: 0 })),
+          all: vi.fn(async () => ({
+            results: sql.includes('FROM users')
+              ? [{ id: 'admin-1', username: 'admin', role: 'admin', status: 'active' }]
+              : [],
+          })),
+          run: vi.fn(async () => ({})),
+        })),
+      })),
+    }
+    const env = { AUTH_SECRET: 'test-sec', DB: db }
+    const adminToken = await createAuthToken(env, { uid: 'admin-1', role: 'admin' })
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          table: 'users',
+          action: 'upsert',
+          onConflict: 'id',
+          data: { id: 'admin-1', role: 'viewer' },
         }),
       }),
       env,

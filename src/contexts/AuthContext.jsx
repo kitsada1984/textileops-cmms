@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../supabase'
-import { d1, setAuthToken } from '../api/d1Client'
+import { d1, getAuthToken, setAuthToken } from '../api/d1Client'
 import { getActiveDbProvider } from '../api/dbClient'
 import { useRealtimeTables } from '../api/realtimeSync'
 
@@ -62,6 +62,18 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(() => {
     sessionEpochRef.current += 1
+    // Capture the token before clearing local state and ask the server to bump
+    // token_version. Fire-and-forget: logout must work offline / with an
+    // expired token, so failures never block the local cleanup below.
+    const token = getAuthToken()
+    if (token && getActiveDbProvider() === 'd1') {
+      try {
+        fetch('/api/d1/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        }).catch(() => {})
+      } catch {}
+    }
     localStorage.removeItem('app_user')
     localStorage.removeItem('line_settings')
     localStorage.removeItem('telegram_settings')

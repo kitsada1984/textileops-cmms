@@ -1,7 +1,7 @@
 // functions/api/d1/auth/login.js
 // Cloudflare Pages Function: D1-native login (username + SHA-256 password hash stored in users table)
 
-import { corsHeaders, jsonResponse, verifyPasswordHash, maybeRehashPassword, createAuthToken } from '../../_auth.js'
+import { corsHeaders, jsonResponse, verifyPasswordHash, maybeRehashPassword, createAuthToken, getLiveTokenVersion } from '../../_auth.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -54,7 +54,10 @@ export async function onRequestPost(context) {
       line_picture_url: row.line_picture_url || null,
     }
 
-    const token = await createAuthToken(env, { uid: row.id, username: row.username, role: row.role })
+    // `ver` must match the live revocation epoch or the new session would be
+    // rejected immediately after a prior logout/password change.
+    const ver = await getLiveTokenVersion(db, row.id)
+    const token = await createAuthToken(env, { uid: row.id, username: row.username, role: row.role, ver })
 
     // Auto-record login event in auditlogs
     try {

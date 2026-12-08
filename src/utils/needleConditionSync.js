@@ -65,6 +65,7 @@ export const CYLINDER_STANDARD = 'STANDARD'
 /**
  * @param {object} args
  * @param {string} [args.docDate]          Inspection date (yyyy-MM-dd)
+ * @param {string} [args.checkAt]          Inspection's own timestamp (created_at/updated_at ISO)
  * @param {string} [args.inspectionStatus] Needle condition / inspection result
  * @param {boolean} [args.forceWorn]       Caller already decided it is worn (e.g. checklist FAILED)
  * @param {string} [args.currentStatus]    The cylinder's Status_Now before this write
@@ -72,12 +73,17 @@ export const CYLINDER_STANDARD = 'STANDARD'
  */
 export function buildCylinderInspectionSync({
   docDate,
+  checkAt,
   inspectionStatus,
   forceWorn = false,
   currentStatus,
 } = {}) {
   const fields = {}
-  if (docDate) fields.Last_Check_Date = docDate
+  if (docDate) {
+    fields.Last_Check_Date = docDate
+    const checkAtIso = toIsoTimestamp(checkAt)
+    if (checkAtIso) fields.Last_Check_At = checkAtIso
+  }
 
   const status = String(inspectionStatus || '').trim()
   const isWorn = forceWorn || WORN_NEEDLE_STATUSES.includes(status)
@@ -98,11 +104,40 @@ const toTime = (value) => {
 }
 
 /**
+ * Parses a check timestamp. D1's `datetime('now')` produces
+ * "YYYY-MM-DD HH:MM:SS" (UTC, no zone marker); treat that form as UTC so it
+ * compares correctly against ISO timestamps from newer rows.
+ */
+const toTimestamp = (value) => {
+  const raw = String(value || '').trim()
+  if (!raw) return 0
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(raw)
+    ? `${raw.replace(' ', 'T')}Z`
+    : raw
+  const t = new Date(normalized).getTime()
+  return Number.isFinite(t) ? t : 0
+}
+
+const toIsoTimestamp = (value) => {
+  const t = toTimestamp(value)
+  return t ? new Date(t).toISOString() : ''
+}
+
+/**
  * Guards the inspection → cylinder write-back. An older inspection must never
  * overwrite a newer Last_Check_Date (or release/flag a cylinder from stale
  * data), so callers pass the LIVE cylinder date, not a list snapshot.
+ *
+ * Same-day inspections are ordered by their own timestamp: a timestamped
+ * cylinder only accepts the same or a newer inspection timestamp. Legacy
+ * cylinders without `Last_Check_At` keep the old date-only behaviour.
  */
-export function shouldApplyCylinderInspectionSync(currentLastCheckDate, incomingDocDate) {
+export function shouldApplyCylinderInspectionSync(
+  currentLastCheckDate,
+  incomingDocDate,
+  currentLastCheckAt,
+  incomingCheckAt,
+) {
   const incoming = String(incomingDocDate || '').slice(0, 10)
   if (!incoming) return false
   const incomingTime = toTime(incoming)
@@ -110,7 +145,16 @@ export function shouldApplyCylinderInspectionSync(currentLastCheckDate, incoming
   const current = String(currentLastCheckDate || '').slice(0, 10)
   const currentTime = toTime(current)
   if (!currentTime) return true
-  return incomingTime >= currentTime
+  if (incomingTime !== currentTime) return incomingTime > currentTime
+
+  // Same calendar day: fall back to date-only for legacy rows that were never
+  // stamped. Once a cylinder has Last_Check_At, an older same-day inspection
+  // must not move it (or its status) backwards.
+  const currentCheckAt = toTimestamp(currentLastCheckAt)
+  if (!currentCheckAt) return true
+  const nextCheckAt = toTimestamp(incomingCheckAt)
+  if (!nextCheckAt) return false
+  return nextCheckAt >= currentCheckAt
 }
 
 /**

@@ -86,6 +86,44 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
     expect(localStorage.getItem('app_user')).toBeNull()
   })
 
+  it('calls the logout revocation endpoint with the captured token before clearing local state', async () => {
+    localStorage.setItem('app_user', JSON.stringify({ id: 'u1', username: 'admin1', role: 'admin' }))
+    localStorage.setItem('textileops_auth_token', 'tok-revoke')
+
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/api/d1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, user: { id: 'u1', username: 'admin1', role: 'admin' } }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    let latestCtx
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={(ctx) => { latestCtx = ctx }} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('admin1')
+    })
+
+    act(() => {
+      latestCtx.logout()
+    })
+
+    const logoutCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/d1/auth/logout')
+    expect(logoutCall).toBeTruthy()
+    expect(logoutCall[1].method).toBe('POST')
+    expect(logoutCall[1].headers.Authorization).toBe('Bearer tok-revoke')
+    expect(localStorage.getItem('textileops_auth_token')).toBeNull()
+  })
+
   it('never trusts line_user from the URL when the token is invalid', async () => {
     window.history.replaceState({}, '', '/?line_token=forged&line_user=' + encodeURIComponent(JSON.stringify({ id: 'ghost', username: 'ghost', role: 'admin' })))
     globalThis.fetch = vi.fn().mockResolvedValue({

@@ -479,32 +479,134 @@ export function canWriteTable(role, table, action, keysOrData, filters, permissi
   return true
 }
 
-function extractEqFilterValue(filters, column) {
-  if (!Array.isArray(filters)) return ''
-  const match = filters.find((f) => {
-    const col = String(f?.column || '').trim().toLowerCase()
-    const op = String(f?.op || 'eq').trim().toLowerCase()
-    return col === column && (op === 'eq' || op === 'is')
-  })
-  return match?.value !== undefined && match?.value !== null ? String(match.value) : ''
+function hasOwnField(record, key) {
+  return Boolean(record) && Object.prototype.hasOwnProperty.call(record, key)
 }
 
-async function wouldRemoveLastActiveAdmin(db, action, data, filters) {
-  if (action !== 'update' && action !== 'delete') return false
+function normalizeUsername(value) {
+  return String(value ?? '').trim().toLowerCase()
+}
+
+// Collects equality targets for one filter column. `in` is included because a
+// batch delete like id IN ('admin-1','other') still matches the last admin.
+function extractFilterTargetValues(filters, column) {
+  const values = []
+  if (!Array.isArray(filters)) return values
+  const wanted = String(column).toLowerCase()
+  for (const f of filters) {
+    const col = String(f?.column || '').trim().toLowerCase()
+    if (col !== wanted) continue
+    const op = String(f?.op || 'eq').trim().toLowerCase()
+    if (op === 'eq' || op === 'is') {
+      if (f.value !== undefined && f.value !== null && String(f.value).trim() !== '') {
+        values.push(String(f.value))
+      }
+    } else if (op === 'in' && Array.isArray(f.value)) {
+      for (const v of f.value) {
+        if (v !== undefined && v !== null && String(v).trim() !== '') values.push(String(v))
+      }
+    }
+  }
+  return values
+}
+
+// true/false = filter safely identifies (or excludes) the admin row.
+// null = target not identifiable, so the caller must fail closed.
+function filterTargetsAdmin(admin, filters) {
+  const idValues = extractFilterTargetValues(filters, 'id')
+  const usernameValues = extractFilterTargetValues(filters, 'username')
+  if (idValues.length > 0) {
+    return idValues.some((value) => String(value) === String(admin?.id ?? ''))
+  }
+  if (usernameValues.length > 0) {
+    const adminUsername = normalizeUsername(admin?.username)
+    return Boolean(adminUsername) && usernameValues.some((value) => normalizeUsername(value) === adminUsername)
+  }
+  return null
+}
+
+// Does this payload remove admin capability? `currentRole`/`currentStatus`
+// model untouched columns for partial updates (update) vs defaults for an
+// upsert record (absent keys do not change an existing row).
+function recordRemovesAdmin(record, currentRole, currentStatus) {
+  const nextRole = hasOwnField(record, 'role') ? record.role : currentRole
+  const nextStatus = hasOwnField(record, 'status') ? record.status : currentStatus
+  return nextRole !== 'admin' || nextStatus === 'inactive'
+}
+
+// true/false = the upsert identifies (or safely excludes) the admin row.
+// null = no identity value at all, so an ON CONFLICT update cannot be ruled out.
+function upsertTargetsAdmin(record, onConflict, admin) {
+  const conflictCol = String(onConflict || 'id').trim().toLowerCase()
+  const candidates = [
+    ['id', record?.id],
+    ['username', record?.username],
+  ]
+  if (conflictCol && !candidates.some(([col]) => col === conflictCol)) {
+    candidates.push([conflictCol, record?.[conflictCol]])
+  }
+  let identified = false
+  for (const [col, value] of candidates) {
+    if (value === undefined || value === null || String(value).trim() === '') continue
+    identified = true
+    if (col === 'id') {
+      if (String(value) === String(admin?.id ?? '')) return true
+    } else if (col === 'username') {
+      const adminUsername = normalizeUsername(admin?.username)
+      if (adminUsername && normalizeUsername(value) === adminUsername) return true
+    } else if (
+      String(value) === String(admin?.id ?? '') ||
+      (normalizeUsername(admin?.username) && normalizeUsername(value) === normalizeUsername(admin?.username))
+    ) {
+      return true
+    }
+  }
+  return identified ? false : null
+}
+
+function dataCouldRemoveAdmin(action, data) {
+  if (action === 'delete') return true
+  const records = Array.isArray(data) ? data : [data]
+  return records.some((record) => {
+    if (!record || typeof record !== 'object') return false
+    if (hasOwnField(record, 'role') && record.role !== 'admin') return true
+    if (hasOwnField(record, 'status') && record.status === 'inactive') return true
+    return false
+  })
+}
+
+export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onConflict) {
+  if (!['update', 'delete', 'upsert'].includes(action)) return false
   try {
-    const stmt = db.prepare("SELECT id, role, status FROM users WHERE role = 'admin' AND (status IS NULL OR status != 'inactive')")
+    const stmt = db.prepare("SELECT id, username, role, status FROM users WHERE role = 'admin' AND (status IS NULL OR status != 'inactive')")
     const bound = typeof stmt?.bind === 'function' ? stmt.bind() : stmt
     const res = await bound.all()
     const admins = Array.isArray(res?.results) ? res.results : []
     if (admins.length !== 1) return false
-    const targetId = extractEqFilterValue(filters, 'id')
-    if (!targetId || String(admins[0].id) !== targetId) return false
-    if (action === 'delete') return true
-    const nextRole = data?.role ?? admins[0].role
-    const nextStatus = data?.status ?? admins[0].status
-    return nextRole !== 'admin' || nextStatus === 'inactive'
+    const admin = admins[0]
+
+    if (action === 'upsert') {
+      const records = Array.isArray(data) ? data : [data]
+      return records.some((record) => {
+        if (!record || typeof record !== 'object') return false
+        if (!recordRemovesAdmin(record, 'admin', 'active')) return false
+        const target = upsertTargetsAdmin(record, onConflict, admin)
+        // null: no id/username/conflict value -> fail closed rather than risk
+        // an ON CONFLICT update against the only active admin.
+        return target === null ? true : target
+      })
+    }
+
+    const targetsAdmin = filterTargetsAdmin(admin, filters)
+    if (action === 'delete') return targetsAdmin === null ? true : targetsAdmin
+    if (!recordRemovesAdmin(data, admin.role, admin.status)) return false
+    // null: filters like role='admin' or a LIKE pattern cannot prove which row
+    // is affected, so a demotion/deactivation must fail closed.
+    return targetsAdmin === null ? true : targetsAdmin
   } catch {
-    return false
+    // Cannot inspect the admin set: block only writes that could plausibly
+    // remove admin capability rather than every users write.
+    return dataCouldRemoveAdmin(action, data)
   }
 }
 
@@ -685,7 +787,7 @@ export async function onRequestPost(context) {
       return jr({ data: null, error: 'Table not accessible' }, 403)
     }
 
-    if (normTable === 'users' && auth?.role === 'admin' && await wouldRemoveLastActiveAdmin(db, normAction, data, filters)) {
+    if (normTable === 'users' && auth?.role === 'admin' && await wouldRemoveLastActiveAdmin(db, normAction, data, filters, onConflict)) {
       return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
     }
 

@@ -15,7 +15,7 @@ function makeDb({ claims = [], role = 'admin', status = 'active' } = {}) {
         bind(...args) {
           return {
             async first() {
-              if (sql.startsWith('SELECT role, status, permissions FROM users')) {
+              if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: '{}' }
               }
               if (sql.startsWith('SELECT po_id, claimed_at, claimed_by FROM po_receive_claims')) {

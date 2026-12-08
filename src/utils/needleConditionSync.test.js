@@ -51,6 +51,36 @@ describe('buildCylinderInspectionSync', () => {
     }
   })
 
+  it('writes the inspection timestamp so same-day syncs stay ordered', () => {
+    expect(buildCylinderInspectionSync({
+      docDate: '2026-09-29',
+      checkAt: '2026-09-29T08:15:00.000Z',
+      inspectionStatus: 'สึกเล็กน้อย',
+    })).toEqual({
+      Last_Check_Date: '2026-09-29',
+      Last_Check_At: '2026-09-29T08:15:00.000Z',
+    })
+  })
+
+  it('normalizes a D1 UTC timestamp to ISO before writing it', () => {
+    expect(buildCylinderInspectionSync({
+      docDate: '2026-09-29',
+      checkAt: '2026-09-29 08:15:00',
+      inspectionStatus: 'สึกเล็กน้อย',
+    })).toEqual({
+      Last_Check_Date: '2026-09-29',
+      Last_Check_At: '2026-09-29T08:15:00.000Z',
+    })
+  })
+
+  it('ignores an invalid inspection timestamp instead of writing garbage', () => {
+    expect(buildCylinderInspectionSync({
+      docDate: '2026-09-29',
+      checkAt: 'not-a-timestamp',
+      inspectionStatus: 'สึกเล็กน้อย',
+    })).toEqual({ Last_Check_Date: '2026-09-29' })
+  })
+
   it('ignores a missing date but still applies the status rule', () => {
     expect(buildCylinderInspectionSync({ inspectionStatus: 'สึกมาก(ควรเปลี่ยน)' }))
       .toEqual({ Status_Now: CYLINDER_NEEDS_SERVICE })
@@ -77,6 +107,67 @@ describe('shouldApplyCylinderInspectionSync', () => {
     expect(shouldApplyCylinderInspectionSync('2026-09-01', '')).toBe(false)
     expect(shouldApplyCylinderInspectionSync('2026-09-01', null)).toBe(false)
     expect(shouldApplyCylinderInspectionSync('2026-09-01', 'not-a-date')).toBe(false)
+  })
+
+  it('refuses an older same-day inspection once the cylinder has a timestamp', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      '2026-09-29T10:30:00.000Z',
+      '2026-09-29T10:15:00.000Z',
+    )).toBe(false)
+  })
+
+  it('accepts a newer same-day inspection', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      '2026-09-29T10:15:00.000Z',
+      '2026-09-29T10:30:00.000Z',
+    )).toBe(true)
+  })
+
+  it('accepts the same inspection being saved again (equal timestamp)', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      '2026-09-29T10:15:00.000Z',
+      '2026-09-29T10:15:00.000Z',
+    )).toBe(true)
+  })
+
+  it('still refuses an older date even when its timestamp is newer', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-12-01',
+      '2026-11-30',
+      '2026-11-01T08:00:00.000Z',
+      '2026-12-01T08:00:00.000Z',
+    )).toBe(false)
+  })
+
+  it('keeps date-only behaviour for legacy cylinders without Last_Check_At', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      null,
+      '2026-09-29T10:15:00.000Z',
+    )).toBe(true)
+    expect(shouldApplyCylinderInspectionSync('2026-09-29', '2026-09-29')).toBe(true)
+  })
+
+  it('compares D1 "YYYY-MM-DD HH:MM:SS" timestamps as UTC', () => {
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      '2026-09-29 10:30:00',
+      '2026-09-29T10:15:00.000Z',
+    )).toBe(false)
+    expect(shouldApplyCylinderInspectionSync(
+      '2026-09-29',
+      '2026-09-29',
+      '2026-09-29 10:15:00',
+      '2026-09-29T10:30:00.000Z',
+    )).toBe(true)
   })
 })
 

@@ -122,6 +122,29 @@ async function readLiveSourceJob({ interruptionJob, workOrderApi }) {
   }
 }
 
+// Re-read the target Work Order right before merging pulled technicians so
+// concurrent target assignments/status changes are not overwritten by the
+// stale render snapshot. Falls back to the snapshot only when the live read
+// is unavailable or fails.
+async function readLiveTargetJob({ targetJob, workOrderApi }) {
+  if (!targetJob) return targetJob
+  const liveId =
+    targetJob?.id ||
+    targetJob?._id ||
+    targetJob?.Job_ID ||
+    targetJob?.['Job ID'] ||
+    targetJob?.WO_ID ||
+    targetJob?.wo_id
+  if (!liveId || typeof workOrderApi?.get !== 'function') return targetJob
+  try {
+    const live = await workOrderApi.get(liveId)
+    return live || targetJob
+  } catch (err) {
+    console.warn('[interruption] Live target read failed; falling back to snapshot:', err)
+    return targetJob
+  }
+}
+
 export async function startInterruption({
   interruptionJob,
   canEdit = true,
@@ -157,6 +180,7 @@ export async function startInterruption({
   let sourceJob = interruptionJob
   let sourceSaved = false
   let targetSaved = false
+  let targetBaseline = null
   let pendingUpdatedTargetJob = null
   try {
     sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
@@ -241,26 +265,30 @@ export async function startInterruption({
       (targetJob.Job_ID !== undefined || targetJob['Job ID'] !== undefined || targetJob.WO_ID !== undefined || targetJob.wo_id !== undefined || targetJob.Status !== undefined)
     )
     if (isWorkOrderTarget && techList.length > 0) {
-      const existingTargetTechs = parseJobTechnicians(targetJob)
-      const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
-      const nextTargetStatus = resolveAutoWaitingStatus({
-        currentStatus: targetJob.Status || targetJob.status || 'IN_PROGRESS',
-        technicians: mergedTargetTechs,
-      })
-      const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetJob), nextTargetStatus, {
-        nowIso,
-        techNames: mergedTargetTechs,
-      })
-      const updatedTargetJob = {
-        ...targetJob,
-        Status: nextTargetStatus,
-        StatusHistory: targetHistory,
-        Technicians: mergedTargetTechs.join(', '),
-        ...(targetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
+      const liveTargetJob = await readLiveTargetJob({ targetJob, workOrderApi })
+      if (!isFinishedStatusValue(liveTargetJob.Status || liveTargetJob.status)) {
+        targetBaseline = liveTargetJob
+        const existingTargetTechs = parseJobTechnicians(liveTargetJob)
+        const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
+        const nextTargetStatus = resolveAutoWaitingStatus({
+          currentStatus: liveTargetJob.Status || liveTargetJob.status || 'IN_PROGRESS',
+          technicians: mergedTargetTechs,
+        })
+        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(liveTargetJob), nextTargetStatus, {
+          nowIso,
+          techNames: mergedTargetTechs,
+        })
+        const updatedTargetJob = {
+          ...liveTargetJob,
+          Status: nextTargetStatus,
+          StatusHistory: targetHistory,
+          Technicians: mergedTargetTechs.join(', '),
+          ...(liveTargetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
+        }
+        await saveJob(updatedTargetJob)
+        targetSaved = true
+        pendingUpdatedTargetJob = updatedTargetJob
       }
-      await saveJob(updatedTargetJob)
-      targetSaved = true
-      pendingUpdatedTargetJob = updatedTargetJob
     }
 
     // Auto-approve or auto-assign the target repair request BEFORE triggering reverse WorkOrder syncs
@@ -392,9 +420,9 @@ export async function startInterruption({
     toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
     return newEntry.id
   } catch (err) {
-    if (targetSaved && targetJob) {
+    if (targetSaved && targetBaseline) {
       try {
-        await saveJob(targetJob)
+        await saveJob(targetBaseline)
       } catch (targetRollbackErr) {
         console.warn('[startInterruption] Rollback target job failed:', targetRollbackErr)
       }
@@ -423,10 +451,11 @@ async function releaseInterruptionTargets({
   repairsLoaded = null,
   repairRequestApi = null,
   onRepairChanged = null,
+  workOrderApi = null,
 }) {
   const targetJobId = stoppedEntry?.target_job_id
   if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0 && typeof saveJob === 'function') {
-    const targetWo = allJobs.find(
+    const targetSnapshot = allJobs.find(
       (j) =>
         j &&
         (String(j.id ?? '') === String(targetJobId) ||
@@ -434,34 +463,37 @@ async function releaseInterruptionTargets({
           String(j['Job ID'] || '') === String(targetJobId) ||
           String(j.WO_ID || '') === String(targetJobId))
     )
-    if (targetWo && !isFinishedStatusValue(targetWo.Status || targetWo.status)) {
-      const targetTechs = parseJobTechnicians(targetWo)
-      const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
-      if (remainingTargetTechs.length !== targetTechs.length) {
-        const nextTargetStatus = resolveAutoWaitingStatus({
-          currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
-          technicians: remainingTargetTechs,
-        })
-        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
-          nowIso,
-          techNames: remainingTargetTechs,
-        })
-        const updatedTargetWo = {
-          ...targetWo,
-          Status: nextTargetStatus,
-          StatusHistory: targetHistory,
-          Technicians: remainingTargetTechs.join(', '),
-          ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+    if (targetSnapshot) {
+      const targetWo = await readLiveTargetJob({ targetJob: targetSnapshot, workOrderApi })
+      if (!isFinishedStatusValue(targetWo.Status || targetWo.status)) {
+        const targetTechs = parseJobTechnicians(targetWo)
+        const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
+        if (remainingTargetTechs.length !== targetTechs.length) {
+          const nextTargetStatus = resolveAutoWaitingStatus({
+            currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
+            technicians: remainingTargetTechs,
+          })
+          const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
+            nowIso,
+            techNames: remainingTargetTechs,
+          })
+          const updatedTargetWo = {
+            ...targetWo,
+            Status: nextTargetStatus,
+            StatusHistory: targetHistory,
+            Technicians: remainingTargetTechs.join(', '),
+            ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+          }
+          await saveJob(updatedTargetWo)
+          syncWorkOrderToRepairRequest(updatedTargetWo, {
+            repairRequests,
+            repairsLoaded,
+            repairRequestApi,
+            onRepairChanged,
+          }).catch((err) => {
+            console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
+          })
         }
-        await saveJob(updatedTargetWo)
-        syncWorkOrderToRepairRequest(updatedTargetWo, {
-          repairRequests,
-          repairsLoaded,
-          repairRequestApi,
-          onRepairChanged,
-        }).catch((err) => {
-          console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
-        })
       }
     }
   }
@@ -614,6 +646,7 @@ export async function stopInterruption({
       repairsLoaded,
       repairRequestApi,
       onRepairChanged,
+      workOrderApi,
     })
 
     syncWorkOrderToRepairRequest(updatedJob, {

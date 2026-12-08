@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: LINE OAuth Callback Handler
 // Exchanges code for profile, upserts user in D1, issues session token, and redirects back
 
-import { CORS_HEADERS, createAuthToken, verifyAuthToken } from '../../_auth.js'
+import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion } from '../../_auth.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -311,12 +311,15 @@ export async function onRequestGet(context) {
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
-  // Issue session token
+  // Issue session token. `ver` tracks the live revocation epoch so a token
+  // minted after a logout/password change is not immediately rejected.
+  const ver = await getLiveTokenVersion(db, appUser.id)
   const token = await createAuthToken(env, {
     uid: appUser.id,
     username: appUser.username,
     role: appUser.role,
     line_user_id: appUser.line_user_id,
+    ver,
   })
 
   // Record login event in auditlogs

@@ -52,6 +52,7 @@ const PART_NAME_NOTE_PREFIX = 'PartName:'
 const APPLIED_QTY_NOTE_PREFIX = 'InventoryAppliedQty:'
 const APPLIED_PART_NOTE_PREFIX = 'InventoryAppliedPartCode:'
 export const APPLIED_ITEMS_NOTE_PREFIX = 'InventoryAppliedItems:'
+export const PO_RECEIVE_KEY_PREFIX = 'PO_RECEIVE:'
 const PO_NUMERIC_FIELDS = ['Qty', 'UnitPrice', 'Total_Amount']
 const HIDDEN_NOTE_PREFIXES = [
   IMAGE_NOTE_PREFIX,
@@ -213,6 +214,105 @@ export function isPOItemFullyApplied(appliedItems = {}, item = {}, po = {}) {
   const appliedQty = getItemAppliedInfo(appliedItems, item, po).qty
   const targetQty = toNumber(item?.Qty, 0)
   return targetQty > 0 && appliedQty >= targetQty
+}
+
+/**
+ * Stable idempotency key for one PO line receive pass.
+ *
+ * The previous/target applied quantities are part of the key so that:
+ * - a retry after a crash (PO applied metadata was never saved) rebuilds the
+ *   exact same key and can recover the pending StockTxn;
+ * - a later legitimate receive (e.g. PO Qty increased after a completed
+ *   receive) gets a different key and is not mistaken for a retry.
+ */
+export function buildPOReceiveKey({
+  poId = '',
+  applyKey = '',
+  prevAppliedQty = 0,
+  targetQty = 0,
+} = {}) {
+  const id = String(poId || '').trim()
+  const key = String(applyKey || '').trim()
+  if (!id || !key) return ''
+  return `${PO_RECEIVE_KEY_PREFIX}${id}:${key}:${toNumber(prevAppliedQty)}:${toNumber(targetQty)}`
+}
+
+/**
+ * Appends a receive key to a StockTxn Note without duplicating it.
+ * The key lives on its own line so locations containing spaces are safe.
+ */
+export function appendPOReceiveKeyToNote(note = '', receiveKey = '') {
+  const key = String(receiveKey || '').trim()
+  if (!key) return String(note || '')
+  const source = String(note || '')
+  const hasKey = source
+    .split('\n')
+    .some((line) => line.trim() === key)
+  return hasKey ? source : (source ? `${source}\n${key}` : key)
+}
+
+/**
+ * Extracts the first PO receive key line from a StockTxn Note, if any.
+ */
+export function extractPOReceiveKey(note = '') {
+  return String(note || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.startsWith(PO_RECEIVE_KEY_PREFIX)) || ''
+}
+
+function txnSortTime(txn = {}) {
+  const raw = txn.created_at || txn.created_date || txn.updated_at || 0
+  const time = new Date(raw).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+/**
+ * Finds the StockTxn belonging to a receive key. When more than one exists
+ * (e.g. a concurrent attempt raced before the claim lock was deployed) the
+ * newest one is authoritative.
+ */
+export function findStockTxnByReceiveKey(txns = [], receiveKey = '') {
+  const key = String(receiveKey || '').trim()
+  if (!key) return null
+  const matches = (Array.isArray(txns) ? txns : [])
+    .filter((txn) => extractPOReceiveKey(txn?.Note) === key)
+  if (matches.length <= 1) return matches[0] || null
+  return [...matches].sort((a, b) => txnSortTime(b) - txnSortTime(a))[0]
+}
+
+/**
+ * Decides how a retry must treat an already-existing receive StockTxn.
+ *
+ * - `create`   : no txn yet, create it BEFORE touching stock
+ * - `apply`    : txn exists but stock was never written (crash in between)
+ * - `skip`     : stock already matches Qty_After (crash before PO save)
+ * - `conflict` : stock matches neither snapshot, never guess/overwrite
+ */
+export function resolvePOReceiveReplay({ txn = null, liveStock = 0 } = {}) {
+  if (!txn) return { action: 'create' }
+
+  const live = toNumber(liveStock)
+  const qtyBefore = toNumber(txn.Qty_Before)
+  const qtyAfter = toNumber(txn.Qty_After)
+
+  if (live === qtyAfter) {
+    return { action: 'skip', liveStock: live, qtyBefore, qtyAfter }
+  }
+  if (live === qtyBefore) {
+    return { action: 'apply', liveStock: live, qtyBefore, qtyAfter }
+  }
+  return { action: 'conflict', liveStock: live, qtyBefore, qtyAfter }
+}
+
+export function buildPOReceiveConflictMessage({
+  partCode = '',
+  liveStock = 0,
+  qtyBefore = 0,
+  qtyAfter = 0,
+} = {}) {
+  const code = String(partCode || '').trim() || '-'
+  return `สต็อกอะไหล่ ${code} ไม่ตรงกับรายการรับของที่ค้างอยู่ (คงเหลือ ${toNumber(liveStock)}, ก่อนรับ ${toNumber(qtyBefore)}, หลังรับ ${toNumber(qtyAfter)}) กรุณาตรวจสอบสต็อกแล้วลองใหม่อีกครั้ง`
 }
 
 export function StatusPill({ value, row }) {

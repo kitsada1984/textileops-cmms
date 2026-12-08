@@ -1,7 +1,17 @@
 // functions/api/d1/auth/change-password.js
 // Cloudflare Pages Function: change own password (requires valid Bearer token)
 
-import { corsHeaders, jsonResponse, verifyPasswordHash, hashPassword, verifyAuthToken, getBearerToken } from '../../_auth.js'
+import {
+  corsHeaders,
+  jsonResponse,
+  verifyPasswordHash,
+  hashPassword,
+  verifyAuthToken,
+  getBearerToken,
+  createAuthToken,
+  getLiveTokenVersion,
+  normalizeTokenVersion,
+} from '../../_auth.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -30,7 +40,7 @@ export async function onRequestPost(context) {
 
   try {
     const row = await db
-      .prepare('SELECT id, status, password_hash, password_salt FROM users WHERE id = ?')
+      .prepare('SELECT id, username, role, status, password_hash, password_salt FROM users WHERE id = ?')
       .bind(payload.uid)
       .first()
 
@@ -42,12 +52,35 @@ export async function onRequestPost(context) {
     if (!currentValid) return jr({ ok: false, error: 'รหัสผ่านปัจจุบันไม่ถูกต้อง' }, 401)
 
     const upgraded = await hashPassword(newPassword)
-    await db
-      .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
-      .bind(upgraded.hash, upgraded.salt, new Date().toISOString(), payload.uid)
-      .run()
+    const now = new Date().toISOString()
+    const nextVersion = normalizeTokenVersion(await getLiveTokenVersion(db, payload.uid)) + 1
+    let effectiveVersion = nextVersion
+    try {
+      await db
+        .prepare('UPDATE users SET password_hash = ?, password_salt = ?, token_version = ?, updated_at = ? WHERE id = ?')
+        .bind(upgraded.hash, upgraded.salt, nextVersion, now, payload.uid)
+        .run()
+    } catch (err) {
+      // Pre-migration deployment: keep password changes working, but issue a
+      // version-0 token so it remains valid once the column is added.
+      if (!/no such column[^]*token_version/i.test(String(err?.message || ''))) throw err
+      effectiveVersion = 0
+      await db
+        .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
+        .bind(upgraded.hash, upgraded.salt, now, payload.uid)
+        .run()
+    }
 
-    return jr({ ok: true })
+    // Bump the revocation epoch and hand the caller a fresh token so the
+    // current session survives while every other session is invalidated.
+    const token = await createAuthToken(env, {
+      uid: payload.uid,
+      username: row.username,
+      role: row.role,
+      ver: effectiveVersion,
+    })
+
+    return jr({ ok: true, token })
   } catch (err) {
     return jr({ ok: false, error: err.message }, 500)
   }

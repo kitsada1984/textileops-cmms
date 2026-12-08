@@ -328,6 +328,42 @@ describe('inspection → cylinder live-read guards', () => {
     })
   }, 20000)
 
+  it('CenterCheck refuses an older same-day inspection when the cylinder has a newer Last_Check_At', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: todayStr(),
+      Last_Check_At: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+
+    render(<CenterCheck />)
+    fireEvent.click(await screen.findByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+    fireEvent.change(await screen.findByPlaceholderText('เช่น MC-01, M05'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกใบบันทึกเช็คศูนย์/ }))
+
+    await waitFor(() => expect(CylinderAPI.get).toHaveBeenCalledWith('cyl-1'))
+    expect(CylinderAPI.update).not.toHaveBeenCalled()
+  }, 20000)
+
+  it('CenterCheck accepts a newer same-day inspection and stamps Last_Check_At', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: todayStr(),
+      Last_Check_At: '2020-01-01T00:00:00.000Z',
+    }
+
+    render(<CenterCheck />)
+    fireEvent.click(await screen.findByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+    fireEvent.change(await screen.findByPlaceholderText('เช่น MC-01, M05'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกใบบันทึกเช็คศูนย์/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.update).toHaveBeenCalledWith('cyl-1', expect.objectContaining({
+        Last_Check_Date: todayStr(),
+        Last_Check_At: expect.any(String),
+      }))
+    })
+  }, 20000)
+
   it('CenterCheck syncs the plan with the exact Machine_KI when two plans share Machine_MC', async () => {
     mockState.pmPlans = [
       { ...basePlan(), id: 'pm-by-mc', Machine_KI: 'SN-OTHER' },
@@ -358,5 +394,43 @@ describe('inspection → cylinder live-read guards', () => {
 
     await waitFor(() => expect(CylinderAPI.get).toHaveBeenCalledWith('cyl-1'))
     expect(CylinderAPI.update).not.toHaveBeenCalled()
+  })
+
+  it('NeedleCondition refuses an older same-day inspection when the cylinder has a newer Last_Check_At', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: todayStr(),
+      Last_Check_At: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+
+    render(<NeedleCondition />)
+    fireEvent.click(await screen.findByTitle('กรอกบันทึกสภาพเข็มด้วยตัวเอง'))
+    await screen.findByText(/บันทึกสภาพเข็ม \(Needle Inspection\)/)
+    fireEvent.change(screen.getByPlaceholderText('เช่น MC-01'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกข้อมูลล่าสุด/ }))
+
+    await waitFor(() => expect(CylinderAPI.get).toHaveBeenCalledWith('cyl-1'))
+    expect(CylinderAPI.update).not.toHaveBeenCalled()
+  })
+
+  it('NeedleCondition accepts a newer same-day inspection and stamps Last_Check_At', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: todayStr(),
+      Last_Check_At: '2020-01-01T00:00:00.000Z',
+    }
+
+    render(<NeedleCondition />)
+    fireEvent.click(await screen.findByTitle('กรอกบันทึกสภาพเข็มด้วยตัวเอง'))
+    await screen.findByText(/บันทึกสภาพเข็ม \(Needle Inspection\)/)
+    fireEvent.change(screen.getByPlaceholderText('เช่น MC-01'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกข้อมูลล่าสุด/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.update).toHaveBeenCalledWith('cyl-1', expect.objectContaining({
+        Last_Check_Date: todayStr(),
+        Last_Check_At: expect.any(String),
+      }))
+    })
   })
 })

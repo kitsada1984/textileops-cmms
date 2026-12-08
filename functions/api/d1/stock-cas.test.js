@@ -14,7 +14,7 @@ function makeDb({ rows = [], role = 'admin', status = 'active' } = {}) {
         bind(...args) {
           return {
             async first() {
-              if (sql.startsWith('SELECT role, status, permissions FROM users')) {
+              if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: '{}' }
               }
               if (sql.startsWith('UPDATE spareparts SET Stock_Qty')) {

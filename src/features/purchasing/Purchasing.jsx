@@ -81,6 +81,11 @@ import {
   getItemAppliedInfo,
   isPOItemFullyApplied,
   doesPOItemMatchSelectedCode,
+  buildPOReceiveKey,
+  appendPOReceiveKeyToNote,
+  findStockTxnByReceiveKey,
+  resolvePOReceiveReplay,
+  buildPOReceiveConflictMessage,
   buildPurchasePayload,
   buildQuickReceivePayload,
   buildCancelPOPayload,
@@ -554,7 +559,29 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
-  const updateSparePartStock = async (partCode, delta, po, itemMeta = {}, operations = null) => {
+  const findExistingReceiveTxn = async (receiveKey) => {
+    if (!receiveKey || typeof StockTxnAPI?.list !== 'function') return null
+    const txns = await StockTxnAPI.list()
+    return findStockTxnByReceiveKey(txns, receiveKey)
+  }
+
+  // A receive txn is created before an auto-created spare part exists, so its
+  // Part_ID starts null. Backfill it after the part is created/found; a crash
+  // before this write is repaired on the next replay (Part_Code is still set).
+  const backfillReceiveTxnPartId = async (txn, partId) => {
+    if (!txn || !partId || txn.Part_ID) return txn
+    const txnId = txn.id || txn._id
+    if (!txnId || typeof StockTxnAPI?.update !== 'function') return txn
+    try {
+      await StockTxnAPI.update(txnId, { ...txn, Part_ID: partId })
+      return { ...txn, Part_ID: partId }
+    } catch {
+      return txn
+    }
+  }
+
+  const updateSparePartStock = async (partCode, delta, po, itemMeta = {}, operations = null, options = {}) => {
+    const receiveKey = String(options?.receiveKey || '').trim()
     const allParts = await SparePartAPI.list()
     const targetLoc = String(
       itemMeta?.Location_Store || itemMeta?.Warehouse || po?.Location_Store || po?.Warehouse || ''
@@ -572,11 +599,45 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (!existing && delta < 0) {
       throw new Error(`ไม่พบอะไหล่ ${partCode}${targetLoc ? ` ในคลัง "${targetLoc}"` : ''} ในเมนูอะไหล่`)
     }
-    const { before, after } = computeValidatedStockTransition({
+    const transition = computeValidatedStockTransition({
       before: existing?.Stock_Qty,
       delta,
       label: partCode,
     })
+    let before = transition.before
+    let after = transition.after
+
+    // A retried receive can find a StockTxn left by a crashed attempt before
+    // stock was written, or after stock was written but before the PO save.
+    // Resolve it against the live stock before mutating anything.
+    let existingReceiveTxn = null
+    if (receiveKey && delta > 0) {
+      existingReceiveTxn = await findExistingReceiveTxn(receiveKey)
+      if (existingReceiveTxn) {
+        const liveStock = existing ? toNumber(existing.Stock_Qty) : 0
+        const replay = resolvePOReceiveReplay({ txn: existingReceiveTxn, liveStock })
+        if (replay.action === 'skip') {
+          // Stock already matches this txn: crash happened before the PO save.
+          const repairedTxn = await backfillReceiveTxnPartId(
+            existingReceiveTxn,
+            existing?.id || existing?._id
+          )
+          return { skipped: true, txn: repairedTxn }
+        }
+        if (replay.action === 'conflict') {
+          throw new Error(buildPOReceiveConflictMessage({
+            partCode,
+            liveStock: replay.liveStock,
+            qtyBefore: replay.qtyBefore,
+            qtyAfter: replay.qtyAfter,
+          }))
+        }
+        // `apply`: txn exists but its stock transition never landed. Use the
+        // snapshots recorded on the txn so the retry remains deterministic.
+        before = replay.qtyBefore
+        after = replay.qtyAfter
+      }
+    }
 
     const partPayload = existing
       ? {
@@ -610,41 +671,95 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           }),
         }
 
-    const savedPart = existing
-      ? await SparePartAPI.update(existing.id || existing._id, partPayload)
-      : await SparePartAPI.create(partPayload)
-    if (Array.isArray(operations)) {
-      if (existing) {
-        operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart: { ...existing } })
-      } else if (savedPart?.id || savedPart?._id) {
-        operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id })
-      }
+    const partSnapshot = {
+      ...(existing || {}),
+      Part_Code: partCode,
+      Part_Name_EN: existing?.Part_Name_EN || partName,
+      Category: existing?.Category || category,
+      Unit: existing?.Unit || itemMeta.Unit || '',
+      Unit_Price: existing?.Unit_Price || unitPrice,
+      Location_Store: targetLoc || existing?.Location_Store || '',
     }
 
-    const createdTxn = await StockTxnAPI.create(
-      buildStockTxnRecord({
-        txnType: delta >= 0 ? 'RECEIVE' : 'ADJUST',
-        part: {
-          ...savedPart,
-          Unit: savedPart?.Unit || itemMeta.Unit || '',
-          Unit_Price: savedPart?.Unit_Price || unitPrice,
-        },
-        partId: savedPart?.id || savedPart?._id || existing?.id || null,
-        partCode,
-        partName: savedPart?.Part_Name_EN || partName,
-        qtyBefore: before,
-        qtyChange: delta >= 0 ? Math.abs(delta) : delta,
-        qtyAfter: after,
-        reference: po.PO_Number || po.id || '',
-        referenceType: 'PO',
-        performedBy: 'System (PO)',
-        note: `อัปเดตสต๊อกจากใบสั่งซื้อ ${po.PO_Number || ''} (${delta >= 0 ? '+' : ''}${delta})`,
-        date: new Date(),
-      })
-    )
-    const createdTxnId = createdTxn?.id || createdTxn?._id
-    if (Array.isArray(operations) && createdTxnId) {
-      operations.push({ kind: 'createTxn', id: createdTxnId })
+    const buildTxnPayload = (savedPart = null) => buildStockTxnRecord({
+      txnType: delta >= 0 ? 'RECEIVE' : 'ADJUST',
+      part: {
+        ...partSnapshot,
+        ...(savedPart || {}),
+        Unit: savedPart?.Unit || partSnapshot.Unit || itemMeta.Unit || '',
+        Unit_Price: savedPart?.Unit_Price || partSnapshot.Unit_Price || unitPrice,
+      },
+      partId: savedPart?.id || savedPart?._id || existing?.id || existing?._id || null,
+      partCode,
+      partName: savedPart?.Part_Name_EN || partName,
+      qtyBefore: before,
+      qtyChange: delta >= 0 ? Math.abs(delta) : delta,
+      qtyAfter: after,
+      reference: po.PO_Number || po.id || '',
+      referenceType: 'PO',
+      performedBy: 'System (PO)',
+      note: appendPOReceiveKeyToNote(
+        `อัปเดตสต๊อกจากใบสั่งซื้อ ${po.PO_Number || ''} (${delta >= 0 ? '+' : ''}${delta})`,
+        receiveKey
+      ),
+      date: new Date(),
+    })
+
+    const writePartStock = async () => {
+      const savedPart = existing
+        ? await SparePartAPI.update(existing.id || existing._id, partPayload)
+        : await SparePartAPI.create(partPayload)
+      if (Array.isArray(operations)) {
+        if (existing) {
+          operations.push({ kind: 'updatePart', id: existing.id || existing._id, previousPart: { ...existing } })
+        } else if (savedPart?.id || savedPart?._id) {
+          operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id })
+        }
+      }
+      return savedPart
+    }
+
+    // Legacy / non-receive path (rollbacks, manual stock changes, or callers
+    // that did not supply a receive key): keep the historical stock-then-txn order.
+    if (!receiveKey || delta <= 0) {
+      const savedPart = await writePartStock()
+      const createdTxn = await StockTxnAPI.create(buildTxnPayload(savedPart))
+      const createdTxnId = createdTxn?.id || createdTxn?._id
+      if (Array.isArray(operations) && createdTxnId) {
+        operations.push({ kind: 'createTxn', id: createdTxnId })
+      }
+      return { savedPart, txn: createdTxn }
+    }
+
+    // Recovering a txn created by a previous crashed attempt: only stock is missing.
+    if (existingReceiveTxn) {
+      const savedPart = await writePartStock()
+      const repairedTxn = await backfillReceiveTxnPartId(
+        existingReceiveTxn,
+        savedPart?.id || savedPart?._id
+      )
+      return { savedPart, txn: repairedTxn }
+    }
+
+    // New receive line: create the txn FIRST so a crash between the stock write
+    // and the PO save can be replayed safely instead of double-applying stock.
+    const pendingTxn = await StockTxnAPI.create(buildTxnPayload())
+    const pendingTxnId = pendingTxn?.id || pendingTxn?._id
+    try {
+      const savedPart = await writePartStock()
+      const repairedTxn = await backfillReceiveTxnPartId(
+        pendingTxn,
+        savedPart?.id || savedPart?._id
+      )
+      if (Array.isArray(operations) && pendingTxnId) {
+        operations.push({ kind: 'createTxn', id: pendingTxnId })
+      }
+      return { savedPart, txn: repairedTxn }
+    } catch (err) {
+      if (pendingTxnId && typeof StockTxnAPI?.delete === 'function') {
+        await StockTxnAPI.delete(pendingTxnId).catch(() => {})
+      }
+      throw err
     }
   }
 
@@ -726,6 +841,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     const previousAppliedItems = getPOAppliedItems(currentRecord)
     let nextAppliedItems = {}
+    const receivePoId = nextForm?.id || nextForm?._id || currentRecord?.id || currentRecord?._id || ''
+    const buildReceiveKeyFor = (applyKey, prevQty, targetQty) => buildPOReceiveKey({
+      poId: receivePoId,
+      applyKey,
+      prevAppliedQty: prevQty,
+      targetQty,
+    })
 
     if (Array.isArray(selectedCodes)) {
       const selectedSet = new Set(selectedCodes.map((c) => String(c).trim()).filter(Boolean))
@@ -748,7 +870,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           delete nextAppliedItems[prevEntry.key]
         }
         if (delta !== 0) {
-          await updateSparePartStock(group.code, delta, nextForm, group.item, operations)
+          await updateSparePartStock(group.code, delta, nextForm, group.item, operations, {
+            receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
+          })
         }
         nextAppliedItems[applyKey] = group.totalQty
       }
@@ -759,7 +883,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         const prevEntry = getItemAppliedInfo(previousAppliedItems, group.item, currentRecord || nextForm)
         const delta = computeReceiveDelta(group.totalQty, prevEntry.qty)
         if (delta !== 0) {
-          await updateSparePartStock(group.code, delta, nextForm, group.item, operations)
+          await updateSparePartStock(group.code, delta, nextForm, group.item, operations, {
+            receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
+          })
         }
         nextAppliedItems[applyKey] = group.totalQty
       }

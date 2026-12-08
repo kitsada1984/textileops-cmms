@@ -654,11 +654,12 @@ export default function NeedleCondition() {
         inspector: formData.inspector || user?.full_name || user?.username || 'ช่างประจำกะ',
       }
 
+      let savedCondition = null
       if (formData.id) {
-        await NeedleConditionAPI.update(formData.id, payload)
+        savedCondition = await NeedleConditionAPI.update(formData.id, payload)
         toast.success('แก้ไขข้อมูลสภาพเข็มสำเร็จ')
       } else {
-        await NeedleConditionAPI.create(payload)
+        savedCondition = await NeedleConditionAPI.create(payload)
         toast.success('บันทึกข้อมูลสภาพเข็มสำเร็จ', `อัปเดตสถานะล่าสุดของ ${payload.serial || payload.machine_mc} เรียบร้อย`)
       }
 
@@ -670,6 +671,18 @@ export default function NeedleCondition() {
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
             const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            // Use the inspection's own created_at as its ordering identity so
+            // an older same-day form saved later cannot overwrite a newer one.
+            // Editing the same record compares equal and is still applied.
+            const existingCondition = formData.id
+              ? records.find((r) => r.id === formData.id)
+              : null
+            const incomingCheckAt =
+              existingCondition?.created_at ||
+              savedCondition?.created_at ||
+              existingCondition?.updated_at ||
+              savedCondition?.updated_at ||
+              new Date().toISOString()
             // Re-read the live cylinder so a stale list snapshot cannot roll
             // Last_Check_Date/Status back after a concurrent swap/inspection.
             let liveCyl = matchingCyl
@@ -683,9 +696,15 @@ export default function NeedleCondition() {
               if (isMissingRowError(liveErr)) liveCyl = null
               else liveCyl = matchingCyl
             }
-            if (liveCyl && shouldApplyCylinderInspectionSync(liveCyl.Last_Check_Date, docDateStr)) {
+            if (liveCyl && shouldApplyCylinderInspectionSync(
+              liveCyl.Last_Check_Date,
+              docDateStr,
+              liveCyl.Last_Check_At,
+              incomingCheckAt,
+            )) {
               const updateFields = buildCylinderInspectionSync({
                 docDate: docDateStr,
+                checkAt: incomingCheckAt,
                 inspectionStatus: payload.status,
                 currentStatus: liveCyl.Status_Now,
               })

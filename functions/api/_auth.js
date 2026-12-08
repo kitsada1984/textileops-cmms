@@ -129,6 +129,34 @@ export async function maybeRehashPassword(db, row, password) {
   }
 }
 
+/**
+ * Normalizes the token-revocation epoch. Tokens issued before this field
+ * existed have no `ver`; treat them as version 0 so legacy sessions keep
+ * working until the user's first password change/logout.
+ */
+export function normalizeTokenVersion(value) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
+}
+
+/**
+ * Reads the live `users.token_version` for a user. Returns 0 when the column
+ * (or the user) is missing so a deployment that lands before the migration
+ * degrades to "no revocation" instead of locking everyone out.
+ */
+export async function getLiveTokenVersion(db, userId) {
+  if (!db?.prepare || !userId) return 0
+  try {
+    const stmt = db.prepare('SELECT token_version FROM users WHERE id = ?')
+    const bound = stmt?.bind?.(userId)
+    if (typeof bound?.first !== 'function') return 0
+    const row = await bound.first()
+    return normalizeTokenVersion(row?.token_version)
+  } catch {
+    return 0
+  }
+}
+
 export async function createAuthToken(env, payload) {
   const body = { ...payload, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS }
   const data = bytesToB64Url(new TextEncoder().encode(JSON.stringify(body)))
@@ -157,20 +185,29 @@ export async function verifyAuthToken(env, token) {
  * Prevents demoted/deactivated users from retaining stale privileges for the 7-day token TTL
  * and lets promoted users exercise their new role immediately.
  *
+ * Token revocation: tokens carry `ver` (default 0). A token whose `ver` does
+ * not match the live `users.token_version` was invalidated by a password
+ * change or logout and is rejected as revoked.
+ *
  * @param {Object} db - D1 database binding
- * @param {{ uid?: string|number, username?: string, role?: string }|null} auth - Verified token payload
+ * @param {{ uid?: string|number, username?: string, role?: string, ver?: number }|null} auth - Verified token payload
  * @returns {Promise<Object|null>} Live-resolved auth payload or `{ ...auth, _inactive: true }`
  */
 export async function resolveLiveAuthUser(db, auth) {
   if (!auth) return null
   if (!db?.prepare || !auth.uid) return auth
   try {
-    const stmt = db.prepare('SELECT role, status, permissions FROM users WHERE id = ?')
+    const stmt = db.prepare('SELECT role, status, permissions, token_version FROM users WHERE id = ?')
     const bound = stmt?.bind?.(auth.uid)
     if (typeof bound?.first !== 'function') return auth
     const row = await bound.first()
     if (row === undefined) return auth
     if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+    const liveVersion = normalizeTokenVersion(row.token_version)
+    const tokenVersion = normalizeTokenVersion(auth.ver)
+    if (tokenVersion !== liveVersion) {
+      return { ...auth, _inactive: true, _revoked: true }
+    }
     let permissions = {}
     try {
       permissions = typeof row.permissions === 'string'

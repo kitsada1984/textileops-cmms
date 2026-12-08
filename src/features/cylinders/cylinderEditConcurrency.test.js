@@ -9,6 +9,7 @@ const liveCylinder = () => ({
   Location: 'GK3',
   Status_Now: 'WAIT_SERVICE',
   Last_Check_Date: '2026-12-01',
+  Last_Check_At: '2026-12-01T09:30:00.000Z',
   Machine_Ref: 'In-use-GMK3',
   Standard: 'STD-1',
   Feeder: 'F1',
@@ -23,6 +24,7 @@ const openedSnapshot = () => ({
   Location: 'GK1',
   Status_Now: 'STANDARD',
   Last_Check_Date: '2026-09-01',
+  Last_Check_At: '2026-09-01T08:00:00.000Z',
   Machine_Ref: 'In-use-GMK1',
   Standard: 'STD-1',
   Feeder: 'F1',
@@ -34,6 +36,7 @@ describe('buildCylinderEditPayload concurrency guard', () => {
     const payload = buildCylinderEditPayload(liveCylinder(), openedSnapshot(), openedSnapshot())
 
     expect(payload.Last_Check_Date).toBe('2026-12-01')
+    expect(payload.Last_Check_At).toBe('2026-12-01T09:30:00.000Z')
     expect(payload.Status_Now).toBe('WAIT_SERVICE')
     expect(payload.NewMC).toBe('MC-LIVE')
     expect(payload.Location).toBe('GK3')
