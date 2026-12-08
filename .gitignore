@@ -54,3 +54,6 @@ Thumbs.db
 .web-qa/node_modules/
 .web-qa/reports/
 static_analysis_semgrep_*/
+
+# Code graph cache (generated)
+.codegraph/
