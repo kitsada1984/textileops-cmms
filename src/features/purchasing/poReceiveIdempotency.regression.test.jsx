@@ -255,6 +255,23 @@ describe('PO quick receive idempotency', () => {
     expect(StockTxnAPI.create).toHaveBeenCalledTimes(1)
   })
 
+  it('blocks a retry after the PO qty was edited instead of applying stock twice', async () => {
+    mockState.txns = [pendingReceiveTxn()]
+    mockState.parts = [{ ...mockState.parts[0], Stock_Qty: 14 }]
+    mockState.orders = [{ ...seedOrders[0], Qty: 5 }]
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาดในการรับสินค้า',
+        expect.stringContaining('ไม่ตรงกับรายการรับของที่ค้างอยู่')
+      )
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
   it('crash after stock write but before PO save: retry skips stock and only saves the PO', async () => {
     mockState.txns = [pendingReceiveTxn()]
     mockState.parts = [{ ...mockState.parts[0], Stock_Qty: 14 }]

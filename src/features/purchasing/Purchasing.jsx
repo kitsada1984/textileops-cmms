@@ -84,6 +84,8 @@ import {
   buildPOReceiveKey,
   buildPOReverseKey,
   appendPOReceiveKeyToNote,
+  extractPOReceiveKey,
+  parsePOReceiveKey,
   findStockTxnByReceiveKey,
   resolvePOReceiveReplay,
   buildPOReceiveConflictMessage,
@@ -560,11 +562,25 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
-  const findExistingReceiveTxn = async (receiveKey) => {
+  const findExistingReceiveTxn = async (receiveKey, { allowPendingFallback = false, partCode = '' } = {}) => {
     if (!receiveKey || typeof StockTxnAPI?.list !== 'function') return null
     try {
       const txns = await StockTxnAPI.list()
-      return findStockTxnByReceiveKey(txns, receiveKey)
+      const exact = findStockTxnByReceiveKey(txns, receiveKey)
+      if (exact) return exact
+      if (!allowPendingFallback) return null
+      const parsed = parsePOReceiveKey(receiveKey)
+      if (!parsed) return null
+      const fallback = (Array.isArray(txns) ? txns : []).find((txn) => {
+        const candidateKey = extractPOReceiveKey(txn?.Note)
+        const candidate = parsePOReceiveKey(candidateKey)
+        if (!candidate || candidate.isReverse) return false
+        if (candidate.poId !== parsed.poId) return false
+        if (String(txn?.Part_Code || '').trim() !== String(partCode || '').trim()) return false
+        // Ignore a receive that was already reversed.
+        return Boolean(findStockTxnByReceiveKey(txns, candidateKey))
+      })
+      return fallback || null
     } catch (err) {
       // A ledger read failure must not block a legitimate stock write; the
       // caller still has the CAS/claim guard. Retry/conflict handling resumes
@@ -637,10 +653,29 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // Resolve it against the live stock before mutating anything.
     let existingReceiveTxn = null
     if (receiveKey) {
-      existingReceiveTxn = await findExistingReceiveTxn(receiveKey)
+      existingReceiveTxn = await findExistingReceiveTxn(receiveKey, {
+        allowPendingFallback: Boolean(options?.allowPendingFallback),
+        partCode,
+      })
       if (existingReceiveTxn) {
         const liveStock = existing ? toNumber(existing.Stock_Qty) : 0
         const replay = resolvePOReceiveReplay({ txn: existingReceiveTxn, liveStock })
+        const existingKey = extractPOReceiveKey(existingReceiveTxn?.Note)
+        const isFallbackLookup = existingKey !== receiveKey
+        if (
+          isFallbackLookup &&
+          (replay.action === 'skip' || replay.action === 'apply') &&
+          toNumber(existingReceiveTxn.Qty_After) !== toNumber(options?.targetQty)
+        ) {
+          // The PO qty was edited after a crash; never guess how to reconcile
+          // an already-applied or pending receipt with a different target.
+          throw new Error(buildPOReceiveConflictMessage({
+            partCode,
+            liveStock,
+            qtyBefore: replay.qtyBefore,
+            qtyAfter: replay.qtyAfter,
+          }))
+        }
         if (replay.action === 'skip') {
           // Stock already matches this txn: crash happened before the PO save.
           const repairedTxn = await backfillReceiveTxnPartId(
@@ -916,6 +951,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         if (delta !== 0) {
           await updateSparePartStock(group.code, delta, nextForm, group.item, operations, {
             receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
+            allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
+            targetQty: group.totalQty,
           })
         }
         nextAppliedItems[applyKey] = group.totalQty
@@ -929,6 +966,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         if (delta !== 0) {
           await updateSparePartStock(group.code, delta, nextForm, group.item, operations, {
             receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
+            allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
+            targetQty: group.totalQty,
           })
         }
         nextAppliedItems[applyKey] = group.totalQty
