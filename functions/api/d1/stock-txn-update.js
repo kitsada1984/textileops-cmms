@@ -104,6 +104,10 @@ export async function onRequestPost(context) {
   if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
   const { txnId, part, txn } = parsed.value
   const now = new Date().toISOString()
+  // Each write stamps a request-unique `updated_at`. Using only a millisecond
+  // timestamp lets a same-millisecond loser match the winner's post-UPDATE row
+  // in the guard below and commit its ledger patch while returning 409.
+  const updatedAtToken = `${now}_${newId()}`
 
   try {
     const existingTxn = await db
@@ -141,7 +145,7 @@ export async function onRequestPost(context) {
 
     const statements = [
       db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
-        .bind(...partBinds, now, part.id, part.expectedStock),
+        .bind(...partBinds, updatedAtToken, part.id, part.expectedStock),
       db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? RETURNING *`)
         .bind(...txnBinds, txnId, part.id),
       // Roll the whole batch back when the stock CAS lost a race.
@@ -150,7 +154,7 @@ export async function onRequestPost(context) {
          SELECT NULL, NULL WHERE NOT EXISTS (
            SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ? AND updated_at = ?
          )`
-      ).bind(part.id, part.nextStock, now),
+      ).bind(part.id, part.nextStock, updatedAtToken),
       // Roll the whole batch back when the ledger row disappeared mid-edit.
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)

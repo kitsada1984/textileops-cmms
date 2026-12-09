@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { onRequestPost } from './stock-txn-update.js'
 import { createAuthToken } from '../_auth.js'
 
@@ -211,6 +211,10 @@ async function adminToken() {
 }
 
 describe('stock-txn-update endpoint', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('requires a valid token', async () => {
     const { db, state } = makeDb()
     const { res } = await post(validBody(), db, '')
@@ -275,6 +279,21 @@ describe('stock-txn-update endpoint', () => {
     expect(state.parts[0].Stock_Qty).toBe(10)
     expect(state.txns[0].Qty_After).toBe(10)
     expect(state.txns[0].Note).toBeNull()
+  })
+
+  it('does not let a same-millisecond duplicate clobber the winner ledger', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-09T00:00:00.000Z'))
+    const { db, state } = makeDb()
+    const token = await adminToken()
+
+    const first = await post(validBody({ txn: { TXN_Type: 'RECEIVE', Note: 'first writer' } }), db, token)
+    const second = await post(validBody({ txn: { TXN_Type: 'RECEIVE', Note: 'second writer' } }), db, token)
+
+    expect(first.res.status).toBe(200)
+    expect(second.res.status).toBe(409)
+    expect(state.txns[0].Note).toBe('first writer')
+    expect(state.parts[0].Stock_Qty).toBe(12)
   })
 
   it('returns 404 when the ledger row is gone', async () => {
