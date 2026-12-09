@@ -1277,6 +1277,8 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
       const res = await sendLineNotification({
         type: 'notify',
         notifyToken: cfg.notify_token?.trim() || undefined,
+        event: 'workorder_assigned',
+        jobId,
         textMessage,
       })
 
@@ -1467,6 +1469,9 @@ export async function notifyLineInterruptionAssigned({
       const res = await sendLineNotification({
         type: 'notify',
         notifyToken: cfg.notify_token?.trim() || undefined,
+        event: 'interruption_assigned',
+        jobId: job.id || job.WO_ID || targetWorkOrderId || targetJobId,
+        taskName: task,
         textMessage,
       })
 

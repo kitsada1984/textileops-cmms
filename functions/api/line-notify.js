@@ -329,6 +329,7 @@ export async function onRequestPost(context) {
       notifyToken,   // For legacy LINE Notify fallback
       textMessage,   // Text string for LINE Notify or simple message
     } = body
+    let effectiveNotifyText = textMessage
 
     if (['flex', 'messaging', 'text'].includes(type) && auth.role !== 'admin') {
       const target = String(targetId || '').trim()
@@ -345,21 +346,58 @@ export async function onRequestPost(context) {
     }
 
     // The org LINE Notify token is server-side only. Non-admins may use
-    // `notify` with their own token, or for work-order/interruption assignment
-    // if they have live work-order write permission (the legacy client flow
-    // does not carry a token in D1 mode). Other non-admins are blocked.
+    // `notify` with their own token. Without a token, only a server-validated
+    // work-order assignment event may use the org token, and the text is built
+    // from the live workorders row (never from client-supplied text).
     if (type === 'notify' && auth.role !== 'admin' && !String(notifyToken || '').trim()) {
-      const workorderActions = Array.isArray(auth.permissions?.workorders) ? auth.permissions.workorders : []
-      const canNotifyWorkorder = workorderActions.includes('add') || workorderActions.includes('edit')
-      if (!canNotifyWorkorder) {
+      const event = String(body.event || '').trim()
+      const jobId = String(body.jobId || '').trim()
+      const isAssignmentEvent = event === 'workorder_assigned' || event === 'interruption_assigned'
+      if (!isAssignmentEvent || !jobId) {
         return new Response(JSON.stringify({
           ok: false,
-          error: 'Forbidden: LINE Notify with the organization token requires admin or work-order write permission',
+          error: 'Forbidden: LINE Notify with the organization token requires admin, an explicit token, or a validated assignment event',
         }), {
           status: 403,
           headers: jsonHeaders,
         })
       }
+      if (!db) {
+        return new Response(JSON.stringify({ ok: false, error: 'D1 Database binding not configured' }), {
+          status: 500,
+          headers: jsonHeaders,
+        })
+      }
+      const job = await db
+        .prepare('SELECT * FROM workorders WHERE id = ? OR WO_ID = ? LIMIT 1')
+        .bind(jobId, jobId)
+        .first()
+      if (!job) {
+        return new Response(JSON.stringify({ ok: false, error: 'ไม่พบใบสั่งงานในระบบ' }), {
+          status: 404,
+          headers: jsonHeaders,
+        })
+      }
+      const workorderActions = Array.isArray(auth.permissions?.workorders) ? auth.permissions.workorders : []
+      const canNotifyWorkorder = workorderActions.includes('add') || workorderActions.includes('edit')
+      if (!canNotifyWorkorder) {
+        return new Response(JSON.stringify({
+          ok: false,
+          error: 'Forbidden: work-order write permission required',
+        }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
+      const taskName = String(body.taskName || '').slice(0, 200)
+      effectiveNotifyText = [
+        '📋 [ใบสั่งงานใหม่ - ได้รับมอบหมาย]',
+        `เลขที่: ${job.WO_ID || job.id || jobId}`,
+        `เครื่อง: ${job.MC || '-'}`,
+        `ช่างผู้รับผิดชอบ: ${job.Tech || '-'}`,
+        ...(taskName ? [`งานแทรก: ${taskName}`] : []),
+        `รายละเอียด: ${String(job.Problem || job.Detail || '').slice(0, 500)}`,
+      ].join('\n')
     }
 
     let activeToken = token || env.LINE_CHANNEL_ACCESS_TOKEN
@@ -470,7 +508,7 @@ export async function onRequestPost(context) {
       }
 
       const params = new URLSearchParams()
-      params.append('message', textMessage || '🔔 แจ้งเตือนจาก TextileOps CMMS')
+      params.append('message', effectiveNotifyText || '🔔 แจ้งเตือนจาก TextileOps CMMS')
 
       const notifyRes = await fetch('https://notify-api.line.me/api/notify', {
         method: 'POST',

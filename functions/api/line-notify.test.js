@@ -163,12 +163,14 @@ function makeAllowlistDb({
   liveUser = { role: 'technician', status: 'active' },
   users = [{ line_user_id: USERS_TABLE_LINE_ID }],
   repairRow = null,
+  workorderRow = null,
   settingsThrow = false,
 } = {}) {
   return {
     prepare: vi.fn((sql) => {
       const first = vi.fn(async () => {
         if (sql.includes('FROM "repair_requests"')) return repairRow
+        if (sql.includes('FROM workorders')) return workorderRow
         if (sql.includes('FROM users')) return liveUser
         if (sql.includes('FROM appconfigs')) {
           if (settingsThrow) throw new Error('appconfigs unavailable')
@@ -280,7 +282,45 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(lineFetch).not.toHaveBeenCalled()
   })
 
-  it('allows a work-order editor to use the org LINE Notify token for assignment flows', async () => {
+  it('allows a work-order editor to use the org token only for a validated assignment event', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        liveUser: {
+          role: 'technician',
+          status: 'active',
+          permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+        },
+        workorderRow: {
+          id: 'wo-1',
+          WO_ID: 'JOB-1',
+          MC: 'DA-301M',
+          Tech: 'ช่างเอ',
+          Problem: 'มอเตอร์ร้อน',
+        },
+      }),
+      LINE_NOTIFY_TOKEN: 'org-notify-token',
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+
+    const res = await onRequestPost({
+      request: genericRequest({
+        type: 'notify',
+        event: 'workorder_assigned',
+        jobId: 'wo-1',
+        textMessage: 'spam text from client',
+      }, token),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(lineFetch).toHaveBeenCalledTimes(1)
+    const body = decodeURIComponent(lineFetch.mock.calls[0][1].body)
+    expect(body).toContain('มอเตอร์ร้อน')
+    expect(body).not.toContain('spam text from client')
+  })
+
+  it('rejects a notify event without a known workorder', async () => {
     const env = {
       AUTH_SECRET: 'sec',
       DB: makeAllowlistDb({
@@ -293,14 +333,12 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
       LINE_NOTIFY_TOKEN: 'org-notify-token',
     }
     const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
-
     const res = await onRequestPost({
-      request: genericRequest({ type: 'notify', textMessage: 'มอบหมายงาน' }, token),
+      request: genericRequest({ type: 'notify', event: 'workorder_assigned', jobId: 'missing' }, token),
       env,
     })
-
-    expect(res.status).toBe(200)
-    expect(lineFetch).toHaveBeenCalledTimes(1)
+    expect(res.status).toBe(404)
+    expect(lineFetch).not.toHaveBeenCalled()
   })
 
   it('denies non-admin org LINE Notify when no explicit token is supplied', async () => {
