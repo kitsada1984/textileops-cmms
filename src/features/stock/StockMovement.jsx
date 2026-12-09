@@ -112,8 +112,8 @@ const STOCK_CAS_METADATA_KEYS = [
   'Remark',
 ]
 
-// Ledger columns accepted by the atomic D1 edit endpoint. D1 stores
-// `created_at`; the Supabase-era `created_date` column does not exist there.
+// Ledger columns sent to the atomic D1 edit endpoint. The endpoint drops the
+// Supabase-era `created_date` when the live D1 schema does not have it.
 const ATOMIC_TXN_FIELDS = [
   'TXN_Type',
   'Part_Code',
@@ -128,6 +128,8 @@ const ATOMIC_TXN_FIELDS = [
   'Qty_Change',
   'Qty_After',
   'Note',
+  'created_at',
+  'created_date',
 ]
 
 function buildChangedMetadataFields(next, previous) {

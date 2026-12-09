@@ -24,11 +24,13 @@ const PART_FIELDS = new Set([
   'Location_Store', 'Min_Qty', 'Supplier', 'Remark',
 ])
 // Columns that exist on the D1 `stocktransactions` table. `created_date` is a
-// Supabase-era field and is intentionally absent; D1 stores `created_at`.
+// Supabase-era field; it is kept here and dropped at runtime when the live D1
+// schema does not have it, mirroring the client schema-retry behavior.
 const TXN_FIELDS = new Set([
   'TXN_Type', 'Part_Code', 'Part_Name_EN', 'Unit', 'Unit_Price',
   'Reference', 'Reference_Type', 'Location_Store', 'Performed_By',
   'Qty_Before', 'Qty_Change', 'Qty_After', 'Note',
+  'created_at', 'created_date',
 ])
 const WRITE_MENUS = ['stock', 'spareparts', 'purchasing']
 
@@ -105,12 +107,21 @@ export async function onRequestPost(context) {
 
   try {
     const existingTxn = await db
-      .prepare('SELECT id, Part_ID, TXN_ID FROM stocktransactions WHERE id = ?')
+      .prepare('SELECT * FROM stocktransactions WHERE id = ?')
       .bind(txnId)
       .first()
     if (!existingTxn) return jr({ data: null, error: `ไม่พบรายการเคลื่อนไหว ${txnId}` }, 404)
     if (String(existingTxn.Part_ID || '') !== String(part.id)) {
       return jr({ data: null, error: 'รายการเคลื่อนไหวไม่ได้ผูกกับอะไหล่นี้' }, 400)
+    }
+
+    // Only update columns that exist in the live D1 schema. This keeps the
+    // endpoint working on the current schema and on deployments that still
+    // carry Supabase-era columns (e.g. created_date).
+    const liveColumns = new Set(Object.keys(existingTxn))
+    const effectiveTxn = {}
+    for (const [key, value] of Object.entries(txn)) {
+      if (key === 'TXN_Type' || liveColumns.has(key)) effectiveTxn[key] = value
     }
 
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
@@ -124,9 +135,9 @@ export async function onRequestPost(context) {
     }
     partSets.push('updated_at = ?')
 
-    const txnKeys = Object.keys(txn).filter((key) => key !== 'TXN_Type')
+    const txnKeys = Object.keys(effectiveTxn).filter((key) => key !== 'TXN_Type')
     const txnSets = ['TXN_Type = ?', ...txnKeys.map((key) => `"${key}" = ?`)]
-    const txnBinds = [txn.TXN_Type, ...txnKeys.map((key) => txn[key])]
+    const txnBinds = [effectiveTxn.TXN_Type, ...txnKeys.map((key) => effectiveTxn[key])]
 
     const statements = [
       db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)

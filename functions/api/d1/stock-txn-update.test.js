@@ -4,16 +4,40 @@ import { createAuthToken } from '../_auth.js'
 
 const AUTH_SECRET = 'stock-txn-update-test-secret'
 
+// A real D1 `SELECT *` row carries every table column; the harness must do the
+// same so the endpoint's live-schema filter behaves exactly like production.
+const TXN_DEFAULTS = {
+  TXN_ID: null,
+  TXN_Type: null,
+  Part_Code: null,
+  Part_Name_EN: null,
+  Qty_Before: 0,
+  Qty_Change: 0,
+  Qty_After: 0,
+  Unit: null,
+  Unit_Price: 0,
+  Reference: null,
+  Reference_Type: null,
+  Location_Store: null,
+  Performed_By: null,
+  Note: null,
+  ImageUrl: null,
+  ImageFingerprint: null,
+  ImageEmbedding: null,
+  Category: null,
+  created_at: '2026-01-01T00:00:00.000Z',
+}
+
 function makeDb({
   parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK' }],
-  txns = [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 7, Qty_Change: 3, Qty_After: 10 }],
+  txns = [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 7, Qty_Change: 3, Qty_After: 10, created_at: '2026-12-01T00:00:00.000Z' }],
   role = 'admin',
   status = 'active',
   permissions = {},
 } = {}) {
   const state = {
     parts: parts.map((r) => ({ ...r })),
-    txns: txns.map((r) => ({ ...r })),
+    txns: txns.map((r) => ({ ...TXN_DEFAULTS, ...r })),
     batchCalls: [],
   }
   const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
@@ -105,7 +129,7 @@ function makeDb({
               if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: permissionsJson, token_version: null }
               }
-              if (sql.startsWith('SELECT id, Part_ID')) {
+              if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 return state.txns.find((r) => String(r.id) === String(args[0])) || null
               }
               if (sql.startsWith('SELECT * FROM spareparts WHERE id')) {
@@ -250,7 +274,7 @@ describe('stock-txn-update endpoint', () => {
     expect(body.error).toMatch(/ถูกแก้ไขโดยผู้ใช้อื่น/)
     expect(state.parts[0].Stock_Qty).toBe(10)
     expect(state.txns[0].Qty_After).toBe(10)
-    expect(state.txns[0].Note).toBeUndefined()
+    expect(state.txns[0].Note).toBeNull()
   })
 
   it('returns 404 when the ledger row is gone', async () => {
@@ -273,10 +297,45 @@ describe('stock-txn-update endpoint', () => {
   it('rejects unknown ledger fields', async () => {
     const { db } = makeDb()
     const { res } = await post(
-      validBody({ txn: { TXN_Type: 'RECEIVE', created_date: '2026-12-09' } }),
+      validBody({ txn: { TXN_Type: 'RECEIVE', id: 'tx-hijack' } }),
       db,
       await adminToken()
     )
     expect(res.status).toBe(400)
+  })
+
+  it('updates created_at when the edit changes the ledger date', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(
+      validBody({
+        txn: {
+          TXN_Type: 'RECEIVE',
+          Note: 'ย้ายวันที่',
+          created_at: '2026-12-05T03:00:00.000Z',
+        },
+      }),
+      db,
+      await adminToken()
+    )
+    expect(res.status).toBe(200)
+    expect(state.txns[0].created_at).toBe('2026-12-05T03:00:00.000Z')
+  })
+
+  it('ignores Supabase-only columns missing from the live D1 schema', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(
+      validBody({
+        txn: {
+          TXN_Type: 'RECEIVE',
+          Note: 'วันที่จากฟอร์ม',
+          created_date: '2026-12-05T00:00:00.000Z',
+        },
+      }),
+      db,
+      await adminToken()
+    )
+    expect(res.status).toBe(200)
+    expect(state.txns[0].created_date).toBeUndefined()
+    expect(state.txns[0].Note).toBe('วันที่จากฟอร์ม')
   })
 })
