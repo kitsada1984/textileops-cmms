@@ -144,7 +144,7 @@ describe('StockMovement characterization', () => {
     })
   })
 
-  it('blocks deleting a movement whose stock was already reversed', async () => {
+  it('removes an orphaned movement row when stock was already reversed', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
     ]
@@ -166,9 +166,8 @@ describe('StockMovement characterization', () => {
     fireEvent.click(await screen.findByTitle('ลบรายการ'))
 
     await waitFor(() => {
-      expect(mockToast.error).toHaveBeenCalled()
+      expect(mockState.remove).toHaveBeenCalledWith('tx-del-reversed')
     })
-    expect(mockState.remove).not.toHaveBeenCalled()
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 

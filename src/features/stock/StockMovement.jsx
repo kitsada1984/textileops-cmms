@@ -459,7 +459,9 @@ export default function StockMovement() {
     const originalPart = allParts.find(
       (p) => String(p.id || p._id) === String(originalTxn?.Part_ID || '')
     )
-    assertTxnStockStillMatches(originalTxn, originalPart)
+    if (assertTxnStockStillMatches(originalTxn, originalPart)) {
+      throw new Error('รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้')
+    }
     const plan = planStockTxnEditReconciliation({
       originalTxn,
       nextForm,
@@ -527,26 +529,23 @@ export default function StockMovement() {
 
   const validateReverseDeletedStockTxn = async (targetTxn) => {
     const allParts = await SparePartAPI.list()
-    const plan = planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
-    if (plan) assertTxnStockStillMatches(targetTxn, plan.previousPart)
+    // A missing plan/guard means the caller will fail later with a clear error.
+    planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
   }
 
   const assertTxnStockStillMatches = (targetTxn, part) => {
     const recordedAfter = Number(targetTxn?.Qty_After)
     const recordedBefore = Number(targetTxn?.Qty_Before)
-    if (!Number.isFinite(recordedAfter)) return
+    if (!Number.isFinite(recordedAfter)) return false
     const live = toNumber(part?.Stock_Qty)
-    if (live === recordedAfter) return
+    if (live === recordedAfter) return false
     // Stock equal to the pre-transaction balance means this movement was
-    // already reversed; never reverse it a second time.
-    if (Number.isFinite(recordedBefore) && live === recordedBefore) {
-      throw new Error(
-        `สต็อกของ ${targetTxn?.Part_Code || 'อะไหล่'} ถูกย้อนรายการนี้ไปแล้ว ` +
-        '(คงเหลือเท่ากับยอดก่อนทำรายการ) กรุณาตรวจสอบก่อนดำเนินการอีกครั้ง'
-      )
-    }
+    // already reversed. The caller can safely remove the orphaned ledger row
+    // without touching stock again.
+    if (Number.isFinite(recordedBefore) && live === recordedBefore) return true
     // A different balance can come from unrelated stock movements. The caller
     // recomputes the reversal/edit from the live balance, so allow it.
+    return false
   }
 
   const reverseDeletedStockTxn = async (targetTxn, operations = null) => {
@@ -557,7 +556,9 @@ export default function StockMovement() {
       getStatus: getPartStockStatus,
     })
     if (!plan) return
-    assertTxnStockStillMatches(targetTxn, plan.previousPart)
+    // Already reversed by a crashed previous attempt: just let the caller
+    // delete the orphaned ledger row without moving stock again.
+    if (assertTxnStockStillMatches(targetTxn, plan.previousPart)) return
 
     const expectedStock = toNumber(plan.previousPart?.Stock_Qty)
     const nextStock = toNumber(plan.payload?.Stock_Qty)
