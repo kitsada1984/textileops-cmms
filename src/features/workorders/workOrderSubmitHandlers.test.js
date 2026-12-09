@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers'
+import { encodeWorkOrderForDb } from '../../api/entities'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -144,6 +145,65 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(saved.EndTime).toBe('')
     expect(saved.EndTimestamp).toBe('')
     expect(saved.DateEnd).toBe('')
+  })
+
+  it('complete: strips UI-only workorder fields before the D1 update', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = {
+      id: 'wo-complete-1',
+      WO_ID: 'JOB-COMPLETE-1',
+      Job_ID: 'JOB-COMPLETE-1',
+      MC: 'DA-343M',
+      Status: 'IN_PROGRESS',
+      Tech: 'kitsada(ช่าง)',
+      Technicians: 'kitsada(ช่าง)',
+      StartTime: '2026-12-07T03:10:25.000Z',
+      DateStart: '2026-12-07T03:10:25.760Z',
+      StartTimestamp: '2026-12-07T03:10:25.760Z',
+      StartDate: '2026-12-07',
+      JobType: 'REPAIR',
+      Comment: 'เปิดใบสั่งงาน',
+      DailyLogs: '[]',
+    }
+
+    await completeJob({
+      compSubmitting: false,
+      compJob: job,
+      compEndDate: '2026-12-09',
+      compEndTime: '09:19',
+      compCalcDuration: {
+        netHoursDecimal: 1,
+        daysText: '1 วัน',
+        grossHoursDecimal: 47.13,
+        grossDurationText: '47 ชม. 8 นาที',
+        offShiftHoursDecimal: 24,
+        offShiftDurationText: '24 ชม.',
+        sundayHoursDecimal: 0,
+        sundayDurationText: '0 ชม.',
+        lostHoursDecimal: 0,
+        lostDurationText: '0 นาที',
+      },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+      cylinders: [],
+      allJobs: [job],
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const encoded = encodeWorkOrderForDb(saveJob.mock.calls[0][0])
+    expect(encoded).not.toHaveProperty('Job_ID')
+    expect(encoded).not.toHaveProperty('Technicians')
+    expect(encoded).not.toHaveProperty('CompletedBy')
+    expect(encoded).not.toHaveProperty('WorkingHoursDecimal')
+    expect(encoded).not.toHaveProperty('StartTimestamp')
+    expect(encoded).toHaveProperty('WO_ID', 'JOB-COMPLETE-1')
+    expect(encoded).toHaveProperty('Status', 'COMPLETED')
+    expect(encoded.Comment).toContain('<!--WO_META:')
   })
 
   it('complete: blocks unauthorized user from completing the job', async () => {

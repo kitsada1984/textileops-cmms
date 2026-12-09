@@ -524,6 +524,9 @@ describe('encodeWorkOrderForDb & decodeWorkOrderFromDb WO_META round-trip', () =
     })
 
     expect(encoded.Comment).toContain('<!--WO_META:')
+    expect(encoded).not.toHaveProperty('Job_ID')
+    expect(encoded).not.toHaveProperty('CompletedBy')
+    expect(encoded).not.toHaveProperty('WorkingHoursDecimal')
 
     // Simulate D1 storing only schema columns and omitting non-schema fields (CreatedBy, WorkingDurationText, etc.)
     const decoded = decodeWorkOrderFromDb({

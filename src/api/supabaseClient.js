@@ -138,7 +138,7 @@ async function runWithMissingColumnRetry(payload, request) {
   let nextPayload = payload
   const omittedColumns = new Set()
 
-  for (let attempt = 0; attempt < 25; attempt += 1) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
     const { data, error } = await request(nextPayload)
     if (!error) return { data, error: null }
 

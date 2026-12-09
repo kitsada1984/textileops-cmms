@@ -1331,9 +1331,12 @@ export async function onRequestPost(context) {
   } catch (err) {
     console.error('D1 Query Error:', err)
     const message = String(err?.message || '')
-    const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)|no such column/i.test(message)
+    // Missing-column errors must reach the client schema-retry wrapper with the
+    // column name intact; masking them as "Invalid request" makes every
+    // work-order completion fail after the first column the local schema lacks.
+    const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)/i.test(message)
     return jr(
-      { data: null, error: isClientError ? 'Invalid request' : 'เกิดข้อผิดพลาดของระบบ' },
+      { data: null, error: isClientError ? 'Invalid request' : (message || 'เกิดข้อผิดพลาดของระบบ') },
       isClientError ? 400 : 500
     )
   }

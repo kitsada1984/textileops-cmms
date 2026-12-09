@@ -318,6 +318,39 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(res.status).toBe(409)
   })
 
+  it('preserves missing-column details so the client schema retry can strip them', async () => {
+    const db = {
+      prepare: vi.fn((sql) => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(async () => (sql.includes('FROM users') ? { role: 'admin', status: 'active', permissions: {}, token_version: 0 } : null)),
+          all: vi.fn(async () => {
+            if (sql.includes('UPDATE "workorders"')) throw new Error('no such column: CompletedBy')
+            return { results: [] }
+          }),
+          run: vi.fn(async () => ({})),
+        })),
+      })),
+    }
+    const env = { AUTH_SECRET: 'test-sec', DB: db }
+    const token = await createAuthToken(env, { uid: 'admin-1', role: 'admin' })
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          table: 'workorders',
+          action: 'update',
+          filters: [{ column: 'id', op: 'eq', value: 'wo-1' }],
+          data: { CompletedBy: 'x' },
+        }),
+      }),
+      env,
+    })
+
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toContain('CompletedBy')
+  })
+
   it('blocks non-admin COUNT(*) oracle filters on users password hashes and appconfigs value/secrets', async () => {
     expect(canCountWithFilters('viewer', 'users', [{ column: 'password_hash', op: 'like', value: 'a%' }])).toBe(false)
     expect(canCountWithFilters('technician', 'users', [{ column: 'PASSWORD_SALT', op: 'eq', value: 'x' }])).toBe(false)

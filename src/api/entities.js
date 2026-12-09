@@ -186,6 +186,42 @@ function parseDailyLogsArray(raw) {
   return null
 }
 
+const WORK_ORDER_UI_ONLY_FIELDS = new Set([
+  'Job_ID',
+  'Technicians',
+  'StartDate',
+  'StartTimestamp',
+  'EndDate',
+  'EndTimestamp',
+  'WorkingDurationText',
+  'WorkingHoursDecimal',
+  'GrossDurationHours',
+  'GrossDurationText',
+  'OffShiftDurationHours',
+  'OffShiftDurationText',
+  'SundayDurationHours',
+  'SundayDurationText',
+  'LostDurationHours',
+  'LostDurationText',
+  'CompletedBy',
+  'RollNo',
+  'roll_no',
+  'CreatedBy',
+  'CancellationReason',
+  '_rawRepairCommentMeta',
+  '_originalComment',
+  '_prevStatus',
+  '_appliedItemsMeta',
+])
+
+function stripWorkOrderUiFields(payload = {}) {
+  const next = {}
+  for (const [key, value] of Object.entries(payload)) {
+    if (!WORK_ORDER_UI_ONLY_FIELDS.has(key)) next[key] = value
+  }
+  return next
+}
+
 export function encodeWorkOrderForDb(item = {}) {
   if (!item || typeof item !== 'object') return item
   const { StatusHistory, status_history, Interruption_Logs, interruption_logs, ...rest } = item
@@ -226,9 +262,9 @@ export function encodeWorkOrderForDb(item = {}) {
     }
   }
 
-  if (!commentModified) return rest
+  if (!commentModified) return stripWorkOrderUiFields(rest)
   return {
-    ...rest,
+    ...stripWorkOrderUiFields(rest),
     ...(encodedComment !== undefined ? { Comment: encodedComment } : {}),
   }
 }
