@@ -15,7 +15,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
-import { hasMenuWritePermission } from './stock-cas.js'
+import { detectOrphanReversal } from './stockTxnOrphan.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -30,6 +30,18 @@ export async function onRequestOptions(context) {
 
 function newId() {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`
+}
+
+// Deleting a ledger row must require the same `delete` action the UI and the
+// generic query gate enforce; add/edit alone must not authorize a delete.
+function hasMenuDeletePermission(auth, menuKeys = []) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  const permissions = auth?.permissions && typeof auth.permissions === 'object' ? auth.permissions : {}
+  return menuKeys.some((menu) => {
+    const actions = permissions[menu]
+    return Array.isArray(actions) && actions.includes('delete')
+  })
 }
 
 async function logRealtimeEvent(db, table, action, record) {
@@ -86,15 +98,15 @@ export async function onRequestPost(context) {
   const auth = await resolveLiveAuthUser(db, await verifyAuthToken(env, getBearerToken(request)))
   if (!auth || auth._inactive) return jr({ data: null, error: 'Unauthorized: missing, invalid, or inactive token' }, 401)
   if (auth.role === 'viewer') return jr({ data: null, error: 'Forbidden: view-only account' }, 403)
-  if (!hasMenuWritePermission(auth, WRITE_MENUS)) {
-    return jr({ data: null, error: 'Forbidden: stock write permission required' }, 403)
+  if (!hasMenuDeletePermission(auth, WRITE_MENUS)) {
+    return jr({ data: null, error: 'Forbidden: stock delete permission required' }, 403)
   }
 
   const parsed = parseBody(body)
   if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
   const { txnId, part } = parsed.value
   const now = new Date().toISOString()
-  const updatedAtToken = `${now}_${newId()}`
+  const casToken = `${now}_${newId()}`
 
   try {
     const existingTxn = await db
@@ -109,34 +121,77 @@ export async function onRequestPost(context) {
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
     if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
 
+    // A row whose stock effect was already reversed by a crashed delete must be
+    // removed without touching stock again. Real insert order (rowid) decides
+    // whether a continuation row exists; user-editable dates are ignored.
+    const skipStock = await detectOrphanReversal(
+      db,
+      part.id,
+      existingTxn,
+      previousPart.Stock_Qty
+    )
+
+    // Prefer the dedicated Cas_Version column so `updated_at` stays a real ISO
+    // timestamp for documents/exports. Older schemas without the column fall
+    // back to the request-unique token in `updated_at`.
+    const useCasVersion = Object.prototype.hasOwnProperty.call(previousPart, 'Cas_Version')
     const partSets = ['Stock_Qty = ?', 'Status = ?']
     const partBinds = [part.nextStock, part.status]
     for (const [key, value] of Object.entries(part.fields)) {
       partSets.push(`"${key}" = ?`)
       partBinds.push(value)
     }
-    partSets.push('updated_at = ?')
+    if (useCasVersion) {
+      partSets.push('Cas_Version = ?', 'updated_at = ?')
+      partBinds.push(casToken, now)
+    } else {
+      partSets.push('updated_at = ?')
+      partBinds.push(casToken)
+    }
 
-    const statements = [
-      db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
-        .bind(...partBinds, updatedAtToken, part.id, part.expectedStock),
-      db.prepare('DELETE FROM stocktransactions WHERE id = ? AND Part_ID = ? RETURNING *')
-        .bind(txnId, part.id),
-      // Roll the whole batch back when the stock CAS lost a race.
+    const statements = []
+    if (!skipStock) {
+      statements.push(
+        db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
+          .bind(...partBinds, part.id, part.expectedStock)
+      )
+    }
+    // Abort before the DELETE when the row vanished or moved to another part
+    // after the initial read; otherwise the batch could reverse stock for a
+    // row some other writer already deleted.
+    statements.push(
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)
          SELECT NULL, NULL WHERE NOT EXISTS (
-           SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ? AND updated_at = ?
+           SELECT 1 FROM stocktransactions WHERE id = ? AND Part_ID = ?
          )`
-      ).bind(part.id, part.nextStock, updatedAtToken),
-      // Roll the whole batch back when the ledger row survived the delete.
+      ).bind(txnId, part.id)
+    )
+    statements.push(
+      db.prepare('DELETE FROM stocktransactions WHERE id = ? AND Part_ID = ? RETURNING *')
+        .bind(txnId, part.id)
+    )
+    if (!skipStock) {
+      // Roll the whole batch back when the stock CAS lost a race.
+      statements.push(
+        db.prepare(
+          `INSERT INTO _d1_change_log (table_name, action)
+           SELECT NULL, NULL WHERE NOT EXISTS (
+             SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ?
+               AND ${useCasVersion ? 'Cas_Version' : 'updated_at'} = ?
+           )`
+        ).bind(part.id, part.nextStock, casToken)
+      )
+    }
+    // Roll the whole batch back when the ledger row survived the delete.
+    statements.push(
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)
          SELECT NULL, NULL WHERE EXISTS (
-           SELECT 1 FROM stocktransactions WHERE id = ? AND Part_ID = ?
+           SELECT 1 FROM stocktransactions WHERE id = ?
          )`
-      ).bind(txnId, part.id),
-    ]
+      ).bind(txnId)
+    )
 
     let batchResults
     try {
@@ -148,8 +203,9 @@ export async function onRequestPost(context) {
       throw err
     }
 
-    const updatedPart = batchResults?.[0]?.results?.[0] || null
-    const deletedTxn = batchResults?.[1]?.results?.[0] || null
+    const deletedIndex = skipStock ? 1 : 2
+    const updatedPart = skipStock ? { ...previousPart } : (batchResults?.[0]?.results?.[0] || null)
+    const deletedTxn = batchResults?.[deletedIndex]?.results?.[0] || null
     if (!updatedPart || !deletedTxn) {
       return jr({ data: null, error: 'สต็อกหรือรายการถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง' }, 409)
     }
@@ -164,17 +220,25 @@ export async function onRequestPost(context) {
         newId(),
         String(txnId),
         JSON.stringify({ stockBefore: part.expectedStock }),
-        JSON.stringify({ stockAfter: part.nextStock }),
+        JSON.stringify({ stockAfter: skipStock ? previousPart.Stock_Qty : part.nextStock }),
         String(auth.username || auth.full_name || auth.uid || 'system'),
-        'ลบรายการเคลื่อนไหวและย้อนสต็อกแบบ atomic',
+        skipStock
+          ? 'ลบรายการที่ถูกย้อนสต็อกไปแล้วแบบ atomic (ไม่ปรับสต็อกซ้ำ)'
+          : 'ลบรายการเคลื่อนไหวและย้อนสต็อกแบบ atomic',
         now
       ).run()
     } catch {}
 
-    await logRealtimeEvent(db, 'spareparts', 'UPDATE', updatedPart)
+    if (!skipStock) await logRealtimeEvent(db, 'spareparts', 'UPDATE', updatedPart)
     await logRealtimeEvent(db, 'stocktransactions', 'DELETE', deletedTxn)
 
-    return jr({ data: updatedPart, previousPart, txn: deletedTxn, error: null }, 200)
+    return jr({
+      data: updatedPart,
+      previousPart,
+      txn: deletedTxn,
+      stockApplied: !skipStock,
+      error: null,
+    }, 200)
   } catch (err) {
     return jr({ data: null, error: err?.message || 'Atomic stock txn delete failed' }, 500)
   }

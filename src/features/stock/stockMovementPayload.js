@@ -245,34 +245,16 @@ export function planStockTxnDeleteReversal({ txn, allParts, getStatus }) {
 }
 
 /**
- * Detect the narrow crash signature where a ledger row's stock effect was
- * already reversed but the row itself was never deleted: live stock equals the
- * row's `Qty_Before` AND no later movement continues the ledger chain from the
- * row's `Qty_After`.
- *
- * The continuation check matters. A legitimate RECEIVE followed by an ISSUE of
- * the same quantity also returns stock to `Qty_Before`, but the ISSUE row
- * starts exactly at the RECEIVE's `Qty_After`, proving the RECEIVE was applied
- * normally and must be reversed when deleted/edited.
+ * Legacy fallback guard (Supabase/dev only): live stock equal to the row's
+ * `Qty_Before` can mean the row was already reversed by a crash OR that later
+ * movements happened to return the balance. There is no reliable marker for
+ * old rows, so the fallback path refuses to guess. D1 uses a server-side
+ * rowid-based check instead.
  */
-export function isTxnAlreadyReversed({ txn, liveStock, allTxns } = {}) {
-  const recordedAfter = Number(txn?.Qty_After)
+export function isTxnReversalAmbiguous({ txn, liveStock } = {}) {
   const recordedBefore = Number(txn?.Qty_Before)
-  if (!Number.isFinite(recordedAfter) || !Number.isFinite(recordedBefore)) return false
-  if (toNumber(liveStock) !== recordedBefore) return false
-
-  const txnId = String(txn?.id || txn?._id || '')
-  const partId = String(txn?.Part_ID || '')
-  const txnStamp = String(txn?.created_at || txn?.created_date || '')
-  const hasContinuation = (Array.isArray(allTxns) ? allTxns : []).some((other) => {
-    if (!other) return false
-    if (txnId && String(other.id || other._id || '') === txnId) return false
-    if (partId && other.Part_ID && String(other.Part_ID) !== partId) return false
-    // Only a movement created after this row can continue its chain. An older
-    // row that happened to visit the same balance is not a continuation.
-    const otherStamp = String(other.created_at || other.created_date || '')
-    if (txnStamp && otherStamp && otherStamp < txnStamp) return false
-    return Number(other.Qty_Before) === recordedAfter
-  })
-  return !hasContinuation
+  const recordedAfter = Number(txn?.Qty_After)
+  if (!Number.isFinite(recordedBefore) || !Number.isFinite(recordedAfter)) return false
+  const live = toNumber(liveStock)
+  return live === recordedBefore && live !== recordedAfter
 }

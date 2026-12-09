@@ -87,7 +87,7 @@ import {
   buildSparePartPayloadFromMovement,
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
-  isTxnAlreadyReversed,
+  isTxnReversalAmbiguous,
 } from './stockMovementPayload.js'
 import {
   resolveStockCellValue,
@@ -475,31 +475,11 @@ export default function StockMovement() {
     return { before, after, partId: saved?.id || saved?._id || existing?.id || null, txnApplied }
   }
 
-  const loadAllStockTxns = async () => {
-    if (typeof StockTxnAPI?.list === 'function') {
-      try {
-        const rows = await StockTxnAPI.list()
-        if (Array.isArray(rows)) return rows
-      } catch {
-        // Fall back to the rows already loaded for the table.
-      }
-    }
-    return Array.isArray(data) ? data : []
-  }
-
   const commitStockEditToSpareParts = async (originalTxn, nextForm, operations = null) => {
     const allParts = await SparePartAPI.list()
     const originalPart = allParts.find(
       (p) => String(p.id || p._id) === String(originalTxn?.Part_ID || '')
     )
-    const allTxns = await loadAllStockTxns()
-    if (isTxnAlreadyReversed({
-      txn: originalTxn,
-      liveStock: originalPart?.Stock_Qty,
-      allTxns,
-    })) {
-      throw new Error('รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้')
-    }
     const plan = planStockTxnEditReconciliation({
       originalTxn,
       nextForm,
@@ -510,6 +490,8 @@ export default function StockMovement() {
     let appliedBefore = plan.before
     let appliedAfter = plan.after
     let atomicApplied = false
+    let atomicEligible = false
+    let atomicUnavailable = false
 
     const txnRowId = originalTxn?.id || originalTxn?._id
     if (
@@ -519,6 +501,7 @@ export default function StockMovement() {
       String(plan.partUpdates[0]?.id) === String(originalTxn?.Part_ID) &&
       typeof SparePartAPI.updateStockTxnAtomic === 'function'
     ) {
+      atomicEligible = true
       const upd = plan.partUpdates[0]
       const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
       const expectedStock = upd.expectedStock !== undefined
@@ -551,6 +534,7 @@ export default function StockMovement() {
       } catch (err) {
         // Supabase (development fallback) has no atomic batch endpoint.
         if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        atomicUnavailable = true
       }
       if (res) {
         atomicApplied = true
@@ -569,6 +553,19 @@ export default function StockMovement() {
           atomicApplied,
         }
       }
+    }
+
+    // The D1 endpoint refuses orphaned rows itself using real insert order.
+    // The legacy CAS path has no such check, so refuse to guess there.
+    if (
+      (!atomicEligible || atomicUnavailable) &&
+      plan.partUpdates.length > 0 &&
+      isTxnReversalAmbiguous({ txn: originalTxn, liveStock: originalPart?.Stock_Qty })
+    ) {
+      throw new Error(
+        'สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว ' +
+        'กรุณาตรวจสอบและปรับยอดในทะเบียนอะไหล่ก่อนแก้ไข'
+      )
     }
 
     for (const upd of plan.partUpdates) {
@@ -642,17 +639,6 @@ export default function StockMovement() {
       getStatus: getPartStockStatus,
     })
     if (!plan) return { atomicApplied: false }
-    // Already reversed by a crashed previous attempt: let the caller delete the
-    // orphaned ledger row without moving stock again. A legitimate RECEIVE then
-    // ISSUE net-back is excluded by the ledger-chain continuation check.
-    const allTxns = await loadAllStockTxns()
-    if (isTxnAlreadyReversed({
-      txn: targetTxn,
-      liveStock: plan.previousPart?.Stock_Qty,
-      allTxns,
-    })) {
-      return { atomicApplied: false }
-    }
 
     const expectedStock = toNumber(plan.previousPart?.Stock_Qty)
     const nextStock = toNumber(plan.payload?.Stock_Qty)
@@ -665,9 +651,11 @@ export default function StockMovement() {
     if (
       txnRowId &&
       targetTxn?.Part_ID &&
+      String(plan.partId) === String(targetTxn.Part_ID) &&
       typeof SparePartAPI.updateStockTxnAtomicDelete === 'function'
     ) {
       let res = null
+      let atomicUnavailable = false
       try {
         res = await SparePartAPI.updateStockTxnAtomicDelete({
           txnId: String(txnRowId),
@@ -682,18 +670,32 @@ export default function StockMovement() {
       } catch (err) {
         // Supabase (development fallback) has no atomic batch endpoint.
         if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        atomicUnavailable = true
       }
       if (res) {
-        if (Array.isArray(operations)) {
+        const stockApplied = res.stockApplied !== false
+        if (stockApplied && Array.isArray(operations)) {
           operations.push({
             kind: 'updatePart',
             id: plan.partId,
             previousPart: { ...(res.previousPart || plan.previousPart) },
           })
         }
-        await loadParts()
-        return { atomicApplied: true }
+        if (stockApplied) await loadParts()
+        return { atomicApplied: true, stockApplied }
       }
+      if (!atomicUnavailable) {
+        throw new Error('ไม่สามารถลบรายการเคลื่อนไหวแบบ atomic ได้ กรุณาลองใหม่')
+      }
+    }
+
+    // The legacy CAS path has no server-side orphan check, so refuse to guess
+    // when the live balance matches the row's pre-transaction balance.
+    if (isTxnReversalAmbiguous({ txn: targetTxn, liveStock: plan.previousPart?.Stock_Qty })) {
+      throw new Error(
+        'สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว ' +
+        'กรุณาตรวจสอบและปรับยอดในทะเบียนอะไหล่ก่อนลบ'
+      )
     }
 
     let previousPart = plan.previousPart
@@ -872,8 +874,10 @@ export default function StockMovement() {
       await validateReverseDeletedStockTxn(targetTxn)
       const { atomicApplied } = await reverseDeletedStockTxn(targetTxn, rollbackOps)
       // The atomic endpoint deletes the ledger row in the same batch as the
-      // stock reversal; a second client-side delete would 404/miss.
-      if (!atomicApplied) await remove(id)
+      // stock reversal; a second client-side delete would 404/miss. Reload the
+      // ledger so the removed row disappears from this tab immediately.
+      if (atomicApplied) await load()
+      else await remove(id)
       toast.success('ลบรายการสำเร็จ')
       return true
     } catch (e) {

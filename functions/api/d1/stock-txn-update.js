@@ -17,6 +17,7 @@ import {
   resolveLiveAuthUser,
 } from '../_auth.js'
 import { hasMenuWritePermission } from './stock-cas.js'
+import { detectOrphanReversal } from './stockTxnOrphan.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -41,6 +42,7 @@ export async function onRequestOptions(context) {
 function newId() {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`
 }
+
 
 async function logRealtimeEvent(db, table, action, record) {
   try {
@@ -114,10 +116,10 @@ export async function onRequestPost(context) {
   if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
   const { txnId, part, txn } = parsed.value
   const now = new Date().toISOString()
-  // Each write stamps a request-unique `updated_at`. Using only a millisecond
+  // Each write stamps a request-unique CAS token. Using only a millisecond
   // timestamp lets a same-millisecond loser match the winner's post-UPDATE row
   // in the guard below and commit its ledger patch while returning 409.
-  const updatedAtToken = `${now}_${newId()}`
+  const casToken = `${now}_${newId()}`
 
   try {
     const existingTxn = await db
@@ -141,13 +143,27 @@ export async function onRequestPost(context) {
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
     if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
 
+    if (await detectOrphanReversal(db, part.id, existingTxn, previousPart.Stock_Qty)) {
+      return jr({ data: null, error: 'รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้' }, 409)
+    }
+
+    // Prefer the dedicated Cas_Version column so `updated_at` stays a real ISO
+    // timestamp for documents/exports. Older schemas without the column fall
+    // back to the request-unique token in `updated_at`.
+    const useCasVersion = Object.prototype.hasOwnProperty.call(previousPart, 'Cas_Version')
     const partSets = ['Stock_Qty = ?', 'Status = ?']
     const partBinds = [part.nextStock, part.status]
     for (const [key, value] of Object.entries(part.fields)) {
       partSets.push(`"${key}" = ?`)
       partBinds.push(value)
     }
-    partSets.push('updated_at = ?')
+    if (useCasVersion) {
+      partSets.push('Cas_Version = ?', 'updated_at = ?')
+      partBinds.push(casToken, now)
+    } else {
+      partSets.push('updated_at = ?')
+      partBinds.push(casToken)
+    }
 
     const txnKeys = Object.keys(effectiveTxn).filter((key) => key !== 'TXN_Type')
     const txnSets = ['TXN_Type = ?', ...txnKeys.map((key) => `"${key}" = ?`)]
@@ -155,16 +171,17 @@ export async function onRequestPost(context) {
 
     const statements = [
       db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
-        .bind(...partBinds, updatedAtToken, part.id, part.expectedStock),
+        .bind(...partBinds, part.id, part.expectedStock),
       db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? RETURNING *`)
         .bind(...txnBinds, txnId, part.id),
       // Roll the whole batch back when the stock CAS lost a race.
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)
          SELECT NULL, NULL WHERE NOT EXISTS (
-           SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ? AND updated_at = ?
+           SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ?
+             AND ${useCasVersion ? 'Cas_Version' : 'updated_at'} = ?
          )`
-      ).bind(part.id, part.nextStock, updatedAtToken),
+      ).bind(part.id, part.nextStock, casToken),
       // Roll the whole batch back when the ledger row disappeared mid-edit.
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)

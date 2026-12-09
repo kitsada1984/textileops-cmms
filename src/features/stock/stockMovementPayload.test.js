@@ -5,7 +5,7 @@ import {
   resolveStockTxnTargetPart,
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
-  isTxnAlreadyReversed,
+  isTxnReversalAmbiguous,
 } from './stockMovementPayload'
 import { buildStockPayload } from './stockMovementHelpers.jsx'
 import { getStockTxnDate, toInputDateValue } from '../../utils/stockMovementMC'
@@ -272,7 +272,7 @@ describe('stockMovementPayload characterization', () => {
 })
 
 
-describe('isTxnAlreadyReversed', () => {
+describe('isTxnReversalAmbiguous', () => {
   const receive = {
     id: 'tx-receive',
     Part_ID: 'sp-1',
@@ -282,65 +282,19 @@ describe('isTxnAlreadyReversed', () => {
     Qty_Change: 5,
   }
 
-  it('treats a balance back at Qty_Before with no continuation as an orphan', () => {
-    expect(isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive] })).toBe(true)
+  it('flags live stock equal to Qty_Before as ambiguous', () => {
+    expect(isTxnReversalAmbiguous({ txn: receive, liveStock: 13 })).toBe(true)
   })
 
-  it('does not treat a legitimate RECEIVE then ISSUE net-back as an orphan', () => {
-    const issue = {
-      id: 'tx-issue',
-      Part_ID: 'sp-1',
-      TXN_Type: 'ISSUE',
-      Qty_Before: 18,
-      Qty_After: 13,
-      Qty_Change: -5,
-      created_at: '2026-12-02T00:00:00.000Z',
-    }
-    expect(
-      isTxnAlreadyReversed({
-        txn: { ...receive, created_at: '2026-12-01T00:00:00.000Z' },
-        liveStock: 13,
-        allTxns: [receive, issue],
-      })
-    ).toBe(false)
+  it('returns false when the row effect is still applied (live == Qty_After)', () => {
+    expect(isTxnReversalAmbiguous({ txn: receive, liveStock: 18 })).toBe(false)
   })
 
-  it('ignores an older row that previously visited the same balance', () => {
-    const earlier = {
-      id: 'tx-earlier',
-      Part_ID: 'sp-1',
-      Qty_Before: 18,
-      Qty_After: 13,
-      created_at: '2026-11-01T00:00:00.000Z',
-    }
-    expect(
-      isTxnAlreadyReversed({
-        txn: { ...receive, created_at: '2026-12-01T00:00:00.000Z' },
-        liveStock: 13,
-        allTxns: [earlier, { ...receive, created_at: '2026-12-01T00:00:00.000Z' }],
-      })
-    ).toBe(true)
-  })
-
-  it('returns false while stock differs from Qty_Before', () => {
-    expect(isTxnAlreadyReversed({ txn: receive, liveStock: 12, allTxns: [receive] })).toBe(false)
-  })
-
-  it('ignores continuation rows belonging to another part', () => {
-    const otherPart = {
-      id: 'tx-other',
-      Part_ID: 'sp-2',
-      Qty_Before: 18,
-      Qty_After: 18,
-    }
-    expect(
-      isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive, otherPart] })
-    ).toBe(true)
+  it('returns false for unrelated balances', () => {
+    expect(isTxnReversalAmbiguous({ txn: receive, liveStock: 12 })).toBe(false)
   })
 
   it('returns false when the row lacks before/after balances', () => {
-    expect(
-      isTxnAlreadyReversed({ txn: { id: 'tx-x', Part_ID: 'sp-1' }, liveStock: 13, allTxns: [] })
-    ).toBe(false)
+    expect(isTxnReversalAmbiguous({ txn: { id: 'tx-x' }, liveStock: 13 })).toBe(false)
   })
 })

@@ -29,7 +29,7 @@ const TXN_DEFAULTS = {
 }
 
 function makeDb({
-  parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK' }],
+  parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
   txns = [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 7, Qty_Change: 3, Qty_After: 10, created_at: '2026-12-01T00:00:00.000Z' }],
   role = 'admin',
   status = 'active',
@@ -52,25 +52,22 @@ function makeDb({
     state.txns = snap.txns
   }
 
-  function parseSetClauses(sql) {
-    return [...sql.matchAll(/"([A-Za-z_]+)" = \?/g)].map((m) => m[1])
+  function parseSetKeys(sql) {
+    const setClause = sql.match(/SET ([\s\S]*?) WHERE/)[1]
+    return setClause.split(', ').map((part) => part.split(' = ?')[0].replace(/"/g, ''))
   }
 
   function updatePart(sql, args) {
+    const setKeys = parseSetKeys(sql)
+    const values = args.slice(0, setKeys.length)
     const id = args[args.length - 2]
     const expectedStock = args[args.length - 1]
-    const updatedAt = args[args.length - 3]
-    const fields = parseSetClauses(sql)
-    const fieldValues = args.slice(2, args.length - 3)
     const row = state.parts.find((r) => String(r.id) === String(id))
     if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
       return { results: [], meta: { changes: 0 } }
     }
-    row.Stock_Qty = args[0]
-    row.Status = args[1]
-    row.updated_at = updatedAt
-    fields.forEach((key, idx) => {
-      row[key] = fieldValues[idx]
+    setKeys.forEach((key, idx) => {
+      row[key] = values[idx]
     })
     return { results: [{ ...row }], meta: { changes: 1 } }
   }
@@ -78,25 +75,27 @@ function makeDb({
   function updateTxn(sql, args) {
     const txnId = args[args.length - 2]
     const partId = args[args.length - 1]
-    const fields = ['TXN_Type', ...parseSetClauses(sql)]
+    const fields = parseSetKeys(sql)
+    const values = args.slice(0, fields.length)
     const row = state.txns.find(
       (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
     )
     if (!row) return { results: [], meta: { changes: 0 } }
     fields.forEach((key, idx) => {
-      row[key] = args[idx]
+      row[key] = values[idx]
     })
     return { results: [{ ...row }], meta: { changes: 1 } }
   }
 
   function guardFails(sql, args) {
     if (sql.includes('FROM spareparts')) {
-      const [id, nextStock, updatedAt] = args
+      const [id, nextStock, guard] = args
       const row = state.parts.find((r) => String(r.id) === String(id))
+      const column = sql.includes('Cas_Version') ? 'Cas_Version' : 'updated_at'
       return !(
         row &&
         Number(row.Stock_Qty) === Number(nextStock) &&
-        String(row.updated_at) === String(updatedAt)
+        String(row[column]) === String(guard)
       )
     }
     const [txnId, partId] = args
@@ -129,6 +128,20 @@ function makeDb({
             async first() {
               if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: permissionsJson, token_version: null }
+              }
+              if (sql.startsWith('SELECT rowid AS seq')) {
+                const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
+                return idx === -1 ? null : { seq: idx + 1 }
+              }
+              if (sql.startsWith('SELECT 1 AS found FROM stocktransactions')) {
+                const [partId, seq, qtyBefore] = args
+                const found = state.txns.some(
+                  (r, i) =>
+                    i + 1 > Number(seq) &&
+                    String(r.Part_ID) === String(partId) &&
+                    Number(r.Qty_Before) === Number(qtyBefore)
+                )
+                return found ? { found: 1 } : null
               }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 return state.txns.find((r) => String(r.id) === String(args[0])) || null
@@ -312,6 +325,83 @@ describe('stock-txn-update endpoint', () => {
     expect(state.changeLogs[1]).toEqual(
       expect.objectContaining({ table: 'stocktransactions', action: 'UPDATE', recordId: 'tx-1' })
     )
+  })
+
+  it('keeps updated_at as an ISO timestamp and stores the CAS token separately', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.parts[0].updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    expect(state.parts[0].Cas_Version).toMatch(/_/)
+    expect(state.parts[0].Cas_Version.startsWith(state.parts[0].updated_at)).toBe(true)
+  })
+
+  it('falls back to the guard token in updated_at when Cas_Version is absent', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK' }],
+    })
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.parts[0].updated_at).toMatch(/_/)
+    expect(state.parts[0].Cas_Version).toBeUndefined()
+  })
+
+  it('rejects editing a ledger row whose stock was already reversed', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 3, Qty_After: 10 }],
+    })
+    const { res } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(409)
+    expect(state.batchCalls).toHaveLength(0)
+    expect(state.parts[0].Stock_Qty).toBe(13)
+    expect(state.txns[0].Qty_After).toBe(10)
+  })
+
+  it('allows editing when a later row continues the ledger chain', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
+      ],
+    })
+    const { res, body } = await post(
+      validBody({
+        part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} },
+        txn: { TXN_Type: 'RECEIVE', Qty_Before: 13, Qty_Change: 3, Qty_After: 16, Note: 'edited' },
+      }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.data.Stock_Qty).toBe(16)
+    expect(state.txns[0].Qty_After).toBe(16)
+  })
+
+  it('ignores an older row that visited the same balance', async () => {
+    const { db } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-older', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+      ],
+    })
+    const { res } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(409)
   })
 
   it('returns 404 when the ledger row is gone', async () => {

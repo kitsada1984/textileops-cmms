@@ -86,10 +86,12 @@ vi.mock('../../api/entities', async (importOriginal) => {
           err.code = 'ATOMIC_UNSUPPORTED'
           throw err
         }
+        const stockApplied = !mockState.atomicDeleteSkipStock
         return {
-          data: { id: part.id, Stock_Qty: part.nextStock, Status: part.status },
+          data: { id: part.id, Stock_Qty: stockApplied ? part.nextStock : part.expectedStock, Status: part.status },
           previousPart: { id: part.id, Stock_Qty: part.expectedStock },
           txn: { id: 'tx-deleted' },
+          stockApplied,
         }
       }),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
@@ -113,6 +115,7 @@ describe('StockMovement characterization', () => {
     mockState.txns = null
     mockState.parts = []
     mockState.atomicDeleteUnsupported = false
+    mockState.atomicDeleteSkipStock = false
     window.print = vi.fn()
     window.confirm = vi.fn().mockReturnValue(true)
   })
@@ -167,7 +170,8 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
-  it('removes an orphaned movement row when stock was already reversed', async () => {
+  it('delegates already-reversed orphan rows to the atomic endpoint without touching stock', async () => {
+    mockState.atomicDeleteSkipStock = true
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
     ]
@@ -189,10 +193,41 @@ describe('StockMovement characterization', () => {
     fireEvent.click(await screen.findByTitle('ลบรายการ'))
 
     await waitFor(() => {
-      expect(mockState.remove).toHaveBeenCalledWith('tx-del-reversed')
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ txnId: 'tx-del-reversed' })
+      )
     })
+    expect(mockState.remove).not.toHaveBeenCalled()
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
-    expect(SparePartAPI.updateStockTxnAtomicDelete).not.toHaveBeenCalled()
+  })
+
+  it('blocks an ambiguous delete on the legacy path instead of silently skipping the reversal', async () => {
+    mockState.atomicDeleteUnsupported = true
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-del-reversed',
+        TXN_ID: 'SM-20261125-002',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        Qty_Before: 13,
+        Qty_After: 10,
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(mockState.remove).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
   it('allows deleting when stock differs because of an unrelated movement', async () => {
@@ -434,6 +469,76 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.updateStockCas.mock.calls[0][0].nextStock).toBe(7)
     expect(SparePartAPI.update).toHaveBeenCalledTimes(1)
     expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(10)
+  })
+
+  it('blocks an ambiguous edit on the legacy path instead of applying a guessed delta', async () => {
+    const unsupported = new Error('Atomic stock transaction updates require D1')
+    unsupported.code = 'ATOMIC_UNSUPPORTED'
+    SparePartAPI.updateStockTxnAtomic.mockRejectedValueOnce(unsupported)
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-ambiguous-edit',
+        TXN_ID: 'SM-20261201-009',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 13,
+        Qty_After: 18,
+        Qty_Change: 5,
+        created_date: '2026-12-01',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(await screen.findByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '8' } })
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('surfaces an atomic endpoint rejection without falling back to CAS', async () => {
+    const conflict = Object.assign(new Error('รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้'), { status: 409 })
+    SparePartAPI.updateStockTxnAtomic.mockRejectedValueOnce(conflict)
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-conflict-edit',
+        TXN_ID: 'SM-20261201-010',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 7,
+        Qty_After: 10,
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(await screen.findByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '8' } })
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith('เกิดข้อผิดพลาด', expect.stringContaining('ถูกย้อนสต็อก'))
+    })
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
   it('edits a transaction whose part moved warehouse without creating a duplicate part', async () => {

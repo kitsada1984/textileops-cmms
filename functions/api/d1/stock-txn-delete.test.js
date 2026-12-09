@@ -23,11 +23,12 @@ const TXN_DEFAULTS = {
 }
 
 function makeDb({
-  parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK' }],
+  parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 5, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
   txns = [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_Change: -5, Qty_After: 5 }],
   role = 'admin',
   status = 'active',
   permissions = {},
+  staleTxn = null,
 } = {}) {
   const state = {
     parts: parts.map((r) => ({ ...r })),
@@ -46,25 +47,22 @@ function makeDb({
     state.txns = snap.txns
   }
 
-  function parseSetClauses(sql) {
-    return [...sql.matchAll(/"([A-Za-z_]+)" = \?/g)].map((m) => m[1])
+  function parseSetKeys(sql) {
+    const setClause = sql.match(/SET ([\s\S]*?) WHERE/)[1]
+    return setClause.split(', ').map((part) => part.split(' = ?')[0].replace(/"/g, ''))
   }
 
   function updatePart(sql, args) {
+    const setKeys = parseSetKeys(sql)
+    const values = args.slice(0, setKeys.length)
     const id = args[args.length - 2]
     const expectedStock = args[args.length - 1]
-    const updatedAt = args[args.length - 3]
-    const fields = parseSetClauses(sql)
-    const fieldValues = args.slice(2, args.length - 3)
     const row = state.parts.find((r) => String(r.id) === String(id))
     if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
       return { results: [], meta: { changes: 0 } }
     }
-    row.Stock_Qty = args[0]
-    row.Status = args[1]
-    row.updated_at = updatedAt
-    fields.forEach((key, idx) => {
-      row[key] = fieldValues[idx]
+    setKeys.forEach((key, idx) => {
+      row[key] = values[idx]
     })
     return { results: [{ ...row }], meta: { changes: 1 } }
   }
@@ -81,18 +79,24 @@ function makeDb({
 
   function guardFails(sql, args) {
     if (sql.includes('FROM spareparts')) {
-      const [id, nextStock, updatedAt] = args
+      const [id, nextStock, guard] = args
       const row = state.parts.find((r) => String(r.id) === String(id))
+      const column = sql.includes('Cas_Version') ? 'Cas_Version' : 'updated_at'
       return !(
         row &&
         Number(row.Stock_Qty) === Number(nextStock) &&
-        String(row.updated_at) === String(updatedAt)
+        String(row[column]) === String(guard)
       )
     }
     const [txnId, partId] = args
-    return state.txns.some(
-      (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
-    )
+    const exists = partId === undefined
+      ? state.txns.some((r) => String(r.id) === String(txnId))
+      : state.txns.some(
+        (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
+      )
+    // Pre-delete guard aborts when the row is missing; post-delete guard aborts
+    // when it survived.
+    return sql.includes('WHERE NOT EXISTS') ? !exists : exists
   }
 
   function executeStatement(sql, args) {
@@ -120,7 +124,22 @@ function makeDb({
               if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: permissionsJson, token_version: null }
               }
+              if (sql.startsWith('SELECT rowid AS seq')) {
+                const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
+                return idx === -1 ? null : { seq: idx + 1 }
+              }
+              if (sql.startsWith('SELECT 1 AS found FROM stocktransactions')) {
+                const [partId, seq, qtyBefore] = args
+                const found = state.txns.some(
+                  (r, i) =>
+                    i + 1 > Number(seq) &&
+                    String(r.Part_ID) === String(partId) &&
+                    Number(r.Qty_Before) === Number(qtyBefore)
+                )
+                return found ? { found: 1 } : null
+              }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
+                if (staleTxn && String(staleTxn.id) === String(args[0])) return { ...staleTxn }
                 const row = state.txns.find((r) => String(r.id) === String(args[0]))
                 return row ? { ...row } : null
               }
@@ -182,8 +201,8 @@ function validBody(overrides = {}) {
     txnId: 'tx-1',
     part: {
       id: 'sp-1',
-      expectedStock: 10,
-      nextStock: 5,
+      expectedStock: 5,
+      nextStock: 10,
       status: 'IN_STOCK',
       fields: { Min_Qty: 3 },
     },
@@ -231,35 +250,48 @@ describe('stock-txn-delete endpoint', () => {
 
     expect(res.status).toBe(200)
     expect(body.error).toBeNull()
-    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.parts[0].Stock_Qty).toBe(10)
     expect(state.parts[0].Min_Qty).toBe(3)
     expect(state.txns).toHaveLength(0)
-    expect(body.previousPart.Stock_Qty).toBe(10)
+    expect(body.previousPart.Stock_Qty).toBe(5)
     expect(body.txn.id).toBe('tx-1')
+    expect(body.stockApplied).toBe(true)
   })
 
-  it('allows a stock writer (non-admin)', async () => {
+  it('denies a stock editor who lacks delete permission', async () => {
     const { db, state } = makeDb({
       role: 'technician',
       permissions: { stock: ['view', 'edit'] },
     })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', role: 'technician' })
     const { res } = await post(validBody(), db, token)
+    expect(res.status).toBe(403)
+    expect(state.batchCalls).toHaveLength(0)
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('allows a stock deleter (non-admin)', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { stock: ['view', 'delete'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', role: 'technician' })
+    const { res } = await post(validBody(), db, token)
     expect(res.status).toBe(200)
-    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.parts[0].Stock_Qty).toBe(10)
   })
 
   it('rejects a stale stock CAS and keeps the ledger row', async () => {
     const { db, state } = makeDb()
     const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 9, nextStock: 5, status: 'IN_STOCK', fields: {} } }),
+      validBody({ part: { id: 'sp-1', expectedStock: 4, nextStock: 9, status: 'IN_STOCK', fields: {} } }),
       db,
       await adminToken()
     )
 
     expect(res.status).toBe(409)
     expect(body.error).toMatch(/ถูกแก้ไขโดยผู้ใช้อื่น/)
-    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.parts[0].Stock_Qty).toBe(5)
     expect(state.txns).toHaveLength(1)
   })
 
@@ -277,11 +309,108 @@ describe('stock-txn-delete endpoint', () => {
     )
   })
 
+  it('keeps updated_at as an ISO timestamp and stores the CAS token separately', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.parts[0].updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    expect(state.parts[0].Cas_Version).toMatch(/_/)
+    expect(state.parts[0].Cas_Version.startsWith(state.parts[0].updated_at)).toBe(true)
+  })
+
+  it('falls back to the guard token in updated_at when Cas_Version is absent', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 5, Min_Qty: 2, Status: 'IN_STOCK' }],
+    })
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.parts[0].updated_at).toMatch(/_/)
+    expect(state.parts[0].Cas_Version).toBeUndefined()
+  })
+
+  it('aborts without reversing stock when the row disappears before the batch', async () => {
+    const { db, state } = makeDb({
+      txns: [],
+      staleTxn: {
+        id: 'tx-1',
+        TNX_ID: 'SM-1',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Qty_Before: 10,
+        Qty_Change: -5,
+        Qty_After: 5,
+      },
+    })
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(409)
+    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.txns).toHaveLength(0)
+  })
+
+  it('deletes an already-reversed ledger row without touching stock', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 3, Qty_After: 10 }],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.stockApplied).toBe(false)
+    expect(state.parts[0].Stock_Qty).toBe(13)
+    expect(state.txns).toHaveLength(0)
+  })
+
+  it('reverses a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
+      ],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 8, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.stockApplied).toBe(true)
+    expect(state.parts[0].Stock_Qty).toBe(8)
+    expect(state.txns.map((r) => r.id)).toEqual(['tx-2'])
+  })
+
+  it('does not treat an older coincidental balance as a continuation', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-older', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+      ],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 18, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.stockApplied).toBe(false)
+    expect(state.parts[0].Stock_Qty).toBe(13)
+  })
+
   it('returns 404 when the ledger row is gone', async () => {
     const { db, state } = makeDb({ txns: [] })
     const { res } = await post(validBody(), db, await adminToken())
     expect(res.status).toBe(404)
-    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.parts[0].Stock_Qty).toBe(5)
   })
 
   it('rejects a ledger row that belongs to another part', async () => {
@@ -290,7 +419,7 @@ describe('stock-txn-delete endpoint', () => {
     })
     const { res } = await post(validBody(), db, await adminToken())
     expect(res.status).toBe(400)
-    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.parts[0].Stock_Qty).toBe(5)
     expect(state.txns).toHaveLength(1)
   })
 })
