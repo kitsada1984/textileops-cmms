@@ -26,6 +26,7 @@ describe('horizontalScroll utility', () => {
 
   afterEach(() => {
     if (cleanup) cleanup()
+    vi.useRealTimers()
     document.body.innerHTML = ''
     vi.restoreAllMocks()
   })
@@ -142,6 +143,25 @@ describe('horizontalScroll utility', () => {
       childBtn.dispatchEvent(clickEvt)
 
       expect(buttonClicked).toBe(false)
+    })
+
+    it('clears the click-capture safety timer when unmounted after a drag', () => {
+      vi.useFakeTimers()
+      cleanup = setupDesktopHorizontalScroll(window)
+
+      childBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100 }))
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 60 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 60 }))
+
+      const removeSpy = vi.spyOn(window, 'removeEventListener')
+      cleanup()
+      cleanup = null
+      removeSpy.mockClear()
+
+      // A stale 50ms timer firing after unmount used to call removeEventListener
+      // on a torn-down window and crash the whole test run.
+      vi.runOnlyPendingTimers()
+      expect(removeSpy).not.toHaveBeenCalledWith('click', expect.any(Function), true)
     })
 
     it('allows normal click when movement is <= 5px (not a drag)', () => {

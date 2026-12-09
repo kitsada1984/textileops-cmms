@@ -111,21 +111,37 @@ export function setupDesktopHorizontalScroll(win = typeof window !== 'undefined'
     }
   }
 
+  // Capture and swallow the next click event so buttons underneath don't fire.
+  // The safety timer must be cleared on unmount and must never assume the
+  // window still exists when it fires (test teardown / hot reload).
+  let captureClickTimer = null
+  let activeCaptureClick = null
+
+  const clearCaptureClick = () => {
+    if (captureClickTimer !== null) {
+      clearTimeout(captureClickTimer)
+      captureClickTimer = null
+    }
+    if (activeCaptureClick && typeof win?.removeEventListener === 'function') {
+      win.removeEventListener('click', activeCaptureClick, true)
+    }
+    activeCaptureClick = null
+  }
+
   const handleMouseUp = () => {
     if (isDragging && activeContainer) {
       activeContainer.classList.remove('select-none')
 
-      // Capture and swallow the next click event so buttons underneath don't fire
+      clearCaptureClick()
       const captureClick = (e) => {
         e.preventDefault()
         e.stopImmediatePropagation()
-        win.removeEventListener('click', captureClick, true)
+        clearCaptureClick()
       }
+      activeCaptureClick = captureClick
       win.addEventListener('click', captureClick, true)
       // Safety timeout to clean up capture listener in case click never fires
-      setTimeout(() => {
-        win.removeEventListener('click', captureClick, true)
-      }, 50)
+      captureClickTimer = setTimeout(clearCaptureClick, 50)
     }
 
     isPointerDown = false
@@ -139,6 +155,7 @@ export function setupDesktopHorizontalScroll(win = typeof window !== 'undefined'
   win.addEventListener('mouseup', handleMouseUp)
 
   return () => {
+    clearCaptureClick()
     win.removeEventListener('wheel', handleWheel)
     win.removeEventListener('mousedown', handleMouseDown)
     win.removeEventListener('mousemove', handleMouseMove)
