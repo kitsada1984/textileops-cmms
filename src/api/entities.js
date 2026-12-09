@@ -208,6 +208,10 @@ const WORK_ORDER_UI_ONLY_FIELDS = new Set([
   'roll_no',
   'CreatedBy',
   'CancellationReason',
+  'Details',
+  'details',
+  'IsDeleted',
+  'daily_logs',
   '_rawRepairCommentMeta',
   '_originalComment',
   '_prevStatus',
@@ -262,9 +266,17 @@ export function encodeWorkOrderForDb(item = {}) {
     }
   }
 
-  if (!commentModified) return stripWorkOrderUiFields(rest)
+  if (!commentModified) {
+    return stripWorkOrderUiFields({
+      ...rest,
+      ...(rest.WO_ID || !rest.Job_ID ? {} : { WO_ID: rest.Job_ID }),
+    })
+  }
   return {
-    ...stripWorkOrderUiFields(rest),
+    ...stripWorkOrderUiFields({
+      ...rest,
+      ...(rest.WO_ID || !rest.Job_ID ? {} : { WO_ID: rest.Job_ID }),
+    }),
     ...(encodedComment !== undefined ? { Comment: encodedComment } : {}),
   }
 }

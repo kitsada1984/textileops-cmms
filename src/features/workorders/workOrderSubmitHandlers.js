@@ -223,6 +223,7 @@ export async function completeJob({
   saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders,
   allJobs = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (compSubmitting) return
   if (!compJob) return
@@ -231,9 +232,17 @@ export async function completeJob({
     return
   }
   const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
-  const latestCompJob = (Array.isArray(allJobs) && targetId
+  let latestCompJob = (Array.isArray(allJobs) && targetId
     ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
     : null) || compJob
+  if (workOrderApi?.get && targetId) {
+    try {
+      latestCompJob = (await workOrderApi.get(targetId)) || latestCompJob
+    } catch {
+      // Keep the snapshot on a transient read failure; completion must still
+      // work offline.
+    }
+  }
   if (!canUserCompleteJob(latestCompJob, user)) {
     toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(latestCompJob, user))
     return

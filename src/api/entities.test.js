@@ -528,6 +528,10 @@ describe('encodeWorkOrderForDb & decodeWorkOrderFromDb WO_META round-trip', () =
     expect(encoded).not.toHaveProperty('CompletedBy')
     expect(encoded).not.toHaveProperty('WorkingHoursDecimal')
 
+    const idFallback = encodeWorkOrderForDb({ Job_ID: 'JOB-FALLBACK-1', Status: 'OPEN' })
+    expect(idFallback.WO_ID).toBe('JOB-FALLBACK-1')
+    expect(idFallback).not.toHaveProperty('Job_ID')
+
     // Simulate D1 storing only schema columns and omitting non-schema fields (CreatedBy, WorkingDurationText, etc.)
     const decoded = decodeWorkOrderFromDb({
       id: 'd1-1',

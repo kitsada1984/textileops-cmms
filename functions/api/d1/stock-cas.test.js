@@ -200,7 +200,7 @@ describe('stock-cas endpoint', () => {
     expect(state.rows[0].Stock_Qty).toBe(10)
   })
 
-  it('denies a purchasing-only user from the generic stock CAS endpoint', async () => {
+  it('allows a purchasing writer to receive stock for an existing part', async () => {
     const { db, state } = makeDb({
       rows: [{ id: 'sp-1', Stock_Qty: 10 }],
       role: 'technician',
@@ -208,8 +208,8 @@ describe('stock-cas endpoint', () => {
     })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'technician' })
     const { res } = await post({ id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK' }, db, token)
-    expect(res.status).toBe(403)
-    expect(state.rows[0].Stock_Qty).toBe(10)
+    expect(res.status).toBe(200)
+    expect(state.rows[0].Stock_Qty).toBe(9)
   })
 
   it('allows a technician whose live permissions include spareparts edit', async () => {

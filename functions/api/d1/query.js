@@ -476,10 +476,12 @@ export function canWriteTable(role, table, action, keysOrData, filters, permissi
   const requiredMenus = WRITE_PERMISSION_BY_TABLE[normTable]
   if (requiredMenus) {
     const menus = Array.isArray(requiredMenus) ? requiredMenus : [requiredMenus]
-    const actionName = requiredPermissionAction(action)
+    const actionNames = action === 'insert' && ['stocktransactions', 'spareparts'].includes(normTable)
+      ? ['add', 'edit']
+      : [requiredPermissionAction(action)]
     const granted = permissions && typeof permissions === 'object' && menus.some((menu) => {
       const actions = permissions[menu]
-      return Array.isArray(actions) && actions.includes(actionName)
+      return Array.isArray(actions) && actionNames.some((name) => actions.includes(name))
     })
     // Missing permissions must fail closed for stock/purchasing writes; a
     // transient live-user read failure must not re-open the old any-non-viewer
@@ -1335,9 +1337,15 @@ export async function onRequestPost(context) {
   } catch (err) {
     console.error('D1 Query Error:', err)
     const message = String(err?.message || '')
+    const missingColumn = message.match(/no such column:\s*["']?([A-Za-z0-9_]+)/i)
+      || message.match(/has no column named\s*["']?([A-Za-z0-9_]+)/i)
     // Missing-column errors must reach the client schema-retry wrapper with the
     // column name intact; masking them as "Invalid request" makes every
     // work-order completion fail after the first column the local schema lacks.
+    // Only expose the column name, not the full D1 error/query.
+    if (missingColumn) {
+      return jr({ data: null, error: `no such column: ${missingColumn[1]}` }, 500)
+    }
     const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)/i.test(message)
     return jr(
       { data: null, error: isClientError ? 'Invalid request' : (message || 'เกิดข้อผิดพลาดของระบบ') },

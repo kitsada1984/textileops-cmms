@@ -273,4 +273,15 @@ describe('po-claim endpoint', () => {
     expect(state.claims[0].claimed_by).toBe('u1')
     expect(state.claims[0].claimed_at).not.toBe(old)
   })
+
+  it('denies renew when the caller lost purchasing write permission', async () => {
+    const { db, state } = makeDb({
+      claims: [{ po_id: 'po-1', claimed_at: new Date().toISOString(), claimed_by: 'u1' }],
+      role: 'technician',
+      permissions: {},
+    })
+    const { res } = await post({ poId: 'po-1', action: 'renew' }, db, await tokenFor({ uid: 'u1', role: 'technician' }))
+    expect(res.status).toBe(403)
+    expect(state.claims[0].claimed_by).toBe('u1')
+  })
 })

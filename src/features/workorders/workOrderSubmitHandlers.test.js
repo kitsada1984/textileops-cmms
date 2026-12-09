@@ -206,6 +206,45 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(encoded.Comment).toContain('<!--WO_META:')
   })
 
+  it('complete: preserves concurrent technician edits from a live work order', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = {
+      id: 'wo-complete-live',
+      WO_ID: 'JOB-COMPLETE-LIVE',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+      Tech: 'ช่างเอ',
+      StartTime: '2026-12-07T03:10:25.000Z',
+    }
+    const live = { ...snapshot, Technicians: 'ช่างเอ, ช่างบี', Tech: 'ช่างเอ, ช่างบี' }
+
+    await completeJob({
+      compSubmitting: false,
+      compJob: snapshot,
+      compEndDate: '2026-12-09',
+      compEndTime: '09:19',
+      compCalcDuration: {
+        netHoursDecimal: 1, daysText: '1 วัน', grossHoursDecimal: 47.13, grossDurationText: '47 ชม. 8 นาที',
+        offShiftHoursDecimal: 24, offShiftDurationText: '24 ชม.', sundayHoursDecimal: 0,
+        sundayDurationText: '0 ชม.', lostHoursDecimal: 0, lostDurationText: '0 นาที',
+      },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+      cylinders: [],
+      allJobs: [snapshot],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledWith(expect.objectContaining({
+      Technicians: 'ช่างเอ, ช่างบี',
+    }))
+  })
+
   it('complete: blocks unauthorized user from completing the job', async () => {
     const t = toast()
     const saveJob = vi.fn().mockResolvedValue({})

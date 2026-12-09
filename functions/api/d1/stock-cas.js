@@ -27,9 +27,9 @@ const STOCK_CAS_METADATA_FIELDS = new Set([
   'Remark',
 ])
 
-// Menus that grant stock-writing ability. PO receiving writes stock through
-// the purchasing permission on /api/d1/query, not this CAS endpoint.
-const STOCK_WRITE_MENUS = ['spareparts', 'stock']
+// Menus that grant stock-writing ability. `purchasing` is required because PO
+// receiving adjusts existing spare-part stock through this CAS endpoint.
+const STOCK_WRITE_MENUS = ['spareparts', 'stock', 'purchasing']
 const STOCK_TXN_ALLOWED_FIELDS = new Set([
   'TXN_Type',
   'Reference',
@@ -203,7 +203,7 @@ export async function onRequestPost(context) {
     return jr(
       {
         data: null,
-        error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูอะไหล่ / เคลื่อนไหวสต็อก',
+        error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูอะไหล่ / เคลื่อนไหวสต็อก / จัดซื้อ',
       },
       403
     )
