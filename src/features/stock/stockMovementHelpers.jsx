@@ -151,7 +151,7 @@ export function parseStockDateInput(dateStr) {
   return Number.isNaN(d.getTime()) ? new Date() : d
 }
 
-function appendStockMetaToNote(note = '', { category = '', mc = '', date = '' } = {}) {
+export function appendStockMetaToNote(note = '', { category = '', mc = '', date = '' } = {}) {
   const cleanNote = stripImageUrlFromNote(note)
   return [
     cleanNote,

@@ -78,6 +78,7 @@ import {
   parseStockDateInput,
   getHiddenStockCategory,
   buildStockPayload,
+  appendStockMetaToNote,
   omitKeys,
   getMissingStockColumn,
 } from './stockMovementHelpers.jsx'
@@ -384,7 +385,7 @@ export default function StockMovement() {
     }))
   }
 
-  const applyMovementToSparePart = async (payload, operations = null) => {
+  const applyMovementToSparePart = async (payload, operations = null, txnFields = null) => {
     const partCode = String(payload.Part_Code || '').trim()
     if (!partCode) throw new Error('กรุณากรอกรหัสอะไหล่')
 
@@ -411,6 +412,7 @@ export default function StockMovement() {
     })
 
     let saved
+    let txnApplied = false
     if (existing) {
       const existingId = existing.id || existing._id
       const cas = await SparePartAPI.updateStockCas({
@@ -420,6 +422,7 @@ export default function StockMovement() {
         nextStock: after,
         status: partPayload.Status,
         fields: buildChangedMetadataFields(partPayload, existing),
+        ...(txnFields ? { txn: txnFields } : {}),
         recompute: (livePart) => {
           const { after: retryAfter } = computeValidatedStockTransition({
             before: livePart?.Stock_Qty,
@@ -436,6 +439,7 @@ export default function StockMovement() {
       before = cas.expectedStock
       after = cas.nextStock
       saved = cas.data
+      txnApplied = Boolean(cas.txnApplied)
       if (Array.isArray(operations)) {
         operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart } })
       }
@@ -447,7 +451,7 @@ export default function StockMovement() {
     }
 
     await loadParts()
-    return { before, after, partId: saved?.id || saved?._id || existing?.id || null }
+    return { before, after, partId: saved?.id || saved?._id || existing?.id || null, txnApplied }
   }
 
   const commitStockEditToSpareParts = async (originalTxn, nextForm, operations = null) => {
@@ -599,8 +603,21 @@ export default function StockMovement() {
     try {
       let finalPayload = { ...form, Date: form.created_date }
       const dateObj = parseStockDateInput(form.created_date)
+      let stockTxnApplied = false
       if (!isEdit) {
-        const { before, after, partId } = await applyMovementToSparePart(form, rollbackOps)
+        const txnFields = {
+          TXN_Type: form.TXN_Type,
+          Reference: form.Reference || '',
+          Reference_Type: form.Reference_Type || 'MANUAL',
+          Note: appendStockMetaToNote(form.Note, {
+            category: getHiddenStockCategory(form),
+            mc: form.MC || '',
+            date: form.created_date,
+          }),
+          Performed_By: form.Performed_By || '',
+        }
+        const { before, after, partId, txnApplied } = await applyMovementToSparePart(form, rollbackOps, txnFields)
+        stockTxnApplied = Boolean(txnApplied)
         finalPayload = {
           ...finalPayload,
           TXN_ID: generateStockTxnId(dateObj),
@@ -639,7 +656,9 @@ export default function StockMovement() {
         }
       }
 
-      await saveStockTxnWithFallback(buildStockPayload(finalPayload))
+      if (!stockTxnApplied) {
+        await saveStockTxnWithFallback(buildStockPayload(finalPayload))
+      }
       toast.success(
         isEdit ? 'แก้ไขรายการเคลื่อนไหวสำเร็จ' : 'บันทึกเคลื่อนไหวสต๊อกสำเร็จ',
         `${finalPayload.Part_Code} (${finalPayload.TXN_Type})`
