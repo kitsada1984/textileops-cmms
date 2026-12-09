@@ -360,27 +360,39 @@ export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal,
   saveJob, toast, user, cylinders, allJobs = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!job || !canEdit) return
+  let liveJob = job
+  if (workOrderApi?.get) {
+    const liveId = job.id || job._id || job.Job_ID || job.WO_ID
+    if (liveId) {
+      try {
+        liveJob = (await workOrderApi.get(liveId)) || job
+      } catch {
+        liveJob = job
+      }
+    }
+  }
   const nextMeta = getWorkOrderStatusMeta(nextStatusCode)
-  const currentMeta = getWorkOrderStatusMeta(job.Status)
+  const currentMeta = getWorkOrderStatusMeta(liveJob.Status)
   if (nextMeta.value === currentMeta.value) return
 
   if (nextMeta.isCompleted && !currentMeta.isCompleted) {
-    if (!canUserCompleteJob(job, user)) {
-      toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(job, user))
+    if (!canUserCompleteJob(liveJob, user)) {
+      toast.warning('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice(liveJob, user))
       return
     }
-    openCompleteModal(job)
+    openCompleteModal(liveJob)
     return
   }
 
-  const lockKey = String(job.id || job._id || job.Job_ID || job.WO_ID || '')
+  const lockKey = String(liveJob.id || liveJob._id || liveJob.Job_ID || liveJob.WO_ID || '')
   if (lockKey && inFlightQuickStatus.has(lockKey)) return
   if (lockKey) inFlightQuickStatus.add(lockKey)
 
   try {
-    const existingTechs = parseAssignedTechList(job.Technicians || job.Tech || '')
+    const existingTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
     if (!currentMeta.isCompleted && nextMeta.value === 'IN_PROGRESS') {
       if (existingTechs.length === 0) {
         toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
@@ -390,7 +402,7 @@ export async function quickStatusChange({
         allJobs,
         repairRequests,
         currentJobId: lockKey,
-        currentRepairId: resolveLinkedRepairRequestId(job, repairRequests),
+        currentRepairId: resolveLinkedRepairRequestId(liveJob, repairRequests),
       })
       const busyTech = existingTechs.find((name) => availability[name]?.isBusy)
       if (busyTech) {
@@ -402,13 +414,13 @@ export async function quickStatusChange({
     }
     const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
     const isSwitchingToWaitingTech = nextMeta.value === 'WAITING_TECH'
-    const nextTechs = isSwitchingToWaitingTech ? '' : (job.Technicians || job.Tech || '')
-    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(job), nextMeta.value, {
+    const nextTechs = isSwitchingToWaitingTech ? '' : (liveJob.Technicians || liveJob.Tech || '')
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(liveJob), nextMeta.value, {
       nowIso: new Date().toISOString(),
       techNames: isSwitchingToWaitingTech ? [] : nextTechs,
     })
     const payload = {
-      ...job,
+      ...liveJob,
       ...(isReopening ? REOPEN_CLEAR_FIELDS : {}),
       ...(isSwitchingToWaitingTech ? { Technicians: '', Tech: '' } : {}),
       Status: nextMeta.value,
@@ -416,10 +428,10 @@ export async function quickStatusChange({
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     }
     await saveJob(payload)
-    toast.success(`อัปเดตสถานะเป็น "${nextMeta.label}" สำเร็จ`, job.Job_ID || job['Job ID'])
+    toast.success(`อัปเดตสถานะเป็น "${nextMeta.label}" สำเร็จ`, liveJob.Job_ID || liveJob['Job ID'])
 
     // Auto-sync status change to Monthly PM Schedule
-    if (String(payload.JobType || job?.JobType || '').toUpperCase() === 'PM') {
+    if (String(payload.JobType || liveJob.JobType || '').toUpperCase() === 'PM') {
       syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
         console.warn('[WorkOrders] Failed to sync status change to monthly schedule:', e)
       })

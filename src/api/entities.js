@@ -1,7 +1,7 @@
 import { createEntityClient } from './supabaseClient'
 import { db, getActiveDbProvider } from './dbClient'
 import { getAuthToken } from './d1Client'
-import { toNumber } from '../utils/inventory'
+import { toNumber, buildStockTxnRecord } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
@@ -711,13 +711,30 @@ async function updateSparePartStockCas(options = {}) {
       Stock_Qty: nextStock,
       Status: status,
     })
+    if (txn) {
+      // Dev/Supabase fallback has no atomic batch: write the ledger row right
+      // after the stock update so callers that passed `txn` still get a row.
+      const payload = buildStockTxnRecord({
+        txnType: txn.TXN_Type,
+        part: saved || partSnapshot || {},
+        partId: id,
+        qtyBefore: expectedStock,
+        qtyChange: nextStock - expectedStock,
+        qtyAfter: nextStock,
+        reference: txn.Reference,
+        referenceType: txn.Reference_Type,
+        performedBy: txn.Performed_By,
+        note: txn.Note,
+      })
+      await StockTxnAPI.create(payload)
+    }
     return {
       data: saved,
       previousPart: { ...(partSnapshot || saved || { id }), id, Stock_Qty: expectedStock },
       expectedStock,
       nextStock,
       retried: false,
-      txnApplied: false,
+      txnApplied: Boolean(txn),
     }
   }
 

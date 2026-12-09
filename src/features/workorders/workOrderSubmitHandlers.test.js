@@ -347,6 +347,31 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(resolveLinkedRepairRequestId(job, [linked])).toBe('RR-1')
   })
 
+  it('quickStatusChange: preserves concurrent technician edits from a live work order', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = { id: 'wo-live-1', Job_ID: 'JOB-LIVE-1', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ' }
+    const live = { ...snapshot, Technicians: 'ช่างเอ, ช่างบี' }
+
+    await quickStatusChange({
+      job: snapshot,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [live],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledWith(expect.objectContaining({
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ, ช่างบี',
+    }))
+  })
+
   it('quickStatusChange: an unrelated busy repair request still blocks the technician', async () => {
     const t = toast()
     const saveJob = vi.fn().mockResolvedValue({})
