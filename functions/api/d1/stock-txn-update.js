@@ -146,8 +146,12 @@ export async function onRequestPost(context) {
     // the row may have been reversed by a crashed legacy delete, or later
     // movements may simply have returned the balance. Without an explicit
     // historical marker the server refuses to guess.
-    const recordedBefore = Number(existingTxn.Qty_Before)
-    const recordedAfter = Number(existingTxn.Qty_After)
+    const rawBefore = existingTxn.Qty_Before
+    const rawAfter = existingTxn.Qty_After
+    const recordedBefore = rawBefore === null || rawBefore === undefined || rawBefore === ''
+      ? NaN : Number(rawBefore)
+    const recordedAfter = rawAfter === null || rawAfter === undefined || rawAfter === ''
+      ? NaN : Number(rawAfter)
     const liveStock = Number(previousPart.Stock_Qty)
     if (
       Number.isFinite(recordedBefore) &&

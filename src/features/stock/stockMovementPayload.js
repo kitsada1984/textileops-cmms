@@ -252,8 +252,12 @@ export function planStockTxnDeleteReversal({ txn, allParts, getStatus }) {
  * rowid-based check instead.
  */
 export function isTxnReversalAmbiguous({ txn, liveStock } = {}) {
-  const recordedBefore = Number(txn?.Qty_Before)
-  const recordedAfter = Number(txn?.Qty_After)
+  const rawBefore = txn?.Qty_Before
+  const rawAfter = txn?.Qty_After
+  if (rawBefore === null || rawBefore === undefined || rawBefore === '') return false
+  if (rawAfter === null || rawAfter === undefined || rawAfter === '') return false
+  const recordedBefore = Number(rawBefore)
+  const recordedAfter = Number(rawAfter)
   if (!Number.isFinite(recordedBefore) || !Number.isFinite(recordedAfter)) return false
   const live = toNumber(liveStock)
   return live === recordedBefore && live !== recordedAfter
@@ -266,7 +270,9 @@ export function isTxnReversalAmbiguous({ txn, liveStock } = {}) {
  * The UI asks the user which action to take instead of guessing.
  */
 export function isTxnDeleteBalanceAmbiguous({ txn, liveStock } = {}) {
-  const recordedAfter = Number(txn?.Qty_After)
+  const rawAfter = txn?.Qty_After
+  if (rawAfter === null || rawAfter === undefined || rawAfter === '') return false
+  const recordedAfter = Number(rawAfter)
   if (!Number.isFinite(recordedAfter)) return false
   return toNumber(liveStock) !== recordedAfter
 }

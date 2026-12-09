@@ -985,6 +985,7 @@ async function updateStockTxnAtomic(options = {}) {
   if (!res.ok || !body?.data) {
     const err = new Error(body?.error || `Atomic stock update failed (${res.status})`)
     err.status = res.status
+    if (body?.code) err.code = body.code
     throw err
   }
   return body

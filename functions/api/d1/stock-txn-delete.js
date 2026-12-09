@@ -132,7 +132,9 @@ export async function onRequestPost(context) {
     // ambiguous: the row may still be applied (later movements changed stock)
     // or may already have been reversed by a crashed legacy delete. Only an
     // explicit user choice ('skip' or 'reverse') may proceed.
-    const recordedAfter = Number(existingTxn.Qty_After)
+    const rawAfter = existingTxn.Qty_After
+    const recordedAfter = rawAfter === null || rawAfter === undefined || rawAfter === ''
+      ? NaN : Number(rawAfter)
     const liveStock = Number(previousPart.Stock_Qty)
     const ambiguous = Number.isFinite(recordedAfter) && liveStock !== recordedAfter
 

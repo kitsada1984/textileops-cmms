@@ -670,7 +670,12 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.create).not.toHaveBeenCalled()
   })
 
-  it('edits a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {
+  it('blocks an edit the server flags as an ambiguous already-reversed row', async () => {
+    const conflict = Object.assign(
+      new Error('สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว กรุณาตรวจสอบก่อนแก้ไข'),
+      { status: 409, code: 'AMBIGUOUS_REVERSAL' }
+    )
+    SparePartAPI.updateStockTxnAtomic.mockRejectedValueOnce(conflict)
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
     ]
@@ -712,14 +717,12 @@ describe('StockMovement characterization', () => {
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalledWith(
-        expect.objectContaining({
-          txnId: 'tx-receive-edit',
-          part: expect.objectContaining({ id: 'sp-1', expectedStock: 13, nextStock: 16 }),
-        })
-      )
+      expect(mockToast.error).toHaveBeenCalled()
     })
-    expect(mockToast.error).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalledWith(
+      expect.objectContaining({ txnId: 'tx-receive-edit' })
+    )
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
   it('falls back to CAS and the ledger save when the atomic endpoint is unavailable', async () => {

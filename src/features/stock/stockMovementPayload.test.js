@@ -297,6 +297,8 @@ describe('isTxnReversalAmbiguous', () => {
 
   it('returns false when the row lacks before/after balances', () => {
     expect(isTxnReversalAmbiguous({ txn: { id: 'tx-x' }, liveStock: 13 })).toBe(false)
+    expect(isTxnReversalAmbiguous({ txn: { Qty_Before: null, Qty_After: 10 }, liveStock: 0 })).toBe(false)
+    expect(isTxnReversalAmbiguous({ txn: { Qty_Before: 0, Qty_After: '' }, liveStock: 0 })).toBe(false)
   })
 })
 
@@ -315,7 +317,9 @@ describe('isTxnDeleteBalanceAmbiguous', () => {
     expect(isTxnDeleteBalanceAmbiguous({ txn, liveStock: 13 })).toBe(true)
   })
 
-  it('is not ambiguous when Qty_After is missing', () => {
+  it('is not ambiguous when Qty_After is missing or empty', () => {
     expect(isTxnDeleteBalanceAmbiguous({ txn: { Qty_Before: 13 }, liveStock: 13 })).toBe(false)
+    expect(isTxnDeleteBalanceAmbiguous({ txn: { Qty_After: null }, liveStock: 13 })).toBe(false)
+    expect(isTxnDeleteBalanceAmbiguous({ txn: { Qty_After: '' }, liveStock: 13 })).toBe(false)
   })
 })

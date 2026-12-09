@@ -374,6 +374,17 @@ describe('stock-txn-update endpoint', () => {
     expect(state.txns[0].Qty_After).toBe(16)
   })
 
+  it('does not treat null before/after balances as zero', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: null, Qty_After: null, Qty_Change: 2 }],
+    })
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.parts[0].Stock_Qty).toBe(12)
+  })
+
   it('returns 404 when the ledger row is gone', async () => {
     const { db, state } = makeDb({ txns: [] })
     const { res } = await post(validBody(), db, await adminToken())
