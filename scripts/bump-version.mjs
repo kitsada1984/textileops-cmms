@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { syncManualVersion } from './versionTargets.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -58,13 +59,14 @@ console.log(`  ✓ Updated public/sw.js: CACHE_NAME = 'textileops-${targetVersio
 // 4. Update public/manual/index.html (if present)
 const manualHtmlPath = path.join(rootDir, 'public', 'manual', 'index.html')
 if (fs.existsSync(manualHtmlPath)) {
-  let manualContent = fs.readFileSync(manualHtmlPath, 'utf8')
-  manualContent = manualContent.replace(
-    /v\d+\.\d+\.\d+ \(Latest Enterprise Build\)/,
-    `${targetVersionWithV} (Latest Enterprise Build)`
-  )
-  fs.writeFileSync(manualHtmlPath, manualContent, 'utf8')
-  console.log(`  ✓ Updated public/manual/index.html: ${targetVersionWithV}`)
+  const manualContent = fs.readFileSync(manualHtmlPath, 'utf8')
+  const synced = syncManualVersion(manualContent, targetVersionWithV)
+  if (!synced.updated) {
+    console.warn('  ! public/manual/index.html has no "(Latest Enterprise Build)" version marker to update')
+  } else {
+    fs.writeFileSync(manualHtmlPath, synced.html, 'utf8')
+    console.log(`  ✓ Updated public/manual/index.html: ${targetVersionWithV}`)
+  }
 }
 
 console.log(`\n🎉 Version successfully synchronized across all Release Protocol targets: ${targetVersionWithV}`)
