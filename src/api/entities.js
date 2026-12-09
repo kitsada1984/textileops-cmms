@@ -964,9 +964,36 @@ async function renewPurchaseOrderReceive(poId) {
   return { renewed: Boolean(body?.data?.renewed), supported: true }
 }
 
+async function updateStockTxnAtomic(options = {}) {
+  // Supabase is a development-only fallback and has no atomic batch, so the
+  // caller must keep using the legacy CAS + ledger sequence there.
+  if (getActiveDbProvider() !== 'd1') {
+    const err = new Error('Atomic stock transaction updates require D1')
+    err.code = 'ATOMIC_UNSUPPORTED'
+    throw err
+  }
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch('/api/d1/stock-txn-update', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options),
+  })
+  let body = null
+  try { body = await res.json() } catch {}
+  if (!res.ok || !body?.data) {
+    const err = new Error(body?.error || `Atomic stock update failed (${res.status})`)
+    err.status = res.status
+    throw err
+  }
+  return body
+}
+
 export const SparePartAPI = {
   ...createEntityClient('spareparts'),
   updateStockCas: updateSparePartStockCas,
+  updateStockTxnAtomic,
 }
 export const AuditLogAPI        = createEntityClient('auditlogs')
 export const PurchaseOrderAPI   = {

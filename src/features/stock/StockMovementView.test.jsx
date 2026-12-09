@@ -74,6 +74,11 @@ vi.mock('../../api/entities', async (importOriginal) => {
           retried: false,
         })
       ),
+      updateStockTxnAtomic: vi.fn().mockImplementation(({ part, txn }) => Promise.resolve({
+        data: { id: part.id, Stock_Qty: part.nextStock, Status: part.status },
+        previousPart: { id: part.id, Stock_Qty: part.expectedStock },
+        txn: { ...txn },
+      })),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
     },
   }
@@ -396,7 +401,7 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.update).not.toHaveBeenCalled()
   })
 
-  it('edits transaction quantity through the atomic stock CAS helper', async () => {
+  it('edits transaction quantity and stock through one atomic endpoint', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
     ]
@@ -409,6 +414,8 @@ describe('StockMovement characterization', () => {
         Part_Code: 'SP-001',
         Part_Name_EN: 'Bearing 6204',
         Location_Store: 'Store',
+        Qty_Before: 7,
+        Qty_After: 10,
         Qty_Change: 3,
         created_date: '2026-12-01',
       },
@@ -422,18 +429,58 @@ describe('StockMovement characterization', () => {
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+      expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: 'sp-1',
-          expectedStock: 10,
-          nextStock: 12,
-          status: 'IN_STOCK',
+          txnId: 'tx-qty',
+          part: expect.objectContaining({
+            id: 'sp-1',
+            expectedStock: 10,
+            nextStock: 12,
+            status: 'IN_STOCK',
+          }),
         })
       )
-      expect(mockState.save).toHaveBeenCalled()
     })
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(mockState.save).not.toHaveBeenCalled()
     expect(SparePartAPI.update).not.toHaveBeenCalled()
     expect(SparePartAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('falls back to CAS and the ledger save when the atomic endpoint is unavailable', async () => {
+    const unsupported = new Error('Atomic stock transaction updates require D1')
+    unsupported.code = 'ATOMIC_UNSUPPORTED'
+    SparePartAPI.updateStockTxnAtomic.mockRejectedValueOnce(unsupported)
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-fallback',
+        TXN_ID: 'SM-20261201-003',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 7,
+        Qty_After: 10,
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(await screen.findByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '5' } })
+
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalled()
+      expect(mockState.save).toHaveBeenCalled()
+    })
   })
 
   it('aborts deletion and keeps the ledger row when its target part cannot be found', async () => {

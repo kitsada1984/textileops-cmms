@@ -112,6 +112,24 @@ const STOCK_CAS_METADATA_KEYS = [
   'Remark',
 ]
 
+// Ledger columns accepted by the atomic D1 edit endpoint. D1 stores
+// `created_at`; the Supabase-era `created_date` column does not exist there.
+const ATOMIC_TXN_FIELDS = [
+  'TXN_Type',
+  'Part_Code',
+  'Part_Name_EN',
+  'Unit',
+  'Unit_Price',
+  'Reference',
+  'Reference_Type',
+  'Location_Store',
+  'Performed_By',
+  'Qty_Before',
+  'Qty_Change',
+  'Qty_After',
+  'Note',
+]
+
 function buildChangedMetadataFields(next, previous) {
   const fields = {}
   for (const key of STOCK_CAS_METADATA_KEYS) {
@@ -471,6 +489,68 @@ export default function StockMovement() {
 
     let appliedBefore = plan.before
     let appliedAfter = plan.after
+    let atomicApplied = false
+
+    const txnRowId = originalTxn?.id || originalTxn?._id
+    if (
+      plan.partUpdates.length === 1 &&
+      !plan.partCreate &&
+      txnRowId &&
+      String(plan.partUpdates[0]?.id) === String(originalTxn?.Part_ID) &&
+      typeof SparePartAPI.updateStockTxnAtomic === 'function'
+    ) {
+      const upd = plan.partUpdates[0]
+      const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
+      const expectedStock = upd.expectedStock !== undefined
+        ? toNumber(upd.expectedStock)
+        : toNumber(prevPart?.Stock_Qty)
+      const nextStock = toNumber(upd.payload?.Stock_Qty)
+      const fullTxn = buildStockPayload({
+        ...nextForm,
+        Qty_Before: plan.before,
+        Qty_After: plan.after,
+        Date: nextForm?.created_date || nextForm?.Date,
+      })
+      const txnPatch = {}
+      for (const key of ATOMIC_TXN_FIELDS) {
+        if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+      }
+      let res = null
+      try {
+        res = await SparePartAPI.updateStockTxnAtomic({
+          txnId: String(txnRowId),
+          part: {
+            id: upd.id,
+            expectedStock,
+            nextStock,
+            status: upd.payload?.Status || getPartStockStatus(nextStock, prevPart?.Min_Qty),
+            fields: buildChangedMetadataFields(upd.payload, prevPart),
+          },
+          txn: txnPatch,
+        })
+      } catch (err) {
+        // Supabase (development fallback) has no atomic batch endpoint.
+        if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+      }
+      if (res) {
+        atomicApplied = true
+        if (Array.isArray(operations)) {
+          operations.push({
+            kind: 'updatePart',
+            id: upd.id,
+            previousPart: { ...(res.previousPart || prevPart || upd.payload) },
+          })
+        }
+        await loadParts()
+        return {
+          before: plan.before,
+          after: plan.after,
+          partId: plan.partId,
+          atomicApplied,
+        }
+      }
+    }
+
     for (const upd of plan.partUpdates) {
       const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
       const expectedStock = upd.expectedStock !== undefined
@@ -524,6 +604,7 @@ export default function StockMovement() {
       before: appliedBefore,
       after: appliedAfter,
       partId: resolvedPartId ?? originalTxn.Part_ID ?? null,
+      atomicApplied: false,
     }
   }
 
@@ -671,7 +752,8 @@ export default function StockMovement() {
           await load()
           return
         }
-        const { before, after, partId } = await commitStockEditToSpareParts(originalTxn, form, rollbackOps)
+        const { before, after, partId, atomicApplied } = await commitStockEditToSpareParts(originalTxn, form, rollbackOps)
+        stockTxnApplied = Boolean(atomicApplied)
         finalPayload = {
           ...finalPayload,
           Part_ID: partId,

@@ -1,0 +1,189 @@
+// functions/api/d1/stock-txn-update.js
+// Cloudflare Pages Function: atomically update a sparepart balance and its
+// StockTxn ledger row in one D1 batch. Used by StockMovement edits so a crash
+// cannot leave stock and the ledger out of sync.
+//
+// D1 `batch()` runs as one transaction: if any statement fails the whole batch
+// is rolled back. SQLite has no "abort" statement, so the last two statements
+// are conditional inserts into the existing `_d1_change_log` table that bind
+// NULL into NOT NULL columns. They only insert when the stock CAS or the txn
+// update matched nothing, which rolls everything back and surfaces a 409.
+
+import {
+  corsHeaders,
+  jsonResponse,
+  verifyAuthToken,
+  getBearerToken,
+  resolveLiveAuthUser,
+} from '../_auth.js'
+import { hasMenuWritePermission } from './stock-cas.js'
+
+const MAX_ID_LENGTH = 200
+const PART_FIELDS = new Set([
+  'Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price',
+  'Location_Store', 'Min_Qty', 'Supplier', 'Remark',
+])
+// Columns that exist on the D1 `stocktransactions` table. `created_date` is a
+// Supabase-era field and is intentionally absent; D1 stores `created_at`.
+const TXN_FIELDS = new Set([
+  'TXN_Type', 'Part_Code', 'Part_Name_EN', 'Unit', 'Unit_Price',
+  'Reference', 'Reference_Type', 'Location_Store', 'Performed_By',
+  'Qty_Before', 'Qty_Change', 'Qty_After', 'Note',
+])
+const WRITE_MENUS = ['stock', 'spareparts', 'purchasing']
+
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
+}
+
+function newId() {
+  return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`
+}
+
+function parseBody(body = {}) {
+  const txnId = String(body?.txnId || '').trim()
+  if (!txnId || txnId.length > MAX_ID_LENGTH) return { error: 'txnId is required' }
+  const part = body?.part && typeof body.part === 'object' && !Array.isArray(body.part) ? body.part : null
+  if (!part) return { error: 'part is required' }
+  const id = String(part.id || '').trim()
+  const expectedStock = Number(part.expectedStock)
+  const nextStock = Number(part.nextStock)
+  const status = String(part.status || '').trim()
+  if (!id || id.length > MAX_ID_LENGTH) return { error: 'part.id is required' }
+  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
+    return { error: 'part stock values must be finite and non-negative' }
+  }
+  if (!status || status.length > 50) return { error: 'part.status is required' }
+
+  const fields = {}
+  if (part.fields !== undefined && part.fields !== null) {
+    if (typeof part.fields !== 'object' || Array.isArray(part.fields)) return { error: 'part.fields must be an object' }
+    for (const [key, value] of Object.entries(part.fields)) {
+      if (!PART_FIELDS.has(key)) return { error: `Field not allowed: ${key}` }
+      if (value !== null && typeof value === 'object') return { error: `Field value must be a primitive: ${key}` }
+      fields[key] = value
+    }
+  }
+
+  const txnInput = body?.txn && typeof body.txn === 'object' && !Array.isArray(body.txn) ? body.txn : null
+  if (!txnInput) return { error: 'txn is required' }
+  const txn = {}
+  for (const [key, value] of Object.entries(txnInput)) {
+    if (!TXN_FIELDS.has(key)) return { error: `Field not allowed in txn: ${key}` }
+    if (value !== null && typeof value === 'object') return { error: `Field value must be a primitive in txn: ${key}` }
+    txn[key] = value
+  }
+  if (!txn.TXN_Type) return { error: 'txn.TXN_Type is required' }
+
+  return { value: { txnId, part: { id, expectedStock, nextStock, status, fields }, txn } }
+}
+
+export async function onRequestPost(context) {
+  const { request, env } = context
+  const db = env?.DB || env?.textileops_db
+  const jr = (data, status) => jsonResponse(data, status, request)
+  if (!db) return jr({ data: null, error: 'D1 Database binding (DB) not configured' }, 500)
+
+  let body
+  try {
+    body = await request.json()
+  } catch (err) {
+    return jr({ data: null, error: 'Invalid JSON body: ' + err.message }, 400)
+  }
+
+  const auth = await resolveLiveAuthUser(db, await verifyAuthToken(env, getBearerToken(request)))
+  if (!auth || auth._inactive) return jr({ data: null, error: 'Unauthorized: missing, invalid, or inactive token' }, 401)
+  if (auth.role === 'viewer') return jr({ data: null, error: 'Forbidden: view-only account' }, 403)
+  if (!hasMenuWritePermission(auth, WRITE_MENUS)) {
+    return jr({ data: null, error: 'Forbidden: stock write permission required' }, 403)
+  }
+
+  const parsed = parseBody(body)
+  if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
+  const { txnId, part, txn } = parsed.value
+  const now = new Date().toISOString()
+
+  try {
+    const existingTxn = await db
+      .prepare('SELECT id, Part_ID, TXN_ID FROM stocktransactions WHERE id = ?')
+      .bind(txnId)
+      .first()
+    if (!existingTxn) return jr({ data: null, error: `ไม่พบรายการเคลื่อนไหว ${txnId}` }, 404)
+    if (String(existingTxn.Part_ID || '') !== String(part.id)) {
+      return jr({ data: null, error: 'รายการเคลื่อนไหวไม่ได้ผูกกับอะไหล่นี้' }, 400)
+    }
+
+    const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
+    if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
+
+    const partSets = ['Stock_Qty = ?', 'Status = ?']
+    const partBinds = [part.nextStock, part.status]
+    for (const [key, value] of Object.entries(part.fields)) {
+      partSets.push(`"${key}" = ?`)
+      partBinds.push(value)
+    }
+    partSets.push('updated_at = ?')
+
+    const txnKeys = Object.keys(txn).filter((key) => key !== 'TXN_Type')
+    const txnSets = ['TXN_Type = ?', ...txnKeys.map((key) => `"${key}" = ?`)]
+    const txnBinds = [txn.TXN_Type, ...txnKeys.map((key) => txn[key])]
+
+    const statements = [
+      db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
+        .bind(...partBinds, now, part.id, part.expectedStock),
+      db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? RETURNING *`)
+        .bind(...txnBinds, txnId, part.id),
+      // Roll the whole batch back when the stock CAS lost a race.
+      db.prepare(
+        `INSERT INTO _d1_change_log (table_name, action)
+         SELECT NULL, NULL WHERE NOT EXISTS (
+           SELECT 1 FROM spareparts WHERE id = ? AND Stock_Qty = ? AND updated_at = ?
+         )`
+      ).bind(part.id, part.nextStock, now),
+      // Roll the whole batch back when the ledger row disappeared mid-edit.
+      db.prepare(
+        `INSERT INTO _d1_change_log (table_name, action)
+         SELECT NULL, NULL WHERE NOT EXISTS (
+           SELECT 1 FROM stocktransactions WHERE id = ? AND Part_ID = ?
+         )`
+      ).bind(txnId, part.id),
+    ]
+
+    let batchResults
+    try {
+      batchResults = await db.batch(statements)
+    } catch (err) {
+      if (/NOT NULL constraint failed: _d1_change_log/i.test(String(err?.message || ''))) {
+        return jr({ data: null, error: 'สต็อกหรือรายการถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง' }, 409)
+      }
+      throw err
+    }
+
+    const updatedPart = batchResults?.[0]?.results?.[0] || null
+    const updatedTxn = batchResults?.[1]?.results?.[0] || null
+    if (!updatedPart || !updatedTxn) {
+      return jr({ data: null, error: 'สต็อกหรือรายการถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง' }, 409)
+    }
+
+    // Audit in a separate best-effort write; the stock+ledger batch is already
+    // committed atomically above.
+    try {
+      await db.prepare(
+        `INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
+         VALUES (?, 'STOCK', 'UPDATE_TXN', ?, 'TXN', ?, ?, ?, ?, ?)`
+      ).bind(
+        newId(),
+        String(txnId),
+        JSON.stringify({ stockBefore: part.expectedStock }),
+        JSON.stringify({ stockAfter: part.nextStock }),
+        String(auth.username || auth.full_name || auth.uid || 'system'),
+        'แก้ไขรายการเคลื่อนไหวและสต็อกแบบ atomic',
+        now
+      ).run()
+    } catch {}
+
+    return jr({ data: updatedPart, previousPart, txn: updatedTxn, error: null }, 200)
+  } catch (err) {
+    return jr({ data: null, error: err?.message || 'Atomic stock txn update failed' }, 500)
+  }
+}
