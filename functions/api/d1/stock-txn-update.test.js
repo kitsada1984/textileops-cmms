@@ -129,17 +129,6 @@ function makeDb({
               if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: permissionsJson, token_version: null }
               }
-              if (sql.startsWith('SELECT rowid AS seq')) {
-                const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
-                return idx === -1 ? null : { seq: idx + 1 }
-              }
-              if (sql.startsWith('SELECT Qty_Before FROM stocktransactions')) {
-                const [partId, seq] = args
-                const next = state.txns.find(
-                  (r, i) => i + 1 > Number(seq) && String(r.Part_ID) === String(partId)
-                )
-                return next ? { Qty_Before: next.Qty_Before } : null
-              }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 return state.txns.find((r) => String(r.id) === String(args[0])) || null
               }
@@ -345,54 +334,36 @@ describe('stock-txn-update endpoint', () => {
     expect(state.parts[0].Cas_Version).toBeUndefined()
   })
 
-  it('rejects editing a ledger row whose stock was already reversed', async () => {
+  it('rejects editing when live stock equals the row pre-transaction balance', async () => {
     const { db, state } = makeDb({
       parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
       txns: [{ id: 'tx-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 3, Qty_After: 10 }],
     })
-    const { res } = await post(
+    const { res, body } = await post(
       validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} } }),
       db,
       await adminToken()
     )
 
     expect(res.status).toBe(409)
+    expect(body.code).toBe('AMBIGUOUS_REVERSAL')
     expect(state.batchCalls).toHaveLength(0)
     expect(state.parts[0].Stock_Qty).toBe(13)
     expect(state.txns[0].Qty_After).toBe(10)
   })
 
-  it('rejects editing an orphan whose chain broke before a later movement', async () => {
+  it('allows editing after a previous edit changed the row balances', async () => {
     const { db, state } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 11, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 14, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
       txns: [
-        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
-        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: -2, Qty_After: 11 },
-      ],
-    })
-    const { res } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 11, nextStock: 14, status: 'IN_STOCK', fields: {} } }),
-      db,
-      await adminToken()
-    )
-
-    expect(res.status).toBe(409)
-    expect(state.batchCalls).toHaveLength(0)
-    expect(state.parts[0].Stock_Qty).toBe(11)
-  })
-
-  it('allows editing when a later row continues the ledger chain', async () => {
-    const { db, state } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
-      txns: [
-        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
-        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 8, Qty_Change: 6, Qty_After: 14 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 15, Qty_Change: -2, Qty_After: 13 },
       ],
     })
     const { res, body } = await post(
       validBody({
-        part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} },
-        txn: { TXN_Type: 'RECEIVE', Qty_Before: 13, Qty_Change: 3, Qty_After: 16, Note: 'edited' },
+        part: { id: 'sp-1', expectedStock: 14, nextStock: 16, status: 'IN_STOCK', fields: {} },
+        txn: { TXN_Type: 'RECEIVE', Qty_Before: 8, Qty_Change: 8, Qty_After: 16, Note: 'edited again' },
       }),
       db,
       await adminToken()
@@ -401,23 +372,6 @@ describe('stock-txn-update endpoint', () => {
     expect(res.status).toBe(200)
     expect(body.data.Stock_Qty).toBe(16)
     expect(state.txns[0].Qty_After).toBe(16)
-  })
-
-  it('ignores an older row that visited the same balance', async () => {
-    const { db } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
-      txns: [
-        { id: 'tx-older', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
-        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
-      ],
-    })
-    const { res } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} } }),
-      db,
-      await adminToken()
-    )
-
-    expect(res.status).toBe(409)
   })
 
   it('returns 404 when the ledger row is gone', async () => {

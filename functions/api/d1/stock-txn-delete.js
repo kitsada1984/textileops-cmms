@@ -15,7 +15,6 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
-import { detectOrphanReversal } from './stockTxnOrphan.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -82,7 +81,12 @@ function parseBody(body = {}) {
     }
   }
 
-  return { value: { txnId, part: { id, expectedStock, nextStock, status, fields } } }
+  const mode = body?.mode === 'skip' || body?.mode === 'reverse' ? body.mode : null
+  if (body?.mode !== undefined && body?.mode !== null && mode === null) {
+    return { error: 'mode must be "skip" or "reverse"' }
+  }
+
+  return { value: { txnId, mode, part: { id, expectedStock, nextStock, status, fields } } }
 }
 
 export async function onRequestPost(context) {
@@ -107,7 +111,7 @@ export async function onRequestPost(context) {
 
   const parsed = parseBody(body)
   if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
-  const { txnId, part } = parsed.value
+  const { txnId, mode, part } = parsed.value
   const now = new Date().toISOString()
   const casToken = `${now}_${newId()}`
 
@@ -124,15 +128,29 @@ export async function onRequestPost(context) {
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
     if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
 
-    // A row whose stock effect was already reversed by a crashed delete must be
-    // removed without touching stock again. Real insert order (rowid) decides
-    // whether a continuation row exists; user-editable dates are ignored.
-    const skipStock = await detectOrphanReversal(
-      db,
-      part.id,
-      existingTxn,
-      previousPart.Stock_Qty
-    )
+    // A live balance that differs from the row's post-transaction balance is
+    // ambiguous: the row may still be applied (later movements changed stock)
+    // or may already have been reversed by a crashed legacy delete. Only an
+    // explicit user choice ('skip' or 'reverse') may proceed.
+    const recordedAfter = Number(existingTxn.Qty_After)
+    const liveStock = Number(previousPart.Stock_Qty)
+    const ambiguous = Number.isFinite(recordedAfter) && liveStock !== recordedAfter
+
+    if (mode === 'skip' && !ambiguous) {
+      return jr({
+        data: null,
+        error: 'ข้ามการปรับสต็อกได้เฉพาะรายการที่ยอดกำกวมเท่านั้น',
+      }, 400)
+    }
+    if (ambiguous && mode === null) {
+      return jr({
+        data: null,
+        code: 'AMBIGUOUS_REVERSAL',
+        error: 'สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว กรุณาเลือกวิธีดำเนินการ',
+      }, 409)
+    }
+
+    const skipStock = mode === 'skip'
     if (!skipStock && part.nextStock < 0) {
       const required = part.expectedStock - part.nextStock
       return jr({

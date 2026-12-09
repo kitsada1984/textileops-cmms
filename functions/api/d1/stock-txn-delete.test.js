@@ -124,17 +124,6 @@ function makeDb({
               if (sql.startsWith('SELECT role, status, permissions')) {
                 return { role, status, permissions: permissionsJson, token_version: null }
               }
-              if (sql.startsWith('SELECT rowid AS seq')) {
-                const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
-                return idx === -1 ? null : { seq: idx + 1 }
-              }
-              if (sql.startsWith('SELECT Qty_Before FROM stocktransactions')) {
-                const [partId, seq] = args
-                const next = state.txns.find(
-                  (r, i) => i + 1 > Number(seq) && String(r.Part_ID) === String(partId)
-                )
-                return next ? { Qty_Before: next.Qty_Before } : null
-              }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 if (staleTxn && String(staleTxn.id) === String(args[0])) return { ...staleTxn }
                 const row = state.txns.find((r) => String(r.id) === String(args[0]))
@@ -347,7 +336,7 @@ describe('stock-txn-delete endpoint', () => {
     expect(state.txns).toHaveLength(0)
   })
 
-  it('deletes an already-reversed ledger row without touching stock', async () => {
+  it('refuses an ambiguous balance unless the client chooses a mode', async () => {
     const { db, state } = makeDb({
       parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
       txns: [{ id: 'tx-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 3, Qty_After: 10 }],
@@ -358,19 +347,42 @@ describe('stock-txn-delete endpoint', () => {
       await adminToken()
     )
 
+    expect(res.status).toBe(409)
+    expect(body.code).toBe('AMBIGUOUS_REVERSAL')
+    expect(state.parts[0].Stock_Qty).toBe(13)
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('deletes only the row when the user chooses skip on an ambiguous balance', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 3, Qty_After: 10 }],
+    })
+    const { res, body } = await post(
+      validBody({
+        mode: 'skip',
+        part: { id: 'sp-1', expectedStock: 13, nextStock: 16, status: 'IN_STOCK', fields: {} },
+      }),
+      db,
+      await adminToken()
+    )
+
     expect(res.status).toBe(200)
     expect(body.stockApplied).toBe(false)
     expect(state.parts[0].Stock_Qty).toBe(13)
     expect(state.txns).toHaveLength(0)
   })
 
-  it('deletes an orphan whose reversal would go negative without touching stock', async () => {
+  it('deletes a zero-stock orphan when skipping the stock update', async () => {
     const { db, state } = makeDb({
       parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 0, Min_Qty: 2, Status: 'OUT_OF_STOCK', Cas_Version: null }],
       txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 0, Qty_Change: 5, Qty_After: 5 }],
     })
     const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 0, nextStock: -5, status: 'OUT_OF_STOCK', fields: {} } }),
+      validBody({
+        mode: 'skip',
+        part: { id: 'sp-1', expectedStock: 0, nextStock: -5, status: 'OUT_OF_STOCK', fields: {} },
+      }),
       db,
       await adminToken()
     )
@@ -381,44 +393,7 @@ describe('stock-txn-delete endpoint', () => {
     expect(state.txns).toHaveLength(0)
   })
 
-  it('rejects a negative reversal for a row that is still applied', async () => {
-    const { db, state } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 2, Min_Qty: 2, Status: 'LOW_STOCK', Cas_Version: null }],
-      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 10, Qty_Change: 5, Qty_After: 15 }],
-    })
-    const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 2, nextStock: -3, status: 'LOW_STOCK', fields: {} } }),
-      db,
-      await adminToken()
-    )
-
-    expect(res.status).toBe(400)
-    expect(body.error).toMatch(/สต็อกไม่เพียงพอ/)
-    expect(state.parts[0].Stock_Qty).toBe(2)
-    expect(state.txns).toHaveLength(1)
-  })
-
-  it('recognizes an orphan whose chain broke before a later movement', async () => {
-    const { db, state } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 11, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
-      txns: [
-        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
-        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: -2, Qty_After: 11 },
-      ],
-    })
-    const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 11, nextStock: 6, status: 'IN_STOCK', fields: {} } }),
-      db,
-      await adminToken()
-    )
-
-    expect(res.status).toBe(200)
-    expect(body.stockApplied).toBe(false)
-    expect(state.parts[0].Stock_Qty).toBe(11)
-    expect(state.txns.map((r) => r.id)).toEqual(['tx-2'])
-  })
-
-  it('reverses a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {
+  it('reverses a net-back ambiguous row when the user chooses reverse', async () => {
     const { db, state } = makeDb({
       parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
       txns: [
@@ -427,7 +402,10 @@ describe('stock-txn-delete endpoint', () => {
       ],
     })
     const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 8, status: 'IN_STOCK', fields: {} } }),
+      validBody({
+        mode: 'reverse',
+        part: { id: 'sp-1', expectedStock: 13, nextStock: 8, status: 'IN_STOCK', fields: {} },
+      }),
       db,
       await adminToken()
     )
@@ -438,23 +416,60 @@ describe('stock-txn-delete endpoint', () => {
     expect(state.txns.map((r) => r.id)).toEqual(['tx-2'])
   })
 
-  it('does not treat an older coincidental balance as a continuation', async () => {
+  it('skips stock when a later movement already changed the balance', async () => {
     const { db, state } = makeDb({
-      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 13, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 11, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
       txns: [
-        { id: 'tx-older', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 18, Qty_Change: -5, Qty_After: 13 },
         { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: -2, Qty_After: 11 },
       ],
     })
     const { res, body } = await post(
-      validBody({ part: { id: 'sp-1', expectedStock: 13, nextStock: 18, status: 'IN_STOCK', fields: {} } }),
+      validBody({
+        mode: 'skip',
+        part: { id: 'sp-1', expectedStock: 11, nextStock: 6, status: 'IN_STOCK', fields: {} },
+      }),
       db,
       await adminToken()
     )
 
     expect(res.status).toBe(200)
     expect(body.stockApplied).toBe(false)
-    expect(state.parts[0].Stock_Qty).toBe(13)
+    expect(state.parts[0].Stock_Qty).toBe(11)
+    expect(state.txns.map((r) => r.id)).toEqual(['tx-2'])
+  })
+
+  it('rejects skip mode for a non-ambiguous balance', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(
+      validBody({ mode: 'skip' }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(400)
+    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('rejects a negative reversal for a row that is still applied', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 2, Min_Qty: 2, Status: 'LOW_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 10, Qty_Change: 5, Qty_After: 15 }],
+    })
+    const { res, body } = await post(
+      validBody({
+        mode: 'reverse',
+        part: { id: 'sp-1', expectedStock: 2, nextStock: -3, status: 'LOW_STOCK', fields: {} },
+      }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(400)
+    expect(body.error).toMatch(/สต็อกไม่เพียงพอ/)
+    expect(state.parts[0].Stock_Qty).toBe(2)
+    expect(state.txns).toHaveLength(1)
   })
 
   it('returns 404 when the ledger row is gone', async () => {

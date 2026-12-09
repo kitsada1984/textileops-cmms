@@ -258,3 +258,15 @@ export function isTxnReversalAmbiguous({ txn, liveStock } = {}) {
   const live = toNumber(liveStock)
   return live === recordedBefore && live !== recordedAfter
 }
+
+/**
+ * Deleting a historical ledger row is ambiguous whenever live stock does not
+ * match the row's `Qty_After`: the row may still be applied (later movements
+ * changed stock) or may already have been reversed by a crashed legacy delete.
+ * The UI asks the user which action to take instead of guessing.
+ */
+export function isTxnDeleteBalanceAmbiguous({ txn, liveStock } = {}) {
+  const recordedAfter = Number(txn?.Qty_After)
+  if (!Number.isFinite(recordedAfter)) return false
+  return toNumber(liveStock) !== recordedAfter
+}

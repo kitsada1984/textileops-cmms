@@ -6,6 +6,7 @@ import {
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
   isTxnReversalAmbiguous,
+  isTxnDeleteBalanceAmbiguous,
 } from './stockMovementPayload'
 import { buildStockPayload } from './stockMovementHelpers.jsx'
 import { getStockTxnDate, toInputDateValue } from '../../utils/stockMovementMC'
@@ -296,5 +297,25 @@ describe('isTxnReversalAmbiguous', () => {
 
   it('returns false when the row lacks before/after balances', () => {
     expect(isTxnReversalAmbiguous({ txn: { id: 'tx-x' }, liveStock: 13 })).toBe(false)
+  })
+})
+
+describe('isTxnDeleteBalanceAmbiguous', () => {
+  const txn = { Qty_Before: 13, Qty_After: 18 }
+
+  it('is not ambiguous when live stock matches Qty_After', () => {
+    expect(isTxnDeleteBalanceAmbiguous({ txn, liveStock: 18 })).toBe(false)
+  })
+
+  it('is ambiguous when later movements changed the balance', () => {
+    expect(isTxnDeleteBalanceAmbiguous({ txn, liveStock: 12 })).toBe(true)
+  })
+
+  it('is ambiguous when the row may already be reversed', () => {
+    expect(isTxnDeleteBalanceAmbiguous({ txn, liveStock: 13 })).toBe(true)
+  })
+
+  it('is not ambiguous when Qty_After is missing', () => {
+    expect(isTxnDeleteBalanceAmbiguous({ txn: { Qty_Before: 13 }, liveStock: 13 })).toBe(false)
   })
 })

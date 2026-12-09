@@ -80,13 +80,13 @@ vi.mock('../../api/entities', async (importOriginal) => {
         previousPart: { id: part.id, Stock_Qty: part.expectedStock },
         txn: { ...txn },
       })),
-      updateStockTxnAtomicDelete: vi.fn().mockImplementation(async ({ part }) => {
+      updateStockTxnAtomicDelete: vi.fn().mockImplementation(async ({ part, mode }) => {
         if (mockState.atomicDeleteUnsupported) {
           const err = new Error('Atomic stock transaction deletes require D1')
           err.code = 'ATOMIC_UNSUPPORTED'
           throw err
         }
-        const stockApplied = !mockState.atomicDeleteSkipStock
+        const stockApplied = mode !== 'skip'
         if (stockApplied && part.nextStock < 0) {
           const err = new Error(
             `สต็อกไม่เพียงพอ (คงเหลือ ${part.expectedStock}, ต้องการลด ${part.expectedStock - part.nextStock})`
@@ -122,7 +122,6 @@ describe('StockMovement characterization', () => {
     mockState.txns = null
     mockState.parts = []
     mockState.atomicDeleteUnsupported = false
-    mockState.atomicDeleteSkipStock = false
     window.print = vi.fn()
     window.confirm = vi.fn().mockReturnValue(true)
   })
@@ -177,8 +176,11 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
-  it('delegates already-reversed orphan rows to the atomic endpoint without touching stock', async () => {
-    mockState.atomicDeleteSkipStock = true
+  it('deletes only the row when the user confirms skip for an ambiguous balance', async () => {
+    window.confirm
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true)
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
     ]
@@ -201,7 +203,7 @@ describe('StockMovement characterization', () => {
 
     await waitFor(() => {
       expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
-        expect.objectContaining({ txnId: 'tx-del-reversed' })
+        expect.objectContaining({ txnId: 'tx-del-reversed', mode: 'skip' })
       )
     })
     expect(mockState.remove).not.toHaveBeenCalled()
@@ -304,6 +306,7 @@ describe('StockMovement characterization', () => {
       expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
         expect.objectContaining({
           txnId: 'tx-receive',
+          mode: 'reverse',
           part: expect.objectContaining({ id: 'sp-1', expectedStock: 13, nextStock: 8 }),
         })
       )
@@ -311,8 +314,11 @@ describe('StockMovement characterization', () => {
     expect(mockState.remove).not.toHaveBeenCalled()
   })
 
-  it('deletes a zero-stock orphan even though the reversal would be negative', async () => {
-    mockState.atomicDeleteSkipStock = true
+  it('deletes a zero-stock orphan when the user confirms skip', async () => {
+    window.confirm
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true)
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 0, Min_Qty: 1 },
     ]
@@ -337,6 +343,7 @@ describe('StockMovement characterization', () => {
       expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
         expect.objectContaining({
           txnId: 'tx-zero-orphan',
+          mode: 'skip',
           part: expect.objectContaining({ expectedStock: 0, nextStock: -5 }),
         })
       )

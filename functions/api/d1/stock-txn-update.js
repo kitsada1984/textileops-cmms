@@ -17,7 +17,6 @@ import {
   resolveLiveAuthUser,
 } from '../_auth.js'
 import { hasMenuWritePermission } from './stock-cas.js'
-import { detectOrphanReversal } from './stockTxnOrphan.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -143,8 +142,24 @@ export async function onRequestPost(context) {
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
     if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
 
-    if (await detectOrphanReversal(db, part.id, existingTxn, previousPart.Stock_Qty)) {
-      return jr({ data: null, error: 'รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้' }, 409)
+    // A live balance equal to the row's pre-transaction balance is ambiguous:
+    // the row may have been reversed by a crashed legacy delete, or later
+    // movements may simply have returned the balance. Without an explicit
+    // historical marker the server refuses to guess.
+    const recordedBefore = Number(existingTxn.Qty_Before)
+    const recordedAfter = Number(existingTxn.Qty_After)
+    const liveStock = Number(previousPart.Stock_Qty)
+    if (
+      Number.isFinite(recordedBefore) &&
+      Number.isFinite(recordedAfter) &&
+      liveStock === recordedBefore &&
+      liveStock !== recordedAfter
+    ) {
+      return jr({
+        data: null,
+        code: 'AMBIGUOUS_REVERSAL',
+        error: 'สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว กรุณาตรวจสอบก่อนแก้ไข',
+      }, 409)
     }
 
     // Prefer the dedicated Cas_Version column so `updated_at` stays a real ISO

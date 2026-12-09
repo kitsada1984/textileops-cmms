@@ -88,6 +88,7 @@ import {
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
   isTxnReversalAmbiguous,
+  isTxnDeleteBalanceAmbiguous,
 } from './stockMovementPayload.js'
 import {
   resolveStockCellValue,
@@ -640,11 +641,26 @@ export default function StockMovement() {
     if (atomicPart && typeof SparePartAPI.updateStockTxnAtomicDelete === 'function') {
       const liveStock = toNumber(atomicPart.Stock_Qty)
       const rawNextStock = liveStock - signedDelta
+      // Ambiguous legacy state: live stock equals the row's pre-transaction
+      // balance, so it could already be reversed or later movements could have
+      // returned the balance. Never guess silently; ask the user which action
+      // they intend. The server enforces the same rule for direct API calls.
+      let mode
+      if (isTxnDeleteBalanceAmbiguous({ txn: targetTxn, liveStock })) {
+        if (confirm('สต็อกปัจจุบันไม่ตรงกับยอดหลังทำรายการนี้\n\nต้องการ "ย้อนสต็อกและลบ" หรือไม่?')) {
+          mode = 'reverse'
+        } else if (confirm('ต้องการ "ลบเฉพาะรายการ โดยไม่ปรับสต็อก" หรือไม่?')) {
+          mode = 'skip'
+        } else {
+          return { canceled: true }
+        }
+      }
       let res = null
       let atomicUnavailable = false
       try {
         res = await SparePartAPI.updateStockTxnAtomicDelete({
           txnId: String(txnRowId),
+          ...(mode ? { mode } : {}),
           part: {
             id: atomicPart.id || atomicPart._id,
             expectedStock: liveStock,
@@ -870,7 +886,9 @@ export default function StockMovement() {
         )
         return false
       }
-      const { atomicApplied } = await reverseDeletedStockTxn(targetTxn, rollbackOps)
+      const result = await reverseDeletedStockTxn(targetTxn, rollbackOps)
+      if (result?.canceled) return false
+      const { atomicApplied } = result
       // The atomic endpoint deletes the ledger row in the same batch as the
       // stock reversal; a second client-side delete would 404/miss. Reload the
       // ledger so the removed row disappears from this tab immediately.
