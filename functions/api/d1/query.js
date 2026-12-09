@@ -609,10 +609,14 @@ export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onCo
 
     if (action === 'upsert') {
       const records = Array.isArray(data) ? data : [data]
+      const conflictCol = String(onConflict || 'id').trim().toLowerCase()
       const affectedAdminIds = new Set()
       for (const record of records) {
         if (!record || typeof record !== 'object') continue
         if (!recordRemovesAdmin(record, 'admin', 'active')) continue
+        // A conflict column other than id/username can still identify an admin
+        // in a custom schema; fail closed rather than risk the last admin.
+        if (!['id', 'username'].includes(conflictCol)) return true
         let identified = false
         for (const admin of admins) {
           const target = upsertTargetsAdmin(record, onConflict, admin)

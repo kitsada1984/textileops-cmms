@@ -456,6 +456,10 @@ export default function StockMovement() {
 
   const commitStockEditToSpareParts = async (originalTxn, nextForm, operations = null) => {
     const allParts = await SparePartAPI.list()
+    const originalPart = allParts.find(
+      (p) => String(p.id || p._id) === String(originalTxn?.Part_ID || '')
+    )
+    assertTxnStockStillMatches(originalTxn, originalPart)
     const plan = planStockTxnEditReconciliation({
       originalTxn,
       nextForm,
@@ -523,7 +527,19 @@ export default function StockMovement() {
 
   const validateReverseDeletedStockTxn = async (targetTxn) => {
     const allParts = await SparePartAPI.list()
-    planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
+    const plan = planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
+    if (plan) assertTxnStockStillMatches(targetTxn, plan.previousPart)
+  }
+
+  const assertTxnStockStillMatches = (targetTxn, part) => {
+    const recordedAfter = Number(targetTxn?.Qty_After)
+    if (!Number.isFinite(recordedAfter)) return
+    if (toNumber(part?.Stock_Qty) !== recordedAfter) {
+      throw new Error(
+        `สต็อกของ ${targetTxn?.Part_Code || 'อะไหล่'} ไม่ตรงกับรายการเดิม (คงเหลือ ${toNumber(part?.Stock_Qty)}, หลังทำรายการ ${recordedAfter}) ` +
+        'อาจถูกลบ/ปรับไปแล้ว กรุณาตรวจสอบก่อนลบอีกครั้ง'
+      )
+    }
   }
 
   const reverseDeletedStockTxn = async (targetTxn, operations = null) => {
@@ -534,6 +550,7 @@ export default function StockMovement() {
       getStatus: getPartStockStatus,
     })
     if (!plan) return
+    assertTxnStockStillMatches(targetTxn, plan.previousPart)
 
     const expectedStock = toNumber(plan.previousPart?.Stock_Qty)
     const nextStock = toNumber(plan.payload?.Stock_Qty)

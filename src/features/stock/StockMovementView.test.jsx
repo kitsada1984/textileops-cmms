@@ -144,6 +144,33 @@ describe('StockMovement characterization', () => {
     })
   })
 
+  it('blocks deleting a movement whose stock was already reversed', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-del-reversed',
+        TXN_ID: 'SM-20261125-002',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        Qty_After: 10,
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(mockState.remove).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+  })
+
   it('blocks deletion of RECEIVE transaction when current stock is less than received amount', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 2, Min_Qty: 1 },

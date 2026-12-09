@@ -284,6 +284,9 @@ describe('query.js server-side data guards (TDD)', () => {
     await expect(
       wouldRemoveLastActiveAdmin(two, 'delete', null, [{ column: 'id', op: 'eq', value: 'admin-1' }])
     ).resolves.toBe(false)
+    await expect(
+      wouldRemoveLastActiveAdmin(one, 'upsert', { email: 'admin@x', role: 'viewer' }, [], 'email')
+    ).resolves.toBe(true)
   })
 
   it('returns 409 when the query API upsert demotes the last active admin', async () => {
