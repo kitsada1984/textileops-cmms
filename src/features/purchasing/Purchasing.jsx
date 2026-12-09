@@ -1102,7 +1102,23 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Category: updatedItems[0]?.Category || form.Category || '',
       }
 
-      const syncedForm = await syncInventoryOnStatusChange(formWithUpdatedItems, currentRecord, null, rollbackOps)
+      // New PO created directly as RECEIVED: persist an ORDERED draft first so
+      // a crash after the stock write still has a stable PO id for the receive
+      // key. The same row is then advanced to RECEIVED after inventory sync.
+      let workingForm = formWithUpdatedItems
+      const isNewReceived = !isEdit && String(form.Status || '').toUpperCase() === 'RECEIVED'
+      if (isNewReceived) {
+        const draftRes = await saveWithColumnFallback(buildPurchasePayload({
+          ...workingForm,
+          Status: 'ORDERED',
+          LastUpdated: format(new Date(), 'yyyy-MM-dd'),
+        }))
+        const draftId = draftRes.saved?.id || draftRes.saved?._id
+        if (!draftId) throw new Error('ไม่สามารถสร้างใบสั่งซื้อฉบับร่างเพื่อรับของได้')
+        workingForm = { ...workingForm, id: draftId }
+      }
+
+      const syncedForm = await syncInventoryOnStatusChange(workingForm, currentRecord, null, rollbackOps)
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),

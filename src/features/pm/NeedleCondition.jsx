@@ -432,6 +432,7 @@ export default function NeedleCondition() {
   const scannerActiveRef = useRef(false)
   const mountedRef = useRef(true)
   const cameraReqGenRef = useRef(0)
+  const scannerOpenTimerRef = useRef(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -439,6 +440,10 @@ export default function NeedleCondition() {
       mountedRef.current = false
       scannerActiveRef.current = false
       cameraReqGenRef.current += 1
+      if (scannerOpenTimerRef.current) {
+        clearTimeout(scannerOpenTimerRef.current)
+        scannerOpenTimerRef.current = null
+      }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current)
         animationFrameRef.current = null
@@ -451,6 +456,7 @@ export default function NeedleCondition() {
   }, [])
 
   const startCamera = async (mode = facingMode) => {
+    if (!mountedRef.current) return
     const reqGen = ++cameraReqGenRef.current
     scannerActiveRef.current = true
     setCameraError('')
@@ -787,12 +793,19 @@ export default function NeedleCondition() {
   // Open Scanner Modal
   const openQrScanner = () => {
     setScannerOpen(true)
-    setTimeout(() => {
+    if (scannerOpenTimerRef.current) clearTimeout(scannerOpenTimerRef.current)
+    scannerOpenTimerRef.current = setTimeout(() => {
+      scannerOpenTimerRef.current = null
+      if (!mountedRef.current) return
       startCamera('environment')
     }, 200)
   }
 
   const closeQrScanner = () => {
+    if (scannerOpenTimerRef.current) {
+      clearTimeout(scannerOpenTimerRef.current)
+      scannerOpenTimerRef.current = null
+    }
     stopCamera()
     setScannerOpen(false)
   }
