@@ -243,3 +243,31 @@ export function planStockTxnDeleteReversal({ txn, allParts, getStatus }) {
     after,
   }
 }
+
+/**
+ * Detect the narrow crash signature where a ledger row's stock effect was
+ * already reversed but the row itself was never deleted: live stock equals the
+ * row's `Qty_Before` AND no later movement continues the ledger chain from the
+ * row's `Qty_After`.
+ *
+ * The continuation check matters. A legitimate RECEIVE followed by an ISSUE of
+ * the same quantity also returns stock to `Qty_Before`, but the ISSUE row
+ * starts exactly at the RECEIVE's `Qty_After`, proving the RECEIVE was applied
+ * normally and must be reversed when deleted/edited.
+ */
+export function isTxnAlreadyReversed({ txn, liveStock, allTxns } = {}) {
+  const recordedAfter = Number(txn?.Qty_After)
+  const recordedBefore = Number(txn?.Qty_Before)
+  if (!Number.isFinite(recordedAfter) || !Number.isFinite(recordedBefore)) return false
+  if (toNumber(liveStock) !== recordedBefore) return false
+
+  const txnId = String(txn?.id || txn?._id || '')
+  const partId = String(txn?.Part_ID || '')
+  const hasContinuation = (Array.isArray(allTxns) ? allTxns : []).some((other) => {
+    if (!other) return false
+    if (txnId && String(other.id || other._id || '') === txnId) return false
+    if (partId && other.Part_ID && String(other.Part_ID) !== partId) return false
+    return Number(other.Qty_Before) === recordedAfter
+  })
+  return !hasContinuation
+}

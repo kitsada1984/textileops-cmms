@@ -42,6 +42,16 @@ function newId() {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`
 }
 
+async function logRealtimeEvent(db, table, action, record) {
+  try {
+    await db.prepare(
+      "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES (?, ?, ?, ?, datetime('now'))"
+    ).bind(table, action, String(record?.id || ''), JSON.stringify(record || {})).run()
+  } catch (err) {
+    console.warn('Atomic stock txn change log write failed:', err?.message)
+  }
+}
+
 function parseBody(body = {}) {
   const txnId = String(body?.txnId || '').trim()
   if (!txnId || txnId.length > MAX_ID_LENGTH) return { error: 'txnId is required' }
@@ -196,6 +206,9 @@ export async function onRequestPost(context) {
         now
       ).run()
     } catch {}
+
+    await logRealtimeEvent(db, 'spareparts', 'UPDATE', updatedPart)
+    await logRealtimeEvent(db, 'stocktransactions', 'UPDATE', updatedTxn)
 
     return jr({ data: updatedPart, previousPart, txn: updatedTxn, error: null }, 200)
   } catch (err) {

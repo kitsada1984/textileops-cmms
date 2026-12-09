@@ -87,6 +87,7 @@ import {
   buildSparePartPayloadFromMovement,
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
+  isTxnAlreadyReversed,
 } from './stockMovementPayload.js'
 import {
   resolveStockCellValue,
@@ -474,12 +475,29 @@ export default function StockMovement() {
     return { before, after, partId: saved?.id || saved?._id || existing?.id || null, txnApplied }
   }
 
+  const loadAllStockTxns = async () => {
+    if (typeof StockTxnAPI?.list === 'function') {
+      try {
+        const rows = await StockTxnAPI.list()
+        if (Array.isArray(rows)) return rows
+      } catch {
+        // Fall back to the rows already loaded for the table.
+      }
+    }
+    return Array.isArray(data) ? data : []
+  }
+
   const commitStockEditToSpareParts = async (originalTxn, nextForm, operations = null) => {
     const allParts = await SparePartAPI.list()
     const originalPart = allParts.find(
       (p) => String(p.id || p._id) === String(originalTxn?.Part_ID || '')
     )
-    if (assertTxnStockStillMatches(originalTxn, originalPart)) {
+    const allTxns = await loadAllStockTxns()
+    if (isTxnAlreadyReversed({
+      txn: originalTxn,
+      liveStock: originalPart?.Stock_Qty,
+      allTxns,
+    })) {
       throw new Error('รายการนี้ถูกย้อนสต็อกไปแล้ว ไม่สามารถแก้ไขซ้ำได้')
     }
     const plan = planStockTxnEditReconciliation({
@@ -616,21 +634,6 @@ export default function StockMovement() {
     planStockTxnDeleteReversal({ txn: targetTxn, allParts, getStatus: getPartStockStatus })
   }
 
-  const assertTxnStockStillMatches = (targetTxn, part) => {
-    const recordedAfter = Number(targetTxn?.Qty_After)
-    const recordedBefore = Number(targetTxn?.Qty_Before)
-    if (!Number.isFinite(recordedAfter)) return false
-    const live = toNumber(part?.Stock_Qty)
-    if (live === recordedAfter) return false
-    // Stock equal to the pre-transaction balance means this movement was
-    // already reversed. The caller can safely remove the orphaned ledger row
-    // without touching stock again.
-    if (Number.isFinite(recordedBefore) && live === recordedBefore) return true
-    // A different balance can come from unrelated stock movements. The caller
-    // recomputes the reversal/edit from the live balance, so allow it.
-    return false
-  }
-
   const reverseDeletedStockTxn = async (targetTxn, operations = null) => {
     const allParts = await SparePartAPI.list()
     const plan = planStockTxnDeleteReversal({
@@ -638,10 +641,18 @@ export default function StockMovement() {
       allParts,
       getStatus: getPartStockStatus,
     })
-    if (!plan) return
-    // Already reversed by a crashed previous attempt: just let the caller
-    // delete the orphaned ledger row without moving stock again.
-    if (assertTxnStockStillMatches(targetTxn, plan.previousPart)) return
+    if (!plan) return { atomicApplied: false }
+    // Already reversed by a crashed previous attempt: let the caller delete the
+    // orphaned ledger row without moving stock again. A legitimate RECEIVE then
+    // ISSUE net-back is excluded by the ledger-chain continuation check.
+    const allTxns = await loadAllStockTxns()
+    if (isTxnAlreadyReversed({
+      txn: targetTxn,
+      liveStock: plan.previousPart?.Stock_Qty,
+      allTxns,
+    })) {
+      return { atomicApplied: false }
+    }
 
     const expectedStock = toNumber(plan.previousPart?.Stock_Qty)
     const nextStock = toNumber(plan.payload?.Stock_Qty)
@@ -649,6 +660,42 @@ export default function StockMovement() {
     for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
       if (Object.prototype.hasOwnProperty.call(plan.payload || {}, key)) casFields[key] = plan.payload[key]
     }
+
+    const txnRowId = targetTxn?.id || targetTxn?._id
+    if (
+      txnRowId &&
+      targetTxn?.Part_ID &&
+      typeof SparePartAPI.updateStockTxnAtomicDelete === 'function'
+    ) {
+      let res = null
+      try {
+        res = await SparePartAPI.updateStockTxnAtomicDelete({
+          txnId: String(txnRowId),
+          part: {
+            id: plan.partId,
+            expectedStock,
+            nextStock,
+            status: plan.payload?.Status || getPartStockStatus(nextStock, plan.previousPart?.Min_Qty),
+            fields: casFields,
+          },
+        })
+      } catch (err) {
+        // Supabase (development fallback) has no atomic batch endpoint.
+        if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+      }
+      if (res) {
+        if (Array.isArray(operations)) {
+          operations.push({
+            kind: 'updatePart',
+            id: plan.partId,
+            previousPart: { ...(res.previousPart || plan.previousPart) },
+          })
+        }
+        await loadParts()
+        return { atomicApplied: true }
+      }
+    }
+
     let previousPart = plan.previousPart
     if (typeof SparePartAPI.updateStockCas === 'function') {
       const cas = await SparePartAPI.updateStockCas({
@@ -667,6 +714,7 @@ export default function StockMovement() {
       operations.push({ kind: 'updatePart', id: plan.partId, previousPart })
     }
     await loadParts()
+    return { atomicApplied: false }
   }
 
   const saveStockTxnWithFallback = async (payload) => {
@@ -822,8 +870,10 @@ export default function StockMovement() {
         return false
       }
       await validateReverseDeletedStockTxn(targetTxn)
-      await reverseDeletedStockTxn(targetTxn, rollbackOps)
-      await remove(id)
+      const { atomicApplied } = await reverseDeletedStockTxn(targetTxn, rollbackOps)
+      // The atomic endpoint deletes the ledger row in the same batch as the
+      // stock reversal; a second client-side delete would 404/miss.
+      if (!atomicApplied) await remove(id)
       toast.success('ลบรายการสำเร็จ')
       return true
     } catch (e) {

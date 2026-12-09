@@ -58,6 +58,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
     ...orig,
     StockTxnAPI: {
       ...(orig.StockTxnAPI || {}),
+      list: vi.fn().mockImplementation(() => Promise.resolve(mockState.txns ?? seedTxns)),
       get: vi.fn().mockImplementation(async (id) => (mockState.txns ?? seedTxns).find((t) => (t.id || t._id) === id) || null),
     },
     SparePartAPI: {
@@ -79,6 +80,18 @@ vi.mock('../../api/entities', async (importOriginal) => {
         previousPart: { id: part.id, Stock_Qty: part.expectedStock },
         txn: { ...txn },
       })),
+      updateStockTxnAtomicDelete: vi.fn().mockImplementation(async ({ part }) => {
+        if (mockState.atomicDeleteUnsupported) {
+          const err = new Error('Atomic stock transaction deletes require D1')
+          err.code = 'ATOMIC_UNSUPPORTED'
+          throw err
+        }
+        return {
+          data: { id: part.id, Stock_Qty: part.nextStock, Status: part.status },
+          previousPart: { id: part.id, Stock_Qty: part.expectedStock },
+          txn: { id: 'tx-deleted' },
+        }
+      }),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
     },
   }
@@ -99,6 +112,7 @@ describe('StockMovement characterization', () => {
     vi.clearAllMocks()
     mockState.txns = null
     mockState.parts = []
+    mockState.atomicDeleteUnsupported = false
     window.print = vi.fn()
     window.confirm = vi.fn().mockReturnValue(true)
   })
@@ -142,11 +156,15 @@ describe('StockMovement characterization', () => {
     fireEvent.click(delBtn)
 
     await waitFor(() => {
-      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 13 })
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txnId: 'tx-del-1',
+          part: expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 13 }),
+        })
       )
-      expect(mockState.remove).toHaveBeenCalledWith('tx-del-1')
     })
+    expect(mockState.remove).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
   it('removes an orphaned movement row when stock was already reversed', async () => {
@@ -174,6 +192,7 @@ describe('StockMovement characterization', () => {
       expect(mockState.remove).toHaveBeenCalledWith('tx-del-reversed')
     })
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockTxnAtomicDelete).not.toHaveBeenCalled()
   })
 
   it('allows deleting when stock differs because of an unrelated movement', async () => {
@@ -198,9 +217,56 @@ describe('StockMovement characterization', () => {
     fireEvent.click(await screen.findByTitle('ลบรายการ'))
 
     await waitFor(() => {
-      expect(SparePartAPI.updateStockCas).toHaveBeenCalled()
-      expect(mockState.remove).toHaveBeenCalledWith('tx-del-unrelated')
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalled()
     })
+    expect(mockState.remove).not.toHaveBeenCalled()
+  })
+
+  it('reverses a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-receive',
+        TXN_ID: 'SM-20261201-001',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Before: 13,
+        Qty_After: 18,
+        Qty_Change: 5,
+        created_date: '2026-12-01',
+      },
+      {
+        id: 'tx-issue',
+        TXN_ID: 'SM-20261202-001',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Before: 18,
+        Qty_After: 13,
+        Qty_Change: -5,
+        created_date: '2026-12-02',
+      },
+    ]
+
+    render(<StockMovement />)
+    const delButtons = await screen.findAllByTitle('ลบรายการ')
+    // Newest row first: the older RECEIVE is the last delete button.
+    fireEvent.click(delButtons[delButtons.length - 1])
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txnId: 'tx-receive',
+          part: expect.objectContaining({ id: 'sp-1', expectedStock: 13, nextStock: 8 }),
+        })
+      )
+    })
+    expect(mockState.remove).not.toHaveBeenCalled()
   })
 
   it('blocks deletion of RECEIVE transaction when current stock is less than received amount', async () => {
@@ -226,6 +292,7 @@ describe('StockMovement characterization', () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalled()
       expect(SparePartAPI.update).not.toHaveBeenCalled()
+      expect(SparePartAPI.updateStockTxnAtomicDelete).not.toHaveBeenCalled()
       expect(mockState.remove).not.toHaveBeenCalled()
     })
   })
@@ -281,6 +348,7 @@ describe('StockMovement characterization', () => {
   })
 
   it('reverses spare part stock BEFORE remove(id), aborts remove on stock failure, and restores stock if remove rejects', async () => {
+    mockState.atomicDeleteUnsupported = true
     const txn = {
       id: 't-del-atomic',
       TXN_Type: 'RECEIVE',
@@ -445,6 +513,58 @@ describe('StockMovement characterization', () => {
     expect(mockState.save).not.toHaveBeenCalled()
     expect(SparePartAPI.update).not.toHaveBeenCalled()
     expect(SparePartAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('edits a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 13, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-receive-edit',
+        TXN_ID: 'SM-20261201-001',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 13,
+        Qty_After: 18,
+        Qty_Change: 5,
+        created_date: '2026-12-01',
+      },
+      {
+        id: 'tx-issue-edit',
+        TXN_ID: 'SM-20261202-001',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 18,
+        Qty_After: 13,
+        Qty_Change: -5,
+        created_date: '2026-12-02',
+      },
+    ]
+
+    render(<StockMovement />)
+    const editButtons = await screen.findAllByTitle('แก้ไขรายการเคลื่อนไหว')
+    fireEvent.click(editButtons[editButtons.length - 1])
+    fireEvent.change(await screen.findByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '8' } })
+
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txnId: 'tx-receive-edit',
+          part: expect.objectContaining({ id: 'sp-1', expectedStock: 13, nextStock: 16 }),
+        })
+      )
+    })
+    expect(mockToast.error).not.toHaveBeenCalled()
   })
 
   it('falls back to CAS and the ledger save when the atomic endpoint is unavailable', async () => {

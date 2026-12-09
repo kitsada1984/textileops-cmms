@@ -39,6 +39,7 @@ function makeDb({
     parts: parts.map((r) => ({ ...r })),
     txns: txns.map((r) => ({ ...TXN_DEFAULTS, ...r })),
     batchCalls: [],
+    changeLogs: [],
   }
   const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
 
@@ -139,6 +140,9 @@ function makeDb({
               return null
             },
             async run() {
+              if (sql.startsWith('INSERT INTO _d1_change_log')) {
+                state.changeLogs.push({ table: args[0], action: args[1], recordId: args[2], data: args[3] })
+              }
               return { success: true, meta: { changes: 1 } }
             },
           }
@@ -294,6 +298,20 @@ describe('stock-txn-update endpoint', () => {
     expect(second.res.status).toBe(409)
     expect(state.txns[0].Note).toBe('first writer')
     expect(state.parts[0].Stock_Qty).toBe(12)
+  })
+
+  it('emits realtime change events for both tables after the atomic edit', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.changeLogs).toHaveLength(2)
+    expect(state.changeLogs[0]).toEqual(
+      expect.objectContaining({ table: 'spareparts', action: 'UPDATE', recordId: 'sp-1' })
+    )
+    expect(state.changeLogs[1]).toEqual(
+      expect.objectContaining({ table: 'stocktransactions', action: 'UPDATE', recordId: 'tx-1' })
+    )
   })
 
   it('returns 404 when the ledger row is gone', async () => {

@@ -1,0 +1,296 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { onRequestPost } from './stock-txn-delete.js'
+import { createAuthToken } from '../_auth.js'
+
+const AUTH_SECRET = 'stock-txn-delete-test-secret'
+
+const TXN_DEFAULTS = {
+  TXN_ID: null,
+  TXN_Type: null,
+  Part_Code: null,
+  Part_Name_EN: null,
+  Qty_Before: 0,
+  Qty_Change: 0,
+  Qty_After: 0,
+  Unit: null,
+  Unit_Price: 0,
+  Reference: null,
+  Reference_Type: null,
+  Location_Store: null,
+  Performed_By: null,
+  Note: null,
+  created_at: '2026-01-01T00:00:00.000Z',
+}
+
+function makeDb({
+  parts = [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Min_Qty: 2, Status: 'IN_STOCK' }],
+  txns = [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_Change: -5, Qty_After: 5 }],
+  role = 'admin',
+  status = 'active',
+  permissions = {},
+} = {}) {
+  const state = {
+    parts: parts.map((r) => ({ ...r })),
+    txns: txns.map((r) => ({ ...TXN_DEFAULTS, ...r })),
+    batchCalls: [],
+    changeLogs: [],
+  }
+  const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
+
+  const snapshot = () => ({
+    parts: state.parts.map((r) => ({ ...r })),
+    txns: state.txns.map((r) => ({ ...r })),
+  })
+  const restore = (snap) => {
+    state.parts = snap.parts
+    state.txns = snap.txns
+  }
+
+  function parseSetClauses(sql) {
+    return [...sql.matchAll(/"([A-Za-z_]+)" = \?/g)].map((m) => m[1])
+  }
+
+  function updatePart(sql, args) {
+    const id = args[args.length - 2]
+    const expectedStock = args[args.length - 1]
+    const updatedAt = args[args.length - 3]
+    const fields = parseSetClauses(sql)
+    const fieldValues = args.slice(2, args.length - 3)
+    const row = state.parts.find((r) => String(r.id) === String(id))
+    if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
+      return { results: [], meta: { changes: 0 } }
+    }
+    row.Stock_Qty = args[0]
+    row.Status = args[1]
+    row.updated_at = updatedAt
+    fields.forEach((key, idx) => {
+      row[key] = fieldValues[idx]
+    })
+    return { results: [{ ...row }], meta: { changes: 1 } }
+  }
+
+  function deleteTxn(sql, args) {
+    const [txnId, partId] = args
+    const idx = state.txns.findIndex(
+      (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
+    )
+    if (idx === -1) return { results: [], meta: { changes: 0 } }
+    const removed = state.txns.splice(idx, 1)[0]
+    return { results: [{ ...removed }], meta: { changes: 1 } }
+  }
+
+  function guardFails(sql, args) {
+    if (sql.includes('FROM spareparts')) {
+      const [id, nextStock, updatedAt] = args
+      const row = state.parts.find((r) => String(r.id) === String(id))
+      return !(
+        row &&
+        Number(row.Stock_Qty) === Number(nextStock) &&
+        String(row.updated_at) === String(updatedAt)
+      )
+    }
+    const [txnId, partId] = args
+    return state.txns.some(
+      (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
+    )
+  }
+
+  function executeStatement(sql, args) {
+    if (sql.startsWith('UPDATE spareparts')) return updatePart(sql, args)
+    if (sql.startsWith('DELETE FROM stocktransactions')) return deleteTxn(sql, args)
+    if (sql.startsWith('INSERT INTO _d1_change_log')) {
+      if (guardFails(sql, args)) {
+        const err = new Error('NOT NULL constraint failed: _d1_change_log.table_name')
+        err.code = 'SQLITE_CONSTRAINT_NOTNULL'
+        throw err
+      }
+      return { results: [], meta: { changes: 0 } }
+    }
+    return { results: [], meta: { changes: 0 } }
+  }
+
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            sql,
+            args,
+            async first() {
+              if (sql.startsWith('SELECT role, status, permissions')) {
+                return { role, status, permissions: permissionsJson, token_version: null }
+              }
+              if (sql.startsWith('SELECT * FROM stocktransactions')) {
+                const row = state.txns.find((r) => String(r.id) === String(args[0]))
+                return row ? { ...row } : null
+              }
+              if (sql.startsWith('SELECT * FROM spareparts WHERE id')) {
+                const row = state.parts.find((r) => String(r.id) === String(args[0]))
+                return row ? { ...row } : null
+              }
+              return null
+            },
+            async run() {
+              if (sql.startsWith('INSERT INTO _d1_change_log')) {
+                state.changeLogs.push({ table: args[0], action: args[1], recordId: args[2], data: args[3] })
+              }
+              return { success: true, meta: { changes: 1 } }
+            },
+          }
+        },
+      }
+    },
+    async batch(statements) {
+      state.batchCalls.push(statements.map((stmt) => stmt.sql))
+      const snap = snapshot()
+      const results = []
+      try {
+        for (const stmt of statements) {
+          results.push(executeStatement(stmt.sql, stmt.args))
+        }
+      } catch (err) {
+        restore(snap)
+        throw err
+      }
+      return results
+    },
+  }
+
+  return { db, state }
+}
+
+function makeRequest(body, token) {
+  return {
+    json: async () => body,
+    headers: {
+      get: (key) => (key.toLowerCase() === 'authorization' && token ? `Bearer ${token}` : null),
+    },
+    url: 'https://x.test/api/d1/stock-txn-delete',
+  }
+}
+
+async function post(body, db, token) {
+  const res = await onRequestPost({
+    request: makeRequest(body, token),
+    env: { AUTH_SECRET, DB: db },
+  })
+  return { res, body: await res.json() }
+}
+
+function validBody(overrides = {}) {
+  return {
+    txnId: 'tx-1',
+    part: {
+      id: 'sp-1',
+      expectedStock: 10,
+      nextStock: 5,
+      status: 'IN_STOCK',
+      fields: { Min_Qty: 3 },
+    },
+    ...overrides,
+  }
+}
+
+async function adminToken() {
+  return createAuthToken({ AUTH_SECRET }, { uid: 'u-admin', role: 'admin' })
+}
+
+describe('stock-txn-delete endpoint', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('requires a valid token', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(validBody(), db, '')
+    expect(res.status).toBe(401)
+    expect(state.batchCalls).toHaveLength(0)
+  })
+
+  it('denies a viewer', async () => {
+    const { db } = makeDb({ role: 'viewer' })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-view', role: 'viewer' })
+    const { res } = await post(validBody(), db, token)
+    expect(res.status).toBe(403)
+  })
+
+  it('denies a technician without stock write permission', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { workorders: ['view', 'edit'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', role: 'technician' })
+    const { res } = await post(validBody(), db, token)
+    expect(res.status).toBe(403)
+    expect(state.batchCalls).toHaveLength(0)
+  })
+
+  it('reverses stock and deletes the ledger row in one batch', async () => {
+    const { db, state } = makeDb()
+    const { res, body } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(body.error).toBeNull()
+    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.parts[0].Min_Qty).toBe(3)
+    expect(state.txns).toHaveLength(0)
+    expect(body.previousPart.Stock_Qty).toBe(10)
+    expect(body.txn.id).toBe('tx-1')
+  })
+
+  it('allows a stock writer (non-admin)', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { stock: ['view', 'edit'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', role: 'technician' })
+    const { res } = await post(validBody(), db, token)
+    expect(res.status).toBe(200)
+    expect(state.parts[0].Stock_Qty).toBe(5)
+  })
+
+  it('rejects a stale stock CAS and keeps the ledger row', async () => {
+    const { db, state } = makeDb()
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 9, nextStock: 5, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(409)
+    expect(body.error).toMatch(/ถูกแก้ไขโดยผู้ใช้อื่น/)
+    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('emits realtime change events after the atomic delete', async () => {
+    const { db, state } = makeDb()
+    const { res } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(state.changeLogs).toHaveLength(2)
+    expect(state.changeLogs[0]).toEqual(
+      expect.objectContaining({ table: 'spareparts', action: 'UPDATE', recordId: 'sp-1' })
+    )
+    expect(state.changeLogs[1]).toEqual(
+      expect.objectContaining({ table: 'stocktransactions', action: 'DELETE', recordId: 'tx-1' })
+    )
+  })
+
+  it('returns 404 when the ledger row is gone', async () => {
+    const { db, state } = makeDb({ txns: [] })
+    const { res } = await post(validBody(), db, await adminToken())
+    expect(res.status).toBe(404)
+    expect(state.parts[0].Stock_Qty).toBe(10)
+  })
+
+  it('rejects a ledger row that belongs to another part', async () => {
+    const { db, state } = makeDb({
+      txns: [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'ISSUE', Part_ID: 'sp-other' }],
+    })
+    const { res } = await post(validBody(), db, await adminToken())
+    expect(res.status).toBe(400)
+    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.txns).toHaveLength(1)
+  })
+})

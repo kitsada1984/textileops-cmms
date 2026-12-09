@@ -5,6 +5,7 @@ import {
   resolveStockTxnTargetPart,
   planStockTxnEditReconciliation,
   planStockTxnDeleteReversal,
+  isTxnAlreadyReversed,
 } from './stockMovementPayload'
 import { buildStockPayload } from './stockMovementHelpers.jsx'
 import { getStockTxnDate, toInputDateValue } from '../../utils/stockMovementMC'
@@ -267,5 +268,57 @@ describe('stockMovementPayload characterization', () => {
         })
       ).toBeNull()
     })
+  })
+})
+
+
+describe('isTxnAlreadyReversed', () => {
+  const receive = {
+    id: 'tx-receive',
+    Part_ID: 'sp-1',
+    TXN_Type: 'RECEIVE',
+    Qty_Before: 13,
+    Qty_After: 18,
+    Qty_Change: 5,
+  }
+
+  it('treats a balance back at Qty_Before with no continuation as an orphan', () => {
+    expect(isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive] })).toBe(true)
+  })
+
+  it('does not treat a legitimate RECEIVE then ISSUE net-back as an orphan', () => {
+    const issue = {
+      id: 'tx-issue',
+      Part_ID: 'sp-1',
+      TXN_Type: 'ISSUE',
+      Qty_Before: 18,
+      Qty_After: 13,
+      Qty_Change: -5,
+    }
+    expect(
+      isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive, issue] })
+    ).toBe(false)
+  })
+
+  it('returns false while stock differs from Qty_Before', () => {
+    expect(isTxnAlreadyReversed({ txn: receive, liveStock: 12, allTxns: [receive] })).toBe(false)
+  })
+
+  it('ignores continuation rows belonging to another part', () => {
+    const otherPart = {
+      id: 'tx-other',
+      Part_ID: 'sp-2',
+      Qty_Before: 18,
+      Qty_After: 18,
+    }
+    expect(
+      isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive, otherPart] })
+    ).toBe(true)
+  })
+
+  it('returns false when the row lacks before/after balances', () => {
+    expect(
+      isTxnAlreadyReversed({ txn: { id: 'tx-x', Part_ID: 'sp-1' }, liveStock: 13, allTxns: [] })
+    ).toBe(false)
   })
 })
