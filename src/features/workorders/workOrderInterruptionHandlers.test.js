@@ -265,6 +265,24 @@ describe('workOrderInterruptionHandlers behavior', () => {
     )
   })
 
+  it('stop: refuses to close multiple active logs when logId is omitted', async () => {
+    const sourceJob = {
+      ...job,
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        { id: 'INT-A', is_active: true, start_time: new Date().toISOString(), pulled_techs: ['ช่าง1'] },
+        { id: 'INT-B', is_active: true, start_time: new Date().toISOString(), pulled_techs: ['ช่าง2'] },
+      ],
+    }
+    const d = deps({ interruptionJob: sourceJob })
+
+    await stopInterruption({ ...d, returnTechsToJob: true, workOrderApi: { get: vi.fn().mockResolvedValue(sourceJob) } })
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('กรุณาเลือกรายการงานแทรก', expect.any(String))
+  })
+
   it('delete: re-reads the live source job so concurrent status/tech edits survive', async () => {
     const snapshot = {
       ...job,

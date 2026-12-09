@@ -626,8 +626,16 @@ export async function stopInterruption({
     const nowIso = now.toISOString()
     let stoppedEntry = null
 
+    const activeLogs = currentLogs.filter((log) => log?.is_active && !log?.end_time)
+    if (!logId && activeLogs.length > 1) {
+      return toast.warning(
+        'กรุณาเลือกรายการงานแทรก',
+        'มีงานแทรกที่ยังเปิดอยู่หลายรายการ กรุณาเลือกอันที่จะหยุด'
+      )
+    }
+    const legacyTarget = !logId && activeLogs.length === 1 ? activeLogs[0] : null
     const updatedLogs = currentLogs.map((log) => {
-      const isMatch = logId ? log.id === logId : (log.is_active && !log.end_time)
+      const isMatch = logId ? log.id === logId : Boolean(legacyTarget && log === legacyTarget)
       if (isMatch) {
         const start = new Date(log.start_time || log.created_at)
         const diffMs = Math.max(0, now.getTime() - start.getTime())

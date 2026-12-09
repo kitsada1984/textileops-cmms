@@ -14,7 +14,7 @@ import { hasMenuWritePermission } from './stock-cas.js'
 
 const MAX_PO_ID_LENGTH = 200
 const CLAIM_TTL_MS = 5 * 60 * 1000
-const ACTIONS = new Set(['claim', 'release'])
+const ACTIONS = new Set(['claim', 'release', 'renew'])
 const CLAIM_WRITE_MENUS = ['purchasing']
 
 export async function onRequestOptions(context) {
@@ -80,6 +80,16 @@ export async function onRequestPost(context) {
   }
 
   try {
+    if (action === 'renew') {
+      const renewedAt = new Date().toISOString()
+      const renewRes = await db
+        .prepare('UPDATE po_receive_claims SET claimed_at = ? WHERE po_id = ? AND claimed_by = ?')
+        .bind(renewedAt, poId, claimedBy)
+        .run()
+      const changes = Number(renewRes?.meta?.changes ?? renewRes?.changes ?? 0)
+      return jr({ data: { po_id: poId, renewed: changes > 0 }, error: null }, 200)
+    }
+
     if (action === 'claim') {
       const now = Date.now()
       const claimedAt = new Date(now).toISOString()

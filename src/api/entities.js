@@ -891,6 +891,31 @@ async function releasePurchaseOrderReceive(poId) {
   return { released: Boolean(body?.data?.released), supported: true }
 }
 
+/**
+ * Renews the caller's live receive claim (heartbeat for long receives).
+ * Idempotent and silent when the endpoint is unavailable.
+ */
+async function renewPurchaseOrderReceive(poId) {
+  const id = String(poId || '').trim()
+  if (!id) return { renewed: false, supported: false }
+
+  let result
+  try {
+    result = await postPOReceiveClaim(id, 'renew')
+  } catch {
+    return { renewed: false, supported: false }
+  }
+
+  const { res, body } = result
+  if (isPOReceiveClaimUnavailable(res.status, body)) {
+    return { renewed: false, supported: false }
+  }
+  if (!res.ok || body?.error) {
+    throw poReceiveClaimError(body?.error || `${res.status} ${res.statusText}`, { status: res.status })
+  }
+  return { renewed: Boolean(body?.data?.renewed), supported: true }
+}
+
 export const SparePartAPI = {
   ...createEntityClient('spareparts'),
   updateStockCas: updateSparePartStockCas,
@@ -900,6 +925,7 @@ export const PurchaseOrderAPI   = {
   ...createEntityClient('purchaseorders'),
   claimReceive: claimPurchaseOrderReceive,
   releaseReceive: releasePurchaseOrderReceive,
+  renewReceive: renewPurchaseOrderReceive,
 }
 export const StockTxnAPI        = createEntityClient('stocktransactions')
 export const AppConfigAPI       = createEntityClient('appconfigs')

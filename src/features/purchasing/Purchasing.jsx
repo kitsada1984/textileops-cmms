@@ -1269,12 +1269,18 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const rollbackOps = []
     const poId = receiveItem.id || receiveItem._id
     let claimHeld = false
+    let renewTimer = null
     try {
       // Claim the PO before reading/applying anything: a second tab/device must
       // not be able to apply stock for the same PO concurrently.
       if (poId && typeof PurchaseOrderAPI?.claimReceive === 'function') {
         const claim = await PurchaseOrderAPI.claimReceive(poId)
         claimHeld = Boolean(claim?.claimed)
+        if (claimHeld && typeof PurchaseOrderAPI?.renewReceive === 'function') {
+          renewTimer = setInterval(() => {
+            PurchaseOrderAPI.renewReceive(poId).catch(() => {})
+          }, 2 * 60 * 1000)
+        }
       }
 
       const livePO = await resolveLivePO(poId, receiveItem)
@@ -1356,6 +1362,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       toast.error('เกิดข้อผิดพลาดในการรับสินค้า', e.message)
     } finally {
+      if (renewTimer) clearInterval(renewTimer)
       if (claimHeld && poId && typeof PurchaseOrderAPI?.releaseReceive === 'function') {
         await PurchaseOrderAPI.releaseReceive(poId).catch(() => {})
       }

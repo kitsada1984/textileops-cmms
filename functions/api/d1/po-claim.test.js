@@ -30,6 +30,15 @@ function makeDb({ claims = [], role = 'admin', status = 'active', permissions = 
               return null
             },
             async run() {
+              if (sql.startsWith('UPDATE po_receive_claims SET claimed_at')) {
+                const [claimedAt, poId, claimedBy] = args
+                const row = state.claims.find(
+                  (c) => String(c.po_id) === String(poId) && String(c.claimed_by) === String(claimedBy)
+                )
+                if (!row) return { success: true, meta: { changes: 0 } }
+                row.claimed_at = claimedAt
+                return { success: true, meta: { changes: 1 } }
+              }
               if (sql.startsWith('DELETE FROM po_receive_claims')) {
                 const [poId, claimedBy] = args
                 const idx = state.claims.findIndex(
@@ -245,5 +254,23 @@ describe('po-claim endpoint', () => {
     expect(owner.res.status).toBe(200)
     expect(owner.body.data.released).toBe(true)
     expect(state.claims).toHaveLength(0)
+  })
+
+  it('renews only the owner claim without changing ownership', async () => {
+    const old = new Date(Date.now() - 60_000).toISOString()
+    const { db, state } = makeDb({
+      claims: [{ po_id: 'po-1', claimed_at: old, claimed_by: 'u1' }],
+    })
+
+    const other = await post({ poId: 'po-1', action: 'renew' }, db, await tokenFor({ uid: 'u2', role: 'admin' }))
+    expect(other.res.status).toBe(200)
+    expect(other.body.data.renewed).toBe(false)
+    expect(state.claims[0].claimed_at).toBe(old)
+
+    const owner = await post({ poId: 'po-1', action: 'renew' }, db, await tokenFor({ uid: 'u1', role: 'admin' }))
+    expect(owner.res.status).toBe(200)
+    expect(owner.body.data.renewed).toBe(true)
+    expect(state.claims[0].claimed_by).toBe('u1')
+    expect(state.claims[0].claimed_at).not.toBe(old)
   })
 })
