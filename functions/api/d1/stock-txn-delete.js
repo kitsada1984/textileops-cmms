@@ -64,8 +64,11 @@ function parseBody(body = {}) {
   const nextStock = Number(part.nextStock)
   const status = String(part.status || '').trim()
   if (!id || id.length > MAX_ID_LENGTH) return { error: 'part.id is required' }
-  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
-    return { error: 'part stock values must be finite and non-negative' }
+  // A negative nextStock is allowed through validation because the server may
+  // skip the stock update entirely for an already-reversed orphan. The
+  // non-orphan path still rejects it below.
+  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock)) {
+    return { error: 'part stock values must be finite' }
   }
   if (!status || status.length > 50) return { error: 'part.status is required' }
 
@@ -130,6 +133,13 @@ export async function onRequestPost(context) {
       existingTxn,
       previousPart.Stock_Qty
     )
+    if (!skipStock && part.nextStock < 0) {
+      const required = part.expectedStock - part.nextStock
+      return jr({
+        data: null,
+        error: `สต็อกไม่เพียงพอ (คงเหลือ ${previousPart.Stock_Qty}, ต้องการลด ${required})`,
+      }, 400)
+    }
 
     // Prefer the dedicated Cas_Version column so `updated_at` stays a real ISO
     // timestamp for documents/exports. Older schemas without the column fall

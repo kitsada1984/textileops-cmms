@@ -128,15 +128,12 @@ function makeDb({
                 const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
                 return idx === -1 ? null : { seq: idx + 1 }
               }
-              if (sql.startsWith('SELECT 1 AS found FROM stocktransactions')) {
-                const [partId, seq, qtyBefore] = args
-                const found = state.txns.some(
-                  (r, i) =>
-                    i + 1 > Number(seq) &&
-                    String(r.Part_ID) === String(partId) &&
-                    Number(r.Qty_Before) === Number(qtyBefore)
+              if (sql.startsWith('SELECT Qty_Before FROM stocktransactions')) {
+                const [partId, seq] = args
+                const next = state.txns.find(
+                  (r, i) => i + 1 > Number(seq) && String(r.Part_ID) === String(partId)
                 )
-                return found ? { found: 1 } : null
+                return next ? { Qty_Before: next.Qty_Before } : null
               }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 if (staleTxn && String(staleTxn.id) === String(args[0])) return { ...staleTxn }
@@ -365,6 +362,60 @@ describe('stock-txn-delete endpoint', () => {
     expect(body.stockApplied).toBe(false)
     expect(state.parts[0].Stock_Qty).toBe(13)
     expect(state.txns).toHaveLength(0)
+  })
+
+  it('deletes an orphan whose reversal would go negative without touching stock', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 0, Min_Qty: 2, Status: 'OUT_OF_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 0, Qty_Change: 5, Qty_After: 5 }],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 0, nextStock: -5, status: 'OUT_OF_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.stockApplied).toBe(false)
+    expect(state.parts[0].Stock_Qty).toBe(0)
+    expect(state.txns).toHaveLength(0)
+  })
+
+  it('rejects a negative reversal for a row that is still applied', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 2, Min_Qty: 2, Status: 'LOW_STOCK', Cas_Version: null }],
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 10, Qty_Change: 5, Qty_After: 15 }],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 2, nextStock: -3, status: 'LOW_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(400)
+    expect(body.error).toMatch(/สต็อกไม่เพียงพอ/)
+    expect(state.parts[0].Stock_Qty).toBe(2)
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('recognizes an orphan whose chain broke before a later movement', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 11, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: -2, Qty_After: 11 },
+      ],
+    })
+    const { res, body } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 11, nextStock: 6, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(200)
+    expect(body.stockApplied).toBe(false)
+    expect(state.parts[0].Stock_Qty).toBe(11)
+    expect(state.txns.map((r) => r.id)).toEqual(['tx-2'])
   })
 
   it('reverses a RECEIVE whose stock returned to Qty_Before through a later ISSUE', async () => {

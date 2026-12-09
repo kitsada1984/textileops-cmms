@@ -133,15 +133,12 @@ function makeDb({
                 const idx = state.txns.findIndex((r) => String(r.id) === String(args[0]))
                 return idx === -1 ? null : { seq: idx + 1 }
               }
-              if (sql.startsWith('SELECT 1 AS found FROM stocktransactions')) {
-                const [partId, seq, qtyBefore] = args
-                const found = state.txns.some(
-                  (r, i) =>
-                    i + 1 > Number(seq) &&
-                    String(r.Part_ID) === String(partId) &&
-                    Number(r.Qty_Before) === Number(qtyBefore)
+              if (sql.startsWith('SELECT Qty_Before FROM stocktransactions')) {
+                const [partId, seq] = args
+                const next = state.txns.find(
+                  (r, i) => i + 1 > Number(seq) && String(r.Part_ID) === String(partId)
                 )
-                return found ? { found: 1 } : null
+                return next ? { Qty_Before: next.Qty_Before } : null
               }
               if (sql.startsWith('SELECT * FROM stocktransactions')) {
                 return state.txns.find((r) => String(r.id) === String(args[0])) || null
@@ -363,6 +360,25 @@ describe('stock-txn-update endpoint', () => {
     expect(state.batchCalls).toHaveLength(0)
     expect(state.parts[0].Stock_Qty).toBe(13)
     expect(state.txns[0].Qty_After).toBe(10)
+  })
+
+  it('rejects editing an orphan whose chain broke before a later movement', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 11, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+      txns: [
+        { id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: 5, Qty_After: 18 },
+        { id: 'tx-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 13, Qty_Change: -2, Qty_After: 11 },
+      ],
+    })
+    const { res } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 11, nextStock: 14, status: 'IN_STOCK', fields: {} } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(409)
+    expect(state.batchCalls).toHaveLength(0)
+    expect(state.parts[0].Stock_Qty).toBe(11)
   })
 
   it('allows editing when a later row continues the ledger chain', async () => {

@@ -87,6 +87,13 @@ vi.mock('../../api/entities', async (importOriginal) => {
           throw err
         }
         const stockApplied = !mockState.atomicDeleteSkipStock
+        if (stockApplied && part.nextStock < 0) {
+          const err = new Error(
+            `สต็อกไม่เพียงพอ (คงเหลือ ${part.expectedStock}, ต้องการลด ${part.expectedStock - part.nextStock})`
+          )
+          err.status = 400
+          throw err
+        }
         return {
           data: { id: part.id, Stock_Qty: stockApplied ? part.nextStock : part.expectedStock, Status: part.status },
           previousPart: { id: part.id, Stock_Qty: part.expectedStock },
@@ -304,6 +311,40 @@ describe('StockMovement characterization', () => {
     expect(mockState.remove).not.toHaveBeenCalled()
   })
 
+  it('deletes a zero-stock orphan even though the reversal would be negative', async () => {
+    mockState.atomicDeleteSkipStock = true
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 0, Min_Qty: 1 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-zero-orphan',
+        TXN_ID: 'SM-20261201-011',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Before: 0,
+        Qty_After: 5,
+        Qty_Change: 5,
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txnId: 'tx-zero-orphan',
+          part: expect.objectContaining({ expectedStock: 0, nextStock: -5 }),
+        })
+      )
+    })
+    expect(mockToast.error).not.toHaveBeenCalled()
+    expect(mockState.remove).not.toHaveBeenCalled()
+  })
+
   it('blocks deletion of RECEIVE transaction when current stock is less than received amount', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 2, Min_Qty: 1 },
@@ -326,8 +367,10 @@ describe('StockMovement characterization', () => {
 
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalled()
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ part: expect.objectContaining({ nextStock: -3 }) })
+      )
       expect(SparePartAPI.update).not.toHaveBeenCalled()
-      expect(SparePartAPI.updateStockTxnAtomicDelete).not.toHaveBeenCalled()
       expect(mockState.remove).not.toHaveBeenCalled()
     })
   })
