@@ -533,13 +533,20 @@ export default function StockMovement() {
 
   const assertTxnStockStillMatches = (targetTxn, part) => {
     const recordedAfter = Number(targetTxn?.Qty_After)
+    const recordedBefore = Number(targetTxn?.Qty_Before)
     if (!Number.isFinite(recordedAfter)) return
-    if (toNumber(part?.Stock_Qty) !== recordedAfter) {
+    const live = toNumber(part?.Stock_Qty)
+    if (live === recordedAfter) return
+    // Stock equal to the pre-transaction balance means this movement was
+    // already reversed; never reverse it a second time.
+    if (Number.isFinite(recordedBefore) && live === recordedBefore) {
       throw new Error(
-        `สต็อกของ ${targetTxn?.Part_Code || 'อะไหล่'} ไม่ตรงกับรายการเดิม (คงเหลือ ${toNumber(part?.Stock_Qty)}, หลังทำรายการ ${recordedAfter}) ` +
-        'อาจถูกลบ/ปรับไปแล้ว กรุณาตรวจสอบก่อนลบอีกครั้ง'
+        `สต็อกของ ${targetTxn?.Part_Code || 'อะไหล่'} ถูกย้อนรายการนี้ไปแล้ว ` +
+        '(คงเหลือเท่ากับยอดก่อนทำรายการ) กรุณาตรวจสอบก่อนดำเนินการอีกครั้ง'
       )
     }
+    // A different balance can come from unrelated stock movements. The caller
+    // recomputes the reversal/edit from the live balance, so allow it.
   }
 
   const reverseDeletedStockTxn = async (targetTxn, operations = null) => {

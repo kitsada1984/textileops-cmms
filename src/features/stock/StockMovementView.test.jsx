@@ -157,6 +157,7 @@ describe('StockMovement characterization', () => {
         Part_Code: 'SP-001',
         Location_Store: 'Store',
         Qty_Change: 3,
+        Qty_Before: 13,
         Qty_After: 10,
       },
     ]
@@ -169,6 +170,33 @@ describe('StockMovement characterization', () => {
     })
     expect(mockState.remove).not.toHaveBeenCalled()
     expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+  })
+
+  it('allows deleting when stock differs because of an unrelated movement', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 12, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-del-unrelated',
+        TXN_ID: 'SM-20261125-003',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        Qty_Before: 13,
+        Qty_After: 10,
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalled()
+      expect(mockState.remove).toHaveBeenCalledWith('tx-del-unrelated')
+    })
   })
 
   it('blocks deletion of RECEIVE transaction when current stock is less than received amount', async () => {
