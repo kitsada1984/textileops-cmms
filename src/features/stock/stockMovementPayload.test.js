@@ -294,10 +294,32 @@ describe('isTxnAlreadyReversed', () => {
       Qty_Before: 18,
       Qty_After: 13,
       Qty_Change: -5,
+      created_at: '2026-12-02T00:00:00.000Z',
     }
     expect(
-      isTxnAlreadyReversed({ txn: receive, liveStock: 13, allTxns: [receive, issue] })
+      isTxnAlreadyReversed({
+        txn: { ...receive, created_at: '2026-12-01T00:00:00.000Z' },
+        liveStock: 13,
+        allTxns: [receive, issue],
+      })
     ).toBe(false)
+  })
+
+  it('ignores an older row that previously visited the same balance', () => {
+    const earlier = {
+      id: 'tx-earlier',
+      Part_ID: 'sp-1',
+      Qty_Before: 18,
+      Qty_After: 13,
+      created_at: '2026-11-01T00:00:00.000Z',
+    }
+    expect(
+      isTxnAlreadyReversed({
+        txn: { ...receive, created_at: '2026-12-01T00:00:00.000Z' },
+        liveStock: 13,
+        allTxns: [earlier, { ...receive, created_at: '2026-12-01T00:00:00.000Z' }],
+      })
+    ).toBe(true)
   })
 
   it('returns false while stock differs from Qty_Before', () => {

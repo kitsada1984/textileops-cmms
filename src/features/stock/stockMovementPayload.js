@@ -263,10 +263,15 @@ export function isTxnAlreadyReversed({ txn, liveStock, allTxns } = {}) {
 
   const txnId = String(txn?.id || txn?._id || '')
   const partId = String(txn?.Part_ID || '')
+  const txnStamp = String(txn?.created_at || txn?.created_date || '')
   const hasContinuation = (Array.isArray(allTxns) ? allTxns : []).some((other) => {
     if (!other) return false
     if (txnId && String(other.id || other._id || '') === txnId) return false
     if (partId && other.Part_ID && String(other.Part_ID) !== partId) return false
+    // Only a movement created after this row can continue its chain. An older
+    // row that happened to visit the same balance is not a continuation.
+    const otherStamp = String(other.created_at || other.created_date || '')
+    if (txnStamp && otherStamp && otherStamp < txnStamp) return false
     return Number(other.Qty_Before) === recordedAfter
   })
   return !hasContinuation
