@@ -1287,6 +1287,22 @@ function needleLogKeys(row) {
   return legacyKeys(row, ['Log_ID', 'logId', 'log_id'])
 }
 
+// The localStorage cache holds the last-known-good blob copy. When a strict
+// blob read fails, this fallback keeps blob-only rows (and the extra fields on
+// migrated history logs that never live in the core table row) from being
+// dropped by the mirror writers that rebuild the blob from list().
+function readCachedBlobRows(localCacheKey) {
+  if (typeof localStorage === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(localCacheKey)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 async function mergeLegacyNeedleSets(tableRows) {
   if (await isLegacyMigrationDone('needle_sets')) return tableRows
   const blobSets = await getSystemConfig('needle_sets', {
@@ -1295,12 +1311,22 @@ async function mergeLegacyNeedleSets(tableRows) {
     defaultValue: [],
     throwOnCloudError: true,
   }).catch(() => undefined)
-  // Unknown blob state (read failed): keep the table rows and leave the marker
-  // unset so a later successful read can still migrate.
-  if (!Array.isArray(blobSets)) return tableRows
 
   const tableKeys = new Set()
   for (const row of tableRows) for (const key of needleSetKeys(row)) tableKeys.add(key)
+
+  // Unknown blob state (strict read failed): preserve the cached blob-only rows
+  // for the mirror writers, but do not upsert into the table and do not mark
+  // the migration — a later successful read must still be able to migrate.
+  if (!Array.isArray(blobSets)) {
+    const cachedRows = readCachedBlobRows('textileops_tbl_needle_sets')
+    const cachedBlobOnly = cachedRows.filter((row) => {
+      const keys = needleSetKeys(row)
+      return keys.length > 0 && keys.every((key) => !tableKeys.has(key))
+    })
+    return [...tableRows, ...cachedBlobOnly]
+  }
+
   const blobOnly = blobSets.filter((row) => {
     const keys = needleSetKeys(row)
     return keys.length > 0 && keys.every((key) => !tableKeys.has(key))
@@ -1777,7 +1803,7 @@ export const NeedleHistoryAPI = {
       // authoritative and an empty table means every log was deleted.
       if (!error && Array.isArray(data)) {
         const migrationDone = await isLegacyMigrationDone('needle_history_logs')
-        const extraLogs = data.length > 0 || !migrationDone
+        let extraLogs = data.length > 0 || !migrationDone
           ? await getSystemConfig('needle_history_logs', {
             legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
             localCacheKey: 'textileops_tbl_needle_history_logs',
@@ -1785,6 +1811,15 @@ export const NeedleHistoryAPI = {
             throwOnCloudError: true,
           }).catch(() => undefined)
           : []
+        let blobStateUnknown = false
+        if (extraLogs === undefined) {
+          // Unknown blob state (strict read failed): fall back to the cached
+          // blob copy for preservation only, so the extra fields that never
+          // live in the core table row (Movement_Type / Request_ID / ...) are
+          // not dropped by a mirror rewrite while the blob is unreadable.
+          extraLogs = readCachedBlobRows('textileops_tbl_needle_history_logs')
+          blobStateUnknown = true
+        }
         const extrasById = new Map()
         const setExtra = (key, extra) => {
           const id = String(key ?? '').trim()
@@ -1798,13 +1833,11 @@ export const NeedleHistoryAPI = {
           return mergeNeedleLogExtras(row, extra)
         })
         if (migrationDone) {
-          try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedTableRows)) } catch {}
-          return mergedTableRows.map(normalizeNeedleLog)
-        }
-        if (!Array.isArray(extraLogs)) {
-          // Unknown blob state (strict read failed): keep the table rows and
-          // leave the marker unset so a later successful read can still
-          // migrate, instead of marking the migration done on top of a failure.
+          // Skip the cache rewrite when the blob state is unknown: a degraded
+          // list() must not overwrite the richer cached rows.
+          if (!blobStateUnknown) {
+            try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedTableRows)) } catch {}
+          }
           return mergedTableRows.map(normalizeNeedleLog)
         }
         const tableKeys = new Set()
@@ -1813,6 +1846,12 @@ export const NeedleHistoryAPI = {
           const keys = needleLogKeys(extra)
           return keys.length > 0 && keys.every((key) => !tableKeys.has(key))
         })
+        if (blobStateUnknown) {
+          // Keep the cached blob-only logs in the returned list so mirror
+          // writers rebuild the blob without dropping them, but do not upsert
+          // and do not write the marker — a later successful read still migrates.
+          return [...mergedTableRows, ...blobOnlyLogs].map(normalizeNeedleLog)
+        }
         let migrated = true
         if (blobOnlyLogs.length > 0) {
           try {

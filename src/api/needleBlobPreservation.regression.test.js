@@ -93,7 +93,19 @@ vi.mock('./dbClient', () => ({
 }))
 
 vi.mock('../modules/systemConfig', () => ({
-  getSystemConfig: vi.fn(async (key, opts) => (key in mocks.systemConfigStore ? mocks.systemConfigStore[key] : opts?.defaultValue)),
+  getSystemConfig: vi.fn(async (key, opts) => {
+    // Simulate a cloud read failure for the needle blob keys during a strict
+    // (throwOnCloudError) read when the key is absent from the mock store. The
+    // marker keys (needle_sets_legacy_migrated / needle_history_logs_legacy_migrated)
+    // are never treated as blob keys so existing tests keep their marker behaviour.
+    const isBlobKey = key === 'needle_sets' || key === 'needle_history_logs'
+    if (opts?.throwOnCloudError && isBlobKey && !(key in mocks.systemConfigStore)) {
+      const err = new Error(`ไม่สามารถอ่านค่า config "${key}" ได้ (cloud error)`)
+      err.code = 'SYSTEM_CONFIG_CLOUD_ERROR'
+      throw err
+    }
+    return key in mocks.systemConfigStore ? mocks.systemConfigStore[key] : opts?.defaultValue
+  }),
   saveSystemConfig: vi.fn(async (key, val) => {
     mocks.systemConfigStore[key] = val
     return true
@@ -251,5 +263,45 @@ describe('legacy needle blob preservation once the dedicated table is non-empty'
 
     expect(mocks.historyRows.map((r) => r.id)).toEqual(['LOG-KEEP'])
     expect((mocks.systemConfigStore.needle_history_logs || []).map((r) => r.id)).toEqual([])
+  })
+
+  it('preserves cached blob-only sets when the blob read fails', async () => {
+    // The dedicated table only has NS-TABLE; the blob read (strict) fails, so
+    // the only source of NS-CACHED is the localStorage cache.
+    mocks.needleRows = [{ id: 'NS-TABLE', Set_ID: 'NS-TABLE', Quantity: 5 }]
+    localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify([{ id: 'NS-CACHED', Set_ID: 'NS-CACHED', Quantity: 7 }]))
+
+    const listed = await NeedleSetAPI.list()
+
+    expect(listed.map((s) => s.id)).toContain('NS-TABLE')
+    expect(listed.map((s) => s.id)).toContain('NS-CACHED')
+    expect(mocks.needleUpsert).not.toHaveBeenCalled()
+    expect(mocks.systemConfigStore.needle_sets_legacy_migrated).toBeUndefined()
+  })
+
+  it('preserves cached history extras when the blob read fails', async () => {
+    // Migration is marked done, so the core table row is authoritative but the
+    // extra fields (Movement_Type / Request_No / ...) live only in the blob
+    // cache. A strict blob read fails; list() must merge those extras from the
+    // cache and must NOT overwrite the cache with the degraded table rows.
+    mocks.historyRows = [{ id: 'LOG-1', Log_ID: 'LOG-1', Set_ID: 'NS-1', Action_Type: 'เบิกออก (Stock Out)' }]
+    mocks.systemConfigStore.needle_history_logs_legacy_migrated = true
+    localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify([{ id: 'LOG-1', Log_ID: 'LOG-1', Movement_Type: 'OUT', Request_No: 'SNR-1', Shift: 'กะเช้า', Issuer_Name: 'พี่ตุ๊ก', Tracks_Requested: { dial: { t1: 5 } } }]))
+
+    const listed = await NeedleHistoryAPI.list()
+
+    expect(listed).toHaveLength(1)
+    expect(listed[0].Movement_Type).toBe('OUT')
+    expect(listed[0].Request_No).toBe('SNR-1')
+    expect(listed[0].Shift).toBe('กะเช้า')
+    expect(listed[0].Issuer_Name).toBe('พี่ตุ๊ก')
+    expect(listed[0].Tracks_Requested).toEqual({ dial: { t1: 5 } })
+
+    // The cache must still hold the richer cached row, not the degraded list.
+    const cachedAfter = JSON.parse(localStorage.getItem('textileops_tbl_needle_history_logs'))
+    expect(cachedAfter).toHaveLength(1)
+    expect(cachedAfter[0].Movement_Type).toBe('OUT')
+    expect(cachedAfter[0].Request_No).toBe('SNR-1')
+    expect(cachedAfter[0].Tracks_Requested).toEqual({ dial: { t1: 5 } })
   })
 })
