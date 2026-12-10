@@ -110,6 +110,17 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     expect(listed).toEqual([])
   })
 
+  it('does not show sample center checks when the server state cannot be read', async () => {
+    mocks.centerCheckRows = []
+    const { getSystemConfig } = await import('../modules/systemConfig')
+    getSystemConfig.mockRejectedValueOnce(Object.assign(new Error('cloud error'), { code: 'SYSTEM_CONFIG_CLOUD_ERROR' }))
+    localStorage.clear()
+
+    const listed = await CenterCheckAPI.list()
+
+    expect(listed).toEqual([])
+  })
+
   it('keeps a real center-check row set as initialized on the server even with an empty blob', async () => {
     mocks.centerCheckRows = [{ id: 'cc-1', doc_no: 'CS-S-20261201-001', mc: 'DA-301M', type: 'Single' }]
     mocks.systemConfigStore = {}

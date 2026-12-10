@@ -109,6 +109,22 @@ describe('NeedleSetAPI.updateStockCas', () => {
     expect(mocks.updateCalls[0].payload.Quantity).toBe(5)
   })
 
+  it('returns the updated row when the offline mirror write fails after the database write', async () => {
+    mocks.matchedRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5 }]
+    // Seed the legacy-migration marker so the mirror's list() never reaches its
+    // own saveSystemConfig (the marker write swallows errors), and the mirror
+    // write below is the first saveSystemConfig call the rejection can hit.
+    mocks.systemConfigStore.needle_sets_legacy_migrated = true
+    const { saveSystemConfig } = await import('../modules/systemConfig')
+    saveSystemConfig.mockRejectedValueOnce(new Error('appconfigs write failed'))
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-1', expectedQty: 7, nextQty: 5, fields: { id: 'NS-1', grade: 'เกรด A' },
+    })
+
+    expect(updated.quantity).toBe(5)
+  })
+
   it('rejects the write when the live quantity no longer matches (lost update)', async () => {
     mocks.matchedRows = []
     mocks.probeRow = { id: 'NS-1' }

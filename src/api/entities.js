@@ -414,9 +414,16 @@ function isTruthyFlag(value) {
 // browser once the table is empty (e.g. after a delete whose blob write failed).
 async function isCenterCheckInitialized() {
   try {
-    const value = await getSystemConfig(CENTER_CHECK_INIT_KEY, { defaultValue: false })
+    // Strict read: without it a cloud error returns the `false` default and the
+    // caller seeds the 94 bundled samples onto a device that simply could not
+    // reach the server.
+    const value = await getSystemConfig(CENTER_CHECK_INIT_KEY, { defaultValue: false, throwOnCloudError: true })
     if (isTruthyFlag(value)) return true
-  } catch {}
+  } catch {
+    // Fail closed: an unreadable server state counts as initialized, so no
+    // sample data is ever shown when the truth is unknown.
+    return true
+  }
   try {
     return localStorage.getItem('txops_cc_initialized') === '1'
   } catch {
@@ -454,12 +461,21 @@ export const CenterCheckAPI = {
 
     const alreadyInitialized = await isCenterCheckInitialized()
 
-    // Fallback: legacy appconfigs blob (do not resurrect sample data once emptied)
-    const fallback = await getSystemConfig('center_checks', {
-      legacyWorkOrderId: 'SYS_CENTER_CHECKS',
-      localCacheKey: 'txops_tbl_center_checks',
-      defaultValue: alreadyInitialized ? [] : initialCenterChecks,
-    })
+    // Fallback: legacy appconfigs blob (do not resurrect sample data once emptied).
+    // Strict read: an unreadable blob must return no rows rather than a stale cache
+    // or the bundled samples.
+    let fallback
+    try {
+      fallback = await getSystemConfig('center_checks', {
+        legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+        localCacheKey: 'txops_tbl_center_checks',
+        throwOnCloudError: true,
+        defaultValue: alreadyInitialized ? [] : initialCenterChecks,
+      })
+    } catch (err) {
+      console.warn('[CenterCheckAPI] Center-check blob unreadable, returning no rows:', err?.message || err)
+      return []
+    }
     if (tableOk && alreadyInitialized && Array.isArray(fallback) && fallback.length === 0) {
       return []
     }
@@ -1607,7 +1623,14 @@ export const NeedleSetAPI = {
     const resultNorm = preserveStock && Number.isFinite(liveQuantity)
       ? { ...norm, quantity: liveQuantity, Quantity: liveQuantity }
       : norm
-    await mirrorNeedleSetToConfig(targetId, resultNorm)
+    // The database write already succeeded: a failed blob mirror must never
+    // make the caller believe the stock transaction failed and skip its ledger
+    // row. Warn and return the updated row; the next read heals the mirror.
+    try {
+      await mirrorNeedleSetToConfig(targetId, resultNorm)
+    } catch (err) {
+      console.warn('[NeedleSetAPI] Stock saved but the offline mirror failed:', err?.message || err)
+    }
     return resultNorm
   },
   delete: async (id) => {
