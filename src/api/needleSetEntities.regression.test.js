@@ -110,7 +110,7 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     expect(listed).toEqual([])
   })
 
-  it('does not show sample center checks when the server state cannot be read', async () => {
+  it('does not show sample center checks when the server state cannot be read and no cache exists', async () => {
     mocks.centerCheckRows = []
     const { getSystemConfig } = await import('../modules/systemConfig')
     getSystemConfig.mockRejectedValueOnce(Object.assign(new Error('cloud error'), { code: 'SYSTEM_CONFIG_CLOUD_ERROR' }))
@@ -119,6 +119,21 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     const listed = await CenterCheckAPI.list()
 
     expect(listed).toEqual([])
+  })
+
+  it('serves the cached center checks when the server state cannot be read', async () => {
+    mocks.centerCheckRows = []
+    // An offline device keeps the real rows getSystemConfig cached on its last
+    // successful read; fail-closed must suppress only the bundled samples.
+    localStorage.setItem('txops_tbl_center_checks', JSON.stringify([{ id: 'cc-cached', doc_no: 'CS-CACHED' }]))
+    const { getSystemConfig } = await import('../modules/systemConfig')
+    const cloudError = () => Object.assign(new Error('cloud error'), { code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+    // Both reads (marker, then blob) fail: the server is unreachable.
+    getSystemConfig.mockRejectedValueOnce(cloudError()).mockRejectedValueOnce(cloudError())
+
+    const listed = await CenterCheckAPI.list()
+
+    expect(listed).toEqual([{ id: 'cc-cached', doc_no: 'CS-CACHED' }])
   })
 
   it('keeps a real center-check row set as initialized on the server even with an empty blob', async () => {

@@ -462,8 +462,7 @@ export const CenterCheckAPI = {
     const alreadyInitialized = await isCenterCheckInitialized()
 
     // Fallback: legacy appconfigs blob (do not resurrect sample data once emptied).
-    // Strict read: an unreadable blob must return no rows rather than a stale cache
-    // or the bundled samples.
+    // Strict read: an unreadable blob must never fall back to the bundled samples.
     let fallback
     try {
       fallback = await getSystemConfig('center_checks', {
@@ -473,7 +472,15 @@ export const CenterCheckAPI = {
         defaultValue: alreadyInitialized ? [] : initialCenterChecks,
       })
     } catch (err) {
-      console.warn('[CenterCheckAPI] Center-check blob unreadable, returning no rows:', err?.message || err)
+      // The strict read skips getSystemConfig's own cache fallback, so serve the
+      // rows it cached on its last successful read: an offline device keeps its
+      // real data. With no usable cache, fail closed to [] (never the samples).
+      console.warn('[CenterCheckAPI] Center-check blob unreadable, falling back to the local cache:', err?.message || err)
+      try {
+        const raw = localStorage.getItem('txops_tbl_center_checks')
+        const cached = raw ? JSON.parse(raw) : null
+        if (Array.isArray(cached)) return cached
+      } catch { /* unreadable cache: fail closed to no rows */ }
       return []
     }
     if (tableOk && alreadyInitialized && Array.isArray(fallback) && fallback.length === 0) {
