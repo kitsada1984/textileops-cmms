@@ -209,6 +209,10 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
   } catch (e) {
     if (e?.code === 'PM_SCHEDULE_CONFLICT') throw e
     console.warn('Could not persist updated PM monthly schedule to AppConfigAPI:', e)
+    // A failed cloud write must not look like a saved schedule: propagate so
+    // the caller skips its optimistic dispatch instead of showing a month that
+    // was never persisted.
+    throw e
   }
   return jsonStr
 }

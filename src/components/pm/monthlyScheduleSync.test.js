@@ -303,4 +303,15 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     const written = JSON.parse(casSpy.mock.calls[0][1].value)
     expect(written.map((i) => i.id)).toContain('nov-b')
   })
+
+  it('rejects instead of reporting success when the cloud write fails for a non-conflict reason', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
+      { id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: '[]', updated_at: 'U1' },
+    ])
+    vi.spyOn(AppConfigAPI, 'updateCas').mockRejectedValue(new Error('network down'))
+
+    await expect(
+      persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a' }], { expectedUpdatedAt: 'U1' })
+    ).rejects.toThrow('network down')
+  })
 })
