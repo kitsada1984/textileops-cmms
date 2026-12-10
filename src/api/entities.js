@@ -1630,13 +1630,21 @@ export const NeedleSetAPI = {
     const resultNorm = preserveStock && Number.isFinite(liveQuantity)
       ? { ...norm, quantity: liveQuantity, Quantity: liveQuantity }
       : norm
-    // The database write already succeeded: a failed blob mirror must never
-    // make the caller believe the stock transaction failed and skip its ledger
-    // row. Warn and return the updated row; the next read heals the mirror.
-    try {
+    // A mirror failure must never undo a CONFIRMED save: when the guarded table
+    // write touched a row the database already holds the stock change, so warn,
+    // return the row and let the next read heal the blob. But when no table write
+    // touched anything (the missingRow fall-through whose legacy migration
+    // failed), the blob mirror below is the ONLY persistence for the change: a
+    // failed mirror must reject so the caller skips its ledger row instead of
+    // booking stock that was stored nowhere.
+    if (updatedRow) {
+      try {
+        await mirrorNeedleSetToConfig(targetId, resultNorm)
+      } catch (err) {
+        console.warn('[NeedleSetAPI] Stock saved but the offline mirror failed:', err?.message || err)
+      }
+    } else {
       await mirrorNeedleSetToConfig(targetId, resultNorm)
-    } catch (err) {
-      console.warn('[NeedleSetAPI] Stock saved but the offline mirror failed:', err?.message || err)
     }
     return resultNorm
   },

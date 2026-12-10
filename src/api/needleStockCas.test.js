@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   matchedRows: [],
   tableRows: [],
   probeRow: null,
+  upsertFails: false,
   systemConfigStore: { needle_sets: [] },
 }))
 
@@ -23,6 +24,8 @@ vi.mock('./dbClient', () => ({
         insert: vi.fn(async () => ({ data: [], error: null })),
         // A real upsert lands the row in the table so a later read sees it.
         upsert: vi.fn(async (rows) => {
+          // The legacy migration's insert: tests fail it to keep a blob row blob-only.
+          if (mocks.upsertFails) throw new Error('legacy migration upsert failed')
           const list = Array.isArray(rows) ? rows : [rows]
           for (const row of list) {
             const idx = mocks.tableRows.findIndex((r) => String(r.id) === String(row.id))
@@ -88,6 +91,7 @@ describe('NeedleSetAPI.updateStockCas', () => {
     mocks.matchedRows = []
     mocks.tableRows = []
     mocks.probeRow = null
+    mocks.upsertFails = false
     mocks.systemConfigStore = { needle_sets: [] }
   })
 
@@ -123,6 +127,26 @@ describe('NeedleSetAPI.updateStockCas', () => {
     })
 
     expect(updated.quantity).toBe(5)
+  })
+
+  it('rejects when a blob-only row keeps the mirror as its only store and the mirror write fails', async () => {
+    // The guarded table write misses on the empty table, and with the legacy
+    // migration's upsert failing the visible blob row stays blob-only: the blob
+    // mirror write is the ONLY persistence, so its rejection must propagate —
+    // otherwise the caller writes a ledger row for a stock change stored nowhere.
+    mocks.matchedRows = []
+    mocks.probeRow = null
+    mocks.tableRows = []
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-BLOB', Set_ID: 'NS-BLOB', quantity: 7 }]
+    mocks.upsertFails = true
+    const { saveSystemConfig } = await import('../modules/systemConfig')
+    saveSystemConfig.mockRejectedValueOnce(new Error('appconfigs write failed'))
+
+    await expect(
+      NeedleSetAPI.updateStockCas({
+        id: 'NS-BLOB', expectedQty: 7, nextQty: 4, fields: { id: 'NS-BLOB', grade: 'เกรด A' },
+      })
+    ).rejects.toThrow('appconfigs write failed')
   })
 
   it('rejects the write when the live quantity no longer matches (lost update)', async () => {
