@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, persistScheduleItems } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -184,5 +184,58 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
 
     await expect(enqueue('k', async () => { throw new Error('boom') })).rejects.toThrow('boom')
     await expect(enqueue('k', async () => 'ok')).resolves.toBe('ok')
+  })
+
+  it('guards the monthly schedule write with updated_at and surfaces a conflict instead of overwriting', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
+      { id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: '[]', updated_at: '2026-11-01T00:00:00.000Z' },
+    ])
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas').mockRejectedValue(
+      Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' })
+    )
+
+    await expect(
+      persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-1', status: 'COMPLETED' }])
+    ).rejects.toMatchObject({ code: 'PM_SCHEDULE_CONFLICT' })
+
+    expect(casSpy).toHaveBeenCalledWith(
+      'cfg-1',
+      { value: JSON.stringify([{ id: 'nov-1', status: 'COMPLETED' }]) },
+      expect.objectContaining({ expectedUpdatedAt: '2026-11-01T00:00:00.000Z' })
+    )
+  })
+
+  it('retries once with freshly loaded items when another device wrote the month first', async () => {
+    const wo = {
+      Job_ID: 'WO-PM-RETRY',
+      JobType: 'PM',
+      MC: 'DA-306M',
+      KI: '66936',
+      StartDate: '2026-11-02',
+      EndDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+    const seededItems = [{ id: 'nov-1', mc: 'DA-306M', ki: '66936', plannedStartDate: '2026-11-01', plannedEndDate: '2026-11-03', status: 'SCHEDULED' }]
+    const otherDeviceItem = { id: 'nov-2', mc: 'OTHER-1', ki: '11111', plannedStartDate: '2026-11-05', plannedEndDate: '2026-11-06', status: 'SCHEDULED' }
+    localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify(seededItems))
+
+    let listCalls = 0
+    vi.spyOn(AppConfigAPI, 'list').mockImplementation(async () => {
+      listCalls += 1
+      const value = listCalls <= 2 ? seededItems : [...seededItems, otherDeviceItem]
+      return [{ id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: JSON.stringify(value), updated_at: `2026-11-0${listCalls}` }]
+    })
+    const casSpy = vi
+      .spyOn(AppConfigAPI, 'updateCas')
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' }))
+      .mockResolvedValue({})
+    vi.spyOn(WorkOrderAPI, 'list').mockResolvedValue([wo])
+
+    await syncPMWorkOrderToMonthlySchedule(wo, [{ NewMC: 'DA-306M', Serial_OLD: '66936', Location: 'GK3', Type: 'D' }])
+
+    expect(casSpy).toHaveBeenCalledTimes(2)
+    const retriedPayload = JSON.parse(casSpy.mock.calls[1][1].value)
+    expect(retriedPayload.map((i) => i.id)).toContain('nov-2')
+    expect(retriedPayload.find((i) => i.mc === 'DA-306M').status).toBe('COMPLETED')
   })
 })

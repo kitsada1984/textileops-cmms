@@ -338,6 +338,31 @@ export function createEntityClient(tableName) {
       }
     },
 
+    /**
+     * Compare-and-set update: only lands when the row still carries the
+     * `updated_at` the caller read, so two devices editing the same record
+     * cannot silently overwrite each other. A mismatch throws with `code`
+     * (default RECORD_CONFLICT) instead of writing.
+     */
+    updateCas: async (id, item, { expectedUpdatedAt = null, conflictCode = 'RECORD_CONFLICT', conflictMessage = '' } = {}) => {
+      const { _id, ...clean } = item
+      const payload = sanitizeForSupabase({ ...clean, updated_at: new Date().toISOString() })
+      const base = db.from(tableName).update(payload).eq('id', id)
+      const guarded = expectedUpdatedAt ? base.eq('updated_at', expectedUpdatedAt) : base
+      const { data, error } = await guarded.select()
+      if (error) throw new Error(error.message)
+      const rows = Array.isArray(data) ? data : data ? [data] : []
+      if (rows.length === 0) {
+        const conflictErr = new Error(
+          conflictMessage || `ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก (${id}) กรุณาลองใหม่อีกครั้ง`
+        )
+        conflictErr.code = conflictCode
+        throw conflictErr
+      }
+      notifyTableMutation(tableName, 'UPDATE', { new: rows[0] })
+      return rows[0]
+    },
+
     delete: async (id) => {
       try {
         const { error } = await db.from(tableName).delete().eq('id', id)

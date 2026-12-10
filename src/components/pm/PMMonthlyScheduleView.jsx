@@ -342,11 +342,21 @@ async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems
   let firstUpdated = null
   for (const { targetYear, targetMonth, configKey } of targets) {
     const updatedItems = await scheduleSyncQueue(configKey, async () => {
-      const currentItems = await loadScheduleItems(configKey)
-      const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
-      await persistScheduleItems(configKey, computed)
-      dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
-      return computed
+      // One retry on a cross-device conflict: the other writer's row is now the
+      // base, so re-load and re-apply this work order's progress on top of it
+      // instead of overwriting what they just completed.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const currentItems = await loadScheduleItems(configKey)
+        const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
+        try {
+          await persistScheduleItems(configKey, computed)
+          dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
+          return computed
+        } catch (err) {
+          if (err?.code !== 'PM_SCHEDULE_CONFLICT' || attempt === 1) throw err
+        }
+      }
+      return null
     })
     if (firstUpdated === null) firstUpdated = updatedItems
   }

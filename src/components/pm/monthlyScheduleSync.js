@@ -131,7 +131,7 @@ export async function loadSyncWorkOrders(workOrder) {
   return allWos
 }
 
-export async function persistScheduleItems(configKey, updatedItems) {
+export async function persistScheduleItems(configKey, updatedItems, options = {}) {
   // 5. Persist to localStorage and AppConfigAPI
   const jsonStr = JSON.stringify(updatedItems)
   try {
@@ -144,11 +144,23 @@ export async function persistScheduleItems(configKey, updatedItems) {
     const list = await AppConfigAPI.list().catch(() => [])
     const existing = list.find(c => c.key === configKey)
     if (existing) {
-      await AppConfigAPI.update(existing.id || existing._id, { value: jsonStr })
+      // Compare-and-set on updated_at: another device that synced this month
+      // after we read it must win. The caller re-loads and retries once.
+      const expectedUpdatedAt = options.expectedUpdatedAt ?? existing.updated_at ?? null
+      await AppConfigAPI.updateCas(
+        existing.id || existing._id,
+        { value: jsonStr },
+        {
+          expectedUpdatedAt,
+          conflictCode: 'PM_SCHEDULE_CONFLICT',
+          conflictMessage: 'ตาราง PM รายเดือนถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาลองใหม่อีกครั้ง',
+        }
+      )
     } else {
       await AppConfigAPI.create({ key: configKey, value: jsonStr })
     }
   } catch (e) {
+    if (e?.code === 'PM_SCHEDULE_CONFLICT') throw e
     console.warn('Could not persist updated PM monthly schedule to AppConfigAPI:', e)
   }
   return jsonStr
