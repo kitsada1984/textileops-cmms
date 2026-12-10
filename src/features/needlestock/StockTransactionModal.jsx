@@ -363,7 +363,15 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       try {
         await NeedleHistoryAPI.create(newLogData)
       } catch (histErr) {
-        await NeedleSetAPI.update(targetSetId, latestSet).catch(() => {})
+        // Undo through the same quantity CAS: expectedQty is the value this
+        // flow just wrote, so a concurrent winner is never clobbered. A CAS
+        // conflict here means someone else already moved the stock — leave it.
+        await NeedleSetAPI.updateStockCas({
+          id: targetSetId,
+          expectedQty: nextQty,
+          nextQty: liveQty,
+          fields: latestSet,
+        }).catch(() => {})
         // NeedleHistoryAPI.create rolls back its own DB insert on mirror
         // failure. If that rollback itself failed, it flags the orphan id so
         // this compensating path can retry the cleanup before surfacing error.

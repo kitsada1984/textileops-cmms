@@ -273,7 +273,15 @@ export default function NeedleStock() {
       try {
         await NeedleHistoryAPI.create(entry)
       } catch (histErr) {
-        await NeedleSetAPI.update(setRecord.id || setRecord.setId, setRecord).catch(() => {})
+        // Roll the reversal back through the same quantity CAS (undo the value
+        // this flow just wrote); a conflict means another writer already moved
+        // the stock, so leave it alone.
+        await NeedleSetAPI.updateStockCas({
+          id: setRecord.id || setRecord.setId,
+          expectedQty: entry.balanceAfter,
+          nextQty: voidLiveQty,
+          fields: setRecord,
+        }).catch(() => {})
         throw histErr
       }
 
@@ -373,7 +381,7 @@ export default function NeedleStock() {
               Status: nextStatus,
             },
           })
-          setRollbacks.push({ id: setTargetId, prev: setRecord })
+          setRollbacks.push({ id: setTargetId, prev: setRecord, applied: newBal })
 
           const createdLog = await NeedleHistoryAPI.create({
             id: `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -429,8 +437,15 @@ export default function NeedleStock() {
         toast.warning('คืนสต็อกไม่ครบ', `ไม่พบชุดเข็ม ${missingSets.join(', ')} ในคลัง — ยังไม่ได้คืนยอดให้ชุดเหล่านี้ กรุณาตรวจสอบ`)
       }
     } catch (err) {
+      // Undo each refund through the same quantity CAS: expectedQty is the
+      // balance this flow applied, so a concurrent winner is never clobbered.
       for (const rb of [...setRollbacks].reverse()) {
-        await NeedleSetAPI.update(rb.id, rb.prev).catch(() => {})
+        await NeedleSetAPI.updateStockCas({
+          id: rb.id,
+          expectedQty: rb.applied,
+          nextQty: parseInt(rb.prev.quantity, 10) || 0,
+          fields: rb.prev,
+        }).catch(() => {})
       }
       if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
         await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})

@@ -722,7 +722,15 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       try {
         await NeedleHistoryAPI.create(newLog)
       } catch (histErr) {
-        await NeedleSetAPI.update(targetSetId, latestSet).catch(() => {})
+        // Undo through the same quantity CAS: guard on the value this flow
+        // just wrote. A grade-only save never touched Quantity, so its undo
+        // keeps the live quantity; a conflict means leave it alone.
+        await NeedleSetAPI.updateStockCas({
+          id: targetSetId,
+          expectedQty: resolvedQty,
+          nextQty: quantityEdited ? liveQty : null,
+          fields: latestSet,
+        }).catch(() => {})
         throw histErr
       }
 

@@ -175,8 +175,26 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     await waitFor(() => {
       expect(NeedleSetAPI.updateStockCas).toHaveBeenCalled()
     })
+    expect(NeedleSetAPI.update).not.toHaveBeenCalled()
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalled()
+  })
+
+  it('rolls the refund back through the CAS when the request delete fails', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({ ...mocks.spareReqs[0] })
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
+    SpareNeedleRequestAPI.delete.mockRejectedValueOnce(new Error('delete failed'))
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+    fireEvent.click(screen.getByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalled())
+    expect(casSpy).toHaveBeenCalledTimes(2)               // refund + rollback
+    expect(casSpy.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 60, nextQty: 50 }))
   })
 
   it('OS-5: does NOT resurrect initialNeedleSetsData when NeedleSetAPI.list() and NeedleHistoryAPI.list() return empty in a fresh browser', async () => {

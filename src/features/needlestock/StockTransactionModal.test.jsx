@@ -193,6 +193,9 @@ describe('StockTransactionModal characterization', () => {
   it('rolls back the needle set and retries orphaned history cleanup when create fails after insert', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
+    // The forward write must be the CAS spy too, otherwise the real
+    // updateStockCas falls back to `update` and the test never sees the CAS.
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
     const updSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
     const orphanErr = Object.assign(new Error('AppConfig write failed'), {
       orphanHistoryLogId: 'LOG-ORPHAN-1',
@@ -221,18 +224,22 @@ describe('StockTransactionModal characterization', () => {
 
       await waitFor(() => {
         expect(createSpy).toHaveBeenCalled()
-        expect(updSpy).toHaveBeenCalledTimes(2)
+        expect(casSpy).toHaveBeenCalledTimes(2)              // forward write + rollback
         expect(delSpy).toHaveBeenCalledWith(['LOG-ORPHAN-1'])
         expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('AppConfig write failed'))
       })
 
-      // First write applies the transaction (10 + 5), second restores live set (10).
-      expect(updSpy.mock.calls[0][1]).toEqual(expect.objectContaining({ quantity: 15 }))
-      expect(updSpy.mock.calls[1][1]).toEqual(expect.objectContaining({ quantity: 10 }))
+      // First write applies the transaction (10 → 15), the second restores the
+      // live set (15 → 10) through the same quantity compare-and-set, and the
+      // absolute update must never touch the row in a guarded flow.
+      expect(casSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ expectedQty: 10, nextQty: 15 }))
+      expect(casSpy.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 15, nextQty: 10 }))
+      expect(updSpy).not.toHaveBeenCalled()
       expect(onSuccess).not.toHaveBeenCalled()
     } finally {
       alertSpy.mockRestore()
       getSpy.mockRestore()
+      casSpy.mockRestore()
       updSpy.mockRestore()
       createSpy.mockRestore()
       delSpy.mockRestore()
