@@ -60,10 +60,31 @@ vi.mock('./dbClient', () => ({
       }
       if (table === 'needle_history_logs') {
         return {
-          select: vi.fn(() => ({ order: vi.fn(async () => ({ data: [...mocks.historyRows], error: null })) })),
+          // The identity probe reads 'id, Log_ID, Set_ID' through an
+          // eq/maybeSingle builder; the list keeps its ordered snapshot read.
+          select: vi.fn((columns) => {
+            if (columns === 'id, Log_ID, Set_ID') {
+              return {
+                eq: (column, value) => ({
+                  maybeSingle: async () => ({
+                    data: mocks.historyRows.find((r) => String(r[column]) === String(value)) || null,
+                    error: null,
+                  }),
+                }),
+              }
+            }
+            return { order: vi.fn(async () => ({ data: [...mocks.historyRows], error: null })) }
+          }),
           insert: vi.fn(async () => ({ data: [], error: null })),
           upsert: mocks.historyUpsert,
-          delete: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })),
+          // A real DELETE removes the rows matched by the eq filter.
+          delete: vi.fn(() => ({
+            eq: vi.fn(async (column, value) => {
+              const doomed = mocks.historyRows.filter((r) => String(r[column]) === String(value))
+              mocks.historyRows = mocks.historyRows.filter((r) => String(r[column]) !== String(value))
+              return { data: doomed, error: null }
+            }),
+          })),
         }
       }
       return { select: vi.fn(async () => ({ data: [], error: null })) }
@@ -216,5 +237,19 @@ describe('legacy needle blob preservation once the dedicated table is non-empty'
 
     expect(mocks.historyRows.map((r) => r.id)).toEqual(['LOG-B'])
     expect((mocks.systemConfigStore.needle_history_logs || []).map((r) => r.id || r.Log_ID)).toEqual(['LOG-B'])
+  })
+
+  it('deleting history logs by full identity keeps the blob mirror surgical when the marker is set', async () => {
+    mocks.systemConfigStore.needle_history_logs_legacy_migrated = true
+    mocks.historyRows = [
+      { id: 'uuid-log-1', Log_ID: 'LOG-1', Set_ID: 'NS-KEEP', Action_Type: 'รับเข้า (Stock In)' },
+      { id: 'LOG-KEEP', Log_ID: 'LOG-KEEP', Set_ID: 'NS-KEEP', Action_Type: 'รับเข้า (Stock In)' },
+    ]
+    mocks.systemConfigStore.needle_history_logs = [{ id: 'LOG-1', Log_ID: 'LOG-1', Set_ID: 'NS-KEEP', Action_Type: 'รับเข้า (Stock In)' }]
+
+    await NeedleHistoryAPI.deleteManyByIds(['uuid-log-1'])
+
+    expect(mocks.historyRows.map((r) => r.id)).toEqual(['LOG-KEEP'])
+    expect((mocks.systemConfigStore.needle_history_logs || []).map((r) => r.id)).toEqual([])
   })
 })

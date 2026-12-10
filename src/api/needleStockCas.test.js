@@ -34,14 +34,29 @@ vi.mock('./dbClient', () => ({
         update: (payload) => {
           const call = { payload, filters: [] }
           mocks.updateCalls.push(call)
+          // A real UPDATE filters the current table by every eq condition and
+          // lands the payload on the matched rows. When the modelled table has
+          // no matching row, the caller-provided matchedRows fixture stands in
+          // for rows that live in the table but not in the fixture.
+          const resolveWrite = async () => {
+            const hits = mocks.tableRows.filter((row) =>
+              call.filters.every((f) => String(row[f.column]) === String(f.value))
+            )
+            if (hits.length === 0) return { data: mocks.matchedRows, error: null }
+            const written = hits.map((row) => {
+              const idx = mocks.tableRows.indexOf(row)
+              mocks.tableRows[idx] = { ...row, ...payload }
+              return mocks.tableRows[idx]
+            })
+            return { data: written, error: null }
+          }
           const builder = {
             eq: (column, value) => {
               call.filters.push({ column, value })
               return builder
             },
-            select: async () => ({ data: mocks.matchedRows, error: null }),
-            then: (onFulfilled, onRejected) =>
-              Promise.resolve({ data: mocks.matchedRows, error: null }).then(onFulfilled, onRejected),
+            select: resolveWrite,
+            then: (onFulfilled, onRejected) => resolveWrite().then(onFulfilled, onRejected),
           }
           return builder
         },
@@ -154,6 +169,11 @@ describe('NeedleSetAPI.updateStockCas', () => {
 
     expect(updated.quantity).toBe(4)
     expect(mocks.systemConfigStore.needle_sets[0].quantity).toBe(4)
+    // The visibility probe through list() migrates the blob row into the table with
+    // its stale quantity; the guarded retry must land the edit on the TABLE too,
+    // because the table is authoritative for every later read.
+    expect(mocks.tableRows.map((r) => r.id)).toEqual(['NS-BLOB'])
+    expect(mocks.tableRows[0].Quantity).toBe(4)
   })
 
   it('rejects a write with no set id or a negative next quantity', async () => {

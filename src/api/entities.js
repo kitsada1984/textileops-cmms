@@ -1577,8 +1577,28 @@ export const NeedleSetAPI = {
         // mirror and raises the proper "not found" for a deleted row.
         return NeedleSetAPI.update(targetId, preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
       }
-      // Fall through: `updatedRow` is null here, so the merge below is the
-      // normalized write mirrored into the blob with no table side effect.
+      // The list() above may have just migrated the blob row into the table with
+      // its stale (pre-edit) quantity. Retry the guarded write so the edit lands
+      // where every later read looks, instead of only in the blob mirror.
+      let retryTouched = false
+      try {
+        const res3 = await runGuarded('id')
+        retryTouched = assertCloudMutationResult(res3, { allowSchemaFallback: true }) && touchedRow(res3)
+        if (!retryTouched) {
+          const res4 = await runGuarded('Set_ID')
+          retryTouched = assertCloudMutationResult(res4, { allowSchemaFallback: true }) && touchedRow(res4)
+        }
+      } catch (err) {
+        rethrowUnlessSchemaFallback(err, true)
+      }
+      if (!retryTouched && (await rowExistsInTable())) {
+        // The row is in the table now yet the guarded write still missed it:
+        // another writer moved the stock between the list() and the retry.
+        throw conflictError()
+      }
+      // Fall through: a touched retry carries the live row into the normal
+      // success tail; a still-absent row (the migration failed) keeps the
+      // blob-only mirror write so it stays editable in a blob-only deployment.
     }
 
     // A grade-only save leaves Quantity as the database has it; report that
@@ -1913,6 +1933,14 @@ export const NeedleHistoryAPI = {
       && !needleLogKeys(l).some((k) => removedKeys.has(k))
     ))
     try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
+    if (tableDeleted && await isLegacyMigrationDone('needle_history_logs')) {
+      // Same mirror semantics as NeedleSetAPI.delete: the table is authoritative
+      // once the legacy migration is done, so the blob keeps only what
+      // removeLegacyRowsFromBlob left instead of being re-seeded with the merged
+      // table list (a stale copy there is a resurrection vector if the marker is
+      // ever cleared or read as absent).
+      return true
+    }
     await saveSystemConfig('needle_history_logs', updated, {
       legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
       localCacheKey: 'textileops_tbl_needle_history_logs',
