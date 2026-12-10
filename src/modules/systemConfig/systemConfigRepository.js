@@ -18,18 +18,21 @@ import { db } from '../../api/dbClient'
  * Loads a system configuration item with automated fallbacks:
  * 1. `appconfigs` table (clean dedicated key-value store)
  * 2. Legacy `workorders` table (`WO_ID = legacyWorkOrderId`) with auto-migration forward
- * 3. Browser `localStorage` cache
- * 4. Default fallback value
+ * 3. (When `throwOnCloudError`) fail fast on any cloud error instead of falling back
+ * 4. Browser `localStorage` cache
+ * 5. Default fallback value
  *
  * @param {string} configKey - Dedicated key in `appconfigs` (e.g. 'technicians', 'center_checks')
  * @param {Object} [options]
  * @param {string} [options.legacyWorkOrderId] - Legacy WO_ID (e.g. 'SYS_TECHNICIANS')
  * @param {string} [options.localCacheKey] - LocalStorage key (e.g. 'txops_tbl_technicians')
  * @param {*} [options.defaultValue] - Value returned if not found anywhere
+ * @param {boolean} [options.throwOnCloudError] - When true, a failed cloud read throws
+ *   instead of silently returning the local cache or default value (code: 'SYSTEM_CONFIG_CLOUD_ERROR')
  * @returns {Promise<*>}
  */
 export async function getSystemConfig(configKey, options = {}) {
-  const { legacyWorkOrderId, localCacheKey, defaultValue = null } = options
+  const { legacyWorkOrderId, localCacheKey, defaultValue = null, throwOnCloudError = false } = options
   let cloudError = false
 
   // 1. Primary: Load from dedicated `appconfigs` table
@@ -113,7 +116,16 @@ export async function getSystemConfig(configKey, options = {}) {
     }
   }
 
-  // 3. Local Cache Fallback — ONLY used when cloud queries failed (offline mode).
+  // 3. Strict reads must never migrate from a stale cache or a default value:
+  // if any cloud read failed and the caller asked to be told, throw instead of
+  // falling through to the cache/default fallbacks below.
+  if (cloudError && throwOnCloudError) {
+    const err = new Error(`ไม่สามารถอ่านค่า config "${configKey}" ได้ (cloud error)`)
+    err.code = 'SYSTEM_CONFIG_CLOUD_ERROR'
+    throw err
+  }
+
+  // 4. Local Cache Fallback — ONLY used when cloud queries failed (offline mode).
   // When cloud is online and confirms the key is absent, clear stale local cache so all devices match.
   if (cloudError && localCacheKey && typeof localStorage !== 'undefined') {
     try {
@@ -132,7 +144,7 @@ export async function getSystemConfig(configKey, options = {}) {
     } catch {}
   }
 
-  // 4. Default Fallback
+  // 5. Default Fallback
   return defaultValue
 }
 

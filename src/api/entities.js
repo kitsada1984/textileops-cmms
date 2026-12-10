@@ -1229,7 +1229,11 @@ const NEEDLE_LEGACY_MIGRATION_KEYS = {
 async function isLegacyMigrationDone(kind) {
   const key = NEEDLE_LEGACY_MIGRATION_KEYS[kind] || `${kind}_legacy_migrated`
   try {
-    const value = await getSystemConfig(key, { defaultValue: false })
+    // Strict read: a cloud error must NOT look like "marker absent" (which
+    // would re-run the migration against an unreadable blob and then mark it
+    // done on top of the failure). A failed read is treated as "not done",
+    // so the migration is retried later instead of being trusted.
+    const value = await getSystemConfig(key, { defaultValue: false, throwOnCloudError: true })
     if (value === true || value === 1) return true
     if (typeof value === 'string') return value.trim().toLowerCase() === 'true' || value.trim() === '1'
     return false
@@ -1266,6 +1270,7 @@ async function mergeLegacyNeedleSets(tableRows) {
     legacyWorkOrderId: 'SYS_NEEDLE_SETS',
     localCacheKey: 'textileops_tbl_needle_sets',
     defaultValue: [],
+    throwOnCloudError: true,
   }).catch(() => undefined)
   // Unknown blob state (read failed): keep the table rows and leave the marker
   // unset so a later successful read can still migrate.
@@ -1659,7 +1664,8 @@ export const NeedleHistoryAPI = {
             legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
             localCacheKey: 'textileops_tbl_needle_history_logs',
             defaultValue: [],
-          }).catch(() => [])
+            throwOnCloudError: true,
+          }).catch(() => undefined)
           : []
         const extrasById = new Map()
         const setExtra = (key, extra) => {
@@ -1675,6 +1681,12 @@ export const NeedleHistoryAPI = {
         })
         if (migrationDone) {
           try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedTableRows)) } catch {}
+          return mergedTableRows.map(normalizeNeedleLog)
+        }
+        if (!Array.isArray(extraLogs)) {
+          // Unknown blob state (strict read failed): keep the table rows and
+          // leave the marker unset so a later successful read can still
+          // migrate, instead of marking the migration done on top of a failure.
           return mergedTableRows.map(normalizeNeedleLog)
         }
         const tableKeys = new Set()

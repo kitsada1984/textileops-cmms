@@ -187,4 +187,23 @@ describe('System Configuration Repository & Seam', () => {
     expect(result).toEqual([])
     expect(localStorage.getItem('txops_tbl_technicians')).toBeNull()
   })
+
+  it('throws on a cloud error when throwOnCloudError is requested instead of returning the default', async () => {
+    vi.spyOn(supabase, 'from').mockImplementation(() => { throw new Error('Network offline') })
+    await expect(
+      getSystemConfig('needle_sets', { defaultValue: [], throwOnCloudError: true })
+    ).rejects.toMatchObject({ code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+  })
+
+  it('throws even when a local cache exists, so callers never migrate from stale cache', async () => {
+    localStorage.setItem('txops_tbl_needle_sets', JSON.stringify([{ id: 'NS-CACHED' }]))
+    vi.spyOn(supabase, 'from').mockImplementation(() => { throw new Error('Network offline') })
+    await expect(
+      getSystemConfig('needle_sets', {
+        localCacheKey: 'txops_tbl_needle_sets',
+        defaultValue: [],
+        throwOnCloudError: true,
+      })
+    ).rejects.toMatchObject({ code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+  })
 })
