@@ -1242,7 +1242,10 @@ export async function onRequestPost(context) {
         }
       }
 
-      return jr({ data: updatedRows.length === 1 ? updatedRows[0] : updatedRows, error: null })
+      const safeUpdatedRows = updatedRows
+        .map((row) => sanitizeRowForRole(table, row, auth?.role || 'viewer'))
+        .filter((row) => row !== null)
+      return jr({ data: safeUpdatedRows.length === 1 ? safeUpdatedRows[0] : safeUpdatedRows, error: null })
     }
 
     // D) DELETE — filters are mandatory
@@ -1319,7 +1322,10 @@ export async function onRequestPost(context) {
           await logAuditEvent('UPDATE', recId, null, null, resRow, `บันทึกข้อมูล (Upsert) ใน ${TABLE_MODULE_MAP[table.toLowerCase()]?.label || table} (รหัส: ${recId})`)
         }
 
-        return jr({ data: savedRows, error: null })
+        const safeSavedRows = savedRows
+          .map((row) => sanitizeRowForRole(table, row, auth?.role || 'viewer'))
+          .filter((row) => row !== null)
+        return jr({ data: safeSavedRows, error: null })
       }
 
       for (const source of records) {
@@ -1353,7 +1359,10 @@ export async function onRequestPost(context) {
         await logAuditEvent('UPDATE', recId, null, null, saved, `บันทึกข้อมูล (Upsert) ใน ${TABLE_MODULE_MAP[table.toLowerCase()]?.label || table} (รหัส: ${recId})`)
       }
 
-      return jr({ data: Array.isArray(data) ? savedRows : (savedRows[0] ?? null), error: null })
+      const safeSavedRows = savedRows
+        .map((row) => sanitizeRowForRole(table, row, auth?.role || 'viewer'))
+        .filter((row) => row !== null)
+      return jr({ data: Array.isArray(data) ? safeSavedRows : (safeSavedRows[0] ?? null), error: null })
     }
 
     return jr({ data: null, error: `Unsupported action: ${action}` }, 400)
