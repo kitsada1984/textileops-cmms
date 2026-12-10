@@ -8,6 +8,8 @@ import {
   pickCenterCheckPMPlan,
   shouldOverrideLastPMWithCenterCheck,
   stripSyntheticPMFields,
+  buildPMBySerial,
+  selectPMGroupsForSync,
 } from './pmHelpers.jsx'
 
 describe('pmHelpers center-check matching & synthetic field sanitization', () => {
@@ -22,6 +24,44 @@ describe('pmHelpers center-check matching & synthetic field sanitization', () =>
 
     expect(singleMatch?.doc_no).toBe('CS-S-20260901-001')
     expect(doubleMatch?.doc_no).toBe('CS-D-20260910-001')
+  })
+
+  it('selects duplicate groups only for serials covered by the filtered sync', () => {
+    const bySerial = buildPMBySerial([
+      { Machine_KI: 'A1', Last_PM_Date: '2026-01-01' },
+      { Machine_KI: 'A1', Last_PM_Date: '2026-02-01' },
+      { Machine_KI: 'B2', Last_PM_Date: '2026-01-01' },
+      { Machine_KI: 'B2', Last_PM_Date: '2026-02-01' },
+    ])
+
+    const groups = selectPMGroupsForSync(bySerial, [{ Serial_OLD: 'a1' }])
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].duplicates).toHaveLength(1)
+  })
+
+  it('picks the newest same-day center check by its save time', () => {
+    const lookup = buildCenterCheckLookup([
+      {
+        mc: 'DB-301M',
+        serial: '70718',
+        type: 'Single',
+        doc_no: 'CS-S-20261210-001',
+        doc_date: '2026-12-10',
+        created_at: '2026-12-10T02:00:00.000Z',
+      },
+      {
+        mc: 'DB-301M',
+        serial: '70718',
+        type: 'Single',
+        doc_no: 'CS-S-20261210-002',
+        doc_date: '2026-12-10',
+        created_at: '2026-12-10T07:00:00.000Z',
+      },
+    ])
+
+    const match = resolveCenterCheckForPlan({ serial: '70718', machine: 'DB-301M', type: 'Single', lookup })
+    expect(match?.doc_no).toBe('CS-S-20261210-002')
   })
 
   it('never allows an older center check to overwrite a newer Last_PM_Date backwards', () => {

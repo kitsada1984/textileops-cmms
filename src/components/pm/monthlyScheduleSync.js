@@ -55,6 +55,18 @@ export function resolveScheduleTargetMonth(workOrder) {
   return targets[0] || null
 }
 
+export function createKeyedTaskQueue() {
+  const tails = new Map()
+  return function enqueue(key, task) {
+    const tail = tails.get(key) || Promise.resolve()
+    const run = tail.catch(() => {}).then(task)
+    tails.set(key, run)
+    return run.finally(() => {
+      if (tails.get(key) === run) tails.delete(key)
+    })
+  }
+}
+
 export async function loadScheduleItems(configKey) {
   // 1. Load current items from AppConfigAPI / localStorage
   let currentItems = []

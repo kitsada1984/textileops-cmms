@@ -31,7 +31,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import { uploadImageToGoogleDrive } from '../../utils/googleDriveUpload'
-import initialCenterChecks from '../../data/initialCenterChecks.json'
+
 import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUtils'
 import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays, pickCenterCheckPMPlan } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
@@ -161,7 +161,11 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Normalized list of records
   const records = useMemo(() => {
-    const list = rawRecords && rawRecords.length > 0 ? rawRecords : initialCenterChecks
+    // The data layer already seeds the bundled samples on first run and
+    // deliberately returns [] after the last row is deleted. Falling back to
+    // the samples here would make deletion impossible and feed phantom rows to
+    // KPI, doc-number and counter calculations.
+    const list = Array.isArray(rawRecords) ? rawRecords : []
     // D1 returns booleans as strings "1"/"0"/"1.0"/"0.0" — coerce properly
     // ("0" is truthy as a string, so !!val would wrongly show ✅ everywhere)
     const toBool = (val) => val === true || val === 1 || String(val).trim() === '1' || String(val).trim() === '1.0' || String(val).trim().toLowerCase() === 'true'
@@ -781,7 +785,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
           const matchingCyl = findMatchingCylinderBySerial(rawCylinders, targetSerial)
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
-            const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            const docDateStr = String(payload.doc_date || format(new Date(), 'yyyy-MM-dd')).slice(0, 10)
             // The inspection's own created_at is its ordering identity: a stale
             // same-day form saved later must not leapfrog a newer inspection.
             // Re-saving the same record compares equal and is still applied.

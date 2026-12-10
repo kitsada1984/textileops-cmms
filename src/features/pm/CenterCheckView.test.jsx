@@ -32,6 +32,8 @@ const seedRecords = [
   },
 ]
 
+let mockCenterCheckRows = seedRecords
+
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'admin', full_name: 'Test Admin' }, refreshUser: vi.fn() }),
 }))
@@ -50,7 +52,7 @@ vi.mock('../../hooks/usePagePerms', () => ({
 
 vi.mock('../../hooks/useEntity', () => ({
   default: (api) => ({
-    data: api && api.__kind === 'centercheck' ? seedRecords : [],
+    data: api && api.__kind === 'centercheck' ? mockCenterCheckRows : [],
     loading: false,
     load: vi.fn(),
     save: vi.fn(),
@@ -83,6 +85,7 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
 describe('CenterCheck characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockCenterCheckRows = seedRecords
     window.print = vi.fn()
     localStorage.setItem('gemma_center_check_filter_open', 'true')
   })
@@ -96,6 +99,15 @@ describe('CenterCheck characterization', () => {
 
     expect(await screen.findAllByText('CS-S-001')).not.toHaveLength(0)
     expect(screen.getAllByText('CS-D-001')).not.toHaveLength(0)
+  })
+
+  it('does not resurrect bundled sample checks when the database is empty', async () => {
+    mockCenterCheckRows = []
+    render(<CenterCheck />)
+
+    await waitFor(() => {
+      expect(screen.queryByText('CS-S-20121011-001')).toBeNull()
+    })
   })
 
   it('shows the history sub-tab switcher', () => {

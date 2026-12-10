@@ -61,6 +61,7 @@ import {
   buildCenterCheckLookup,
   resolveCenterCheckForPlan,
   shouldOverrideLastPMWithCenterCheck,
+  selectPMGroupsForSync,
   withPmEffectiveStatus,
   matchesPmStatusFilter,
   stripSyntheticPMFields,
@@ -449,7 +450,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       let checked = 0
       let removedDuplicates = 0
 
-      for (const { keeper, duplicates } of pmBySerialLocal.values()) {
+      for (const { keeper, duplicates } of selectPMGroupsForSync(pmBySerialLocal, syncCylinderSource)) {
         if (!canDelete) break
         for (const duplicate of duplicates) {
           await createPMLog({

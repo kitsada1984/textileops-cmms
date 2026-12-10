@@ -69,6 +69,7 @@ import {
   loadRemainingWorkOrders,
   persistScheduleItems,
   dispatchScheduleUpdated,
+  createKeyedTaskQueue,
 } from './monthlyScheduleSync'
 import {
   resolveDeletedWoKeys,
@@ -330,15 +331,23 @@ export function syncWorkOrdersToMonthlyPlan(
   return updatedItems
 }
 
+// Serializes read-modify-write cycles per month config key. Two fire-and-forget
+// syncs (e.g. start then complete) used to load the same array and the slower
+// writer could overwrite the newer progress.
+const scheduleSyncQueue = createKeyedTaskQueue()
+
 async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems }) {
   if (!targets || targets.length === 0) return null
   const allWos = await loadWos()
   let firstUpdated = null
   for (const { targetYear, targetMonth, configKey } of targets) {
-    const currentItems = await loadScheduleItems(configKey)
-    const updatedItems = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
-    await persistScheduleItems(configKey, updatedItems)
-    dispatchScheduleUpdated(configKey, targetYear, targetMonth, updatedItems)
+    const updatedItems = await scheduleSyncQueue(configKey, async () => {
+      const currentItems = await loadScheduleItems(configKey)
+      const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
+      await persistScheduleItems(configKey, computed)
+      dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
+      return computed
+    })
     if (firstUpdated === null) firstUpdated = updatedItems
   }
   return firstUpdated

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -153,5 +153,36 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     const novSaved = JSON.parse(localStorage.getItem('pm_monthly_schedule_2026-11') || '[]')
     expect(octSaved[0].status).toBe('COMPLETED')
     expect(novSaved[0].status).toBe('COMPLETED')
+  })
+
+  it('serializes schedule syncs per month and keeps working after a failed task', async () => {
+    const enqueue = createKeyedTaskQueue()
+    const events = []
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+
+    const first = enqueue('k', async () => {
+      events.push('a-start')
+      await gate
+      events.push('a-end')
+    })
+    const second = enqueue('k', async () => {
+      events.push('b-start')
+      events.push('b-end')
+    })
+    const other = enqueue('other', async () => {
+      events.push('c')
+    })
+
+    await other
+    expect(events).toContain('c')
+    expect(events).not.toContain('b-start')
+
+    release()
+    await Promise.all([first, second])
+    expect(events).toEqual(['a-start', 'c', 'a-end', 'b-start', 'b-end'])
+
+    await expect(enqueue('k', async () => { throw new Error('boom') })).rejects.toThrow('boom')
+    await expect(enqueue('k', async () => 'ok')).resolves.toBe('ok')
   })
 })

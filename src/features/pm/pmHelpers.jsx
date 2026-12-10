@@ -70,6 +70,22 @@ export function buildPMBySerial(rows = []) {
   }))
 }
 
+/**
+ * Duplicate PM plans may only be merged for serials the current sync actually
+ * covers. Otherwise confirming a filtered preview deletes plans for machines
+ * the user never saw.
+ */
+export function selectPMGroupsForSync(pmBySerial = new Map(), cylinders = []) {
+  const serials = new Set(
+    (Array.isArray(cylinders) ? cylinders : [])
+      .map((cyl) => normalizeSerial(cyl?.Serial_OLD))
+      .filter(Boolean)
+  )
+  return Array.from(pmBySerial.entries())
+    .filter(([serial]) => serials.has(serial))
+    .map(([, group]) => group)
+}
+
 export function getPMLogSnapshot(row = {}) {
   const snapshot = { ...row, Remark: stripImageUrlMeta(row.Remark) }
   Object.keys(snapshot).forEach((key) => {
@@ -289,7 +305,13 @@ function pickNewerCenterCheck(prev, candidate) {
   const nextDate = parseValidDate(candidate.doc_date)
   if (!prevDate && nextDate) return candidate
   if (!nextDate) return prev
-  return nextDate > prevDate ? candidate : prev
+  if (nextDate > prevDate) return candidate
+  if (nextDate < prevDate) return prev
+  // Same calendar day: order by the inspection's own save time, otherwise the
+  // first row in insertion order (usually the morning check) wins forever.
+  const prevAt = parseValidDate(prev.created_at || prev.timestamp)?.getTime() ?? 0
+  const nextAt = parseValidDate(candidate.created_at || candidate.timestamp)?.getTime() ?? 0
+  return nextAt > prevAt ? candidate : prev
 }
 
 function setIfNewer(map, key, item) {
@@ -319,6 +341,7 @@ export function buildCenterCheckLookup(centerChecksList = []) {
       serial: cc.serial || '',
       location: cc.location || '',
       type: ccType || 'Single',
+      created_at: cc.created_at || cc.timestamp || '',
     }
 
     setIfNewer(byMachine, mcKey, item)
