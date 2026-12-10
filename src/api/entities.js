@@ -1651,8 +1651,9 @@ export const NeedleSetAPI = {
         throw conflictError()
       }
       // Fall through: a touched retry carries the live row into the normal
-      // success tail; a still-absent row (the migration failed) keeps the
-      // blob-only mirror write so it stays editable in a blob-only deployment.
+      // success tail; a still-absent row (the migration failed) ends in the
+      // NEEDLE_SET_NOT_MIGRATED reject at the tail below instead of an
+      // unguarded blob mirror write two devices could silently unwind.
     }
 
     // A grade-only save leaves Quantity and Status as the database has them;
@@ -1671,11 +1672,11 @@ export const NeedleSetAPI = {
     }
     // A mirror failure must never undo a CONFIRMED save: when the guarded table
     // write touched a row the database already holds the stock change, so warn,
-    // return the row and let the next read heal the blob. But when no table write
-    // touched anything (the missingRow fall-through whose legacy migration
-    // failed), the blob mirror below is the ONLY persistence for the change: a
-    // failed mirror must reject so the caller skips its ledger row instead of
-    // booking stock that was stored nowhere.
+    // return the row and let the next read heal the blob. When no table write
+    // touched anything (the missingRow fall-through whose legacy migration kept
+    // failing) the blob mirror would be the only store — and it cannot guard the
+    // quantity, so fail closed with a clear error instead of writing an unguarded
+    // delta that a concurrent issue could silently overwrite.
     if (updatedRow) {
       try {
         await mirrorNeedleSetToConfig(targetId, resultNorm)
@@ -1683,7 +1684,9 @@ export const NeedleSetAPI = {
         console.warn('[NeedleSetAPI] Stock saved but the offline mirror failed:', err?.message || err)
       }
     } else {
-      await mirrorNeedleSetToConfig(targetId, resultNorm)
+      const err = new Error('ชุดเข็มนี้ยังไม่ถูกย้ายเข้าตารางหลัก กรุณารีเฟรชแล้วลองใหม่')
+      err.code = 'NEEDLE_SET_NOT_MIGRATED'
+      throw err
     }
     return resultNorm
   },

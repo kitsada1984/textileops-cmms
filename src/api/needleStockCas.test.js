@@ -129,11 +129,12 @@ describe('NeedleSetAPI.updateStockCas', () => {
     expect(updated.quantity).toBe(5)
   })
 
-  it('rejects when a blob-only row keeps the mirror as its only store and the mirror write fails', async () => {
+  it('rejects a blob-only row whose failed migration leaves the unguarded mirror as its only store', async () => {
     // The guarded table write misses on the empty table, and with the legacy
-    // migration's upsert failing the visible blob row stays blob-only: the blob
-    // mirror write is the ONLY persistence, so its rejection must propagate —
-    // otherwise the caller writes a ledger row for a stock change stored nowhere.
+    // migration's upsert failing the visible blob row stays blob-only. The blob
+    // mirror cannot guard the quantity, so the write must fail closed with
+    // NEEDLE_SET_NOT_MIGRATED before attempting the unguarded mirror: seeding a
+    // mirror rejection below that stays unconsumed proves nothing was written.
     mocks.matchedRows = []
     mocks.probeRow = null
     mocks.tableRows = []
@@ -146,7 +147,9 @@ describe('NeedleSetAPI.updateStockCas', () => {
       NeedleSetAPI.updateStockCas({
         id: 'NS-BLOB', expectedQty: 7, nextQty: 4, fields: { id: 'NS-BLOB', grade: 'เกรด A' },
       })
-    ).rejects.toThrow('appconfigs write failed')
+    ).rejects.toMatchObject({ code: 'NEEDLE_SET_NOT_MIGRATED' })
+    // The blob keeps its pre-edit quantity: the unguarded write never happened.
+    expect(mocks.systemConfigStore.needle_sets[0].quantity).toBe(7)
   })
 
   it('rejects the write when the live quantity no longer matches (lost update)', async () => {
@@ -228,6 +231,18 @@ describe('NeedleSetAPI.updateStockCas', () => {
     // because the table is authoritative for every later read.
     expect(mocks.tableRows.map((r) => r.id)).toEqual(['NS-BLOB'])
     expect(mocks.tableRows[0].Quantity).toBe(4)
+  })
+
+  it('fails closed instead of writing an unguarded blob when the row never reaches the table', async () => {
+    mocks.matchedRows = []
+    mocks.probeRow = null
+    mocks.tableRows = []
+    mocks.upsertFails = true                    // migration upsert keeps failing
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-BLOB', Set_ID: 'NS-BLOB', quantity: 7 }]
+
+    await expect(
+      NeedleSetAPI.updateStockCas({ id: 'NS-BLOB', expectedQty: 7, nextQty: 4, fields: { id: 'NS-BLOB' } })
+    ).rejects.toMatchObject({ code: 'NEEDLE_SET_NOT_MIGRATED' })
   })
 
   it('rejects a write with no set id or a negative next quantity', async () => {
