@@ -209,6 +209,16 @@ describe('Document Generation Deep Module', () => {
       expect(problemSection.fields.find((f) => f.label.includes('สาเหตุปัญหา')).value).toBe('เครื่องจักร')
     })
 
+    it('generateWorkOrderPdfProps falls back to the persisted gross hours when the text field is absent', () => {
+      const result = generateWorkOrderPdfProps({
+        id: 'wo-103',
+        WONumber: 'WO-2026-003',
+        GrossDurationHours: 25.5,
+      })
+      const timeSection = result.sections.find((s) => s.title.includes('เวลาและประสิทธิภาพ'))
+      expect(timeSection.fields.find((f) => f.label.includes('Gross Duration')).value).toBe('25.5 ชม.')
+    })
+
     it('generateRepairRequestPdfProps cleans hidden tags and resolves cylinder specs', () => {
       const mockReq = {
         id: 'req-50',

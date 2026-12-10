@@ -91,8 +91,10 @@ export function normalizeIssueOptions(raw) {
     : [...DEFAULT_COMPLEX_ISSUES]
 
   return {
-    easy: easyList.length > 0 ? easyList : [...DEFAULT_EASY_ISSUES],
-    complex: complexList.length > 0 ? complexList : [...DEFAULT_COMPLEX_ISSUES],
+    // An explicit empty array means the admin removed every option; only a
+    // missing/non-array value falls back to the bundled defaults.
+    easy: easyList,
+    complex: complexList,
   }
 }
 

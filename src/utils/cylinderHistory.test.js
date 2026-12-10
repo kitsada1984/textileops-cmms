@@ -319,6 +319,22 @@ describe('cylinderHistory utility', () => {
       expect(typeRow.newVal).toBe('Rib')
       expect(typeRow.changed).toBe(false)
     })
+
+    it('does not backfill a field that the audit explicitly cleared', () => {
+      const item = {
+        type: 'UPDATE',
+        oldData: { Location: 'Line A' },
+        newData: { Location: '' },
+      }
+      const masterCyl = { Location: 'Line B' }
+
+      const { rows } = buildUpdateCompareTable(item, masterCyl)
+      const locationRow = rows.find((r) => r.key === 'Location')
+
+      expect(locationRow.oldVal).toBe('Line A')
+      expect(locationRow.newVal).toBe('')
+      expect(locationRow.changed).toBe(true)
+    })
   })
 
   describe('findCylinderBySerial', () => {

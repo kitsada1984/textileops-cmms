@@ -125,19 +125,19 @@ export function buildSwapCompareTable(item = {}, cylinders = []) {
 export function buildUpdateCompareTable(item = {}, masterCyl = null) {
   const oldData = item.oldData || {}
   const newData = item.newData || {}
+  const hasKey = (source, aliases) => Boolean(source) && typeof source === 'object' &&
+    aliases.some((key) => Object.prototype.hasOwnProperty.call(source, key))
 
   const rows = HISTORY_COMPARE_COLUMNS.map((col) => {
     let oldVal = extractFieldValue(oldData, null, col.fieldAliases)
     let newVal = extractFieldValue(newData, null, col.fieldAliases)
     const masterVal = masterCyl ? extractFieldValue(masterCyl, null, col.fieldAliases) : ''
 
-    if (!oldVal && !newVal && masterVal) {
-      oldVal = masterVal
-      newVal = masterVal
-    } else {
-      if (!oldVal && masterVal) oldVal = masterVal
-      if (!newVal && masterVal) newVal = masterVal
-    }
+    // Only fill a field the audit row does not contain at all (legacy logs).
+    // An explicit empty string is a real value (the field was cleared) and must
+    // not be replaced with the cylinder's current value.
+    if (!oldVal && masterVal && !hasKey(oldData, col.fieldAliases)) oldVal = masterVal
+    if (!newVal && masterVal && !hasKey(newData, col.fieldAliases)) newVal = masterVal
 
     if (!oldVal && !newVal) return null
 

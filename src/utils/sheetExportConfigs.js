@@ -31,7 +31,13 @@ const HIDDEN_META_PREFIXES = [
   'AppliedQty:',
   'AppliedPartCode:',
   'AppliedItems:',
+  'InventoryAppliedQty:',
+  'InventoryAppliedPartCode:',
+  'InventoryAppliedItems:',
   'LocationStore:',
+  'MC:',
+  'Machine_MC:',
+  'Date:',
 ]
 
 const stripMetaLine = (value = '', prefix = null) => {

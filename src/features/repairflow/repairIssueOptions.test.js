@@ -38,7 +38,7 @@ describe('repairIssueOptions', () => {
     expect(fromObj.icon).toBe('⚙️')
   })
 
-  it('normalizes partial or invalid options by falling back to defaults', () => {
+  it('normalizes partial options and preserves an explicitly empty category', () => {
     const emptyResult = normalizeIssueOptions(null)
     expect(emptyResult.easy.length).toBe(DEFAULT_EASY_ISSUES.length)
     expect(emptyResult.complex.length).toBe(DEFAULT_COMPLEX_ISSUES.length)
@@ -49,7 +49,8 @@ describe('repairIssueOptions', () => {
     })
     expect(partial.easy).toHaveLength(2)
     expect(partial.easy[0].label).toBe('เข็มงอ')
-    expect(partial.complex.length).toBe(DEFAULT_COMPLEX_ISSUES.length)
+    // An admin who deleted every COMPLEX option must not get the defaults back.
+    expect(partial.complex).toEqual([])
   })
 
   it('loads options via systemConfigRepository with defaults', async () => {
