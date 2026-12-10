@@ -1170,29 +1170,80 @@ function buildNeedleSetRow(norm) {
 
 // Records written to the appconfigs blob while the dedicated table was absent
 // must not vanish once the table gains its first row. Migrate them into the
-// table (idempotent upsert) and include them in the returned list so they stay
-// visible and survive every later create/update/delete.
+// table exactly once (marker-gated, matching every identifier the row may be
+// keyed by) and then let the table stay authoritative: a row that is missing
+// from the table afterwards was deleted on purpose and must never be
+// resurrected from a stale blob mirror.
+const NEEDLE_LEGACY_MIGRATION_KEYS = {
+  needle_sets: 'needle_sets_legacy_migrated',
+  needle_history_logs: 'needle_history_logs_legacy_migrated',
+}
+
+async function isLegacyMigrationDone(kind) {
+  const key = NEEDLE_LEGACY_MIGRATION_KEYS[kind] || `${kind}_legacy_migrated`
+  try {
+    const value = await getSystemConfig(key, { defaultValue: false })
+    if (value === true || value === 1) return true
+    if (typeof value === 'string') return value.trim().toLowerCase() === 'true' || value.trim() === '1'
+    return false
+  } catch {
+    return false
+  }
+}
+
+async function markLegacyMigrationDone(kind) {
+  const key = NEEDLE_LEGACY_MIGRATION_KEYS[kind] || `${kind}_legacy_migrated`
+  try {
+    await saveSystemConfig(key, true)
+  } catch (err) {
+    console.warn(`[needle] Could not persist ${key} marker:`, err?.message || err)
+  }
+}
+
+function legacyKeys(row, extraKeys = []) {
+  const values = [row?.id, ...extraKeys.map((key) => row?.[key])]
+  return [...new Set(values.map((value) => String(value ?? '').trim()).filter(Boolean))]
+}
+
+function needleSetKeys(row) {
+  return legacyKeys(row, ['Set_ID', 'setId', 'set_id'])
+}
+
+function needleLogKeys(row) {
+  return legacyKeys(row, ['Log_ID', 'logId', 'log_id'])
+}
+
 async function mergeLegacyNeedleSets(tableRows) {
+  if (await isLegacyMigrationDone('needle_sets')) return tableRows
   const blobSets = await getSystemConfig('needle_sets', {
     legacyWorkOrderId: 'SYS_NEEDLE_SETS',
     localCacheKey: 'textileops_tbl_needle_sets',
     defaultValue: [],
-  }).catch(() => [])
-  if (!Array.isArray(blobSets) || blobSets.length === 0) return tableRows
-  const tableIds = new Set(tableRows.map((row) => String(row?.id || row?.Set_ID || '')))
+  }).catch(() => undefined)
+  // Unknown blob state (read failed): keep the table rows and leave the marker
+  // unset so a later successful read can still migrate.
+  if (!Array.isArray(blobSets)) return tableRows
+
+  const tableKeys = new Set()
+  for (const row of tableRows) for (const key of needleSetKeys(row)) tableKeys.add(key)
   const blobOnly = blobSets.filter((row) => {
-    const id = String(row?.id || row?.Set_ID || '')
-    return id && !tableIds.has(id)
+    const keys = needleSetKeys(row)
+    return keys.length > 0 && keys.every((key) => !tableKeys.has(key))
   })
-  if (blobOnly.length === 0) return tableRows
-  try {
-    await db.from('needle_sets').upsert(
-      blobOnly.map((row) => buildNeedleSetRow(normalizeNeedleSet(row))),
-      { onConflict: 'id' }
-    )
-  } catch (err) {
-    console.warn('[NeedleSetAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
+
+  let migrated = true
+  if (blobOnly.length > 0) {
+    try {
+      await db.from('needle_sets').upsert(
+        blobOnly.map((row) => buildNeedleSetRow(normalizeNeedleSet(row))),
+        { onConflict: 'id' }
+      )
+    } catch (err) {
+      migrated = false
+      console.warn('[NeedleSetAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
+    }
   }
+  if (migrated) await markLegacyMigrationDone('needle_sets')
   return [...tableRows, ...blobOnly]
 }
 
@@ -1226,6 +1277,13 @@ export const NeedleSetAPI = {
       localCacheKey: 'textileops_tbl_needle_sets',
       defaultValue: null,
     })
+
+    if (tableSucceededEmpty && (await isLegacyMigrationDone('needle_sets'))) {
+      // The table is authoritative once legacy data has been migrated: an
+      // empty table means every set was deleted, not that the blob is the
+      // source of truth again.
+      return []
+    }
 
     if (Array.isArray(cloudSets)) {
       if (tableSucceededEmpty && cloudSets.length === 0) return []
@@ -1319,12 +1377,18 @@ export const NeedleSetAPI = {
     return norm
   },
   delete: async (id) => {
+    let tableDeleted = false
     try {
       const res = await db.from('needle_sets').delete().eq('id', id)
       assertCloudMutationResult(res, { allowSchemaFallback: true })
+      tableDeleted = true
     } catch (e) {
       rethrowUnlessSchemaFallback(e, true)
     }
+
+    // A successful table delete proves the table is authoritative for this
+    // entity, so a stale blob copy of the row must never be re-migrated.
+    if (tableDeleted) await markLegacyMigrationDone('needle_sets')
 
     try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
     const list = await NeedleSetAPI.list()
@@ -1426,11 +1490,21 @@ export const NeedleHistoryAPI = {
           const eid = extra?.id || extra?.Log_ID || extra?.logId
           if (eid) extrasById.set(eid, extra)
         }
-        const tableIds = new Set(data.map((row) => String(row?.id || row?.Log_ID || row?.logId || '')))
-        const blobOnlyLogs = (Array.isArray(extraLogs) ? extraLogs : []).filter((extra) => {
-          const eid = String(extra?.id || extra?.Log_ID || extra?.logId || '')
-          return eid && !tableIds.has(eid)
+        const mergedTableRows = data.map((row) => {
+          const rid = row?.id || row?.Log_ID || row?.logId
+          return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
         })
+        if (await isLegacyMigrationDone('needle_history_logs')) {
+          try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedTableRows)) } catch {}
+          return mergedTableRows.map(normalizeNeedleLog)
+        }
+        const tableKeys = new Set()
+        for (const row of data) for (const key of needleLogKeys(row)) tableKeys.add(key)
+        const blobOnlyLogs = (Array.isArray(extraLogs) ? extraLogs : []).filter((extra) => {
+          const keys = needleLogKeys(extra)
+          return keys.length > 0 && keys.every((key) => !tableKeys.has(key))
+        })
+        let migrated = true
         if (blobOnlyLogs.length > 0) {
           try {
             await db.from('needle_history_logs').upsert(
@@ -1438,18 +1512,17 @@ export const NeedleHistoryAPI = {
               { onConflict: 'id' }
             )
           } catch (err) {
+            migrated = false
             console.warn('[NeedleHistoryAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
           }
         }
-        const mergedRows = [
-          ...data.map((row) => {
-            const rid = row?.id || row?.Log_ID || row?.logId
-            return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
-          }),
-          ...blobOnlyLogs,
-        ]
+        if (migrated) await markLegacyMigrationDone('needle_history_logs')
+        const mergedRows = [...mergedTableRows, ...blobOnlyLogs]
         try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedRows)) } catch {}
         return mergedRows.map(normalizeNeedleLog)
+      }
+      if (!error && Array.isArray(data) && data.length === 0 && (await isLegacyMigrationDone('needle_history_logs'))) {
+        return []
       }
     } catch {}
 
@@ -1559,14 +1632,20 @@ export const NeedleHistoryAPI = {
     const idSet = new Set((Array.isArray(ids) ? ids : []).filter(Boolean))
     if (idSet.size === 0) return true
 
+    let tableDeleted = false
     for (const id of idSet) {
       try {
         const res = await db.from('needle_history_logs').delete().eq('id', id)
         assertCloudMutationResult(res, { allowSchemaFallback: true })
+        tableDeleted = true
       } catch (e) {
         rethrowUnlessSchemaFallback(e, true)
       }
     }
+
+    // Once rows are deleted from the table it is authoritative: never migrate a
+    // stale blob copy of a deleted log back in.
+    if (tableDeleted) await markLegacyMigrationDone('needle_history_logs')
 
     const currentLogs = await NeedleHistoryAPI.list()
     const updated = currentLogs.filter((l) => !idSet.has(l.id) && !idSet.has(l.logId))

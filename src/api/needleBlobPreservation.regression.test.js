@@ -4,8 +4,24 @@ const mocks = vi.hoisted(() => ({
   needleRows: [],
   historyRows: [],
   systemConfigStore: {},
-  needleUpsert: vi.fn(async () => ({ data: [], error: null })),
-  historyUpsert: vi.fn(async () => ({ data: [], error: null })),
+  needleUpsert: vi.fn(async (rows) => {
+    const list = Array.isArray(rows) ? rows : [rows]
+    for (const row of list) {
+      const idx = mocks.needleRows.findIndex((r) => String(r.id) === String(row.id))
+      if (idx >= 0) mocks.needleRows[idx] = { ...mocks.needleRows[idx], ...row }
+      else mocks.needleRows.push(row)
+    }
+    return { data: list, error: null }
+  }),
+  historyUpsert: vi.fn(async (rows) => {
+    const list = Array.isArray(rows) ? rows : [rows]
+    for (const row of list) {
+      const idx = mocks.historyRows.findIndex((r) => String(r.id) === String(row.id))
+      if (idx >= 0) mocks.historyRows[idx] = { ...mocks.historyRows[idx], ...row }
+      else mocks.historyRows.push(row)
+    }
+    return { data: list, error: null }
+  }),
 }))
 
 vi.mock('./dbClient', () => ({
@@ -83,5 +99,60 @@ describe('legacy needle blob preservation once the dedicated table is non-empty'
     const blobAfter = mocks.systemConfigStore.needle_history_logs || []
     expect(blobAfter.map((l) => l.id || l.Log_ID)).toContain('LOG-BLOB')
     expect(blobAfter.map((l) => l.id || l.Log_ID)).toContain('LOG-NEW')
+  })
+
+  it('does not resurrect a set deleted from the table when the blob is stale (marker set)', async () => {
+    mocks.systemConfigStore.needle_sets_legacy_migrated = true
+    const tableSet = { id: 'NS-KEEP', Set_ID: 'NS-KEEP', Quantity: 5 }
+    const staleDeleted = { id: 'NS-DELETED', Set_ID: 'NS-DELETED', Quantity: 9 }
+    mocks.needleRows = [tableSet]
+    mocks.systemConfigStore.needle_sets = [staleDeleted, tableSet]
+
+    const listed = await NeedleSetAPI.list()
+
+    expect(listed.map((s) => s.id)).not.toContain('NS-DELETED')
+    expect(mocks.needleUpsert).not.toHaveBeenCalled()
+  })
+
+  it('does not resurrect a set from the blob when the table is empty and the marker is set', async () => {
+    mocks.systemConfigStore.needle_sets_legacy_migrated = true
+    mocks.needleRows = []
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-DELETED', Set_ID: 'NS-DELETED', Quantity: 9 }]
+
+    const listed = await NeedleSetAPI.list()
+
+    expect(listed).toEqual([])
+    expect(mocks.needleUpsert).not.toHaveBeenCalled()
+  })
+
+  it('does not duplicate a legacy row whose id differs from Set_ID', async () => {
+    mocks.needleRows = [{ id: 'uuid-1', Set_ID: 'NS-1', Quantity: 5 }]
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5 }]
+
+    const listed = await NeedleSetAPI.list()
+
+    expect(listed).toHaveLength(1)
+    expect(mocks.needleUpsert).not.toHaveBeenCalled()
+  })
+
+  it('does not duplicate a legacy history log whose id differs from Log_ID', async () => {
+    mocks.historyRows = [{ id: 'uuid-log-1', Log_ID: 'LOG-1', Set_ID: 'NS-1', Action_Type: 'รับเข้า (Stock In)' }]
+    mocks.systemConfigStore.needle_history_logs = [{ id: 'LOG-1', Log_ID: 'LOG-1', Set_ID: 'NS-1', Action_Type: 'รับเข้า (Stock In)' }]
+
+    const listed = await NeedleHistoryAPI.list()
+
+    expect(listed).toHaveLength(1)
+    expect(mocks.historyUpsert).not.toHaveBeenCalled()
+  })
+
+  it('does not resurrect a history log deleted from the table when the blob is stale (marker set)', async () => {
+    mocks.systemConfigStore.needle_history_logs_legacy_migrated = true
+    mocks.historyRows = [{ id: 'LOG-KEEP', Log_ID: 'LOG-KEEP', Set_ID: 'NS-KEEP', Action_Type: 'รับเข้า (Stock In)' }]
+    mocks.systemConfigStore.needle_history_logs = [{ id: 'LOG-DELETED', Log_ID: 'LOG-DELETED', Set_ID: 'NS-KEEP', Action_Type: 'เบิกออก (Stock Out)' }]
+
+    const listed = await NeedleHistoryAPI.list()
+
+    expect(listed.map((l) => l.id)).not.toContain('LOG-DELETED')
+    expect(mocks.historyUpsert).not.toHaveBeenCalled()
   })
 })
