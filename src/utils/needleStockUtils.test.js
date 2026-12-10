@@ -1,5 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { formatNeedleStockFileName } from './needleStockUtils'
+import { formatNeedleStockFileName, isLowStockQuantity } from './needleStockUtils'
+
+describe('isLowStockQuantity', () => {
+  it('counts only positive quantities at or below the restock threshold', () => {
+    expect(isLowStockQuantity(0)).toBe(false)
+    expect(isLowStockQuantity(1)).toBe(true)
+    expect(isLowStockQuantity(100)).toBe(true)
+    expect(isLowStockQuantity(101)).toBe(false)
+    expect(isLowStockQuantity('50')).toBe(true)
+    expect(isLowStockQuantity('')).toBe(false)
+  })
+})
 
 describe('formatNeedleStockFileName', () => {
   it('formats needle stock file name with correct prefix, setId, action, timestamp, and extension', () => {

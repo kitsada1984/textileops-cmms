@@ -35,6 +35,18 @@ function renderOpen() {
 }
 
 describe('StockTransactionModal characterization', () => {
+  it('defaults the movement date to the local day, not the UTC day', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-10T18:30:00Z')) // 01:30 Asia/Bangkok on 12-11
+    try {
+      renderOpen()
+      const dateInput = document.querySelector('input[type="date"]')
+      expect(dateInput.value).toBe('2026-12-11')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows IN-specific source options when receiving', () => {
     renderOpen()
 
@@ -237,6 +249,91 @@ describe('StockTransactionModal characterization', () => {
       alertSpy.mockRestore()
       getSpy.mockRestore()
       updSpy.mockRestore()
+    }
+  })
+
+  it('keeps the live quantity when only the grade/condition of a needle set is edited', async () => {
+    const gradeSet = {
+      id: 's1',
+      setId: 'SET-A-01',
+      grade: 'เกรด A',
+      conditionDetail: 'ปกติ',
+      machineId: 'MC-01',
+      quantity: 50,
+      location: 'STORE',
+    }
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...gradeSet, quantity: 40 })
+    const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+
+    try {
+      render(
+        <UpdateGradeModal
+          isOpen
+          currentSet={gradeSet}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={() => {}}
+          onClose={() => {}}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
+
+      await waitFor(() => expect(updateSpy).toHaveBeenCalled())
+      expect(updateSpy).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ quantity: 40, Quantity: 40 })
+      )
+      expect(historySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ quantity: 40, qtyChange: 0, balanceAfter: 40 })
+      )
+    } finally {
+      getSpy.mockRestore()
+      updateSpy.mockRestore()
+      historySpy.mockRestore()
+    }
+  })
+
+  it('applies an explicitly edited quantity on the grade/condition modal', async () => {
+    const gradeSet = {
+      id: 's1',
+      setId: 'SET-A-01',
+      grade: 'เกรด A',
+      conditionDetail: 'ปกติ',
+      machineId: 'MC-01',
+      quantity: 50,
+      location: 'STORE',
+    }
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...gradeSet, quantity: 50 })
+    const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+
+    try {
+      render(
+        <UpdateGradeModal
+          isOpen
+          currentSet={gradeSet}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={() => {}}
+          onClose={() => {}}
+        />
+      )
+      fireEvent.change(screen.getByDisplayValue('50'), { target: { value: '35' } })
+      fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
+
+      await waitFor(() => expect(updateSpy).toHaveBeenCalled())
+      expect(updateSpy).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ quantity: 35, Quantity: 35 })
+      )
+      expect(historySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ quantity: 35, qtyChange: -15, balanceAfter: 35 })
+      )
+    } finally {
+      getSpy.mockRestore()
+      updateSpy.mockRestore()
+      historySpy.mockRestore()
     }
   })
 })

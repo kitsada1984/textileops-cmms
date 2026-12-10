@@ -1,6 +1,7 @@
 import { ArrowLeftRight } from 'lucide-react'
 import { StockTransactionModal } from './StockTransactionModal.jsx'
 import { AddNewNeedleSetModal, UpdateGradeModal, TimelineHistoryModal, ImageGalleryModal } from './needleSetModals.jsx'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 
 export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, currentStockSet, needleSets, comboboxStore, learnValues, addModalOpen, setAddModalOpen, updateModalOpen, setUpdateModalOpen, currentUpdateSet, historyModalOpen, setHistoryModalOpen, currentHistorySet, galleryModalOpen, setGalleryModalOpen, galleryImages, openStockModal, activeGalleryIndex, setActiveGalleryIndex, currentGallerySet, galleryTitle, setGalleryTitle, gallerySubtitle, setGallerySubtitle, galleryZoom, setGalleryZoom, setGalleryImages, historyLogs, setHistoryLogs, setNeedleSets, NeedleHistoryAPI, openUpdate, canAdd, user, toast }) {
   return (
@@ -68,7 +69,7 @@ export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, curre
                 quantity: openingQty,
                 qtyChange: openingQty,
                 balanceAfter: openingQty,
-                dateAction: new Date().toISOString().slice(0, 10),
+                dateAction: formatLocalDateYMD(new Date()),
                 technician: user?.full_name || user?.username || 'ผู้ดูแลสต็อก',
                 remarks: `ตั้งต้นสต็อกชุดเข็มใหม่ ${newSet.setId}`,
                 images: [],

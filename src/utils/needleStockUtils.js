@@ -14,6 +14,11 @@
  * @param {Date} [now] Optional Date instance for deterministic testing
  * @returns {string} Formatted file name
  */
+export function isLowStockQuantity(value) {
+  const qty = parseInt(value, 10) || 0
+  return qty > 0 && qty <= 100
+}
+
 export function formatNeedleStockFileName(setId, actionType = 'LOG', originalFileName = '', now = new Date()) {
   const cleanSetId = String(setId || 'NS-UNKNOWN').trim().replace(/[^a-zA-Z0-9-]/g, '_')
   const cleanAction = String(actionType || 'LOG').trim().replace(/[^a-zA-Z0-9-]/g, '_')

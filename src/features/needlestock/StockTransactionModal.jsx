@@ -10,6 +10,7 @@ import { NeedleSetAPI, NeedleHistoryAPI } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
 import { isMissingRowError } from '../../utils/inventory'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 import { extractImageUrl, getImageFallbackUrls, getDirectImageUrl } from '../../utils/imageUrlUtils'
 
 export const NEEDLE_IMAGE_FOLDER = 'Stock-เข็ม'
@@ -101,7 +102,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
   const [scrapReason, setScrapReason] = useState('เข็มหัก (ลิ้นเข็ม/ตัวเข็มหัก)')
   const [stockDetail, setStockDetail] = useState('PM')
   const [technician, setTechnician] = useState('tuk')
-  const [dateAction, setDateAction] = useState(new Date().toISOString().split('T')[0])
+  const [dateAction, setDateAction] = useState(formatLocalDateYMD(new Date()))
   const [remarks, setRemarks] = useState('')
   const [uploadedImages, setUploadedImages] = useState([])
   const [uploadingImage, setUploadingImage] = useState(false)

@@ -39,7 +39,7 @@ import {
 } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
 import { getDirectImageUrl, isGoogleDriveUrl, getImageFallbackUrls, extractImageUrl, getFullResolutionImageUrl } from '../../utils/imageUrlUtils'
-import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
+import { formatNeedleStockFileName, isLowStockQuantity } from '../../utils/needleStockUtils'
 import { StockTransactionModal, NeedleImage, NEEDLE_IMAGE_FOLDER } from './StockTransactionModal'
 import { NeedleStockTabs } from './needleStockTabs.jsx'
 import { SpareNeedleMonthlySummary } from './SpareNeedleMonthlySummary.jsx'
@@ -466,7 +466,7 @@ export default function NeedleStock() {
         scrapQty += qty
         scrapSets++
       }
-      if (qty <= 100) lowStockCount++
+      if (isLowStockQuantity(qty)) lowStockCount++
     })
 
     // Ledger movements KPI (shared classifier covers the spare-needle codes too)
@@ -502,7 +502,7 @@ export default function NeedleStock() {
     return needleSets.filter(item => {
       const qty = parseInt(item.quantity, 10) || 0
       if (onlyReadyGradeB && (item.grade !== 'เกรด B' || qty <= 0)) return false
-      if (onlyLowStock && qty > 100) return false
+      if (onlyLowStock && !isLowStockQuantity(qty)) return false
       if (filterLocation && item.location !== filterLocation) return false
       if (filterGrade && item.grade !== filterGrade) return false
       if (filterMachineType && item.machineType !== filterMachineType) return false
@@ -848,7 +848,7 @@ export default function NeedleStock() {
                   const imgCount = hasImages ? item.images.length : 0
                   const qty = parseInt(item.quantity, 10) || 0
                   const isOutOfStock = qty === 0
-                  const isLowStock = qty > 0 && qty <= 100
+                  const isLowStock = isLowStockQuantity(qty)
 
                   return (
                     <div

@@ -8,6 +8,29 @@
 /** Needle conditions that mean "should be replaced" → cylinder needs service. */
 export const WORN_NEEDLE_STATUSES = ['สึกมาก', 'สึกมาก(ควรเปลี่ยน)', 'BROKEN']
 
+/** Standard selectable needle-condition statuses (the form also allows a custom value). */
+export const STANDARD_NEEDLE_STATUSES = ['สึกเล็กน้อย', 'สึกปานกลาง', 'สึกมาก', 'สึกมาก(ควรเปลี่ยน)']
+
+/** Legacy English statuses mapped to their Thai equivalents. */
+export const NEEDLE_STATUS_ALIASES = {
+  NORMAL: 'สึกเล็กน้อย',
+  WATCH: 'สึกปานกลาง',
+  WORN: 'สึกมาก',
+  BROKEN: 'สึกมาก(ควรเปลี่ยน)',
+}
+
+/**
+ * Normalizes a stored condition for filtering. Custom values (and any value
+ * outside the standard list) are represented by the "ระบุเอง" filter option.
+ */
+export function normalizeNeedleStatusForFilter(status) {
+  const raw = String(status || '').trim()
+  if (!raw) return ''
+  const mapped = NEEDLE_STATUS_ALIASES[raw.toUpperCase()] || raw
+  if (mapped === 'ระบุเอง') return mapped
+  return STANDARD_NEEDLE_STATUSES.includes(mapped) ? mapped : 'ระบุเอง'
+}
+
 /** Standard cylinder types commonly used in knitting */
 export const STANDARD_CYLINDER_TYPES = [
   'Single Jersey',
@@ -30,9 +53,9 @@ export function normalizeCylinderType(typeStr) {
   if (!raw) return 'Single Jersey'
   const lower = raw.toLowerCase()
 
+  if (lower.startsWith('jac') || lower.includes('jacquard')) return 'Jacquard'
   if (lower === 's' || lower.includes('single')) return 'Single Jersey'
   if (lower === 'd' || lower.includes('double')) return 'Double Jersey'
-  if (lower.startsWith('jac') || lower.includes('jacquard')) return 'Jacquard'
   if (lower === 'interlock') return 'Interlock'
   if (lower === 'rib') return 'Rib'
 

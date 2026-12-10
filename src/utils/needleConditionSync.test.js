@@ -10,6 +10,7 @@ import {
   normalizeCylinderType,
   getCylinderTypeOptions,
   STANDARD_CYLINDER_TYPES,
+  normalizeNeedleStatusForFilter,
 } from './needleConditionSync'
 
 describe('buildCylinderInspectionSync', () => {
@@ -316,5 +317,24 @@ describe('resolveInspectionOrderTimestamp', () => {
       savedCheck: { created_at: null, timestamp: null },
       fallback: '2026-12-08T11:00:00.000Z',
     })).toBe('2026-12-08T11:00:00.000Z')
+  })
+
+  it('classifies Jacquard variants before the Jersey checks', () => {
+    expect(normalizeCylinderType('Single Jacquard')).toBe('Jacquard')
+    expect(normalizeCylinderType('Double Jacquard')).toBe('Jacquard')
+    expect(normalizeCylinderType('Jacquard')).toBe('Jacquard')
+    expect(normalizeCylinderType('Single Jersey')).toBe('Single Jersey')
+    expect(normalizeCylinderType('Double Jersey')).toBe('Double Jersey')
+  })
+
+  it('normalizes standard, legacy and custom statuses for filtering', () => {
+    expect(normalizeNeedleStatusForFilter('NORMAL')).toBe('สึกเล็กน้อย')
+    expect(normalizeNeedleStatusForFilter('WATCH')).toBe('สึกปานกลาง')
+    expect(normalizeNeedleStatusForFilter('WORN')).toBe('สึกมาก')
+    expect(normalizeNeedleStatusForFilter('BROKEN')).toBe('สึกมาก(ควรเปลี่ยน)')
+    expect(normalizeNeedleStatusForFilter('สึกมาก')).toBe('สึกมาก')
+    expect(normalizeNeedleStatusForFilter('ระบุเอง')).toBe('ระบุเอง')
+    expect(normalizeNeedleStatusForFilter('เข็มสนิม')).toBe('ระบุเอง')
+    expect(normalizeNeedleStatusForFilter('')).toBe('')
   })
 })

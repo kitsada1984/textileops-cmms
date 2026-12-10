@@ -33,6 +33,8 @@ import {
   normalizeCylinderType,
   getCylinderTypeOptions,
   resolveInspectionOrderTimestamp,
+  normalizeNeedleStatusForFilter,
+  STANDARD_NEEDLE_STATUSES,
 } from '../../utils/needleConditionSync'
 import { isMissingRowError } from '../../utils/inventory'
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
@@ -246,7 +248,7 @@ export default function NeedleCondition() {
       }
 
       // Status filter
-      if (selectedStatus !== 'ALL' && r.status !== selectedStatus) {
+      if (selectedStatus !== 'ALL' && normalizeNeedleStatusForFilter(r.status) !== selectedStatus) {
         return false
       }
 
@@ -677,7 +679,7 @@ export default function NeedleCondition() {
           const matchingCyl = findMatchingCylinderBySerial(cylinders, targetSerial)
           if (matchingCyl) {
             const cylId = matchingCyl.id || matchingCyl._id
-            const docDateStr = String(payload.doc_date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+            const docDateStr = String(payload.doc_date || format(new Date(), 'yyyy-MM-dd')).slice(0, 10)
             // Use the inspection's own created_at as its ordering identity so
             // an older same-day form saved later cannot overwrite a newer one.
             // Editing the same record compares equal and is still applied.
@@ -745,8 +747,6 @@ export default function NeedleCondition() {
       setSaving(false)
     }
   }
-
-  const STANDARD_NEEDLE_STATUSES = ['สึกเล็กน้อย', 'สึกปานกลาง', 'สึกมาก', 'สึกมาก(ควรเปลี่ยน)']
 
   const handleEdit = (item) => {
     if (!canEdit) return

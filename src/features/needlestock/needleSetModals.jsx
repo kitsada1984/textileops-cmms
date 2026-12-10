@@ -541,6 +541,9 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
   const [grade, setGrade] = useState(currentSet?.grade || 'เกรด B')
   const [conditionDetail, setConditionDetail] = useState(currentSet?.conditionDetail || '')
   const [quantity, setQuantity] = useState(currentSet?.quantity ?? '')
+  // Snapshot the quantity shown at open so an untouched field keeps the live
+  // balance instead of overwriting a concurrent issue/return with this value.
+  const openedQuantityRef = useRef(parseInt(currentSet?.quantity, 10) || 0)
   const [technician, setTechnician] = useState('tuk')
   const [location, setLocation] = useState(currentSet?.location || 'STORE')
   const [remarks, setRemarks] = useState('')
@@ -660,9 +663,15 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       if (fetched) latestSet = fetched
 
       const mergedImages = [...(latestSet.images || []), ...uploadedImages]
+      const liveQty = parseInt(latestSet.quantity, 10) || 0
+      const quantityEdited = qtyNum !== openedQuantityRef.current
+      // Only an explicit edit changes the balance; a grade/condition-only save
+      // must keep whatever the live row says (another device may have issued or
+      // returned needles while this modal was open).
+      const resolvedQty = quantityEdited ? qtyNum : liveQty
 
       const nextRemarks = remarks.trim() || latestSet.remarks
-      const nextStatus = qtyNum === 0 ? 'หมดสต็อก' : qtyNum <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
+      const nextStatus = resolvedQty === 0 ? 'หมดสต็อก' : resolvedQty <= 100 ? 'สต็อกเหลือน้อย' : 'พร้อมใช้งาน'
       const nextCond = conditionDetail.trim()
 
       const updatedSet = {
@@ -671,8 +680,8 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         Grade: grade,
         conditionDetail: nextCond,
         Condition_Detail: nextCond,
-        quantity: qtyNum,
-        Quantity: qtyNum,
+        quantity: resolvedQty,
+        Quantity: resolvedQty,
         location,
         Location: location,
         remarks: nextRemarks,
@@ -691,9 +700,9 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         oldGrade: latestSet.grade,
         newGrade: grade,
         conditionDetail: conditionDetail.trim(),
-        quantity: qtyNum,
-        qtyChange: qtyNum - (parseInt(latestSet.quantity, 10) || 0),
-        balanceAfter: qtyNum,
+        quantity: resolvedQty,
+        qtyChange: resolvedQty - liveQty,
+        balanceAfter: resolvedQty,
         dateAction: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`,
         technician: technician.trim(),
         remarks: remarks.trim(),

@@ -36,6 +36,7 @@ import {
   resolveTrackNeedleItems,
   loadTrackNeedleConfigDB,
 } from '../../utils/trackNeedleConfig'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 import TrackNeedleConfigModal from './TrackNeedleConfigModal'
 import {
   notifySpareNeedleRequested,
@@ -1105,7 +1106,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             newGrade: 'เกรด B',
             conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
             quantity: qty,
-            dateAction: new Date().toISOString().slice(0, 10),
+            dateAction: formatLocalDateYMD(new Date()),
             technician: snr.technician_name,
             remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
             targetMachine: activeSpecs.mc,
