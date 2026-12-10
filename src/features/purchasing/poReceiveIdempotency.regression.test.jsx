@@ -407,7 +407,7 @@ describe('PO receive key helpers', () => {
       Qty_Change: -4,
       Qty_After: 10,
       created_at: '2026-12-08T09:00:00.000Z',
-      Note: `rollback\n${buildPOReverseKey({ poId: 'po-a1', applyKey: 'SP-001::Store', prevAppliedQty: 14 })}`,
+      Note: `rollback\n${buildPOReverseKey({ poId: 'po-a1', applyKey: 'SP-001::Store', prevAppliedQty: 4 })}`,
     })
 
     expect(findStockTxnByReceiveKey([original, reverse], RECEIVE_KEY)).toBeNull()

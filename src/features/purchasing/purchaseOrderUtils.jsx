@@ -339,7 +339,10 @@ export function findStockTxnByReceiveKey(txns = [], receiveKey = '') {
     const reverse = parsePOReceiveKey(reverseKey)
     if (!reverse?.isReverse) return false
     if (reverse.poId !== parsed.poId || reverse.applyKey !== parsed.applyKey) return false
-    if (toNumber(reverse.prevAppliedQty) !== toNumber(candidate.Qty_After)) return false
+    // The reverse key stores the applied quantity (not the stock after the
+    // receipt). Using Qty_After here missed every rollback on a part that had
+    // stock before the receive, so the reversed row looked reusable.
+    if (toNumber(reverse.prevAppliedQty) !== toNumber(parsed.targetQty)) return false
     return txnSortTime(txn) > candidateTime
   })
   return consumedByReverse ? null : candidate
