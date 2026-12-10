@@ -268,6 +268,15 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     expect(updSpy).not.toHaveBeenCalled()
   })
 
+  it('surfaces a conflict instead of silently dropping the write when another device created the month first', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([])            // no row yet
+    vi.spyOn(AppConfigAPI, 'create').mockRejectedValue(new Error('UNIQUE constraint failed: appconfigs.key'))
+
+    await expect(
+      persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a', status: 'COMPLETED' }])
+    ).rejects.toMatchObject({ code: 'PM_SCHEDULE_CONFLICT' })
+  })
+
   it('retries the sync once when the first snapshot read fails, then merges the other device item', async () => {
     const otherDevice = [{ id: 'nov-b', mc: 'OTHER', status: 'SCHEDULED' }]
     let listCalls = 0

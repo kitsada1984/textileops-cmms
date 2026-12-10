@@ -195,7 +195,16 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
         await AppConfigAPI.update(existing.id || existing._id, { value: jsonStr })
       }
     } else {
-      await AppConfigAPI.create({ key: configKey, value: jsonStr })
+      try {
+        await AppConfigAPI.create({ key: configKey, value: jsonStr })
+      } catch (err) {
+        // Another device created this month's row between our list() and the
+        // create: the UNIQUE(key) violation must surface as a conflict so the
+        // caller retries from a freshly loaded snapshot instead of silently
+        // dropping the loser's computed progress.
+        if (/unique|duplicate|constraint/i.test(String(err?.message || err))) throw createScheduleConflictError()
+        throw err
+      }
     }
   } catch (e) {
     if (e?.code === 'PM_SCHEDULE_CONFLICT') throw e
