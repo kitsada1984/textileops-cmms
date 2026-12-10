@@ -1315,6 +1315,40 @@ async function removeLegacyRowsFromBlob(kind, removedIds, legacyWorkOrderId) {
   await saveSystemConfig(kind, remaining, { legacyWorkOrderId, localCacheKey })
 }
 
+// A row created before the dedicated table can be keyed by the table UUID in one
+// store and by its Set_ID/Log_ID in the other. Deleting by the caller's id alone
+// leaves the other store's copy behind, where a later legacy migration would
+// resurrect it, so resolve the row's full identity from the table first.
+async function loadNeedleSetIdentityKeys(id) {
+  try {
+    for (const column of ['id', 'Set_ID']) {
+      const res = await db.from('needle_sets').select('id, Set_ID').eq(column, id).maybeSingle()
+      if (res?.data) {
+        const keys = needleSetKeys(res.data)
+        if (keys.length > 0) return keys
+      }
+    }
+  } catch {
+    // Probe failure: fall back to the caller's id so the delete still proceeds.
+  }
+  return [String(id)]
+}
+
+async function loadNeedleLogIdentityKeys(id) {
+  try {
+    for (const column of ['id', 'Log_ID']) {
+      const res = await db.from('needle_history_logs').select('id, Log_ID, Set_ID').eq(column, id).maybeSingle()
+      if (res?.data) {
+        const keys = needleLogKeys(res.data)
+        if (keys.length > 0) return keys
+      }
+    }
+  } catch {
+    // Probe failure: fall back to the caller's id so the delete still proceeds.
+  }
+  return [String(id)]
+}
+
 async function mirrorNeedleSetToConfig(id, norm) {
   const list = await NeedleSetAPI.list()
   const updated = list.map((s) => (s.id === id || s.setId === id || s.Set_ID === id ? norm : s))
@@ -1530,10 +1564,21 @@ export const NeedleSetAPI = {
     }
 
     if (schemaFallback || missingRow) {
-      // No dedicated table to CAS against (blob-only deployment) or the row only
-      // exists in the blob mirror: fall back to the absolute update that owns
-      // the mirror and raises the proper "not found" for a deleted row.
-      return NeedleSetAPI.update(targetId, preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
+      // A missing table row may still be a legacy row that only lives in the
+      // blob mirror: the list shows it, so editing it there beats reporting a
+      // visible row as deleted.
+      let blobVisible = false
+      if (missingRow) {
+        blobVisible = (await NeedleSetAPI.list()).some((s) => needleSetKeys(s).includes(targetId))
+      }
+      if (!blobVisible) {
+        // No dedicated table to CAS against (blob-only deployment) or the row is
+        // gone from both stores: fall back to the absolute update that owns the
+        // mirror and raises the proper "not found" for a deleted row.
+        return NeedleSetAPI.update(targetId, preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
+      }
+      // Fall through: `updatedRow` is null here, so the merge below is the
+      // normalized write mirrored into the blob with no table side effect.
     }
 
     // A grade-only save leaves Quantity as the database has it; report that
@@ -1546,6 +1591,10 @@ export const NeedleSetAPI = {
     return resultNorm
   },
   delete: async (id) => {
+    // Resolve the row's full identity before deleting: a legacy copy may be
+    // keyed by the table UUID in one store and by Set_ID in the other.
+    const removedKeys = await loadNeedleSetIdentityKeys(id)
+
     let tableDeleted = false
     try {
       const res = await db.from('needle_sets').delete().eq('id', id)
@@ -1559,15 +1608,26 @@ export const NeedleSetAPI = {
     // unmigrated legacy copy must not be migrated back into the table, and a
     // global marker here would wipe every other legacy row still in the blob.
     if (tableDeleted) {
-      await removeLegacyRowsFromBlob('needle_sets', [id], 'SYS_NEEDLE_SETS').catch((err) => {
+      await removeLegacyRowsFromBlob('needle_sets', removedKeys, 'SYS_NEEDLE_SETS').catch((err) => {
         console.warn('[NeedleSetAPI] Could not drop deleted set from legacy blob:', err?.message || err)
       })
     }
 
     try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
     const list = await NeedleSetAPI.list()
-    const updated = list.filter((s) => s.id !== id && s.setId !== id && s.Set_ID !== id)
+    const updated = list.filter((s) => (
+      s.id !== id && s.setId !== id && s.Set_ID !== id
+      && !needleSetKeys(s).some((k) => removedKeys.includes(k))
+    ))
     try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(updated)) } catch {}
+    if (tableDeleted && await isLegacyMigrationDone('needle_sets')) {
+      // The table is authoritative once the legacy migration is done: the delete
+      // has already removed the row from both stores, so the blob mirror must
+      // keep only what removeLegacyRowsFromBlob left. Re-seeding it with the
+      // merged table list here would re-materialize the legacy mirror the blob
+      // was supposed to have dropped.
+      return true
+    }
     if (updated.length === 0) {
       await saveSystemConfig('needle_sets', [], {
         legacyWorkOrderId: 'SYS_NEEDLE_SETS',
@@ -1820,6 +1880,13 @@ export const NeedleHistoryAPI = {
     const idSet = new Set((Array.isArray(ids) ? ids : []).filter(Boolean))
     if (idSet.size === 0) return true
 
+    // Resolve every log's full identity before deleting: a legacy copy may be
+    // keyed by the table UUID in one store and by Log_ID in the other.
+    const removedKeys = new Set()
+    for (const id of idSet) {
+      for (const key of await loadNeedleLogIdentityKeys(id)) removedKeys.add(key)
+    }
+
     let tableDeleted = false
     for (const id of idSet) {
       try {
@@ -1835,13 +1902,16 @@ export const NeedleHistoryAPI = {
     // unmigrated legacy copy must not be migrated back, and a global marker
     // here would wipe every other legacy log still in the blob.
     if (tableDeleted) {
-      await removeLegacyRowsFromBlob('needle_history_logs', [...idSet], 'SYS_NEEDLE_HISTORY_LOGS').catch((err) => {
+      await removeLegacyRowsFromBlob('needle_history_logs', [...removedKeys], 'SYS_NEEDLE_HISTORY_LOGS').catch((err) => {
         console.warn('[NeedleHistoryAPI] Could not drop deleted logs from legacy blob:', err?.message || err)
       })
     }
 
     const currentLogs = await NeedleHistoryAPI.list()
-    const updated = currentLogs.filter((l) => !idSet.has(l.id) && !idSet.has(l.logId))
+    const updated = currentLogs.filter((l) => (
+      !idSet.has(l.id) && !idSet.has(l.logId)
+      && !needleLogKeys(l).some((k) => removedKeys.has(k))
+    ))
     try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(updated)) } catch {}
     await saveSystemConfig('needle_history_logs', updated, {
       legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',

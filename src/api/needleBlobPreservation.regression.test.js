@@ -30,12 +30,32 @@ vi.mock('./dbClient', () => ({
       if (table === 'needle_sets') {
         return {
           // A real SELECT returns its own snapshot; the upsert must not mutate the
-          // array the previous read returned.
-          select: vi.fn(async () => ({ data: [...mocks.needleRows], error: null })),
+          // array the previous read returned. The identity probe reads only
+          // 'id, Set_ID' through an eq/maybeSingle builder.
+          select: vi.fn((columns) => {
+            if (columns === 'id, Set_ID') {
+              return {
+                eq: (column, value) => ({
+                  maybeSingle: async () => ({
+                    data: mocks.needleRows.find((r) => String(r[column]) === String(value)) || null,
+                    error: null,
+                  }),
+                }),
+              }
+            }
+            return { data: [...mocks.needleRows], error: null }
+          }),
           insert: vi.fn(async () => ({ data: [], error: null })),
           upsert: mocks.needleUpsert,
           update: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })),
-          delete: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })),
+          // A real DELETE removes the rows matched by the eq filter.
+          delete: vi.fn(() => ({
+            eq: vi.fn(async (column, value) => {
+              const doomed = mocks.needleRows.filter((r) => String(r[column]) === String(value))
+              mocks.needleRows = mocks.needleRows.filter((r) => String(r[column]) !== String(value))
+              return { data: doomed, error: null }
+            }),
+          })),
         }
       }
       if (table === 'needle_history_logs') {
@@ -170,6 +190,20 @@ describe('legacy needle blob preservation once the dedicated table is non-empty'
     expect((mocks.systemConfigStore.needle_sets || []).map((r) => r.id || r.Set_ID)).toEqual(['NS-B'])
     const listed = await NeedleSetAPI.list()
     expect(listed.map((s) => s.id)).toEqual(['NS-B'])
+  })
+
+  it('deleting a legacy row whose table id differs from Set_ID removes the blob copy too', async () => {
+    mocks.systemConfigStore.needle_sets_legacy_migrated = true
+    mocks.needleRows = [
+      { id: 'uuid-1', Set_ID: 'NS-1', Quantity: 5 },
+      { id: 'NS-KEEP', Set_ID: 'NS-KEEP', Quantity: 3 },
+    ]
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5 }]
+
+    await NeedleSetAPI.delete('uuid-1')
+
+    expect(mocks.needleRows.map((r) => r.id)).toEqual(['NS-KEEP'])
+    expect((mocks.systemConfigStore.needle_sets || []).map((r) => r.id)).toEqual([])
   })
 
   it('migrates blob-only history logs into an empty table instead of losing them when one is deleted', async () => {

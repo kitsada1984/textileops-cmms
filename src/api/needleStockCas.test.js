@@ -21,7 +21,16 @@ vi.mock('./dbClient', () => ({
           return Promise.resolve({ data: [...mocks.tableRows], error: null })
         }),
         insert: vi.fn(async () => ({ data: [], error: null })),
-        upsert: vi.fn(async () => ({ data: [], error: null })),
+        // A real upsert lands the row in the table so a later read sees it.
+        upsert: vi.fn(async (rows) => {
+          const list = Array.isArray(rows) ? rows : [rows]
+          for (const row of list) {
+            const idx = mocks.tableRows.findIndex((r) => String(r.id) === String(row.id))
+            if (idx >= 0) mocks.tableRows[idx] = { ...mocks.tableRows[idx], ...row }
+            else mocks.tableRows.push(row)
+          }
+          return { data: list, error: null }
+        }),
         update: (payload) => {
           const call = { payload, filters: [] }
           mocks.updateCalls.push(call)
@@ -131,6 +140,20 @@ describe('NeedleSetAPI.updateStockCas', () => {
     } finally {
       updateSpy.mockRestore()
     }
+  })
+
+  it('updates a row that exists only in the blob instead of reporting it deleted', async () => {
+    mocks.matchedRows = []                 // both CAS branches miss
+    mocks.probeRow = null                  // the table has no such row
+    mocks.tableRows = []                   // the table read is empty
+    mocks.systemConfigStore.needle_sets = [{ id: 'NS-BLOB', Set_ID: 'NS-BLOB', quantity: 7 }]
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-BLOB', expectedQty: 7, nextQty: 4, fields: { id: 'NS-BLOB', grade: 'เกรด A' },
+    })
+
+    expect(updated.quantity).toBe(4)
+    expect(mocks.systemConfigStore.needle_sets[0].quantity).toBe(4)
   })
 
   it('rejects a write with no set id or a negative next quantity', async () => {
