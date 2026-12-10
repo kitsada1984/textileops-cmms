@@ -652,6 +652,20 @@ export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onCo
   }
 }
 
+// Columns whose values must never be used as a filter/order key by non-admins.
+// SELECT hides the value, but row counts (or ordering + LIMIT) would still act
+// as an oracle that reveals it character by character.
+const RESTRICTED_QUERY_COLUMNS = {
+  users: new Set(['password_hash', 'password_salt']),
+  appconfigs: new Set(['value']),
+}
+
+export function isRestrictedQueryColumn(table, column) {
+  const columns = RESTRICTED_QUERY_COLUMNS[String(table || '').toLowerCase()]
+  if (!columns) return false
+  return columns.has(String(column || '').trim().toLowerCase())
+}
+
 // Count oracle guard: non-admins may not filter COUNT(*) on password hashes or appconfigs values/secrets.
 export function canCountWithFilters(role, table, filters) {
   if (role === 'admin') return true
@@ -659,8 +673,7 @@ export function canCountWithFilters(role, table, filters) {
   const normTable = String(table || '').toLowerCase()
   if (normTable === 'users') {
     for (const f of filters) {
-      const col = String(f?.column || '').trim().toLowerCase()
-      if (col === 'password_hash' || col === 'password_salt') return false
+      if (isRestrictedQueryColumn('users', f?.column)) return false
     }
     return true
   }
@@ -668,7 +681,7 @@ export function canCountWithFilters(role, table, filters) {
     for (const f of filters) {
       const col = String(f?.column || '').trim().toLowerCase()
       const op = String(f?.op || 'eq').trim().toLowerCase()
-      if (col === 'value') return false
+      if (isRestrictedQueryColumn('appconfigs', col)) return false
       if (col === 'key' || col === 'id') {
         if (op === 'eq' || op === 'is') {
           if (isSecretAppConfigKey(f?.value)) return false
@@ -988,6 +1001,16 @@ export async function onRequestPost(context) {
 
     // A) SELECT
     if (normAction === 'select') {
+      // SELECT hides credential/secret columns in the response, but filtering
+      // or ordering by them would still leak the value through row counts or
+      // LIMIT/offset. Admins keep full access (user-management screen).
+      if (auth?.role !== 'admin') {
+        const restrictedFilter = Array.isArray(filters) &&
+          filters.some((f) => isRestrictedQueryColumn(normTable, f?.column))
+        if (restrictedFilter || isRestrictedQueryColumn(normTable, order?.column)) {
+          return jr({ data: null, error: 'Forbidden: restricted filter column in select query' }, 403)
+        }
+      }
       const effectiveRole = auth?.role || 'viewer'
       const rawCols = buildSelectColumns(select)
       const needsAppConfigKeyInjection =
