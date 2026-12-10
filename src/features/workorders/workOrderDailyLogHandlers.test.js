@@ -562,4 +562,67 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(toast.success).not.toHaveBeenCalled()
     expect(setDailyLogJob).not.toHaveBeenCalled()
   })
+
+  it('save: falls back to the absolute save when the live read fails on an updated_at snapshot', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'STALE', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+
+    await saveDailyLog({
+      dailyLogJob: snapshot, dailyLogDetails: 'งานวันนี้', dailyLogDate: '2026-12-11',
+      dailyLogStatus: 'IN_PROGRESS', dailyLogHours: '', dailyLogTechs: [],
+      allJobs: [snapshot], saveJob, setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(), toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+      canEdit: true, workOrderApi,
+    })
+
+    // A failed live read must behave exactly as before the CAS existed: one
+    // snapshot-based save on the absolute path, never the stale updated_at.
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1].expectedUpdatedAt).toBeUndefined()
+    const saved = JSON.parse(saveJob.mock.calls[0][0].DailyLogs)
+    expect(saved.map((l) => l.id)).toEqual(['L1', expect.any(String)])
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('save: sends the live version when both the snapshot and the live row carry updated_at', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'STALE', DailyLogs: '[]' }
+    const live = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'LIVE', DailyLogs: JSON.stringify([{ id: 'L2' }]) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+
+    await saveDailyLog({
+      dailyLogJob: snapshot, dailyLogDetails: 'งานวันนี้', dailyLogDate: '2026-12-11',
+      dailyLogStatus: 'IN_PROGRESS', dailyLogHours: '', dailyLogTechs: [],
+      allJobs: [snapshot], saveJob, setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(), toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+      canEdit: true, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'LIVE' })
+  })
+
+  it('delete: falls back to the absolute save when the live read fails on an updated_at snapshot', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = {
+      id: 'J1', Status: 'IN_PROGRESS', updated_at: 'STALE',
+      DailyLogs: JSON.stringify([{ id: 'L1' }, { id: 'L2' }]),
+    }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+
+    await deleteDailyLog({
+      dailyLogJob: snapshot, canDelete: true, allJobs: [snapshot], logId: 'L1',
+      saveJob, workOrderApi, setDailyLogJob: vi.fn(), toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1].expectedUpdatedAt).toBeUndefined()
+    const saved = JSON.parse(saveJob.mock.calls[0][0].DailyLogs)
+    expect(saved.map((l) => l.id)).toEqual(['L2'])
+    expect(toast.success).toHaveBeenCalled()
+  })
 })

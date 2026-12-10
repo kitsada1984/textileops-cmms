@@ -5,7 +5,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { combineDateTimeInput } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
-import { readLiveSourceJob } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult } from './workOrderLiveSource.js'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 const inFlightDailyLogDeletes = new Set()
@@ -169,9 +169,14 @@ export async function saveDailyLog({
   try {
     // Build and save from the live row so a log appended from another device
     // while this modal was open is merged, not overwritten by the snapshot.
+    // liveVersion stays undefined unless a live row was actually read, so a
+    // failed read keeps the old absolute-save path.
     let liveJob = snapshotJob
+    let liveVersion = undefined
     if (workOrderApi) {
-      liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+      const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      liveJob = liveRead.job
+      liveVersion = liveRead.liveVersion
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
@@ -183,7 +188,7 @@ export async function saveDailyLog({
       }
 
       try {
-        await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+        await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
@@ -191,7 +196,9 @@ export async function saveDailyLog({
           return
         }
         // Another device won the race: re-read and merge once more.
-        liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+        const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+        liveJob = retryRead.job
+        liveVersion = retryRead.liveVersion
         continue
       }
 
@@ -406,14 +413,19 @@ export async function deleteDailyLog({
   try {
     // Delete against the live row so a log appended by another device while
     // this list was stale is kept, and only the requested entry is removed.
+    // liveVersion stays undefined unless a live row was actually read, so a
+    // failed read keeps the old absolute-save path.
     let liveJob = snapshotJob
+    let liveVersion = undefined
     if (workOrderApi) {
-      liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+      const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      liveJob = liveRead.job
+      liveVersion = liveRead.liveVersion
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const { payload, finalStatusPatch } = buildDailyLogDeletePayload(liveJob, { logId, user })
       try {
-        await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+        await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
@@ -421,7 +433,9 @@ export async function deleteDailyLog({
           return
         }
         // Another device won the race: re-read and merge once more.
-        liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+        const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+        liveJob = retryRead.job
+        liveVersion = retryRead.liveVersion
         continue
       }
       setDailyLogJob(payload)

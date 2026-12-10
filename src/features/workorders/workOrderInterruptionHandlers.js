@@ -1,5 +1,5 @@
 import { getJobInterruptions } from './workOrderInterruptions.js'
-import { readLiveSourceJob } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
@@ -196,7 +196,7 @@ export async function startInterruption({
   let targetBaseline = null
   let pendingUpdatedTargetJob = null
   try {
-    sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
+    sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
     if (isFinishedStatusValue(sourceJob.Status || sourceJob.status)) {
       return toast.warning('ไม่สามารถเริ่มงานแทรกได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
     }
@@ -601,7 +601,7 @@ export async function stopInterruption({
   let sourceJob = interruptionJob
   let sourceSaved = false
   try {
-    sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
+    sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
     const currentLogs = getJobInterruptions(sourceJob)
     const now = new Date()
     const nowIso = now.toISOString()
@@ -798,7 +798,7 @@ export async function deleteInterruption({
   inFlightInterruptionOps.add(lockKey)
 
   try {
-    const sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
+    const sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
     const currentLogs = getJobInterruptions(sourceJob)
     const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
     if (!logToDelete) return
