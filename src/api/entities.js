@@ -1147,6 +1147,55 @@ export function normalizeNeedleLog(log = {}) {
   }
 }
 
+function buildNeedleSetRow(norm) {
+  return {
+    id: norm.id,
+    Set_ID: norm.id,
+    Machine_Type: norm.machineType,
+    Gauge: norm.gauge,
+    Machine_ID: norm.machineId,
+    Brand: norm.brand,
+    Needle_Model: norm.needleModel,
+    Grade: norm.grade,
+    Condition_Detail: norm.conditionDetail,
+    Status: norm.status,
+    Quantity: norm.quantity,
+    Date_Recorded: norm.dateRecorded,
+    Inspector: norm.inspector,
+    Remarks: norm.remarks,
+    Image_URLs: norm.images,
+    Location: norm.location,
+  }
+}
+
+// Records written to the appconfigs blob while the dedicated table was absent
+// must not vanish once the table gains its first row. Migrate them into the
+// table (idempotent upsert) and include them in the returned list so they stay
+// visible and survive every later create/update/delete.
+async function mergeLegacyNeedleSets(tableRows) {
+  const blobSets = await getSystemConfig('needle_sets', {
+    legacyWorkOrderId: 'SYS_NEEDLE_SETS',
+    localCacheKey: 'textileops_tbl_needle_sets',
+    defaultValue: [],
+  }).catch(() => [])
+  if (!Array.isArray(blobSets) || blobSets.length === 0) return tableRows
+  const tableIds = new Set(tableRows.map((row) => String(row?.id || row?.Set_ID || '')))
+  const blobOnly = blobSets.filter((row) => {
+    const id = String(row?.id || row?.Set_ID || '')
+    return id && !tableIds.has(id)
+  })
+  if (blobOnly.length === 0) return tableRows
+  try {
+    await db.from('needle_sets').upsert(
+      blobOnly.map((row) => buildNeedleSetRow(normalizeNeedleSet(row))),
+      { onConflict: 'id' }
+    )
+  } catch (err) {
+    console.warn('[NeedleSetAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
+  }
+  return [...tableRows, ...blobOnly]
+}
+
 const rawNeedleSetClient = createEntityClient('needle_sets')
 const rawNeedleHistoryClient = createEntityClient('needle_history_logs')
 export const NeedleConfigAPI = createEntityClient('needle_configs')
@@ -1160,11 +1209,12 @@ export const NeedleSetAPI = {
       const { data, error } = await db.from('needle_sets').select('*')
       if (!error && Array.isArray(data)) {
         if (data.length > 0) {
+          const merged = await mergeLegacyNeedleSets(data)
           try {
-            localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(data))
+            localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(merged))
             localStorage.setItem('txops_needle_sets_initialized', '1')
           } catch {}
-          return data.map(normalizeNeedleSet)
+          return merged.map(normalizeNeedleSet)
         }
         tableSucceededEmpty = true
       }
@@ -1214,24 +1264,7 @@ export const NeedleSetAPI = {
   },
   create: async (item) => {
     const norm = normalizeNeedleSet(item)
-    const payload = {
-      id: norm.id,
-      Set_ID: norm.id,
-      Machine_Type: norm.machineType,
-      Gauge: norm.gauge,
-      Machine_ID: norm.machineId,
-      Brand: norm.brand,
-      Needle_Model: norm.needleModel,
-      Grade: norm.grade,
-      Condition_Detail: norm.conditionDetail,
-      Status: norm.status,
-      Quantity: norm.quantity,
-      Date_Recorded: norm.dateRecorded,
-      Inspector: norm.inspector,
-      Remarks: norm.remarks,
-      Image_URLs: norm.images,
-      Location: norm.location,
-    }
+    const payload = buildNeedleSetRow(norm)
 
     try {
       const res = await db.from('needle_sets').insert([payload])
@@ -1250,25 +1283,7 @@ export const NeedleSetAPI = {
   },
   update: async (id, item) => {
     const norm = normalizeNeedleSet({ ...item, id })
-    const payload = {
-      id: norm.id,
-      Set_ID: norm.id,
-      Machine_Type: norm.machineType,
-      Gauge: norm.gauge,
-      Machine_ID: norm.machineId,
-      Brand: norm.brand,
-      Needle_Model: norm.needleModel,
-      Grade: norm.grade,
-      Condition_Detail: norm.conditionDetail,
-      Status: norm.status,
-      Quantity: norm.quantity,
-      Date_Recorded: norm.dateRecorded,
-      Inspector: norm.inspector,
-      Remarks: norm.remarks,
-      Image_URLs: norm.images,
-      Location: norm.location,
-      updated_at: new Date().toISOString(),
-    }
+    const payload = { ...buildNeedleSetRow(norm), updated_at: new Date().toISOString() }
 
     let usedConfigFallback = false
     try {
@@ -1369,6 +1384,29 @@ export function mergeNeedleLogExtras(dbRow = {}, extraRow = null) {
   return merged
 }
 
+function buildNeedleHistoryCoreRow(norm) {
+  return {
+    id: norm.id,
+    Log_ID: norm.id,
+    Set_ID: norm.setId,
+    Action_Type: norm.actionType,
+    Old_Grade: norm.oldGrade,
+    New_Grade: norm.newGrade,
+    Condition_Detail: norm.conditionDetail,
+    Quantity: norm.quantity,
+    Date_Action: norm.dateAction,
+    Technician: norm.technician,
+    Remarks: norm.remarks,
+    Image_URLs: norm.images,
+    Target_Machine: norm.targetMachine,
+    Source_From: norm.sourceFrom,
+    Scrap_Reason: norm.scrapReason,
+    Qty_Change: norm.qtyChange,
+    Balance_After: norm.balanceAfter,
+    Stock_Detail: norm.stockDetail,
+  }
+}
+
 export const NeedleHistoryAPI = {
   ...rawNeedleHistoryClient,
   list: async () => {
@@ -1388,10 +1426,28 @@ export const NeedleHistoryAPI = {
           const eid = extra?.id || extra?.Log_ID || extra?.logId
           if (eid) extrasById.set(eid, extra)
         }
-        const mergedRows = data.map((row) => {
-          const rid = row?.id || row?.Log_ID || row?.logId
-          return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
+        const tableIds = new Set(data.map((row) => String(row?.id || row?.Log_ID || row?.logId || '')))
+        const blobOnlyLogs = (Array.isArray(extraLogs) ? extraLogs : []).filter((extra) => {
+          const eid = String(extra?.id || extra?.Log_ID || extra?.logId || '')
+          return eid && !tableIds.has(eid)
         })
+        if (blobOnlyLogs.length > 0) {
+          try {
+            await db.from('needle_history_logs').upsert(
+              blobOnlyLogs.map((log) => buildNeedleHistoryCoreRow(normalizeNeedleLog(log))),
+              { onConflict: 'id' }
+            )
+          } catch (err) {
+            console.warn('[NeedleHistoryAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
+          }
+        }
+        const mergedRows = [
+          ...data.map((row) => {
+            const rid = row?.id || row?.Log_ID || row?.logId
+            return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
+          }),
+          ...blobOnlyLogs,
+        ]
         try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedRows)) } catch {}
         return mergedRows.map(normalizeNeedleLog)
       }
@@ -1441,26 +1497,7 @@ export const NeedleHistoryAPI = {
     } catch (e) {
       if (isMissingSchemaOrTableError(e)) {
         try {
-          const corePayload = {
-            id: norm.id,
-            Log_ID: norm.id,
-            Set_ID: norm.setId,
-            Action_Type: norm.actionType,
-            Old_Grade: norm.oldGrade,
-            New_Grade: norm.newGrade,
-            Condition_Detail: norm.conditionDetail,
-            Quantity: norm.quantity,
-            Date_Action: norm.dateAction,
-            Technician: norm.technician,
-            Remarks: norm.remarks,
-            Image_URLs: norm.images,
-            Target_Machine: norm.targetMachine,
-            Source_From: norm.sourceFrom,
-            Scrap_Reason: norm.scrapReason,
-            Qty_Change: norm.qtyChange,
-            Balance_After: norm.balanceAfter,
-            Stock_Detail: norm.stockDetail,
-          }
+          const corePayload = buildNeedleHistoryCoreRow(norm)
           const coreRes = await db.from('needle_history_logs').insert([corePayload])
           insertedToTable = assertCloudMutationResult(coreRes, { allowSchemaFallback: true }) === true
         } catch (fallbackErr) {
