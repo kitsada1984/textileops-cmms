@@ -1186,6 +1186,12 @@ export async function onRequestPost(context) {
       }
       const updateData = { ...data }
       delete updateData._id
+      // A password change must revoke every existing session. The client cannot
+      // be trusted to compute the next token_version (a stale read can equal the
+      // new version and leave sessions alive), so bump it atomically here and
+      // ignore whatever the client sent.
+      const bumpTokenVersion = normTable === 'users' && Object.prototype.hasOwnProperty.call(updateData, 'password_hash')
+      if (bumpTokenVersion) delete updateData.token_version
       const keys = Object.keys(updateData)
       if (keys.length === 0) {
         return jr({ data: null, error: 'No data to update' }, 400)
@@ -1200,7 +1206,7 @@ export async function onRequestPost(context) {
         oldRows = findOldRes?.results || []
       } catch {}
 
-      const setClauses = keys.map((k) => `"${k}" = ?`).join(', ')
+      const setClauses = keys.map((k) => `"${k}" = ?`).join(', ') + (bumpTokenVersion ? ', "token_version" = COALESCE("token_version", 0) + 1' : '')
       const setValues = keys.map((k) => serialize(updateData[k]))
 
       const updateSql = `UPDATE "${table}" SET ${setClauses}${whereSql} RETURNING *`

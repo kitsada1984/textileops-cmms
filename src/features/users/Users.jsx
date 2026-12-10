@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Plus, Pencil, Trash2, RefreshCw, ShieldCheck, Eye, EyeOff } from 'lucide-react'
 import useEntity from '../../hooks/useEntity'
 import { UserAPI } from '../../api/entities'
+import { getActiveDbProvider } from '../../api/dbClient'
 import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
@@ -92,10 +93,13 @@ export default function UsersPage() {
         passwordHash = hash
         passwordSalt = salt
         // An admin password reset must revoke the user's existing sessions.
+        // On D1 the server bumps token_version atomically alongside
+        // password_hash, so a client-computed value here would only race it.
+        // Other providers still need the client-side bump.
         // Read the live row first: the list snapshot may predate a logout or
         // password change, and writing its older token_version would revive
         // tokens that were already revoked.
-        if (isEdit) {
+        if (isEdit && getActiveDbProvider() !== 'd1') {
           const targetId = form._id || form.id
           const live = await UserAPI.get(targetId).catch(() => null)
           if (live) tokenVersion = Number(live.token_version || 0) + 1
