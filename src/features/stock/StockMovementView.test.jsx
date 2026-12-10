@@ -670,6 +670,47 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.create).not.toHaveBeenCalled()
   })
 
+  it('edits an ISSUE row written by the atomic endpoint without retyping the quantity', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-issue-atomic',
+        TXN_ID: 'SM-20261202-009',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        MC: 'DA-301M',
+        Qty_Before: 15,
+        Qty_After: 10,
+        // The atomic endpoint stores the signed movement (-5); the edit form
+        // must show the magnitude or its validator rejects the row.
+        Qty_Change: -5,
+        created_date: '2026-12-02',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+
+    const qtyInput = await screen.findByLabelText(/จำนวนที่ทำรายการ/)
+    expect(qtyInput.value).toBe('5')
+
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalled()
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith(
+      'จำนวนไม่ถูกต้อง',
+      'กรุณาระบุจำนวนที่เปลี่ยนแปลงให้มากกว่า 0'
+    )
+  })
+
   it('blocks an edit the server flags as an ambiguous already-reversed row', async () => {
     const conflict = Object.assign(
       new Error('สต็อกปัจจุบันเท่ากับยอดก่อนทำรายการนี้ จึงยืนยันไม่ได้ว่ารายการนี้ถูกย้อนไปแล้ว กรุณาตรวจสอบก่อนแก้ไข'),

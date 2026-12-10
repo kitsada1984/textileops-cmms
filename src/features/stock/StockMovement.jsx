@@ -333,6 +333,11 @@ export default function StockMovement() {
     setForm({
       ...EMPTY,
       ...tx,
+      // Atomic DB writes store signed Qty_Change for ISSUE/SCRAP; the form and
+      // its validator expect a positive magnitude for every non-ADJUST type.
+      Qty_Change: String(tx.TXN_Type || '').toUpperCase() === 'ADJUST'
+        ? tx.Qty_Change
+        : Math.abs(toNumber(tx.Qty_Change)),
       created_date: toInputDateValue(getStockTxnDate(tx)),
       MC: getMovementMC(tx),
       Note: stripImageUrlFromNote(tx.Note),
