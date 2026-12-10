@@ -163,6 +163,33 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
+  it('rejects the stock write and surfaces the conflict when another user changed the quantity first', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
+    const conflict = Object.assign(new Error('สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก'), { code: 'NEEDLE_STOCK_CONFLICT' })
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockRejectedValueOnce(conflict)
+    const createSpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+
+    try {
+      renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => {
+        expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({ expectedQty: 10, nextQty: 15 }))
+        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+      })
+      expect(createSpy).not.toHaveBeenCalled()
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      casSpy.mockRestore()
+      createSpy.mockRestore()
+    }
+  })
+
   it('rolls back the needle set and retries orphaned history cleanup when create fails after insert', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })

@@ -64,6 +64,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
       list: vi.fn(async () => mocks.sets),
       getById: vi.fn(async (id) => mocks.sets.find((s) => s.id === id || s.setId === id) || null),
       update: vi.fn(async (id, payload) => ({ id, ...payload })),
+      updateStockCas: vi.fn(async ({ id, fields }) => ({ id, ...fields })),
     },
     NeedleHistoryAPI: {
       ...orig.NeedleHistoryAPI,
@@ -106,6 +107,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
       expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('req-del-1')
     })
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
     expect(NeedleSetAPI.update).not.toHaveBeenCalled()
   })
 
@@ -134,6 +136,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     await waitFor(() => {
       expect(mocks.toast.warning).toHaveBeenCalledWith('รายการนี้ถูกยกเลิกไปแล้ว', expect.any(String))
     })
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
     expect(NeedleSetAPI.update).not.toHaveBeenCalled()
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
@@ -151,13 +154,14 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     await waitFor(() => {
       expect(NeedleSetAPI.getById).toHaveBeenCalledWith('SET-B-01')
     })
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
     expect(NeedleSetAPI.update).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalled()
   })
 
   it('#7: refunds stock before deleting SpareNeedleRequest so request stays intact when stock refund fails', async () => {
     SpareNeedleRequestAPI.getById.mockResolvedValue({ ...mocks.spareReqs[0] })
-    NeedleSetAPI.update.mockRejectedValueOnce(new Error('set update failed'))
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(new Error('set update failed'))
 
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')
@@ -169,7 +173,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
 
     await waitFor(() => {
-      expect(NeedleSetAPI.update).toHaveBeenCalled()
+      expect(NeedleSetAPI.updateStockCas).toHaveBeenCalled()
     })
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalled()

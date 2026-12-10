@@ -1247,6 +1247,16 @@ async function mergeLegacyNeedleSets(tableRows) {
   return [...tableRows, ...blobOnly]
 }
 
+async function mirrorNeedleSetToConfig(id, norm) {
+  const list = await NeedleSetAPI.list()
+  const updated = list.map((s) => (s.id === id || s.setId === id || s.Set_ID === id ? norm : s))
+  try { localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(updated)) } catch {}
+  await saveSystemConfig('needle_sets', updated, {
+    legacyWorkOrderId: 'SYS_NEEDLE_SETS',
+    localCacheKey: 'textileops_tbl_needle_sets',
+  })
+}
+
 const rawNeedleSetClient = createEntityClient('needle_sets')
 const rawNeedleHistoryClient = createEntityClient('needle_history_logs')
 export const NeedleConfigAPI = createEntityClient('needle_configs')
@@ -1374,6 +1384,55 @@ export const NeedleSetAPI = {
       legacyWorkOrderId: 'SYS_NEEDLE_SETS',
       localCacheKey: 'textileops_tbl_needle_sets',
     })
+    return norm
+  },
+  // Compare-and-set stock write: the update only lands when the row still holds
+  // the quantity the caller read, so two devices issuing stock concurrently can
+  // never both win (the loser must re-read instead of overwriting).
+  updateStockCas: async ({ id, expectedQty, nextQty, fields = {} } = {}) => {
+    const expected = Number(expectedQty)
+    const next = Number(nextQty)
+    if (!Number.isInteger(expected) || !Number.isInteger(next)) {
+      throw new Error('ข้อมูลจำนวนสต็อกไม่ถูกต้อง')
+    }
+    const norm = normalizeNeedleSet({ ...fields, id, quantity: next })
+    const payload = { ...buildNeedleSetRow(norm), updated_at: new Date().toISOString() }
+    const touchedRow = (res) => (Array.isArray(res?.data) ? res.data.length > 0 : Boolean(res?.data))
+    const conflictError = () => {
+      const err = new Error('สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบยอดล่าสุดแล้วทำรายการใหม่')
+      err.code = 'NEEDLE_STOCK_CONFLICT'
+      return err
+    }
+
+    let schemaFallback = false
+    try {
+      const q1 = db.from('needle_sets').update(payload).eq('id', id).eq('Quantity', expected)
+      const res1 = typeof q1?.select === 'function' ? await q1.select() : await q1
+      if (!assertCloudMutationResult(res1, { allowSchemaFallback: true })) {
+        schemaFallback = true
+      } else if (!touchedRow(res1)) {
+        // Legacy/imported rows may be keyed by Set_ID instead of id.
+        const q2 = db.from('needle_sets').update(payload).eq('Set_ID', id).eq('Quantity', expected)
+        const res2 = typeof q2?.select === 'function' ? await q2.select() : await q2
+        if (!assertCloudMutationResult(res2, { allowSchemaFallback: true })) {
+          schemaFallback = true
+        } else if (!touchedRow(res2)) {
+          throw conflictError()
+        }
+      }
+    } catch (err) {
+      if (err?.code === 'NEEDLE_STOCK_CONFLICT') throw err
+      rethrowUnlessSchemaFallback(err, true)
+      schemaFallback = true
+    }
+
+    if (schemaFallback) {
+      // No dedicated table to CAS against (blob-only deployment): fall back to
+      // the absolute update that owns the blob mirror.
+      return NeedleSetAPI.update(id, { ...fields, id, quantity: next })
+    }
+
+    await mirrorNeedleSetToConfig(id, norm)
     return norm
   },
   delete: async (id) => {

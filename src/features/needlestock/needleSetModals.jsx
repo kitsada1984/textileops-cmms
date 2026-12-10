@@ -711,7 +711,12 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       }
 
       const targetSetId = currentSet.id || currentSet.setId
-      await NeedleSetAPI.update(targetSetId, updatedSet)
+      await NeedleSetAPI.updateStockCas({
+        id: targetSetId,
+        expectedQty: liveQty,
+        nextQty: resolvedQty,
+        fields: updatedSet,
+      })
       try {
         await NeedleHistoryAPI.create(newLog)
       } catch (histErr) {

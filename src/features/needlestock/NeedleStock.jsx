@@ -256,12 +256,18 @@ export default function NeedleStock() {
       })
 
       const nextStatus = needleStatusForQuantity(entry.balanceAfter)
-      await NeedleSetAPI.update(setRecord.id || setRecord.setId, {
-        ...setRecord,
-        quantity: entry.balanceAfter,
-        Quantity: entry.balanceAfter,
-        status: nextStatus,
-        Status: nextStatus,
+      const voidLiveQty = parseInt(setRecord.quantity, 10) || 0
+      await NeedleSetAPI.updateStockCas({
+        id: setRecord.id || setRecord.setId,
+        expectedQty: voidLiveQty,
+        nextQty: entry.balanceAfter,
+        fields: {
+          ...setRecord,
+          quantity: entry.balanceAfter,
+          Quantity: entry.balanceAfter,
+          status: nextStatus,
+          Status: nextStatus,
+        },
       })
       try {
         await NeedleHistoryAPI.create(entry)
@@ -354,12 +360,17 @@ export default function NeedleStock() {
           returnedCount += totalReturnQty
 
           const setTargetId = setRecord.id || targetSetId
-          await NeedleSetAPI.update(setTargetId, {
-            ...setRecord,
-            quantity: newBal,
-            Quantity: newBal,
-            status: nextStatus,
-            Status: nextStatus,
+          await NeedleSetAPI.updateStockCas({
+            id: setTargetId,
+            expectedQty: currentBal,
+            nextQty: newBal,
+            fields: {
+              ...setRecord,
+              quantity: newBal,
+              Quantity: newBal,
+              status: nextStatus,
+              Status: nextStatus,
+            },
           })
           setRollbacks.push({ id: setTargetId, prev: setRecord })
 

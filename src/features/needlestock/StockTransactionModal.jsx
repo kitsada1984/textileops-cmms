@@ -354,7 +354,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
 
       // Persist sequentially with compensating rollback if history log creation fails
       const targetSetId = activeSet.id || activeSet.setId
-      await NeedleSetAPI.update(targetSetId, updatedSetData)
+      await NeedleSetAPI.updateStockCas({
+        id: targetSetId,
+        expectedQty: liveQty,
+        nextQty,
+        fields: updatedSetData,
+      })
       try {
         await NeedleHistoryAPI.create(newLogData)
       } catch (histErr) {
