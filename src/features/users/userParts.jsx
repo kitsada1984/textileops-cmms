@@ -1,7 +1,42 @@
-import { PERM_ACTIONS } from '../../contexts/AuthContext'
+import { PERM_ACTIONS, parsePermissions } from '../../contexts/AuthContext'
 
 export const ROLES = ['admin', 'supervisor', 'technician', 'viewer', 'user']
 export const USER_STATUS = ['active', 'inactive']
+
+/**
+ * Builds the only fields an admin may change on a user row. Server-managed
+ * auth fields (password_hash, password_salt, token_version) are never copied
+ * from the modal snapshot unless a new password was typed; otherwise an admin
+ * editing a name/role would rewrite an older hash and re-validate tokens that
+ * were revoked after the list was loaded.
+ */
+export function buildUserSavePayload(form = {}, {
+  isEdit = false,
+  passwordHash = '',
+  passwordSalt = '',
+  tokenVersion = null,
+} = {}) {
+  const payload = {
+    ...(isEdit && (form._id || form.id) ? { id: form._id || form.id } : {}),
+    username: String(form.username || '').trim().toLowerCase(),
+    full_name: form.full_name || '',
+    role: form.role,
+    status: form.status,
+    permissions: parsePermissions(form.permissions),
+    line_user_id: form.line_user_id || null,
+    line_display_name: form.line_display_name || null,
+    line_picture_url: form.line_picture_url || null,
+  }
+  if (passwordHash) {
+    payload.password_hash = passwordHash
+    payload.password_salt = passwordSalt
+    if (isEdit && tokenVersion !== null && tokenVersion !== undefined && String(tokenVersion).trim() !== '') {
+      const version = Number(tokenVersion)
+      if (Number.isFinite(version)) payload.token_version = version
+    }
+  }
+  return payload
+}
 
 function isActiveAdmin(user) {
   return Boolean(user) && user.role === 'admin' && (user.status || 'active') !== 'inactive'

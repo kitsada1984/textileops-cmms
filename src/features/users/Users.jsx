@@ -26,6 +26,7 @@ import {
   buildViewerPreset,
   isLastActiveAdmin,
   wouldRemoveLastActiveAdmin,
+  buildUserSavePayload,
   EMPTY,
 } from './userParts.jsx'
 
@@ -83,28 +84,29 @@ export default function UsersPage() {
     }
     setSaving(true)
     try {
-      const payload = {
-        ...form,
-        username: normalizedUsername,
-        line_user_id: form.line_user_id || null,
-        line_display_name: form.line_display_name || null,
-        line_picture_url: form.line_picture_url || null,
-      }
+      let passwordHash = ''
+      let passwordSalt = ''
+      let tokenVersion = null
       if (form.password) {
         const { salt, hash } = await hashSaltedPassword(form.password)
-        payload.password_hash = hash
-        payload.password_salt = salt
+        passwordHash = hash
+        passwordSalt = salt
         // An admin password reset must revoke the user's existing sessions.
+        // Read the live row first: the list snapshot may predate a logout or
+        // password change, and writing its older token_version would revive
+        // tokens that were already revoked.
         if (isEdit) {
           const targetId = form._id || form.id
-          const existing = users.find((u) => (u.id || u._id) === targetId)
-          payload.token_version = Number(existing?.token_version || 0) + 1
+          const live = await UserAPI.get(targetId).catch(() => null)
+          if (live) tokenVersion = Number(live.token_version || 0) + 1
         }
       }
-      delete payload.password
-      // Guard: permissions must always be a plain object — if it ever arrives
-      // as a JSON string, spreading/stringifying garbage keys breaks the save.
-      payload.permissions = parsePermissions(payload.permissions)
+      const payload = buildUserSavePayload(form, {
+        isEdit,
+        passwordHash,
+        passwordSalt,
+        tokenVersion,
+      })
       await save(payload)
       toast.success(isEdit ? 'แก้ไขผู้ใช้สำเร็จ' : 'เพิ่มผู้ใช้สำเร็จ', normalizedUsername)
       if (currentUser?.id === (form._id || form.id) || String(currentUser?.username || '').trim().toLowerCase() === normalizedUsername) {
