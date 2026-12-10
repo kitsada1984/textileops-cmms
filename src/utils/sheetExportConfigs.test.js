@@ -17,6 +17,19 @@ describe('sheet export hidden metadata', () => {
     expect(purchaseOrders.valueGetters.Note({ Note: note })).toBe('ผู้ขายส่งของครบ')
   })
 
+  it('exports Qty_Change with a consistent sign for both atomic and legacy ISSUE rows', () => {
+    const getter = stockTransactions.valueGetters.Qty_Change
+
+    // atomic ledger rows store ISSUE as a negative number
+    expect(getter({ TXN_Type: 'ISSUE', Qty_Change: -5, Qty_Before: 10 })).toBe(-5)
+    // legacy / month-end audit rows stored the same issue as a positive number
+    expect(getter({ TXN_Type: 'ISSUE', Qty_Change: 5, Qty_Before: 10 })).toBe(-5)
+    // receipts stay positive and adjustments keep their own sign
+    expect(getter({ TXN_Type: 'RECEIVE', Qty_Change: 5 })).toBe(5)
+    expect(getter({ TXN_Type: 'ADJUST', Qty_Change: -3 })).toBe(-3)
+    expect(getter({ TXN_Type: 'ADJUST', Qty_Change: 3 })).toBe(3)
+  })
+
   it('strips stock MC and Date meta lines from the exported note', () => {
     const note = ['เบิกใช้งาน', 'MC: DA-301M', 'Machine_MC: DA-301M', 'Date: 2026-12-10'].join('\n')
 

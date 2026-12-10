@@ -1,4 +1,4 @@
-import { getPartStockStatus } from './inventory'
+import { getPartStockStatus, getSignedStockDelta } from './inventory'
 import { normalizeRepairRecord } from '../modules/repair/repairNormalizer'
 import { computeCounterDiff } from './counterDiff'
 import { parsePOItems, calculatePOTotals } from '../features/purchasing/purchaseOrderUtils.jsx'
@@ -366,6 +366,9 @@ export const SHEET_EXPORTS = [
     valueGetters: {
       ImageUrl: (row) => imageFromNote(row, 'Note'),
       Note: (row) => stripMetaLine(row.Note),
+      // Atomic ledger rows store ISSUE/SCRAP as negatives while legacy and
+      // month-end rows stored them as positives; export one consistent sign.
+      Qty_Change: (row) => getSignedStockDelta(row?.TXN_Type, row?.Qty_Change),
     },
   },
   {

@@ -5,6 +5,7 @@ import {
   toNumber,
 } from '../../utils/inventory'
 import { appendMCMetaToNote } from '../../utils/stockMovementMC'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 
 export const AUDIT_STRATEGIES = [
   {
@@ -120,7 +121,7 @@ export function buildAuditReconciliationPayloads({
   const reasonText = note && note.trim() ? ` - ${note.trim()}` : ''
   const baseNote = `${periodPrefix}${cfg.label}: ระบบ ${systemStock} นับจริง ${counted} (${diffTag} ${part.Unit || ''})${reasonText}`
   const finalNote = mc && String(mc).trim()
-    ? appendMCMetaToNote(baseNote, String(mc).trim(), (date instanceof Date ? date : new Date()).toISOString().slice(0, 10))
+    ? appendMCMetaToNote(baseNote, String(mc).trim(), formatLocalDateYMD(date instanceof Date ? date : new Date()))
     : baseNote
 
   return {

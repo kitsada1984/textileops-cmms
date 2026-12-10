@@ -398,6 +398,41 @@ export const TechnicianAPI = {
 export const KpiSettingsAPI     = createEntityClient('kpi_settings')
 export const PMPlanAPI          = createEntityClient('pmplans')
 
+const CENTER_CHECK_INIT_KEY = 'center_checks_initialized'
+
+function isTruthyFlag(value) {
+  if (value === true || value === 1) return true
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    return normalized === 'true' || normalized === '1'
+  }
+  return false
+}
+
+// The "sample data already initialized" state must live on the server: a
+// per-device localStorage flag replays the 94 seeded samples on every new
+// browser once the table is empty (e.g. after a delete whose blob write failed).
+async function isCenterCheckInitialized() {
+  try {
+    const value = await getSystemConfig(CENTER_CHECK_INIT_KEY, { defaultValue: false })
+    if (isTruthyFlag(value)) return true
+  } catch {}
+  try {
+    return localStorage.getItem('txops_cc_initialized') === '1'
+  } catch {
+    return false
+  }
+}
+
+async function markCenterCheckInitialized() {
+  try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
+  try {
+    await saveSystemConfig(CENTER_CHECK_INIT_KEY, true)
+  } catch (err) {
+    console.warn('[CenterCheckAPI] Could not persist initialization marker:', err?.message || err)
+  }
+}
+
 const rawCenterCheckClient = createEntityClient('center_checks')
 export const CenterCheckAPI = {
   ...rawCenterCheckClient,
@@ -409,15 +444,15 @@ export const CenterCheckAPI = {
       if (Array.isArray(data)) {
         tableOk = true
         if (data.length > 0) {
-          try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
+          let legacyFlag = false
+          try { legacyFlag = localStorage.getItem('txops_cc_initialized') === '1' } catch {}
+          if (!legacyFlag) await markCenterCheckInitialized()
           return data
         }
       }
     } catch {}
 
-    const alreadyInitialized = (() => {
-      try { return localStorage.getItem('txops_cc_initialized') === '1' } catch { return false }
-    })()
+    const alreadyInitialized = await isCenterCheckInitialized()
 
     // Fallback: legacy appconfigs blob (do not resurrect sample data once emptied)
     const fallback = await getSystemConfig('center_checks', {
@@ -468,6 +503,7 @@ export const CenterCheckAPI = {
 
     // Legacy fallback: appconfigs blob (persist empty [] instead of deleting key so secondary devices don't resurrect samples)
     if (!checksList || checksList.length === 0) {
+      await markCenterCheckInitialized()
       await saveSystemConfig('center_checks', [], {
         legacyWorkOrderId: 'SYS_CENTER_CHECKS',
         localCacheKey: 'txops_tbl_center_checks',
@@ -514,9 +550,10 @@ export const CenterCheckAPI = {
   delete: async (id) => {
     try {
       await rawCenterCheckClient.delete(id)
-      try { localStorage.setItem('txops_cc_initialized', '1') } catch {}
+      await markCenterCheckInitialized()
       const remaining = await rawCenterCheckClient.list().catch(() => null)
       if (Array.isArray(remaining) && remaining.length === 0) {
+        await markCenterCheckInitialized()
         await saveSystemConfig('center_checks', [], {
           legacyWorkOrderId: 'SYS_CENTER_CHECKS',
           localCacheKey: 'txops_tbl_center_checks',

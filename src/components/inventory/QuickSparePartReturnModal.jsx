@@ -14,6 +14,7 @@ import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import ImageThumbnail from '../ui/ImageThumbnail'
 import { getSparePartImageUrl } from '../../utils/sparePartImage'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 
 const RETURN_REASON_PRESETS = [
   'อะไหล่เหลือจากการซ่อม',
@@ -114,7 +115,7 @@ export default function QuickSparePartReturnModal({
       const nextStatus = getPartStockStatus(latestNextStock, latestPart?.Min_Qty ?? part.Min_Qty)
       const dateObj = new Date()
       const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้คืน'
-      const txnNote = appendMCMetaToNote(note.trim() || 'คืนอะไหล่เข้าสต็อก', mc.trim(), dateObj.toISOString().slice(0, 10))
+      const txnNote = appendMCMetaToNote(note.trim() || 'คืนอะไหล่เข้าสต็อก', mc.trim(), formatLocalDateYMD(dateObj))
 
       // 1. Atomic conditional stock update + ledger row in the same D1 batch.
       const cas = await SparePartAPI.updateStockCas({

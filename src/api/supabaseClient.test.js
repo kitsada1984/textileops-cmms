@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { sanitizeForSupabase, getBadFieldFromError } from './supabaseClient'
 
 describe('sanitizeForSupabase', () => {
@@ -42,6 +42,19 @@ describe('sanitizeForSupabase', () => {
     })
   })
 })
+
+
+  it('uses the local day (not the UTC day) as the fallback date for time-only fields', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T18:30:00Z')) // 01:30 Asia/Bangkok on 12-01
+    try {
+      const result = sanitizeForSupabase({ StartTime: '09:00' })
+
+      expect(result.StartTime).toBe(new Date('2026-12-01T09:00:00').toISOString())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
 describe('getBadFieldFromError', () => {
   it('matches timestamp value back to its payload field', () => {

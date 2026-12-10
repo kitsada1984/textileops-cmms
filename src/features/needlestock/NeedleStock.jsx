@@ -33,6 +33,7 @@ import {
   getInSystemIssuedItems,
   doesLedgerLogBelongToSpareRequest,
   resolveSpareLedgerDisplayMeta,
+  formatLocalDateYMD,
 } from '../../utils/needleLedger'
 import {
   NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleLog
@@ -608,7 +609,7 @@ export default function NeedleStock() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.setAttribute('download', `Needle_Stock_Inventory_${new Date().toISOString().split('T')[0]}.csv`)
+    link.setAttribute('download', `Needle_Stock_Inventory_${formatLocalDateYMD()}.csv`)
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -649,7 +650,7 @@ export default function NeedleStock() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.setAttribute('download', `Needle_Stock_Ledger_${new Date().toISOString().split('T')[0]}.csv`)
+    link.setAttribute('download', `Needle_Stock_Ledger_${formatLocalDateYMD()}.csv`)
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)

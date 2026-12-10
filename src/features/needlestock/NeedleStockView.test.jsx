@@ -92,6 +92,34 @@ describe('NeedleStock characterization', () => {
     window.print = vi.fn()
   })
 
+  it('names the CSV export after the local day during the night shift', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T18:30:00Z')) // 01:30 Asia/Bangkok on 12-01
+    const downloads = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      downloads.push(this.getAttribute('download'))
+    })
+    const originalCreateUrl = URL.createObjectURL
+    const originalRevokeUrl = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:test')
+    URL.revokeObjectURL = vi.fn()
+    try {
+      render(<NeedleStock />)
+      await screen.findAllByText('SET-B-01')
+
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }))
+
+      await waitFor(() => {
+        expect(downloads[0]).toBe('Needle_Stock_Inventory_2026-12-01.csv')
+      })
+    } finally {
+      clickSpy.mockRestore()
+      URL.createObjectURL = originalCreateUrl
+      URL.revokeObjectURL = originalRevokeUrl
+      vi.useRealTimers()
+    }
+  })
+
   it('shows all three tab buttons', async () => {
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')

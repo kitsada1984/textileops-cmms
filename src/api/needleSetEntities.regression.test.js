@@ -99,6 +99,27 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     expect(afterDeleteList).toEqual([])
   })
 
+  it('does not resurrect sample center checks on a fresh device when the server marker says initialized', async () => {
+    mocks.centerCheckRows = []
+    mocks.systemConfigStore.center_checks_initialized = true
+    // fresh browser: no per-device localStorage flag
+    localStorage.clear()
+
+    const listed = await CenterCheckAPI.list()
+
+    expect(listed).toEqual([])
+  })
+
+  it('keeps a real center-check row set as initialized on the server even with an empty blob', async () => {
+    mocks.centerCheckRows = [{ id: 'cc-1', doc_no: 'CS-S-20261201-001', mc: 'DA-301M', type: 'Single' }]
+    mocks.systemConfigStore = {}
+    localStorage.clear()
+
+    await CenterCheckAPI.list()
+
+    expect(mocks.systemConfigStore.center_checks_initialized).toBe(true)
+  })
+
   it('OS-1: deleting the final row from center_checks does NOT resurrect initialCenterChecks sample data on a fresh browser', async () => {
     mocks.centerCheckRows = [{ id: 'cc-only', doc_no: 'CS-S-20261201-001', mc: 'DA-301M', type: 'Single' }]
     await CenterCheckAPI.delete('cc-only')

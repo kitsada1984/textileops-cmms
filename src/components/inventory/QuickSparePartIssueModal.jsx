@@ -15,6 +15,7 @@ import { useToast } from '../ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import ImageThumbnail from '../ui/ImageThumbnail'
 import { getSparePartImageUrl } from '../../utils/sparePartImage'
+import { formatLocalDateYMD } from '../../utils/needleLedger'
 
 export default function QuickSparePartIssueModal({
   open,
@@ -117,7 +118,7 @@ export default function QuickSparePartIssueModal({
       const nextStatus = getPartStockStatus(nextStock, latestPart?.Min_Qty ?? part.Min_Qty)
       const dateObj = new Date()
       const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้เบิก'
-      const txnNote = appendMCMetaToNote(note.trim(), mc.trim(), dateObj.toISOString().slice(0, 10))
+      const txnNote = appendMCMetaToNote(note.trim(), mc.trim(), formatLocalDateYMD(dateObj))
 
       // 1. Atomic conditional stock update + ledger row in the same D1 batch.
       const cas = await SparePartAPI.updateStockCas({

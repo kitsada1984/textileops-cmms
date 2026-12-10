@@ -1,6 +1,7 @@
 import { supabase } from '../supabase'
 import { db } from './dbClient'
 import { triggerLocalTableChange } from './realtimeSync'
+import { formatLocalDateYMD } from '../utils/needleLedger'
 
 const TEMPORAL_FIELD_RE = /(date|time|updated|created|completed|approved)/i
 const MISSING_SCHEMA_COLUMN_RE = /Could not find the '([^']+)' column/i
@@ -89,7 +90,7 @@ export function getBadFieldFromError(error, payload) {
 }
 
 export function sanitizeForSupabase(item) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = formatLocalDateYMD()
   return Object.fromEntries(
     Object.entries(item).map(([key, value]) => {
       // 1. Temporal empty string -> null, or format time strings

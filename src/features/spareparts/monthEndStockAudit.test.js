@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   filterStrategiesForDiff,
   summarizeAuditRows,
@@ -64,6 +64,25 @@ describe('monthEndStockAudit pure logic', () => {
     expect(plan.stockTxnPayload.Qty_After).toBe(7)
     expect(plan.stockTxnPayload.MC).toBe('DA-301M')
     expect(plan.stockTxnPayload.Reference_Type).toBe('AUDIT')
+  })
+
+  it('dates the machine metadata note with the local day during the night shift', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T18:30:00Z')) // 01:30 Asia/Bangkok on 12-01
+    try {
+      const plan = buildAuditReconciliationPayloads({
+        part: samplePart,
+        countedQty: 7,
+        strategy: 'UNRECORDED_ISSUE',
+        mc: 'DA-301M',
+        note: 'รอบดึก',
+      })
+
+      expect(plan.stockTxnPayload.Note).toContain('Date: 2026-12-01')
+      expect(plan.stockTxnPayload.Note).not.toContain('Date: 2026-11-30')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('builds UNRECORDED_RECEIVE (RECEIVE) payload when counted exceeds system stock', () => {

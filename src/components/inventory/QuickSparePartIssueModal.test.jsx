@@ -108,6 +108,35 @@ describe('QuickSparePartIssueModal', () => {
     })
   })
 
+  it('dates the ledger note with the local day during the night shift', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T18:30:00Z')) // 01:30 Asia/Bangkok on 12-01
+    try {
+      render(
+        <QuickSparePartIssueModal
+          open={true}
+          onClose={vi.fn()}
+          part={mockPart}
+          onSuccess={vi.fn()}
+        />
+      )
+
+      fireEvent.click(screen.getByText('ยืนยันการเบิกอะไหล่'))
+
+      await waitFor(() => {
+        expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+          expect.objectContaining({
+            txn: expect.objectContaining({ Note: expect.stringContaining('Date: 2026-12-01') }),
+          })
+        )
+      })
+      const casPayload = SparePartAPI.updateStockCas.mock.calls[0][0]
+      expect(casPayload.txn.Note).not.toContain('Date: 2026-11-30')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not create a duplicate StockTxn when the D1 CAS applied the ledger atomically', async () => {
     SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => ({
       data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
