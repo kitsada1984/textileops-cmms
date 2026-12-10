@@ -10,6 +10,14 @@ jobs:
   test-build-deploy:
     name: Test, Build & Deploy
     runs-on: ubuntu-latest
+    # Client-side config required at test/build time. The Supabase anon key is
+    # public by design (it is embedded in the bundle); the app runs on D1 in
+    # production. Without these the Supabase client throws on import and the
+    # whole test suite fails in CI where no local .env exists.
+    env:
+      VITE_DB_PROVIDER: d1
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
