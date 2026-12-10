@@ -1559,7 +1559,12 @@ export const NeedleSetAPI = {
     if (!preserveStock && next < 0) throw new Error('ข้อมูลจำนวนสต็อกไม่ถูกต้อง')
     const norm = normalizeNeedleSet(preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
     const payload = { ...buildNeedleSetRow(norm), updated_at: new Date().toISOString() }
-    if (preserveStock) delete payload.Quantity
+    if (preserveStock) {
+      delete payload.Quantity
+      // Status is derived from the live stock: writing the caller's snapshot
+      // back would restore a stale status a colleague's issue already moved.
+      delete payload.Status
+    }
     const touchedRow = (res) => (Array.isArray(res?.data) ? res.data.length > 0 : Boolean(res?.data))
     const conflictError = () => {
       const err = new Error('สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบยอดล่าสุดแล้วทำรายการใหม่')
@@ -1650,12 +1655,20 @@ export const NeedleSetAPI = {
       // blob-only mirror write so it stays editable in a blob-only deployment.
     }
 
-    // A grade-only save leaves Quantity as the database has it; report that
-    // live value instead of the 0 that an absent quantity would normalize to.
+    // A grade-only save leaves Quantity and Status as the database has them;
+    // report those live values instead of the caller's stale snapshot, which
+    // would restore a derived status (and a 0 for an absent quantity).
     const liveQuantity = parseInt(updatedRow?.Quantity ?? updatedRow?.quantity, 10)
-    const resultNorm = preserveStock && Number.isFinite(liveQuantity)
-      ? { ...norm, quantity: liveQuantity, Quantity: liveQuantity }
-      : norm
+    const liveStatus = updatedRow?.Status ?? updatedRow?.status
+    let resultNorm = norm
+    if (preserveStock) {
+      if (Number.isFinite(liveQuantity)) {
+        resultNorm = { ...resultNorm, quantity: liveQuantity, Quantity: liveQuantity }
+      }
+      if (liveStatus !== undefined && liveStatus !== null && String(liveStatus).trim() !== '') {
+        resultNorm = { ...resultNorm, status: liveStatus, Status: liveStatus }
+      }
+    }
     // A mirror failure must never undo a CONFIRMED save: when the guarded table
     // write touched a row the database already holds the stock change, so warn,
     // return the row and let the next read heal the blob. But when no table write

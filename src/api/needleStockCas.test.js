@@ -182,6 +182,20 @@ describe('NeedleSetAPI.updateStockCas', () => {
     expect(mocks.updateCalls[0].payload).not.toHaveProperty('Quantity')
   })
 
+  it('does not write a stale Status on a grade-only save and reports the live status', async () => {
+    mocks.matchedRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 200, Status: 'พร้อมใช้งาน' }]
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-1',
+      nextQty: null,
+      fields: { id: 'NS-1', grade: 'เกรด A', status: 'หมดสต็อก', Status: 'หมดสต็อก' },
+    })
+
+    expect(mocks.updateCalls[0].payload).not.toHaveProperty('Status')
+    expect(updated.status).toBe('พร้อมใช้งาน')
+    expect(updated.Status).toBe('พร้อมใช้งาน')
+  })
+
   it('falls back to the legacy absolute update when the row lives only in the blob', async () => {
     mocks.matchedRows = []
     mocks.probeRow = null
