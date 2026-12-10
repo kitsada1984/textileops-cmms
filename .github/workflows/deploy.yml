@@ -15,6 +15,7 @@ jobs:
     # production. Without these the Supabase client throws on import and the
     # whole test suite fails in CI where no local .env exists.
     env:
+      TZ: Asia/Bangkok
       VITE_DB_PROVIDER: d1
       VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
