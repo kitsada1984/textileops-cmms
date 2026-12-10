@@ -56,7 +56,7 @@ export default function useEntity(api) {
     }
   }, [load])
 
-  const save = async (item) => {
+  const save = async (item, options = {}) => {
     const isUpdate = Boolean(item._id || item.id)
     const targetId = item._id || item.id
     const previousSnapshot = isUpdate && Array.isArray(dataRef.current) ? [...dataRef.current] : null
@@ -79,8 +79,11 @@ export default function useEntity(api) {
 
     let res
     try {
+      const expectedUpdatedAt = options?.expectedUpdatedAt
       res = isUpdate
-        ? await api.update(targetId, item)
+        ? (expectedUpdatedAt
+            ? await api.updateCas(targetId, item, { expectedUpdatedAt, conflictCode: 'RECORD_CONFLICT' })
+            : await api.update(targetId, item))
         : await api.create(item)
     } catch (err) {
       // Revert optimistic mutation so failed edits never stay shown as saved

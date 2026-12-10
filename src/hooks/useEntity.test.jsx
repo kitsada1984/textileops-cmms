@@ -82,4 +82,48 @@ describe('useEntity optimistic save rollback', () => {
     expect(result.current.data).toEqual([{ id: 'latest' }])
     expect(result.current.loading).toBe(false)
   })
+
+  it('uses the compare-and-set update when a row version is supplied', async () => {
+    const rows = [{ id: '1', name: 'Machine', updated_at: 'U1' }]
+    const api = {
+      list: vi.fn().mockResolvedValue(rows),
+      update: vi.fn().mockResolvedValue(rows[0]),
+      updateCas: vi.fn().mockResolvedValue({ id: '1', name: 'Renamed', updated_at: 'U2' }),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(1))
+
+    await act(async () => {
+      await result.current.save({ id: '1', name: 'Renamed' }, { expectedUpdatedAt: 'U1' })
+    })
+
+    expect(api.updateCas).toHaveBeenCalledWith('1', { id: '1', name: 'Renamed' }, {
+      expectedUpdatedAt: 'U1',
+      conflictCode: 'RECORD_CONFLICT',
+    })
+    expect(api.update).not.toHaveBeenCalled()
+  })
+
+  it('reverts the optimistic row and rethrows when the compare-and-set conflicts', async () => {
+    const rows = [{ id: '1', name: 'Machine', updated_at: 'U1' }]
+    const api = {
+      list: vi.fn().mockResolvedValue(rows),
+      update: vi.fn(),
+      updateCas: vi.fn().mockRejectedValue(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(1))
+
+    await expect(
+      act(async () => {
+        await result.current.save({ id: '1', name: 'Stale edit' }, { expectedUpdatedAt: 'U1' })
+      })
+    ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
+
+    expect(result.current.data).toEqual(rows)
+  })
 })
