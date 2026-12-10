@@ -554,7 +554,17 @@ export const CenterCheckAPI = {
       const remaining = await rawCenterCheckClient.list().catch(() => null)
       if (Array.isArray(remaining) && remaining.length === 0) {
         await markCenterCheckInitialized()
-        await saveSystemConfig('center_checks', [], {
+        // Delete only this row from the legacy blob: writing [] would wipe
+        // every legacy check that was never migrated to the table.
+        const blob = await getSystemConfig('center_checks', {
+          legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+          localCacheKey: 'txops_tbl_center_checks',
+          defaultValue: null,
+        }).catch(() => null)
+        const survivors = Array.isArray(blob)
+          ? blob.filter((row) => row?.id !== id && row?.doc_no !== id)
+          : []
+        await saveSystemConfig('center_checks', survivors, {
           legacyWorkOrderId: 'SYS_CENTER_CHECKS',
           localCacheKey: 'txops_tbl_center_checks',
         }).catch(() => {})
@@ -1284,6 +1294,22 @@ async function mergeLegacyNeedleSets(tableRows) {
   return [...tableRows, ...blobOnly]
 }
 
+async function removeLegacyRowsFromBlob(kind, removedIds, legacyWorkOrderId) {
+  const ids = new Set((Array.isArray(removedIds) ? removedIds : []).map((value) => String(value ?? '').trim()).filter(Boolean))
+  if (ids.size === 0) return
+  const keysOf = kind === 'needle_history_logs' ? needleLogKeys : needleSetKeys
+  const localCacheKey = kind === 'needle_history_logs' ? 'textileops_tbl_needle_history_logs' : 'textileops_tbl_needle_sets'
+  const current = await getSystemConfig(kind, {
+    legacyWorkOrderId,
+    localCacheKey,
+    defaultValue: null,
+  }).catch(() => null)
+  if (!Array.isArray(current)) return
+  const remaining = current.filter((row) => !keysOf(row).some((key) => ids.has(key)))
+  if (remaining.length === current.length) return
+  await saveSystemConfig(kind, remaining, { legacyWorkOrderId, localCacheKey })
+}
+
 async function mirrorNeedleSetToConfig(id, norm) {
   const list = await NeedleSetAPI.list()
   const updated = list.map((s) => (s.id === id || s.setId === id || s.Set_ID === id ? norm : s))
@@ -1306,8 +1332,12 @@ export const NeedleSetAPI = {
     try {
       const { data, error } = await db.from('needle_sets').select('*')
       if (!error && Array.isArray(data)) {
-        if (data.length > 0) {
-          const merged = await mergeLegacyNeedleSets(data)
+        // An empty table is still a migration trigger: legacy blob rows must
+        // reach the table (where they can be edited/deleted safely) instead of
+        // living only in the blob. Once the marker exists this returns [] and
+        // the table stays authoritative.
+        const merged = await mergeLegacyNeedleSets(data)
+        if (merged.length > 0) {
           try {
             localStorage.setItem('textileops_tbl_needle_sets', JSON.stringify(merged))
             localStorage.setItem('txops_needle_sets_initialized', '1')
@@ -1427,34 +1457,65 @@ export const NeedleSetAPI = {
   // the quantity the caller read, so two devices issuing stock concurrently can
   // never both win (the loser must re-read instead of overwriting).
   updateStockCas: async ({ id, expectedQty, nextQty, fields = {} } = {}) => {
+    // `nextQty == null` means "leave the live Quantity alone" (a grade/condition
+    // edit): guarding Quantity there would reject a legitimate edit just
+    // because a colleague issued needles meanwhile.
+    const preserveStock = nextQty === null || nextQty === undefined
     const expected = Number(expectedQty)
-    const next = Number(nextQty)
-    if (!Number.isInteger(expected) || !Number.isInteger(next)) {
+    const next = preserveStock ? null : Number(nextQty)
+    const targetId = String(id ?? '').trim()
+    if (!targetId) throw new Error('ไม่พบรหัสชุดเข็มที่ต้องการบันทึก')
+    if (!preserveStock && (!Number.isInteger(expected) || !Number.isInteger(next))) {
       throw new Error('ข้อมูลจำนวนสต็อกไม่ถูกต้อง')
     }
-    const norm = normalizeNeedleSet({ ...fields, id, quantity: next })
+    if (!preserveStock && next < 0) throw new Error('ข้อมูลจำนวนสต็อกไม่ถูกต้อง')
+    const norm = normalizeNeedleSet(preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
     const payload = { ...buildNeedleSetRow(norm), updated_at: new Date().toISOString() }
+    if (preserveStock) delete payload.Quantity
     const touchedRow = (res) => (Array.isArray(res?.data) ? res.data.length > 0 : Boolean(res?.data))
     const conflictError = () => {
       const err = new Error('สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบยอดล่าสุดแล้วทำรายการใหม่')
       err.code = 'NEEDLE_STOCK_CONFLICT'
       return err
     }
+    let updatedRow = null
+    const runGuarded = async (column) => {
+      const base = db.from('needle_sets').update(payload).eq(column, targetId)
+      const q = preserveStock ? base : base.eq('Quantity', expected)
+      const res = typeof q?.select === 'function' ? await q.select() : await q
+      if (!updatedRow && touchedRow(res)) updatedRow = Array.isArray(res.data) ? res.data[0] : res.data
+      return res
+    }
+    // Distinguishes "the row is gone" (legacy/blob-only: let the absolute
+    // update path report or migrate it) from "another writer moved the stock"
+    // (a real conflict the caller must surface).
+    const rowExistsInTable = async () => {
+      for (const column of ['id', 'Set_ID']) {
+        try {
+          const probe = db.from('needle_sets').select('id').eq(column, targetId)
+          const res = typeof probe?.maybeSingle === 'function' ? await probe.maybeSingle() : await probe
+          if (res?.data) return true
+        } catch {
+          return true
+        }
+      }
+      return false
+    }
 
     let schemaFallback = false
+    let missingRow = false
     try {
-      const q1 = db.from('needle_sets').update(payload).eq('id', id).eq('Quantity', expected)
-      const res1 = typeof q1?.select === 'function' ? await q1.select() : await q1
+      const res1 = await runGuarded('id')
       if (!assertCloudMutationResult(res1, { allowSchemaFallback: true })) {
         schemaFallback = true
       } else if (!touchedRow(res1)) {
         // Legacy/imported rows may be keyed by Set_ID instead of id.
-        const q2 = db.from('needle_sets').update(payload).eq('Set_ID', id).eq('Quantity', expected)
-        const res2 = typeof q2?.select === 'function' ? await q2.select() : await q2
+        const res2 = await runGuarded('Set_ID')
         if (!assertCloudMutationResult(res2, { allowSchemaFallback: true })) {
           schemaFallback = true
         } else if (!touchedRow(res2)) {
-          throw conflictError()
+          if (await rowExistsInTable()) throw conflictError()
+          missingRow = true
         }
       }
     } catch (err) {
@@ -1463,14 +1524,21 @@ export const NeedleSetAPI = {
       schemaFallback = true
     }
 
-    if (schemaFallback) {
-      // No dedicated table to CAS against (blob-only deployment): fall back to
-      // the absolute update that owns the blob mirror.
-      return NeedleSetAPI.update(id, { ...fields, id, quantity: next })
+    if (schemaFallback || missingRow) {
+      // No dedicated table to CAS against (blob-only deployment) or the row only
+      // exists in the blob mirror: fall back to the absolute update that owns
+      // the mirror and raises the proper "not found" for a deleted row.
+      return NeedleSetAPI.update(targetId, preserveStock ? { ...fields, id: targetId } : { ...fields, id: targetId, quantity: next })
     }
 
-    await mirrorNeedleSetToConfig(id, norm)
-    return norm
+    // A grade-only save leaves Quantity as the database has it; report that
+    // live value instead of the 0 that an absent quantity would normalize to.
+    const liveQuantity = parseInt(updatedRow?.Quantity ?? updatedRow?.quantity, 10)
+    const resultNorm = preserveStock && Number.isFinite(liveQuantity)
+      ? { ...norm, quantity: liveQuantity, Quantity: liveQuantity }
+      : norm
+    await mirrorNeedleSetToConfig(targetId, resultNorm)
+    return resultNorm
   },
   delete: async (id) => {
     let tableDeleted = false
@@ -1482,9 +1550,14 @@ export const NeedleSetAPI = {
       rethrowUnlessSchemaFallback(e, true)
     }
 
-    // A successful table delete proves the table is authoritative for this
-    // entity, so a stale blob copy of the row must never be re-migrated.
-    if (tableDeleted) await markLegacyMigrationDone('needle_sets')
+    // Drop the deleted row from the blob mirror before re-reading it: an
+    // unmigrated legacy copy must not be migrated back into the table, and a
+    // global marker here would wipe every other legacy row still in the blob.
+    if (tableDeleted) {
+      await removeLegacyRowsFromBlob('needle_sets', [id], 'SYS_NEEDLE_SETS').catch((err) => {
+        console.warn('[NeedleSetAPI] Could not drop deleted set from legacy blob:', err?.message || err)
+      })
+    }
 
     try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
     const list = await NeedleSetAPI.list()
@@ -1575,22 +1648,32 @@ export const NeedleHistoryAPI = {
         .from('needle_history_logs')
         .select('*')
         .order('created_at', { ascending: false })
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const extraLogs = await getSystemConfig('needle_history_logs', {
-          legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
-          localCacheKey: 'textileops_tbl_needle_history_logs',
-          defaultValue: [],
-        }).catch(() => [])
+      // An empty table is still a migration trigger: legacy blob logs must
+      // reach the table (where they can be edited/deleted safely) instead of
+      // living only in the blob. Once the marker exists the table is
+      // authoritative and an empty table means every log was deleted.
+      if (!error && Array.isArray(data)) {
+        const migrationDone = await isLegacyMigrationDone('needle_history_logs')
+        const extraLogs = data.length > 0 || !migrationDone
+          ? await getSystemConfig('needle_history_logs', {
+            legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
+            localCacheKey: 'textileops_tbl_needle_history_logs',
+            defaultValue: [],
+          }).catch(() => [])
+          : []
         const extrasById = new Map()
+        const setExtra = (key, extra) => {
+          const id = String(key ?? '').trim()
+          if (id && !extrasById.has(id)) extrasById.set(id, extra)
+        }
         for (const extra of (Array.isArray(extraLogs) ? extraLogs : [])) {
-          const eid = extra?.id || extra?.Log_ID || extra?.logId
-          if (eid) extrasById.set(eid, extra)
+          for (const key of needleLogKeys(extra)) setExtra(key, extra)
         }
         const mergedTableRows = data.map((row) => {
-          const rid = row?.id || row?.Log_ID || row?.logId
-          return mergeNeedleLogExtras(row, rid ? extrasById.get(rid) : null)
+          const extra = needleLogKeys(row).map((key) => extrasById.get(key)).find(Boolean) || null
+          return mergeNeedleLogExtras(row, extra)
         })
-        if (await isLegacyMigrationDone('needle_history_logs')) {
+        if (migrationDone) {
           try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedTableRows)) } catch {}
           return mergedTableRows.map(normalizeNeedleLog)
         }
@@ -1616,9 +1699,6 @@ export const NeedleHistoryAPI = {
         const mergedRows = [...mergedTableRows, ...blobOnlyLogs]
         try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedRows)) } catch {}
         return mergedRows.map(normalizeNeedleLog)
-      }
-      if (!error && Array.isArray(data) && data.length === 0 && (await isLegacyMigrationDone('needle_history_logs'))) {
-        return []
       }
     } catch {}
 
@@ -1739,9 +1819,14 @@ export const NeedleHistoryAPI = {
       }
     }
 
-    // Once rows are deleted from the table it is authoritative: never migrate a
-    // stale blob copy of a deleted log back in.
-    if (tableDeleted) await markLegacyMigrationDone('needle_history_logs')
+    // Drop the deleted logs from the blob mirror before re-reading it: an
+    // unmigrated legacy copy must not be migrated back, and a global marker
+    // here would wipe every other legacy log still in the blob.
+    if (tableDeleted) {
+      await removeLegacyRowsFromBlob('needle_history_logs', [...idSet], 'SYS_NEEDLE_HISTORY_LOGS').catch((err) => {
+        console.warn('[NeedleHistoryAPI] Could not drop deleted logs from legacy blob:', err?.message || err)
+      })
+    }
 
     const currentLogs = await NeedleHistoryAPI.list()
     const updated = currentLogs.filter((l) => !idSet.has(l.id) && !idSet.has(l.logId))

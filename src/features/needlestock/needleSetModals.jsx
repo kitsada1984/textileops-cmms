@@ -714,7 +714,9 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       await NeedleSetAPI.updateStockCas({
         id: targetSetId,
         expectedQty: liveQty,
-        nextQty: resolvedQty,
+        // Grade/condition-only edits keep whatever quantity the stock ledger
+        // holds right now; only an edited quantity is guarded (and rewritten).
+        nextQty: quantityEdited ? resolvedQty : null,
         fields: updatedSet,
       })
       try {

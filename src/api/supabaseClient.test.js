@@ -41,8 +41,6 @@ describe('sanitizeForSupabase', () => {
       updated_at: '2026-05-17T10:00:00.000Z',
     })
   })
-})
-
 
   it('uses the local day (not the UTC day) as the fallback date for time-only fields', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -55,6 +53,7 @@ describe('sanitizeForSupabase', () => {
       vi.useRealTimers()
     }
   })
+})
 
 describe('getBadFieldFromError', () => {
   it('matches timestamp value back to its payload field', () => {

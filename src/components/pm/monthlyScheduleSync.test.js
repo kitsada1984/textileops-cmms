@@ -234,6 +234,10 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     await syncPMWorkOrderToMonthlySchedule(wo, [{ NewMC: 'DA-306M', Serial_OLD: '66936', Location: 'GK3', Type: 'D' }])
 
     expect(casSpy).toHaveBeenCalledTimes(2)
+    // The guard must be the version that produced the payload (loaded before
+    // computing), not a version re-read at persist time.
+    expect(casSpy.mock.calls[0][2]).toEqual(expect.objectContaining({ expectedUpdatedAt: '2026-11-01' }))
+    expect(casSpy.mock.calls[1][2]).toEqual(expect.objectContaining({ expectedUpdatedAt: '2026-11-03' }))
     const retriedPayload = JSON.parse(casSpy.mock.calls[1][1].value)
     expect(retriedPayload.map((i) => i.id)).toContain('nov-2')
     expect(retriedPayload.find((i) => i.mc === 'DA-306M').status).toBe('COMPLETED')

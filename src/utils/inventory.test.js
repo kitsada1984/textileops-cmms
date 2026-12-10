@@ -150,6 +150,10 @@ describe('Stock safety & ledger helpers', () => {
     expect(getSignedStockDelta('SCRAP', 2)).toBe(-2)
     expect(getSignedStockDelta('ADJUST', -7)).toBe(-7)
     expect(getSignedStockDelta('ADJUST', 7)).toBe(7)
+    // Unknown/legacy types keep whatever sign the row was stored with instead
+    // of being forced positive by the export path.
+    expect(getSignedStockDelta('', -5)).toBe(-5)
+    expect(getSignedStockDelta('LEGACY_ISSUE', -5)).toBe(-5)
   })
 
   it('rejects stock transitions that would drop below zero unless explicitly allowed', () => {

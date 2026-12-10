@@ -67,9 +67,13 @@ export function createKeyedTaskQueue() {
   }
 }
 
-export async function loadScheduleItems(configKey) {
-  // 1. Load current items from AppConfigAPI / localStorage
+export async function loadScheduleSnapshot(configKey) {
+  // 1. Load current items (and the row version that produced them) from
+  // AppConfigAPI / localStorage. The version must travel with the items: a
+  // compare-and-set anchored to a version re-read later cannot detect a write
+  // that landed between this load and the persist.
   let currentItems = []
+  let updatedAt = null
   try {
     const local = typeof localStorage !== 'undefined' ? localStorage.getItem(configKey) : null
     if (local) {
@@ -86,9 +90,15 @@ export async function loadScheduleItems(configKey) {
       if (Array.isArray(parsed)) {
         currentItems = parsed
       }
+      updatedAt = found.updated_at ?? null
     }
   } catch {}
-  return currentItems
+  return { items: currentItems, updatedAt }
+}
+
+export async function loadScheduleItems(configKey) {
+  const { items } = await loadScheduleSnapshot(configKey)
+  return items
 }
 
 export async function loadSyncMachines(machines, loadFallback) {
@@ -145,17 +155,25 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
     const existing = list.find(c => c.key === configKey)
     if (existing) {
       // Compare-and-set on updated_at: another device that synced this month
-      // after we read it must win. The caller re-loads and retries once.
-      const expectedUpdatedAt = options.expectedUpdatedAt ?? existing.updated_at ?? null
-      await AppConfigAPI.updateCas(
-        existing.id || existing._id,
-        { value: jsonStr },
-        {
-          expectedUpdatedAt,
-          conflictCode: 'PM_SCHEDULE_CONFLICT',
-          conflictMessage: 'ตาราง PM รายเดือนถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาลองใหม่อีกครั้ง',
-        }
-      )
+      // after the caller loaded it must win. Pass the version from that load;
+      // persist only resolves the row id here.
+      const hasExpectedVersion = Object.prototype.hasOwnProperty.call(options, 'expectedUpdatedAt')
+      const expectedUpdatedAt = hasExpectedVersion ? options.expectedUpdatedAt : (existing.updated_at ?? null)
+      if (expectedUpdatedAt) {
+        await AppConfigAPI.updateCas(
+          existing.id || existing._id,
+          { value: jsonStr },
+          {
+            expectedUpdatedAt,
+            conflictCode: 'PM_SCHEDULE_CONFLICT',
+            conflictMessage: 'ตาราง PM รายเดือนถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาลองใหม่อีกครั้ง',
+          }
+        )
+      } else {
+        // Rows created before the version column existed have nothing to
+        // compare against; keep the previous (unguarded) behaviour for them.
+        await AppConfigAPI.update(existing.id || existing._id, { value: jsonStr })
+      }
     } else {
       await AppConfigAPI.create({ key: configKey, value: jsonStr })
     }

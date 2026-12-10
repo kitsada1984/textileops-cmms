@@ -29,7 +29,9 @@ vi.mock('./dbClient', () => ({
     from: (table) => {
       if (table === 'needle_sets') {
         return {
-          select: vi.fn(async () => ({ data: mocks.needleRows, error: null })),
+          // A real SELECT returns its own snapshot; the upsert must not mutate the
+          // array the previous read returned.
+          select: vi.fn(async () => ({ data: [...mocks.needleRows], error: null })),
           insert: vi.fn(async () => ({ data: [], error: null })),
           upsert: mocks.needleUpsert,
           update: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })),
@@ -38,7 +40,7 @@ vi.mock('./dbClient', () => ({
       }
       if (table === 'needle_history_logs') {
         return {
-          select: vi.fn(() => ({ order: vi.fn(async () => ({ data: mocks.historyRows, error: null })) })),
+          select: vi.fn(() => ({ order: vi.fn(async () => ({ data: [...mocks.historyRows], error: null })) })),
           insert: vi.fn(async () => ({ data: [], error: null })),
           upsert: mocks.historyUpsert,
           delete: vi.fn(() => ({ eq: vi.fn(async () => ({ data: [], error: null })) })),
@@ -154,5 +156,31 @@ describe('legacy needle blob preservation once the dedicated table is non-empty'
 
     expect(listed.map((l) => l.id)).not.toContain('LOG-DELETED')
     expect(mocks.historyUpsert).not.toHaveBeenCalled()
+  })
+
+  it('migrates blob-only sets into an empty table instead of losing them when one is deleted', async () => {
+    const survivor = { id: 'NS-B', Set_ID: 'NS-B', Quantity: 4, Machine_Type: 'Single', Gauge: '28G', Needle_Model: 'M2', Grade: 'เกรด B' }
+    const doomed = { id: 'NS-A', Set_ID: 'NS-A', Quantity: 9, Machine_Type: 'Single', Gauge: '28G', Needle_Model: 'M1', Grade: 'เกรด B' }
+    mocks.needleRows = []
+    mocks.systemConfigStore.needle_sets = [doomed, survivor]
+
+    await NeedleSetAPI.delete('NS-A')
+
+    expect(mocks.needleRows.map((r) => r.id)).toEqual(['NS-B'])
+    expect((mocks.systemConfigStore.needle_sets || []).map((r) => r.id || r.Set_ID)).toEqual(['NS-B'])
+    const listed = await NeedleSetAPI.list()
+    expect(listed.map((s) => s.id)).toEqual(['NS-B'])
+  })
+
+  it('migrates blob-only history logs into an empty table instead of losing them when one is deleted', async () => {
+    const survivor = { id: 'LOG-B', Log_ID: 'LOG-B', Set_ID: 'NS-B', Action_Type: 'รับเข้า (Stock In)', Qty_Change: 4 }
+    const doomed = { id: 'LOG-A', Log_ID: 'LOG-A', Set_ID: 'NS-A', Action_Type: 'เบิกออก (Stock Out)', Qty_Change: -2 }
+    mocks.historyRows = []
+    mocks.systemConfigStore.needle_history_logs = [doomed, survivor]
+
+    await NeedleHistoryAPI.deleteManyByIds(['LOG-A'])
+
+    expect(mocks.historyRows.map((r) => r.id)).toEqual(['LOG-B'])
+    expect((mocks.systemConfigStore.needle_history_logs || []).map((r) => r.id || r.Log_ID)).toEqual(['LOG-B'])
   })
 })

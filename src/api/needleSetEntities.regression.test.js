@@ -130,6 +130,24 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     expect(afterDeleteList).toEqual([])
   })
 
+  it('keeps surviving legacy center checks when one blob-only row is deleted', async () => {
+    mocks.centerCheckRows = []
+    mocks.systemConfigStore = {
+      center_checks_initialized: true,
+      center_checks: [
+        { id: 'cc-A', doc_no: 'CS-S-20261101-001' },
+        { id: 'cc-B', doc_no: 'CS-S-20261102-001' },
+      ],
+    }
+
+    await CenterCheckAPI.delete('cc-A')
+
+    const blob = mocks.systemConfigStore.center_checks || []
+    expect(blob.map((c) => c.id)).toEqual(['cc-B'])
+    const listed = await CenterCheckAPI.list()
+    expect(listed.map((c) => c.id)).toEqual(['cc-B'])
+  })
+
   it('#6: NeedleSetAPI.update throws missing-row error instead of upserting deleted set back into DB', async () => {
     mocks.updateEqIdResult = { data: [], error: null }
     mocks.updateEqSetIdResult = { data: [], error: null }

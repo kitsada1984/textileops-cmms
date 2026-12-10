@@ -64,6 +64,7 @@ import { TimelineActualBar } from './TimelineActualBar'
 import {
   resolveScheduleTargetMonths,
   loadScheduleItems,
+  loadScheduleSnapshot,
   loadSyncMachines,
   loadSyncWorkOrders,
   loadRemainingWorkOrders,
@@ -346,17 +347,18 @@ async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems
       // base, so re-load and re-apply this work order's progress on top of it
       // instead of overwriting what they just completed.
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const currentItems = await loadScheduleItems(configKey)
+        const { items: currentItems, updatedAt } = await loadScheduleSnapshot(configKey)
         const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
         try {
-          await persistScheduleItems(configKey, computed)
+          await persistScheduleItems(configKey, computed, { expectedUpdatedAt: updatedAt })
           dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
           return computed
         } catch (err) {
           if (err?.code !== 'PM_SCHEDULE_CONFLICT' || attempt === 1) throw err
         }
       }
-      return null
+      // Defensive: the loop always returns on success or throws on failure.
+      throw new Error('PM schedule sync did not complete')
     })
     if (firstUpdated === null) firstUpdated = updatedItems
   }

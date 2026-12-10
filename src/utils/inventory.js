@@ -29,7 +29,9 @@ export function getSignedStockDelta(txnType = '', qty = 0) {
   const amount = Math.abs(toNumber(qty))
   if (txnType === 'ISSUE' || txnType === 'SCRAP') return -amount
   if (txnType === 'ADJUST') return toNumber(qty)
-  return amount
+  // Unknown/legacy types: keep the stored sign rather than forcing it positive
+  // (a legacy ISSUE can be stored as a negative under a different label).
+  return toNumber(qty)
 }
 
 export function generateStockTxnId(date = new Date()) {

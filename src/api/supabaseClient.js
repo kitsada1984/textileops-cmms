@@ -345,7 +345,14 @@ export function createEntityClient(tableName) {
      * cannot silently overwrite each other. A mismatch throws with `code`
      * (default RECORD_CONFLICT) instead of writing.
      */
-    updateCas: async (id, item, { expectedUpdatedAt = null, conflictCode = 'RECORD_CONFLICT', conflictMessage = '' } = {}) => {
+    updateCas: async (id, item, { expectedUpdatedAt = null, allowUnguarded = false, conflictCode = 'RECORD_CONFLICT', conflictMessage = '' } = {}) => {
+      if (!expectedUpdatedAt && !allowUnguarded) {
+        // Fail closed: a missing version must be an explicit decision, never a
+        // silent downgrade to an unguarded overwrite.
+        const missingVersionErr = new Error(`ไม่พบเวอร์ชันของข้อมูล (${id}) สำหรับตรวจสอบการแก้ไขพร้อมกัน`)
+        missingVersionErr.code = 'RECORD_VERSION_MISSING'
+        throw missingVersionErr
+      }
       const { _id, ...clean } = item
       const payload = sanitizeForSupabase({ ...clean, updated_at: new Date().toISOString() })
       const base = db.from(tableName).update(payload).eq('id', id)

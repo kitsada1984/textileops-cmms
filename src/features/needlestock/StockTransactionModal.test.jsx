@@ -291,6 +291,7 @@ describe('StockTransactionModal characterization', () => {
     }
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...gradeSet, quantity: 40 })
     const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
     const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
 
     try {
@@ -306,10 +307,11 @@ describe('StockTransactionModal characterization', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
 
-      await waitFor(() => expect(updateSpy).toHaveBeenCalled())
-      expect(updateSpy).toHaveBeenCalledWith(
-        's1',
-        expect.objectContaining({ quantity: 40, Quantity: 40 })
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      // A grade/condition save must not guard (or overwrite) Quantity: a
+      // colleague's issue between read and save is not a conflict here.
+      expect(casSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 's1', nextQty: null })
       )
       expect(historySpy).toHaveBeenCalledWith(
         expect.objectContaining({ quantity: 40, qtyChange: 0, balanceAfter: 40 })
@@ -317,6 +319,7 @@ describe('StockTransactionModal characterization', () => {
     } finally {
       getSpy.mockRestore()
       updateSpy.mockRestore()
+      casSpy.mockRestore()
       historySpy.mockRestore()
     }
   })
@@ -333,6 +336,7 @@ describe('StockTransactionModal characterization', () => {
     }
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...gradeSet, quantity: 50 })
     const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
     const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
 
     try {
@@ -349,10 +353,9 @@ describe('StockTransactionModal characterization', () => {
       fireEvent.change(screen.getByDisplayValue('50'), { target: { value: '35' } })
       fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
 
-      await waitFor(() => expect(updateSpy).toHaveBeenCalled())
-      expect(updateSpy).toHaveBeenCalledWith(
-        's1',
-        expect.objectContaining({ quantity: 35, Quantity: 35 })
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      expect(casSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 's1', expectedQty: 50, nextQty: 35 })
       )
       expect(historySpy).toHaveBeenCalledWith(
         expect.objectContaining({ quantity: 35, qtyChange: -15, balanceAfter: 35 })
@@ -360,6 +363,7 @@ describe('StockTransactionModal characterization', () => {
     } finally {
       getSpy.mockRestore()
       updateSpy.mockRestore()
+      casSpy.mockRestore()
       historySpy.mockRestore()
     }
   })

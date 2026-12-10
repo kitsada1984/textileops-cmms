@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   updateCalls: [],
   matchedRows: [],
   tableRows: [],
+  probeRow: null,
   systemConfigStore: { needle_sets: [] },
 }))
 
@@ -12,7 +13,13 @@ vi.mock('./dbClient', () => ({
     from: (table) => {
       if (table !== 'needle_sets') return { select: vi.fn(async () => ({ data: [], error: null })) }
       return {
-        select: vi.fn(async () => ({ data: mocks.tableRows, error: null })),
+        // list() reads with '*'; updateStockCas probes existence with 'id'.
+        select: vi.fn((columns) => {
+          if (columns === 'id') {
+            return { eq: () => ({ maybeSingle: async () => ({ data: mocks.probeRow, error: null }) }) }
+          }
+          return Promise.resolve({ data: [...mocks.tableRows], error: null })
+        }),
         insert: vi.fn(async () => ({ data: [], error: null })),
         upsert: vi.fn(async () => ({ data: [], error: null })),
         update: (payload) => {
@@ -56,6 +63,7 @@ describe('NeedleSetAPI.updateStockCas', () => {
     mocks.updateCalls = []
     mocks.matchedRows = []
     mocks.tableRows = []
+    mocks.probeRow = null
     mocks.systemConfigStore = { needle_sets: [] }
   })
 
@@ -79,6 +87,7 @@ describe('NeedleSetAPI.updateStockCas', () => {
 
   it('rejects the write when the live quantity no longer matches (lost update)', async () => {
     mocks.matchedRows = []
+    mocks.probeRow = { id: 'NS-1' }
 
     await expect(
       NeedleSetAPI.updateStockCas({ id: 'NS-1', expectedQty: 15, nextQty: 5, fields: { id: 'NS-1' } })
@@ -87,10 +96,49 @@ describe('NeedleSetAPI.updateStockCas', () => {
 
   it('does not rewrite the blob mirror when the write was rejected', async () => {
     mocks.matchedRows = []
+    mocks.probeRow = { id: 'NS-1' }
 
     await expect(
       NeedleSetAPI.updateStockCas({ id: 'NS-1', expectedQty: 15, nextQty: 5, fields: { id: 'NS-1' } })
     ).rejects.toMatchObject({ code: 'NEEDLE_STOCK_CONFLICT' })
     expect(mocks.systemConfigStore.needle_sets).toEqual([])
+  })
+
+  it('leaves the live quantity untouched for a grade-only save', async () => {
+    mocks.matchedRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5 }]
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-1',
+      nextQty: null,
+      fields: { id: 'NS-1', grade: 'เกรด A' },
+    })
+
+    expect(updated.quantity).toBe(5)
+    expect(mocks.updateCalls[0].filters).toEqual([{ column: 'id', value: 'NS-1' }])
+    expect(mocks.updateCalls[0].payload).not.toHaveProperty('Quantity')
+  })
+
+  it('falls back to the legacy absolute update when the row lives only in the blob', async () => {
+    mocks.matchedRows = []
+    mocks.probeRow = null
+    const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({ id: 'NS-1', quantity: 5 })
+
+    try {
+      await expect(
+        NeedleSetAPI.updateStockCas({ id: 'NS-1', expectedQty: 5, nextQty: 5, fields: { id: 'NS-1' } })
+      ).resolves.toBeTruthy()
+      expect(updateSpy).toHaveBeenCalledWith('NS-1', expect.objectContaining({ id: 'NS-1', quantity: 5 }))
+    } finally {
+      updateSpy.mockRestore()
+    }
+  })
+
+  it('rejects a write with no set id or a negative next quantity', async () => {
+    await expect(
+      NeedleSetAPI.updateStockCas({ id: '  ', expectedQty: 5, nextQty: 4, fields: {} })
+    ).rejects.toThrow('ไม่พบรหัสชุดเข็ม')
+    await expect(
+      NeedleSetAPI.updateStockCas({ id: 'NS-1', expectedQty: 5, nextQty: -1, fields: {} })
+    ).rejects.toThrow('ข้อมูลจำนวนสต็อกไม่ถูกต้อง')
   })
 })
