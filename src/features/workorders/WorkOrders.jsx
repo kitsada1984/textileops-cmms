@@ -724,6 +724,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       setShowManualAdd,
       toast,
       user,
+      workOrderApi: WorkOrderAPI,
     })
   }
 

@@ -718,6 +718,7 @@ export async function addManualInterruption({
   setShowManualAdd,
   toast,
   user,
+  workOrderApi = null,
 }) {
   if (!interruptionJob || !canEdit) return
   const lockKey = getInterruptionLockKey(interruptionJob)
@@ -728,7 +729,6 @@ export async function addManualInterruption({
   if (!mins || mins <= 0) return toast.warning('กรุณาระบุจำนวนนาทีที่สูญเสียไป', 'เช่น 30 นาที')
   inFlightInterruptionOps.add(lockKey)
 
-  const currentLogs = getJobInterruptions(interruptionJob)
   const duration_hours = Math.round((mins / 60) * 100) / 100
   const now = new Date()
   const start = new Date(now.getTime() - mins * 60000)
@@ -750,17 +750,39 @@ export async function addManualInterruption({
     created_by: user?.full_name || user?.username || 'ช่างประจำกะ',
   }
 
-  const updatedLogs = [...currentLogs, newEntry]
-  const updatedJob = { ...interruptionJob, Interruption_Logs: updatedLogs }
-
   try {
-    await saveJob(updatedJob)
-    setInterruptionJob(updatedJob)
-    setInterruptionTaskName('')
-    setInterruptionManualMins('')
-    setInterruptionManualNotes('')
-    setShowManualAdd(false)
-    toast.success('เพิ่มบันทึกงานแทรกย้อนหลังสำเร็จ', `${name} (${mins} นาที)`)
+    // Build the entry on the live row (same contract as start/stop/delete) so
+    // an interruption appended from another device while this modal was open
+    // is merged instead of silently dropped by the stale render snapshot.
+    // liveVersion stays undefined unless a live row was actually read, so a
+    // missing API or failed read keeps the old absolute single-save path.
+    let result = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const currentLogs = getJobInterruptions(result.job)
+      const updatedLogs = [...currentLogs, newEntry]
+      const updatedJob = { ...result.job, Interruption_Logs: updatedLogs }
+
+      try {
+        await saveJob(updatedJob, { expectedUpdatedAt: result.liveVersion })
+      } catch (err) {
+        if (err?.code !== 'RECORD_CONFLICT') throw err
+        if (attempt > 0) {
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
+        // Another device won the race: re-read and merge once more.
+        result = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+        continue
+      }
+
+      setInterruptionJob(updatedJob)
+      setInterruptionTaskName('')
+      setInterruptionManualMins('')
+      setInterruptionManualNotes('')
+      setShowManualAdd(false)
+      toast.success('เพิ่มบันทึกงานแทรกย้อนหลังสำเร็จ', `${name} (${mins} นาที)`)
+      break
+    }
   } catch (err) {
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
   } finally {

@@ -249,6 +249,135 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(ok.toast.success).toHaveBeenCalled()
   })
 
+  // Same live-read + CAS contract the daily-log handlers got (Task 2): the
+  // merged logs are asserted on the array shape the handler saves (matching
+  // start/stop/delete and the existing addManual behavior lock above).
+  it('addManual: merges a concurrent interruption from the live job and saves with a CAS', async () => {
+    const snapshot = { id: 'J1', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) }
+    const live = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([{ id: 'I1' }, { id: 'I2' }]) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({
+      interruptionJob: snapshot,
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('J1')
+    const saved = saveJob.mock.calls[0][0].Interruption_Logs
+    expect(saved.map((l) => l.id)).toEqual(['I1', 'I2', expect.any(String)])
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.setShowManualAdd).toHaveBeenCalledWith(false)
+  })
+
+  it('addManual: retries once with the refreshed job on a conflict', async () => {
+    const live1 = { id: 'J1', updated_at: 'U1', Interruption_Logs: '[]' }
+    const live2 = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([{ id: 'I9' }]) }
+    const saveJob = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+      .mockResolvedValueOnce({})
+    const workOrderApi = { get: vi.fn().mockResolvedValueOnce(live1).mockResolvedValueOnce(live2) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) },
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(workOrderApi.get).toHaveBeenCalledTimes(2)
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    expect(saveJob.mock.calls[1][0].Interruption_Logs.map((l) => l.id)).toContain('I9')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('addManual: warns and stops after a second conflict without throwing', async () => {
+    const live = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) }
+    const saveJob = vi.fn().mockRejectedValue(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: '[]' },
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await expect(addManualInterruption(d)).resolves.toBeUndefined()
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(workOrderApi.get).toHaveBeenCalledTimes(2)
+    expect(d.toast.warning).toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setShowManualAdd).not.toHaveBeenCalled()
+  })
+
+  it('addManual: keeps the snapshot single-save path when the live read fails', async () => {
+    const snapshot = { id: 'J1', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+    const d = deps({
+      interruptionJob: snapshot,
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('J1')
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1].expectedUpdatedAt).toBeUndefined()
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Interruption_Logs.map((l) => l.id)).toEqual(['I1', expect.any(String)])
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
   it('delete: removes the log and toasts return to central pool', async () => {
     const d = deps({
       interruptionJob: {
