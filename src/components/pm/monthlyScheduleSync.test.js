@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, persistScheduleItems } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -241,5 +241,57 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     const retriedPayload = JSON.parse(casSpy.mock.calls[1][1].value)
     expect(retriedPayload.map((i) => i.id)).toContain('nov-2')
     expect(retriedPayload.find((i) => i.mc === 'DA-306M').status).toBe('COMPLETED')
+  })
+
+  it('reports a failed snapshot read instead of pretending the month had no version', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockRejectedValueOnce(new Error('network down'))
+    localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify([{ id: 'nov-a' }]))
+
+    const snapshot = await loadScheduleSnapshot('pm_monthly_schedule_2026-11')
+
+    expect(snapshot.readFailed).toBe(true)
+    expect(snapshot.updatedAt).toBeNull()
+    expect(snapshot.items).toEqual([{ id: 'nov-a' }])
+  })
+
+  it('conflicts instead of writing unguarded when the loaded version is unknown', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
+      { id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: '[]', updated_at: 'U2' },
+    ])
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas')
+    const updSpy = vi.spyOn(AppConfigAPI, 'update').mockResolvedValue({})
+
+    await expect(
+      persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a' }], { expectedUpdatedAt: null })
+    ).rejects.toMatchObject({ code: 'PM_SCHEDULE_CONFLICT' })
+    expect(casSpy).not.toHaveBeenCalled()
+    expect(updSpy).not.toHaveBeenCalled()
+  })
+
+  it('retries the sync once when the first snapshot read fails, then merges the other device item', async () => {
+    const otherDevice = [{ id: 'nov-b', mc: 'OTHER', status: 'SCHEDULED' }]
+    let listCalls = 0
+    vi.spyOn(AppConfigAPI, 'list').mockImplementation(async () => {
+      listCalls += 1
+      if (listCalls === 1) throw new Error('network down')
+      return [{
+        id: 'cfg-1',
+        key: 'pm_monthly_schedule_2026-11',
+        value: JSON.stringify(otherDevice),
+        updated_at: `U${listCalls}`,
+      }]
+    })
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas').mockResolvedValue({})
+    const wo = {
+      Job_ID: 'WO-PM-READ-RETRY', JobType: 'PM', MC: 'DA-306M', KI: '66936',
+      StartDate: '2026-11-02', EndDate: '2026-11-02', Status: 'COMPLETED',
+    }
+    vi.spyOn(WorkOrderAPI, 'list').mockResolvedValue([wo])
+
+    await syncPMWorkOrderToMonthlySchedule(wo, [{ NewMC: 'DA-306M', Serial_OLD: '66936', Location: 'GK3', Type: 'D' }])
+
+    expect(casSpy).toHaveBeenCalledTimes(1)
+    const written = JSON.parse(casSpy.mock.calls[0][1].value)
+    expect(written.map((i) => i.id)).toContain('nov-b')
   })
 })

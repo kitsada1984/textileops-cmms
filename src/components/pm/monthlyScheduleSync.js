@@ -67,6 +67,13 @@ export function createKeyedTaskQueue() {
   }
 }
 
+export function createScheduleConflictError() {
+  return Object.assign(
+    new Error('ตาราง PM รายเดือนถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาลองใหม่อีกครั้ง'),
+    { code: 'PM_SCHEDULE_CONFLICT' }
+  )
+}
+
 export async function loadScheduleSnapshot(configKey) {
   // 1. Load current items (and the row version that produced them) from
   // AppConfigAPI / localStorage. The version must travel with the items: a
@@ -74,6 +81,7 @@ export async function loadScheduleSnapshot(configKey) {
   // that landed between this load and the persist.
   let currentItems = []
   let updatedAt = null
+  let readFailed = false
   try {
     const local = typeof localStorage !== 'undefined' ? localStorage.getItem(configKey) : null
     if (local) {
@@ -83,7 +91,10 @@ export async function loadScheduleSnapshot(configKey) {
   } catch {}
 
   try {
-    const list = await AppConfigAPI.list().catch(() => [])
+    // No inner .catch(() => []): a cloud read failure must be distinguishable
+    // from "this month has no config row", otherwise persist would treat an
+    // unreadable version as a legacy row and write unguarded.
+    const list = await AppConfigAPI.list()
     const found = list.find(c => c.key === configKey)
     if (found && found.value !== undefined && found.value !== null) {
       const parsed = JSON.parse(found.value)
@@ -92,8 +103,10 @@ export async function loadScheduleSnapshot(configKey) {
       }
       updatedAt = found.updated_at ?? null
     }
-  } catch {}
-  return { items: currentItems, updatedAt }
+  } catch {
+    readFailed = true
+  }
+  return { items: currentItems, updatedAt, readFailed }
 }
 
 export async function loadScheduleItems(configKey) {
@@ -159,6 +172,13 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
       // persist only resolves the row id here.
       const hasExpectedVersion = Object.prototype.hasOwnProperty.call(options, 'expectedUpdatedAt')
       const expectedUpdatedAt = hasExpectedVersion ? options.expectedUpdatedAt : (existing.updated_at ?? null)
+      if (hasExpectedVersion && !expectedUpdatedAt && existing.updated_at) {
+        // The caller loaded this month but could not read its version (the
+        // cloud read failed at load time). Writing unguarded now would clobber
+        // whatever the row holds, so fail closed: conflict, and let the sync
+        // retry from a freshly loaded snapshot.
+        throw createScheduleConflictError()
+      }
       if (expectedUpdatedAt) {
         await AppConfigAPI.updateCas(
           existing.id || existing._id,
@@ -166,7 +186,7 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
           {
             expectedUpdatedAt,
             conflictCode: 'PM_SCHEDULE_CONFLICT',
-            conflictMessage: 'ตาราง PM รายเดือนถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาลองใหม่อีกครั้ง',
+            conflictMessage: createScheduleConflictError().message,
           }
         )
       } else {

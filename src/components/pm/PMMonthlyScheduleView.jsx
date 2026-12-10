@@ -71,6 +71,7 @@ import {
   persistScheduleItems,
   dispatchScheduleUpdated,
   createKeyedTaskQueue,
+  createScheduleConflictError,
 } from './monthlyScheduleSync'
 import {
   resolveDeletedWoKeys,
@@ -347,9 +348,13 @@ async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems
       // base, so re-load and re-apply this work order's progress on top of it
       // instead of overwriting what they just completed.
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const { items: currentItems, updatedAt } = await loadScheduleSnapshot(configKey)
+        const { items: currentItems, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
         const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
         try {
+          // A snapshot whose version could not be read cannot produce a
+          // guarded write; conflict now so the retry below re-loads instead
+          // of letting persist skip the compare-and-set blind.
+          if (readFailed) throw createScheduleConflictError()
           await persistScheduleItems(configKey, computed, { expectedUpdatedAt: updatedAt })
           dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
           return computed
