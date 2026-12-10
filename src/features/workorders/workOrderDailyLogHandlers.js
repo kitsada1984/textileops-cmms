@@ -5,6 +5,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { combineDateTimeInput } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
+import { readLiveSourceJob } from './workOrderLiveSource.js'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 const inFlightDailyLogDeletes = new Set()
@@ -156,48 +157,70 @@ export async function saveDailyLog({
   toast, user, cylinders, dailyLogSubmitting,
   canEdit = true,
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!canEdit || dailyLogSubmitting || !dailyLogJob) return
   if (!dailyLogDetails.trim()) {
     toast.warning('กรุณาระบุรายละเอียดงานประจำวัน / สิ่งที่ทำได้ในวันนี้')
     return
   }
-  const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
-  const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
-    currentJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
-  })
-  if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(currentJob, user)) {
-    toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(currentJob, user))
-    return
-  }
+  const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
   setDailyLogSubmitting(true)
   try {
-
-    await saveJob(payload)
-    toast.success(
-      'บันทึกความคืบหน้ารายวันสำเร็จ',
-      `${currentJob.Job_ID || currentJob['Job ID'] || currentJob.WO_ID} • สถานะ: ${nextMeta.label}`
-    )
-
-    // Auto-sync daily log PM work order to Monthly PM Schedule
-    if (String(payload.JobType || currentJob?.JobType || '').toUpperCase() === 'PM') {
-      syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
-        console.warn('[WorkOrders] Failed to sync daily log to monthly schedule:', e)
-      })
+    // Build and save from the live row so a log appended from another device
+    // while this modal was open is merged, not overwritten by the snapshot.
+    let liveJob = snapshotJob
+    if (workOrderApi) {
+      liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
     }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
+        currentJob: liveJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
+      })
+      if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(liveJob, user)) {
+        toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(liveJob, user))
+        return
+      }
 
-    // Auto-sync status change from daily log to linked repair request
-    syncWorkOrderToRepairRequest(payload, {
-      repairRequests,
-      repairsLoaded,
-      repairRequestApi,
-      onRepairChanged,
-    }).catch((e) => {
-      console.warn('[WorkOrders] Failed to reverse sync daily log status change to repair request:', e)
-    })
+      try {
+        await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+      } catch (err) {
+        if (err?.code !== 'RECORD_CONFLICT') throw err
+        if (attempt > 0) {
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
+        // Another device won the race: re-read and merge once more.
+        liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+        continue
+      }
 
-    setDailyLogModalOpen(false)
-    setDailyLogJob(null)
+      toast.success(
+        'บันทึกความคืบหน้ารายวันสำเร็จ',
+        `${liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID} • สถานะ: ${nextMeta.label}`
+      )
+
+      // Auto-sync daily log PM work order to Monthly PM Schedule
+      if (String(payload.JobType || liveJob?.JobType || '').toUpperCase() === 'PM') {
+        syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
+          console.warn('[WorkOrders] Failed to sync daily log to monthly schedule:', e)
+        })
+      }
+
+      // Auto-sync status change from daily log to linked repair request
+      syncWorkOrderToRepairRequest(payload, {
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((e) => {
+        console.warn('[WorkOrders] Failed to reverse sync daily log status change to repair request:', e)
+      })
+
+      setDailyLogModalOpen(false)
+      setDailyLogJob(null)
+      break
+    }
   } catch (err) {
     toast.error('บันทึกความคืบหน้าไม่สำเร็จ', err.message)
   } finally {
@@ -298,18 +321,10 @@ function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, 
   return revertedMeta.value !== currentStatusVal ? { Status: revertedMeta.value } : {}
 }
 
-// Was `const handleDeleteDailyLog = async (logId) => {...}`.
-export async function deleteDailyLog({
-  dailyLogJob, canDelete, allJobs, logId,
-  saveJob, setDailyLogJob, toast, user, cylinders = [],
-  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
-}) {
-  if (!dailyLogJob || !canDelete) return
-  if (logId === undefined || logId === null || logId === '') return
-  const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
-  const lockKey = String(currentJob.id || currentJob.Job_ID || currentJob.WO_ID || 'job')
-  if (inFlightDailyLogDeletes.has(lockKey)) return
-  inFlightDailyLogDeletes.add(lockKey)
+// Assembles the delete-daily-log payload from the (live) job. Extracted so the
+// conflict retry loop can rebuild it against a freshly re-read row. Returns the
+// payload plus the status patch so the caller keeps its reverse-sync behavior.
+function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToCompleted = false }) {
   const existingLogs = getJobDailyLogs(currentJob)
   const matchesEntry = (l, idx) => {
     if (!l) return false
@@ -336,7 +351,7 @@ export async function deleteDailyLog({
     existingLogs,
     updatedLogs,
     deletedEntry,
-    allowRevertToCompleted: Boolean(restoredCompletion),
+    allowRevertToCompleted: allowRevertToCompleted || Boolean(restoredCompletion),
   })
   const baseStatusAfterDelete = statusPatch.Status || getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
   const effectiveNextStatus = restoredTechs !== null
@@ -372,25 +387,62 @@ export async function deleteDailyLog({
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     updated_at: nowIso,
   }
+  return { payload, finalStatusPatch }
+}
+
+// Was `const handleDeleteDailyLog = async (logId) => {...}`.
+export async function deleteDailyLog({
+  dailyLogJob, canDelete, allJobs, logId,
+  saveJob, setDailyLogJob, toast, user, cylinders = [],
+  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  workOrderApi = null,
+}) {
+  if (!dailyLogJob || !canDelete) return
+  if (logId === undefined || logId === null || logId === '') return
+  const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  const lockKey = String(snapshotJob.id || snapshotJob.Job_ID || snapshotJob.WO_ID || 'job')
+  if (inFlightDailyLogDeletes.has(lockKey)) return
+  inFlightDailyLogDeletes.add(lockKey)
   try {
-    await saveJob(payload)
-    setDailyLogJob(payload)
-    if (String(payload.JobType || currentJob?.JobType || '').toUpperCase() === 'PM') {
-      syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
-        console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
-      })
+    // Delete against the live row so a log appended by another device while
+    // this list was stale is kept, and only the requested entry is removed.
+    let liveJob = snapshotJob
+    if (workOrderApi) {
+      liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
     }
-    if (finalStatusPatch.Status) {
-      syncWorkOrderToRepairRequest(payload, {
-        repairRequests,
-        repairsLoaded,
-        repairRequestApi,
-        onRepairChanged,
-      }).catch((e) => {
-        console.warn('[WorkOrders] Failed to reverse sync deleted daily log to repair request:', e)
-      })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { payload, finalStatusPatch } = buildDailyLogDeletePayload(liveJob, { logId, user })
+      try {
+        await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+      } catch (err) {
+        if (err?.code !== 'RECORD_CONFLICT') throw err
+        if (attempt > 0) {
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
+        // Another device won the race: re-read and merge once more.
+        liveJob = await readLiveSourceJob({ job: snapshotJob, workOrderApi })
+        continue
+      }
+      setDailyLogJob(payload)
+      if (String(payload.JobType || liveJob?.JobType || '').toUpperCase() === 'PM') {
+        syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
+          console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
+        })
+      }
+      if (finalStatusPatch.Status) {
+        syncWorkOrderToRepairRequest(payload, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        }).catch((e) => {
+          console.warn('[WorkOrders] Failed to reverse sync deleted daily log to repair request:', e)
+        })
+      }
+      toast.success('ลบรายการบันทึกรายวันเรียบร้อย')
+      break
     }
-    toast.success('ลบรายการบันทึกรายวันเรียบร้อย')
   } catch (err) {
     toast.error('ลบรายการไม่สำเร็จ', err.message)
   } finally {

@@ -1,4 +1,5 @@
 import { getJobInterruptions } from './workOrderInterruptions.js'
+import { readLiveSourceJob } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
@@ -103,26 +104,6 @@ function getInterruptionLockKey(job) {
   return String(job?.id || job?.Job_ID || job?.['Job ID'] || job?.WO_ID || 'unknown')
 }
 
-// Re-read the source work order right before writing so interruption logs,
-// status and technicians are computed from the live row instead of the
-// render snapshot (which may be stale after a concurrent assignment/stop).
-async function readLiveSourceJob({ interruptionJob, workOrderApi }) {
-  const liveId =
-    interruptionJob?.id ||
-    interruptionJob?._id ||
-    interruptionJob?.Job_ID ||
-    interruptionJob?.['Job ID'] ||
-    interruptionJob?.WO_ID
-  if (!liveId || typeof workOrderApi?.get !== 'function') return interruptionJob
-  try {
-    const live = await workOrderApi.get(liveId)
-    return live || interruptionJob
-  } catch (err) {
-    console.warn('[interruption] Live source read failed; falling back to snapshot:', err)
-    return interruptionJob
-  }
-}
-
 // Re-read the target Work Order right before merging pulled technicians so
 // concurrent target assignments/status changes are not overwritten by the
 // stale render snapshot. Falls back to the snapshot only when the live read
@@ -215,7 +196,7 @@ export async function startInterruption({
   let targetBaseline = null
   let pendingUpdatedTargetJob = null
   try {
-    sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
     if (isFinishedStatusValue(sourceJob.Status || sourceJob.status)) {
       return toast.warning('ไม่สามารถเริ่มงานแทรกได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
     }
@@ -620,7 +601,7 @@ export async function stopInterruption({
   let sourceJob = interruptionJob
   let sourceSaved = false
   try {
-    sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
     const currentLogs = getJobInterruptions(sourceJob)
     const now = new Date()
     const nowIso = now.toISOString()
@@ -817,7 +798,7 @@ export async function deleteInterruption({
   inFlightInterruptionOps.add(lockKey)
 
   try {
-    const sourceJob = await readLiveSourceJob({ interruptionJob, workOrderApi })
+    const sourceJob = await readLiveSourceJob({ job: interruptionJob, workOrderApi })
     const currentLogs = getJobInterruptions(sourceJob)
     const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
     if (!logToDelete) return
