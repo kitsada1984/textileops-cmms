@@ -369,4 +369,84 @@ describe('workOrderDailyLogHandlers behavior', () => {
       )
     })
   })
+
+  it('delete: restores completion fields captured when the log reopened a completed job', async () => {
+    const completedJob = {
+      id: 'job-reopen-complete',
+      Job_ID: 'JOB-REOPEN-COMPLETE',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartDate: '2026-12-01',
+      StartTimestamp: '2026-12-01T08:00:00.000Z',
+      EndDate: '2026-12-02',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-02T10:00:00.000Z',
+      DateEnd: '2026-12-02T10:00:00.000Z',
+      WorkingDurationText: '1 วัน',
+      WorkingHoursDecimal: 12,
+      Duration: 12,
+      CompletedBy: 'ช่างเอ',
+    }
+    const reopen = deps({
+      dailyLogJob: completedJob,
+      allJobs: [completedJob],
+      dailyLogDetails: 'กลับมาแก้ไขต่อ',
+      dailyLogDate: '2026-12-03',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await saveDailyLog(reopen)
+
+    const afterReopen = reopen.saveJob.mock.calls[0][0]
+    const logs = JSON.parse(afterReopen.DailyLogs)
+    expect(logs[0].previousCompletion.EndTimestamp).toBe('2026-12-02T10:00:00.000Z')
+    expect(logs[0].previousCompletion.WorkingHoursDecimal).toBe(12)
+
+    const del = deps({
+      canDelete: true,
+      logId: logs[0].id,
+      dailyLogJob: afterReopen,
+      allJobs: [afterReopen],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await deleteDailyLog(del)
+
+    const afterDelete = del.saveJob.mock.calls[0][0]
+    expect(afterDelete.Status).toBe('COMPLETED')
+    expect(afterDelete.EndDate).toBe('2026-12-02')
+    expect(afterDelete.EndTimestamp).toBe('2026-12-02T10:00:00.000Z')
+    expect(afterDelete.WorkingHoursDecimal).toBe(12)
+    expect(afterDelete.CompletedBy).toBe('ช่างเอ')
+  })
+
+  it('delete: keeps the job active for a legacy reopen log with no completion snapshot', async () => {
+    const legacyJob = {
+      id: 'job-legacy-reopen',
+      Job_ID: 'JOB-LEGACY-REOPEN',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+      DailyLogs: JSON.stringify([
+        { id: 'DL-LEGACY', status: 'IN_PROGRESS', previousStatus: 'COMPLETED', details: 'legacy reopen' },
+      ]),
+    }
+
+    const del = deps({
+      canDelete: true,
+      logId: 'DL-LEGACY',
+      dailyLogJob: legacyJob,
+      allJobs: [legacyJob],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await deleteDailyLog(del)
+
+    const afterDelete = del.saveJob.mock.calls[0][0]
+    expect(afterDelete.Status).toBe('IN_PROGRESS')
+  })
 })

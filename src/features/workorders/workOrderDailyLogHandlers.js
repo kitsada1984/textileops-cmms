@@ -34,6 +34,18 @@ function haveSameTechnicians(left = [], right = []) {
   return a.every((name, idx) => name === b[idx])
 }
 
+// Captures the completion fields that reopening clears, so deleting the log
+// that reopened the job can restore them instead of leaving a COMPLETED row
+// with no end time/duration.
+function captureCompletionSnapshot(job = {}) {
+  if (!job) return null
+  const snapshot = {}
+  for (const key of Object.keys(REOPEN_CLEAR_FIELDS)) {
+    if (job[key] !== undefined) snapshot[key] = job[key]
+  }
+  return snapshot
+}
+
 function buildDailyLogSavePayload({
   currentJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
 }) {
@@ -67,6 +79,7 @@ function buildDailyLogSavePayload({
   const nextMeta = getWorkOrderStatusMeta(resolvedStatus)
   const nowIso = new Date().toISOString()
   const previousTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
   const newEntry = {
     id: `DLOG-${Date.now()}`,
     date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
@@ -74,13 +87,13 @@ function buildDailyLogSavePayload({
     status: nextMeta.value,
     previousStatus: currentMeta.value,
     previousTechs,
+    ...(isReopening ? { previousCompletion: captureCompletionSnapshot(currentJob) } : {}),
     details: dailyLogDetails.trim(),
     hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
     techs: effectiveTechs,
     recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }
   const updatedLogs = [...existingLogs, newEntry]
-  const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
   let completionPatch = {}
   if (nextMeta.isCompleted && (!currentMeta.isCompleted || !currentJob.EndDate)) {
     const now = new Date()
@@ -263,7 +276,7 @@ export async function confirmCancelJob({
   }
 }
 
-function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry }) {
+function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry, allowRevertToCompleted = false }) {
   if (!deletedEntry || !deletedEntry.status) return {}
   const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
   const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry.id) || latestBefore === deletedEntry
@@ -278,6 +291,10 @@ function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, 
   if (!fallbackStatus) return {}
 
   const revertedMeta = getWorkOrderStatusMeta(fallbackStatus)
+  // A COMPLETED row must carry an end time and duration. Legacy logs have no
+  // completion snapshot, so keeping the job active is safer than reviving a
+  // COMPLETED row with empty completion fields.
+  if (revertedMeta.isCompleted && !allowRevertToCompleted) return {}
   return revertedMeta.value !== currentStatusVal ? { Status: revertedMeta.value } : {}
 }
 
@@ -308,8 +325,19 @@ export async function deleteDailyLog({
   const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
   const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry?.id) || latestBefore === deletedEntry
   const restoredTechs = isLatestEntry && Array.isArray(deletedEntry?.previousTechs) ? deletedEntry.previousTechs : null
+  const restoredCompletion = isLatestEntry &&
+    deletedEntry?.previousCompletion &&
+    (deletedEntry.previousCompletion.EndTimestamp || deletedEntry.previousCompletion.EndDate)
+    ? deletedEntry.previousCompletion
+    : null
   const effectiveNextTechs = restoredTechs !== null ? restoredTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-  const statusPatch = reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry })
+  const statusPatch = reconcileStatusAfterLogDelete({
+    currentJob,
+    existingLogs,
+    updatedLogs,
+    deletedEntry,
+    allowRevertToCompleted: Boolean(restoredCompletion),
+  })
   const baseStatusAfterDelete = statusPatch.Status || getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
   const effectiveNextStatus = restoredTechs !== null
     ? resolveAutoWaitingStatus({
@@ -334,6 +362,7 @@ export async function deleteDailyLog({
   const payload = {
     ...currentJob,
     ...finalStatusPatch,
+    ...(restoredCompletion && finalStatusPatch.Status === 'COMPLETED' ? restoredCompletion : {}),
     ...(restoredTechs !== null ? { Technicians: effectiveNextTechs.join(', '), Tech: effectiveNextTechs.join(', ') } : {}),
     ...(finalStatusPatch.Status ? { StatusHistory: nextHistory } : {}),
     ...(revertedFromCompleted ? REOPEN_CLEAR_FIELDS : {}),
