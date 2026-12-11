@@ -612,7 +612,16 @@ async function releaseInterruptionTargets({
         }
         try {
           const res = await updateRepairRequest(updateId, updatePayload, { expectedUpdatedAt: matchedReq?.updated_at })
-          const updatedRecord = res?.data || { ...matchedReq, ...updatePayload }
+          const savedRepair = res?.data
+          const updatedRecord = savedRepair || { ...matchedReq, ...updatePayload }
+          // A successful repair-only release arms the source-conflict retry:
+          // record the release and the repair row's post-update version so a
+          // conflicting source save below is retried once instead of aborting
+          // and stranding the pulled technicians. `targetSnapshot` stays
+          // WO-scoped (null on a repair-only release), so compensation is never
+          // attempted for the repair row (accepted residual).
+          released = true
+          targetReleasedVersion = savedRepair?.updated_at
           const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
@@ -690,6 +699,23 @@ function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkip
   }
 
   return { updatedJob, stoppedEntry }
+}
+
+// After a source CAS conflict whose target was already released, the retry
+// rebuilds the stop payload from the fresh row. Require the fresh `stoppedEntry`
+// to be the SAME entry the caller originally matched: a concurrent stopper or
+// deleter already settled the technician accounting, so a no-op full-row save
+// (and, on the no-logId legacy path, stopping a *different* still-active entry)
+// must never slip through. Named path -> same `id`; legacy path -> same `id`
+// when present, else the same `start_time`/`created_at` the duration anchors to.
+function isSameStoppedEntry(original, fresh, logId) {
+  if (!original || !fresh) return false
+  if (logId) return String(original.id ?? '') === String(fresh.id ?? '')
+  if (original.id || fresh.id) return String(original.id ?? '') === String(fresh.id ?? '')
+  const origTime = original.start_time ?? original.created_at
+  const freshTime = fresh.start_time ?? fresh.created_at
+  if (origTime && freshTime) return String(origTime) === String(freshTime)
+  return false
 }
 
 // After a successful work-order target release whose source save kept
@@ -845,6 +871,14 @@ export async function stopInterruption({
         now,
         nowIso,
       })
+      // Re-validate the entry on the fresh row: if the concurrent winner
+      // already stopped or deleted the named entry (or, on the legacy path,
+      // left a *different* single active entry), it already settled the
+      // technician accounting — report it and abort without any save or
+      // compensation.
+      if (!isSameStoppedEntry(matchedLog, freshBuilt.stoppedEntry, logId)) {
+        return toast.info('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+      }
       try {
         savedSource = await saveJob(freshBuilt.updatedJob, { expectedUpdatedAt: freshRead.liveVersion })
         sourceSaveSucceeded = true

@@ -1846,4 +1846,118 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.info).not.toHaveBeenCalled()
     expect(d.toast.success).toHaveBeenCalled()
   })
+
+  // Retry entry re-validation (2026-12-11b final review): when the target was
+  // already released and the first source save conflicted, the retry must NOT
+  // blindly rewrite the fresh row. A concurrent winner that already stopped or
+  // deleted the named entry (or left a *different* single active entry on the
+  // no-logId legacy path) has settled the technician accounting — report and
+  // abort with no save and no compensation.
+  it('stop: on a source conflict after a release, retry aborts without saving when the named entry was already stopped by a concurrent winner', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const relive = {
+      ...live,
+      updated_at: 'U3',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: '2026-11-01T10:00:00.000Z', duration_minutes: 120, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // Release (1) + failed source save (2); no retry save, no compensation.
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  it('stop: on a source conflict on the no-logId legacy path, retry aborts when the fresh row now holds a different single active entry', async () => {
+    const original = {
+      task_name: 'งานเดิม',
+      is_active: true,
+      end_time: null,
+      pulled_techs: ['ช่างA'],
+      target_job_id: 'T1',
+      start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const different = {
+      task_name: 'งานใหม่',
+      is_active: true,
+      end_time: null,
+      pulled_techs: ['ช่างB'],
+      target_job_id: 'T2',
+      start_time: '2026-11-01T09:00:00.000Z',
+    }
+    const live = { id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: JSON.stringify([original]) }
+    const relive = { id: 'J1', updated_at: 'U3', Status: 'WAITING_TECH', Technicians: 'ช่างB', Interruption_Logs: JSON.stringify([different]) }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({ interruptionJob: { ...job, id: 'J1', Interruption_Logs: [original] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  it('stop: a successful repair-only release arms the source-conflict retry and never compensates the work order', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-9', request_no: 'RR-RETRY', status: 'WAITING_TECH', technician_name: '', updated_at: 'R1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockClear()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockResolvedValueOnce({ action: 'none' })
+
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_req_id: 'rr-9', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const relive = {
+      ...live,
+      updated_at: 'U3',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_req_id: 'rr-9', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const saveJob = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+      .mockResolvedValueOnce({ ...relive, updated_at: 'U4' })                                     // source save #2 (retry)
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn(() => sourceReads.shift()) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      repairRequests: [{ id: 'rr-9', request_no: 'RR-RETRY', status: 'APPROVED', technician_name: 'ช่างA' }],
+    })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // No WO release (repair-only): only the two source-save attempts ran, and
+    // the retried source restores the pulled techs (the repair release succeeded).
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U3' })
+    expect(saveJob.mock.calls[1][0].Technicians).toBe('ช่างA')
+    expect(saveJob.mock.calls[1][0].Status).toBe('IN_PROGRESS')
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
 })
