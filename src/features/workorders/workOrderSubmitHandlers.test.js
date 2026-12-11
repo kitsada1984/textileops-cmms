@@ -240,9 +240,10 @@ describe('workOrderSubmitHandlers behavior', () => {
       workOrderApi: { get: vi.fn().mockResolvedValue(live) },
     })
 
+    // The legacy live row carries no version, so the save stays absolute.
     expect(saveJob).toHaveBeenCalledWith(expect.objectContaining({
       Technicians: 'ช่างเอ, ช่างบี',
-    }))
+    }), { expectedUpdatedAt: undefined })
   })
 
   it('complete: blocks unauthorized user from completing the job', async () => {
@@ -465,10 +466,11 @@ describe('workOrderSubmitHandlers behavior', () => {
       workOrderApi: { get: vi.fn().mockResolvedValue(live) },
     })
 
+    // The legacy live row carries no version, so the save stays absolute.
     expect(saveJob).toHaveBeenCalledWith(expect.objectContaining({
       Status: 'IN_PROGRESS',
       Technicians: 'ช่างเอ, ช่างบี',
-    }))
+    }), { expectedUpdatedAt: undefined })
   })
 
   it('quickStatusChange: an unrelated busy repair request still blocks the technician', async () => {
@@ -624,6 +626,125 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(linked.Interruption_Logs).toHaveLength(1)
     expect(linked.Interruption_Logs[0].target_job_id).toBe(created.Job_ID)
     expect(d.setPendingInterruptionLink).toHaveBeenCalledWith(null)
+  })
+
+  it('quickStatusChange: saves with the live row updated_at as the CAS version', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = { id: 'wo-cas-1', Job_ID: 'JOB-CAS-1', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ', updated_at: 'U0' }
+    const live = { ...snapshot, Technicians: 'ช่างเอ, ช่างบี', updated_at: 'U1' }
+
+    await quickStatusChange({
+      job: snapshot,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [live],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+  })
+
+  it('quickStatusChange: a RECORD_CONFLICT rejection surfaces through the existing error toast', async () => {
+    const t = toast()
+    const conflict = Object.assign(
+      new Error('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่'),
+      { code: 'RECORD_CONFLICT' },
+    )
+    const saveJob = vi.fn().mockRejectedValue(conflict)
+    const job = { id: 'wo-cas-2', Job_ID: 'JOB-CAS-2', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ', updated_at: 'U2' }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+      allJobs: [job],
+    })
+
+    expect(t.error).toHaveBeenCalledWith('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', conflict.message)
+    expect(t.success).not.toHaveBeenCalled()
+  })
+
+  it('complete: saves with the live row updated_at as the CAS version', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = {
+      id: 'wo-complete-cas',
+      Job_ID: 'JOB-COMPLETE-CAS',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+      Tech: 'ช่างเอ',
+      StartTimestamp: '2026-12-07T03:10:25.760Z',
+      updated_at: 'U0',
+    }
+    const live = { ...snapshot, Technicians: 'ช่างเอ, ช่างบี', Tech: 'ช่างเอ, ช่างบี', updated_at: 'U1' }
+
+    await completeJob({
+      compSubmitting: false,
+      compJob: snapshot,
+      compEndDate: '2026-12-09',
+      compEndTime: '09:19',
+      compCalcDuration: {
+        netHoursDecimal: 1, daysText: '1 วัน', grossHoursDecimal: 47.13, grossDurationText: '47 ชม. 8 นาที',
+        offShiftHoursDecimal: 24, offShiftDurationText: '24 ชม.', sundayHoursDecimal: 0,
+        sundayDurationText: '0 ชม.', lostHoursDecimal: 0, lostDurationText: '0 นาที',
+      },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+      cylinders: [],
+      allJobs: [snapshot],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+  })
+
+  it('start: saves the interruption link with the live source updated_at as the CAS version', async () => {
+    const staleSource = {
+      id: 'src-cas-1',
+      Job_ID: 'JOB-SRC-CAS',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      updated_at: 'U0',
+      Interruption_Logs: [
+        { id: 'INT-CAS', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const liveSource = { ...staleSource, Status: 'WAITING_TECH', updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      pendingInterruptionLink: { pulledFromJobId: 'src-cas-1', interruptionLogId: 'INT-CAS' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    // Creating the new work order stays an absolute write (no prior version).
+    expect(d.saveJob.mock.calls[0][1]).toBeUndefined()
+    // The link patches the live source row with its live version.
+    expect(d.saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    const linked = d.saveJob.mock.calls[1][0]
+    expect(linked.Status).toBe('WAITING_TECH')
+    expect(linked.Interruption_Logs[0].target_job_id).toBe(d.saveJob.mock.calls[0][0].Job_ID)
   })
 
   it('start: surfaces a toast when linking the interruption log fails instead of swallowing it', async () => {

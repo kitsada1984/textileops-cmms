@@ -20,7 +20,9 @@ import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 
 // Link a newly created work order to the interruption log that spawned it.
 // The live source row is re-read first so only `Interruption_Logs` is patched
-// and concurrent status/technician edits are never overwritten.
+// and concurrent status/technician edits are never overwritten; the save is
+// CAS-guarded with the live row's version so a concurrent write made between
+// the read and the save aborts with a conflict instead of being replaced.
 async function linkInterruptionTargetJob({
   pendingInterruptionLink,
   targetJobId,
@@ -60,7 +62,10 @@ async function linkInterruptionTargetJob({
   )
 
   try {
-    await saveJob({ ...sourceJob, Interruption_Logs: linkedLogs })
+    await saveJob(
+      { ...sourceJob, Interruption_Logs: linkedLogs },
+      { expectedUpdatedAt: sourceJob.updated_at },
+    )
   } catch (err) {
     toast.error('เชื่อมโยงงานแทรกไม่สำเร็จ', err.message)
   }
@@ -310,7 +315,7 @@ export async function completeJob({
       CompletedBy: user?.username || user?.full_name || 'ช่างประจำกะ',
     }
 
-    await saveJob(payload)
+    await saveJob(payload, { expectedUpdatedAt: latestCompJob.updated_at })
     toast.success('บันทึกจบงานสำเร็จ', `${compJob.Job_ID || compJob['Job ID']} (${daysText})`)
 
     // Auto-sync PM work order completion to Monthly PM Schedule (non-blocking async)
@@ -436,7 +441,7 @@ export async function quickStatusChange({
       StatusHistory: nextHistory,
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     }
-    await saveJob(payload)
+    await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
     toast.success(`อัปเดตสถานะเป็น "${nextMeta.label}" สำเร็จ`, liveJob.Job_ID || liveJob['Job ID'])
 
     // Auto-sync status change to Monthly PM Schedule
