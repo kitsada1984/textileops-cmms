@@ -262,6 +262,36 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(statusEq).toHaveBeenCalledWith('status', 'APPROVED')
   })
 
+  it('approveRepairRequest bumps updated_at so CAS readers can see the write', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({
+      data: { id: 901, request_no: 'RR1', status: 'APPROVED', technician_name: 'ช่างA' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockSingle, single: mockSingle })
+    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
+    supabase.from.mockReturnValue({ update: updateSpy })
+
+    await approveRepairRequest('RR1', { status: 'APPROVED', technician_name: 'ช่างA' })
+    const payload = updateSpy.mock.calls[0][0]
+    expect(payload.updated_at).toEqual(expect.any(String))
+  })
+
+  it('completeRepairRequest bumps updated_at even when closing', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({
+      data: { id: 902, request_no: 'RR1', status: 'COMPLETED' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockSingle, single: mockSingle })
+    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
+    supabase.from.mockReturnValue({ update: updateSpy })
+
+    await completeRepairRequest('RR1', { status: 'COMPLETED' })
+    const payload = updateSpy.mock.calls[0][0]
+    expect(payload.updated_at).toEqual(expect.any(String))
+  })
+
   it('sanitizeRepairRequestPayload strips raw_problem_description and in-memory UI fields', () => {
     const dirty = {
       id: 'RR001',

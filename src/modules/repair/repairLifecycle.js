@@ -223,6 +223,7 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
     approval_notes: String(approvalPayload.approval_notes || '').trim(),
     approved_at: approvalPayload.approved_at || new Date().toISOString(),
     approved_by: String(approvalPayload.approved_by || 'Supervisor').trim(),
+    updated_at: new Date().toISOString(),
   }
 
   const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
@@ -271,7 +272,6 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   const requestedStatus = completionPayload.status || 'COMPLETED'
   const targetRepairStatus = mapWorkOrderStatusToRepairStatus(requestedStatus) || 'COMPLETED'
   const isCompleted = targetRepairStatus === 'COMPLETED'
-  const isClosed = isCompleted || targetRepairStatus === 'CANCELLED' || targetRepairStatus === 'REJECTED'
   const nowIso = completionPayload.completed_at || new Date().toISOString()
 
   const payload = {
@@ -289,7 +289,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     ...(completionPayload.cylinder_serial ? { cylinder_serial: completionPayload.cylinder_serial } : {}),
     ...(completionPayload.technician_name !== undefined ? { technician_name: String(completionPayload.technician_name || '').trim() } : {}),
     ...(completionPayload.problem_description ? { problem_description: completionPayload.problem_description } : {}),
-    ...(isClosed ? {} : { updated_at: new Date().toISOString() }),
+    updated_at: new Date().toISOString(),
   }
 
   const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
