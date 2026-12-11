@@ -348,6 +348,38 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.setShowManualAdd).not.toHaveBeenCalled()
   })
 
+  it('addManual: warns and stops without a snapshot-absolute retry when the post-conflict reread fails', async () => {
+    const snapshot = { id: 'J1', Interruption_Logs: '[]' }
+    const live1 = { id: 'J1', updated_at: 'U1', Interruption_Logs: '[]' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValueOnce(live1).mockRejectedValueOnce(new Error('offline')) }
+    const d = deps({
+      interruptionJob: snapshot,
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.warning).toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setShowManualAdd).not.toHaveBeenCalled()
+  })
+
   it('addManual: keeps the snapshot single-save path when the live read fails', async () => {
     const snapshot = { id: 'J1', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) }
     const saveJob = vi.fn().mockResolvedValue({})

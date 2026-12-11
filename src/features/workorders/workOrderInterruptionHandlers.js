@@ -772,6 +772,13 @@ export async function addManualInterruption({
         }
         // Another device won the race: re-read and merge once more.
         result = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+        if (!result.liveVersion) {
+          // The re-read failed (or the row carries no version): retrying would
+          // fall back to the snapshot absolute save and silently erase the
+          // concurrent winner. Stop instead of clobbering.
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
         continue
       }
 

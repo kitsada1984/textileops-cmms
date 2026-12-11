@@ -563,6 +563,49 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(setDailyLogJob).not.toHaveBeenCalled()
   })
 
+  it('save: warns and stops without a snapshot-absolute retry when the post-conflict reread fails', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', DailyLogs: '[]' }
+    const live1 = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U1', DailyLogs: '[]' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValueOnce(live1).mockRejectedValueOnce(new Error('offline')) }
+
+    await saveDailyLog({
+      dailyLogJob: snapshot, dailyLogDetails: 'งานวันนี้', dailyLogDate: '2026-12-11',
+      dailyLogStatus: 'IN_PROGRESS', dailyLogHours: '', dailyLogTechs: [],
+      allJobs: [snapshot], saveJob, setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(), toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+      canEdit: true, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.warning).toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('delete: warns and stops without a snapshot-absolute retry when the post-conflict reread fails', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const live1 = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U1', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValueOnce(live1).mockRejectedValueOnce(new Error('offline')) }
+    const setDailyLogJob = vi.fn()
+
+    await deleteDailyLog({
+      dailyLogJob: snapshot, canDelete: true, allJobs: [snapshot], logId: 'L1',
+      saveJob, workOrderApi, setDailyLogJob, toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.warning).toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(setDailyLogJob).not.toHaveBeenCalled()
+  })
+
   it('save: falls back to the absolute save when the live read fails on an updated_at snapshot', async () => {
     const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
     const snapshot = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'STALE', DailyLogs: JSON.stringify([{ id: 'L1' }]) }

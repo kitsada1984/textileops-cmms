@@ -199,6 +199,13 @@ export async function saveDailyLog({
         const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
         liveJob = retryRead.job
         liveVersion = retryRead.liveVersion
+        if (!liveVersion) {
+          // The re-read failed (or the row carries no version): retrying would
+          // fall back to the snapshot absolute save and silently erase the
+          // concurrent winner. Stop instead of clobbering.
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
         continue
       }
 
@@ -436,6 +443,13 @@ export async function deleteDailyLog({
         const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
         liveJob = retryRead.job
         liveVersion = retryRead.liveVersion
+        if (!liveVersion) {
+          // The re-read failed (or the row carries no version): retrying would
+          // fall back to the snapshot absolute save and silently erase the
+          // concurrent winner. Stop instead of clobbering.
+          toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+          return
+        }
         continue
       }
       setDailyLogJob(payload)

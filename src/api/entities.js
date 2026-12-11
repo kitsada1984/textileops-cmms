@@ -211,7 +211,9 @@ const WORK_ORDER_UI_ONLY_FIELDS = new Set([
   'Details',
   'details',
   'IsDeleted',
+  'DailyLogs',
   'daily_logs',
+  'dailyLogs',
   '_rawRepairCommentMeta',
   '_originalComment',
   '_prevStatus',
@@ -346,6 +348,19 @@ export const WorkOrderAPI = {
   update: async (id, item) => {
     const updated = await rawWorkOrderClient.update(id, encodeWorkOrderForDb(item))
     return updated ? decodeWorkOrderFromDb(updated) : updated
+  },
+  updateCas: async (id, item, options = {}) => {
+    try {
+      const updated = await rawWorkOrderClient.updateCas(id, encodeWorkOrderForDb(item), options)
+      return updated ? decodeWorkOrderFromDb(updated) : updated
+    } catch (err) {
+      // Local-only deployments have no workorders table/columns in the live DB;
+      // fall back to the absolute update path instead of failing the write.
+      if (isMissingSchemaOrTableError(err)) {
+        return WorkOrderAPI.update(id, item)
+      }
+      throw err
+    }
   },
   rawList: async (filters = {}) => {
     return rawWorkOrderClient.list(filters)
