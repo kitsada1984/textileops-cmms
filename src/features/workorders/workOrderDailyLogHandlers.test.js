@@ -668,4 +668,57 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(saved.map((l) => l.id)).toEqual(['L2'])
     expect(toast.success).toHaveBeenCalled()
   })
+
+  it('cancels from the live job with its version and aborts on a conflict', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U1' }
+    const live = { ...snapshot, updated_at: 'U2', Technicians: 'ช่างA' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const setCancellingJobSubmitting = vi.fn()
+    const setCancelJobModalOpen = vi.fn()
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+
+    await confirmCancelJob({
+      dailyLogJob: snapshot, cancelJobReason: 'เหตุผล', allJobs: [snapshot],
+      saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
+      toast, user: { username: 'admin' }, canEdit: true, workOrderApi,
+    })
+
+    // The payload comes from the live row and the save carries its version.
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    // A conflict aborts (no blind retry): error toast, no success, modal stays open.
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(setCancelJobModalOpen).not.toHaveBeenCalled()
+    expect(setDailyLogModalOpen).not.toHaveBeenCalled()
+    expect(setDailyLogJob).not.toHaveBeenCalled()
+    expect(setCancellingJobSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
+  it('cancel: falls back to the absolute save when the live read fails', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'STALE' }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+    const setCancelJobModalOpen = vi.fn()
+
+    await confirmCancelJob({
+      dailyLogJob: snapshot, cancelJobReason: 'งานซ้ำ', allJobs: [snapshot],
+      saveJob, setCancellingJobSubmitting: vi.fn(), setCancelJobModalOpen,
+      setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(),
+      toast, user: { username: 'admin' }, canEdit: true, workOrderApi,
+    })
+
+    // A failed live read keeps the old absolute-cancel path: one save, no
+    // stale version guard, full success sequence.
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1].expectedUpdatedAt).toBeUndefined()
+    expect(saveJob.mock.calls[0][0].updated_at).not.toBe('STALE')
+    expect(toast.success).toHaveBeenCalled()
+    expect(setCancelJobModalOpen).toHaveBeenCalledWith(false)
+  })
 })

@@ -5,7 +5,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { combineDateTimeInput } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
-import { readLiveSourceJobResult } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 
 const inFlightDailyLogDeletes = new Set()
@@ -249,6 +249,7 @@ export async function confirmCancelJob({
   saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
   toast, cylinders = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  workOrderApi = null,
 }) {
   if (!dailyLogJob || !canEdit || cancellingJobSubmitting) return
   const cancelLockKey = String(dailyLogJob.id || dailyLogJob.Job_ID || dailyLogJob.WO_ID || 'unknown')
@@ -262,7 +263,18 @@ export async function confirmCancelJob({
   inFlightJobCancels.add(cancelLockKey)
   setCancellingJobSubmitting(true)
   try {
-    const currentJob = resolveDailyLogJob(allJobs, dailyLogJob)
+    // Cancel against the live row so an edit made while this modal was open is
+    // kept, and guard the write with the live version. liveVersion stays
+    // undefined unless a live row was actually read, so a failed read keeps the
+    // old absolute-save path.
+    const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+    let currentJob = snapshotJob
+    let liveVersion = undefined
+    if (workOrderApi) {
+      const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      currentJob = liveRead.job
+      liveVersion = liveRead.liveVersion
+    }
 
     const userName = user?.full_name || user?.line_display_name || user?.username || user?.Name || 'ช่างผู้ใช้งาน'
     const basePayload = buildCancelJobPayload({
@@ -279,7 +291,16 @@ export async function confirmCancelJob({
       }),
     }
 
-    await saveJob(payload)
+    try {
+      await saveJob(payload, { expectedUpdatedAt: liveVersion })
+    } catch (err) {
+      if (err?.code !== 'RECORD_CONFLICT') throw err
+      // Someone else edited the row first. Cancelling rewrites the whole record
+      // and reverse-syncs repair/PM side effects, so a blind retry could clobber
+      // the winner; abort and let the user re-run on the fresh row. The outer
+      // catch surfaces the Thai conflict message.
+      throw createWorkOrderConflictError()
+    }
 
     toast.success(
       'ยกเลิกใบสั่งงานสำเร็จ',

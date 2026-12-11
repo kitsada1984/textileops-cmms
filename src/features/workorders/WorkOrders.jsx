@@ -1308,6 +1308,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       saveJob, setCancellingJobSubmitting, setCancelJobModalOpen, setDailyLogModalOpen, setDailyLogJob,
       toast, cylinders,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      workOrderApi: WorkOrderAPI,
     })
   }
 
