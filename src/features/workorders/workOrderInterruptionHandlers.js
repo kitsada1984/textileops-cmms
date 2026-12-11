@@ -497,7 +497,8 @@ async function releaseInterruptionTargets({
   // it reports `skipped` so the caller can compensate (leave the source
   // technicians un-restored and warn the user).
   let released = false
-  let skipped = false
+  let woSkipped = false
+  let repairSkipped = false
   let reason = null
   let targetReleasedVersion = undefined
   let targetSnapshot = null
@@ -538,8 +539,11 @@ async function releaseInterruptionTargets({
             targetReleasedVersion = savedTarget?.updated_at
             targetSnapshot = targetWo
           } catch (err) {
-            skipped = true
-            reason = err?.code || 'TARGET_SAVE_FAILED'
+            woSkipped = true
+            const code = err?.code || 'TARGET_SAVE_FAILED'
+            if (reason !== 'RECORD_CONFLICT') {
+              reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
+            }
             console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
           }
           if (released) {
@@ -629,15 +633,26 @@ async function releaseInterruptionTargets({
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
           }
         } catch (rrErr) {
-          skipped = true
-          reason = rrErr?.code || 'REPAIR_RELEASE_FAILED'
+          repairSkipped = true
+          const code = rrErr?.code || 'REPAIR_RELEASE_FAILED'
+          if (reason !== 'RECORD_CONFLICT') {
+            reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : (reason || code)
+          }
           console.warn('[releaseInterruptionTargets] Target repair release skipped:', rrErr)
         }
       }
     }
   }
 
-  return { released, skipped, reason, targetReleasedVersion, targetSnapshot }
+  return {
+    released,
+    woSkipped,
+    repairSkipped,
+    skipped: woSkipped || repairSkipped,
+    reason,
+    targetReleasedVersion,
+    targetSnapshot,
+  }
 }
 
 // Build the stopped source payload from a source row. The release outcome
@@ -725,11 +740,13 @@ function isSameStoppedEntry(original, fresh, logId) {
 // stranded on neither record. CAS against the version our own release
 // produced: a target edited after the release is left alone (warn only).
 async function compensateTargetRelease({ targetSnapshot, targetReleasedVersion, saveJob }) {
-  if (!targetSnapshot || targetReleasedVersion === undefined || typeof saveJob !== 'function') return
+  if (!targetSnapshot || targetReleasedVersion === undefined || typeof saveJob !== 'function') return true
   try {
     await saveJob(targetSnapshot, { expectedUpdatedAt: targetReleasedVersion })
+    return true
   } catch (err) {
     console.warn('[stopInterruption] Compensation re-add of pulled techs failed:', err)
+    return false
   }
 }
 
@@ -858,11 +875,14 @@ export async function stopInterruption({
         // fall back to the snapshot absolute save and silently clobber the
         // concurrent winner (or resurrect a deleted source). Compensate the
         // already-released target and abort instead.
-        await compensateTargetRelease({
+        const compensated = await compensateTargetRelease({
           targetSnapshot: releaseResult.targetSnapshot,
           targetReleasedVersion: releaseResult.targetReleasedVersion,
           saveJob,
         })
+        if (!compensated) {
+          toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+        }
         throw createWorkOrderConflictError()
       }
       const freshBuilt = buildStoppedSourceJob({
@@ -889,11 +909,14 @@ export async function stopInterruption({
         if (retryErr?.code !== 'RECORD_CONFLICT') throw retryErr
         // Still conflicting: compensate the already-released target by putting
         // the pulled technicians back, then abort with the Thai conflict message.
-        await compensateTargetRelease({
+        const compensated = await compensateTargetRelease({
           targetSnapshot: releaseResult.targetSnapshot,
           targetReleasedVersion: releaseResult.targetReleasedVersion,
           saveJob,
         })
+        if (!compensated) {
+          toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+        }
         throw createWorkOrderConflictError()
       }
     }
@@ -916,12 +939,15 @@ export async function stopInterruption({
     }).catch((err) => {
       console.warn('[stopInterruption] Reverse sync warning:', err)
     })
-    const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
-    const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
-    const actionNotice = releaseResult.skipped
-      ? 'หยุดงานแทรกเรียบร้อย'
-      : (returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย')
-    toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
+    // A skipped target release did not move the pulled technicians: claiming a
+    // successful stop (back to the main clock) would imply they were handled.
+    // The warning above is the only outcome, so no success toast fires.
+    if (!releaseResult.skipped) {
+      const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
+      const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
+      const actionNotice = returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
+      toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
+    }
   } catch (err) {
     if (sourceSaved) {
       // Roll the source back through the version our own save produced, so an
