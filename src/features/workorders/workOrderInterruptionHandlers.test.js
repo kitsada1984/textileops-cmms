@@ -1823,6 +1823,61 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
   })
 
+  // Dual-target compensation version (2026-12-11b final review regression): the
+  // WO branch captures `targetReleasedVersion = savedTarget.updated_at` and
+  // `targetSnapshot = targetWo`; the repair branch must NOT overwrite that
+  // version, or a double source conflict would CAS-guard the WO compensation
+  // against the repair row's version (never matches) and strand the WO techs.
+  it('stop: on a dual-target double source conflict, compensation CAS-guards the WO snapshot with the WO version', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-both', request_no: 'RR-BOTH', status: 'WAITING_TECH', technician_name: '', updated_at: 'R1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockClear()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockResolvedValue({ action: 'none' })
+    vi.mocked(repairModule.syncWorkOrderToRepairRequest).mockClear()
+    vi.mocked(repairModule.syncWorkOrderToRepairRequest).mockResolvedValue(undefined)
+
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const relive = {
+      ...live,
+      updated_at: 'U3',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'W1' })                                      // WO release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))   // source save #1
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))   // source save #2
+      .mockResolvedValueOnce({})                                                                   // compensation
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = {
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+    }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      allJobs: [target],
+      repairRequests: [{ id: 'rr-both', request_no: 'RR-BOTH', status: 'APPROVED', technician_name: 'ช่างA' }],
+    })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // WO release (1) + source #1 (2) + source #2 retry (3) + compensation (4).
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    // Compensation must CAS against the WO version the WO branch captured, not
+    // the repair row's version, and must re-add the WO technicians.
+    expect(saveJob.mock.calls[3][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[3][1]).toEqual({ expectedUpdatedAt: 'W1' })
+    expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
   // Keep the no-logId legacy path working (regression guard): a single active
   // entry with no logId resolves a legacy target so stoppedEntry is non-null;
   // the stale-stop guard must NOT fire and must let the normal stop run.

@@ -614,14 +614,16 @@ async function releaseInterruptionTargets({
           const res = await updateRepairRequest(updateId, updatePayload, { expectedUpdatedAt: matchedReq?.updated_at })
           const savedRepair = res?.data
           const updatedRecord = savedRepair || { ...matchedReq, ...updatePayload }
-          // A successful repair-only release arms the source-conflict retry:
-          // record the release and the repair row's post-update version so a
-          // conflicting source save below is retried once instead of aborting
-          // and stranding the pulled technicians. `targetSnapshot` stays
-          // WO-scoped (null on a repair-only release), so compensation is never
-          // attempted for the repair row (accepted residual).
+          // A successful repair release arms the source-conflict retry. The
+          // released flag is unconditional; the version is only filled in when
+          // no work-order branch already captured one (repair-only release), so
+          // a dual-target release keeps the WO version the compensation CAS is
+          // guarded with — overwriting it with the repair row's version would
+          // strand the WO's technicians on neither record after a double source
+          // conflict. `targetSnapshot` stays WO-scoped (null on a repair-only
+          // release), so compensation is never attempted for the repair row.
           released = true
-          targetReleasedVersion = savedRepair?.updated_at
+          if (targetReleasedVersion === undefined) targetReleasedVersion = savedRepair?.updated_at
           const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
