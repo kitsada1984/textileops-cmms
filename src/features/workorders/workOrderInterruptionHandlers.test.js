@@ -1740,4 +1740,110 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
     expect(d.toast.success).not.toHaveBeenCalled()
   })
+
+  // Stop guard (2026-12-11b Task 5): stopping a named logId that no longer
+  // exists in the live logs must NOT perform a no-op full-row save or claim
+  // success — it reports the entry is gone and writes nothing, before any
+  // target release or source save.
+  it('stop: a stale logId absent from the live logs shows not-found and saves nothing', async () => {
+    const otherActive = {
+      id: 'I-other',
+      is_active: true,
+      end_time: null,
+      pulled_techs: ['ช่างA'],
+      target_job_id: 'T-other',
+      start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const d = deps({
+      interruptionJob: { ...job, Technicians: 'ช่าง2, ช่าง3', Interruption_Logs: [otherActive] },
+      allJobs: [{ id: 'T-other', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }],
+    })
+
+    await stopInterruption({ ...d, logId: 'I-stale', returnTechsToJob: true })
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.info).toHaveBeenCalledWith('ไม่พบรายการงานแทรก', 'รายการนี้อาจถูกลบไปแล้ว')
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+  })
+
+  // Dual-target release (2026-12-11b Task 5): an interruption started against
+  // BOTH a work-order target and a repair target must release both when it is
+  // stopped. The old `!targetJobId` gate silently skipped the repair release.
+  it('stop: releases BOTH the target WorkOrder and the repair request when an entry carries both target ids', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-both', request_no: 'RR-BOTH', status: 'WAITING_TECH', technician_name: '' },
+    })
+    const active = {
+      id: 'INT-BOTH',
+      task_name: 'ช่วยทั้งใบงานและใบแจ้งซ่อม',
+      is_active: true,
+      end_time: null,
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      target_job_id: 'wo-both',
+      target_req_id: 'rr-both',
+      start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const woTarget = { id: 'wo-both', Job_ID: 'JOB-BOTH-9', Status: 'IN_PROGRESS', Technicians: 'ช่าง1' }
+    const sourceJob = {
+      ...job,
+      Technicians: 'ช่าง2, ช่าง3',
+      Status: 'IN_PROGRESS',
+      Interruption_Logs: [active],
+    }
+    const onRepairChanged = vi.fn()
+    const d = deps({
+      interruptionJob: sourceJob,
+      allJobs: [sourceJob, woTarget],
+      repairRequests: [{ id: 'rr-both', request_no: 'RR-BOTH', status: 'APPROVED', technician_name: 'ช่าง1' }],
+      onRepairChanged,
+    })
+
+    await stopInterruption({ ...d, logId: 'INT-BOTH', returnTechsToJob: true })
+
+    // The repair release now runs even though a work-order target is also present.
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-both',
+      expect.objectContaining({ status: 'WAITING_TECH', technician_name: '' }),
+      expect.any(Object)
+    )
+    expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'update' }))
+
+    // saveJob: [0] = the WO target released, [1] = the source saved once with
+    // its technicians restored (single restore, not one per target kind).
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    expect(d.saveJob.mock.calls[0][0].id).toBe('wo-both')
+    expect(d.saveJob.mock.calls[0][0].Technicians).toBe('')
+    expect(d.saveJob.mock.calls[1][0].id).toBe('job-1')
+    expect(d.saveJob.mock.calls[1][0].Technicians).toBe('ช่าง2, ช่าง3, ช่าง1')
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  // Keep the no-logId legacy path working (regression guard): a single active
+  // entry with no logId resolves a legacy target so stoppedEntry is non-null;
+  // the stale-stop guard must NOT fire and must let the normal stop run.
+  it('stop: keeps the no-logId legacy path stopping its single active interruption', async () => {
+    const active = {
+      id: 'INT-LEGACY',
+      task_name: 'งานเดิม',
+      is_active: true,
+      end_time: null,
+      pulled_techs: ['ช่าง1'],
+      technicians: ['ช่าง1'],
+      start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const sourceJob = { ...job, Technicians: 'ช่าง2, ช่าง3', Status: 'IN_PROGRESS', Interruption_Logs: [active] }
+    const d = deps({ interruptionJob: sourceJob })
+
+    await stopInterruption({ ...d, returnTechsToJob: true })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].Interruption_Logs[0].is_active).toBe(false)
+    expect(d.toast.info).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
 })

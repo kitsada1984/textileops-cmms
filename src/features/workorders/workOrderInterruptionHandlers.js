@@ -558,7 +558,12 @@ async function releaseInterruptionTargets({
   }
 
   const targetReqId = stoppedEntry?.target_req_id
-  if (!targetJobId && targetReqId && pulledList.length > 0) {
+  // Release the repair target whenever it is present, independent of the
+  // work-order target: an interruption can be started against BOTH a work
+  // order and a repair request, and both must be released when it stops. The
+  // old `!targetJobId` gate only released the work order and stranded the
+  // technicians on the repair request.
+  if (targetReqId && pulledList.length > 0) {
     let candidates = Array.isArray(repairRequests) ? repairRequests : []
     if (candidates.length === 0 && repairRequestApi && typeof repairRequestApi.list === 'function') {
       try {
@@ -757,6 +762,18 @@ export async function stopInterruption({
     const matchedLog = logId
       ? (currentLogs.find((log) => log?.id === logId && !isStoppedInterruptionLog(log)) || null)
       : legacyTarget
+
+    // Stop guard: the caller named an entry the live row no longer carries (or
+    // the legacy resolution matched nothing). The "already stopped" return above
+    // covers an existing-but-inactive entry; reaching here with no match means
+    // it was deleted since render. `matchedLog` is the entry `buildStoppedSourceJob`
+    // turns into `stoppedEntry`, so a null here is a null stoppedEntry. Saving
+    // would be a destructive no-op full-row write and the success toast would be
+    // a lie — report the missing entry and return before any release or save.
+    if (!matchedLog) {
+      return toast.info('ไม่พบรายการงานแทรก', 'รายการนี้อาจถูกลบไปแล้ว')
+    }
+
     const pulledList = matchedLog?.pulled_techs || matchedLog?.technicians || []
     const hasTargetRelease = pulledList.length > 0
 
