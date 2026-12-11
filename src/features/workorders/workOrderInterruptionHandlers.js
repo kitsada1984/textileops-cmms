@@ -868,14 +868,26 @@ export async function deleteInterruption({
   inFlightInterruptionOps.add(lockKey)
 
   try {
-    const sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
+    // liveVersion stays undefined unless a live row was actually read, so a
+    // missing API or failed read keeps the old absolute-save path.
+    const { job: sourceJob, liveVersion } = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
     const currentLogs = getJobInterruptions(sourceJob)
     const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
     if (!logToDelete) return
     const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
     const updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
 
-    await saveJob(updatedJob)
+    // CAS the source write against the version just read: a deletion is a
+    // deliberate one-shot action, so on a conflict abort without retrying —
+    // a blind retry would erase the concurrent winner's edit. The user
+    // re-runs the delete on the freshly reloaded row (the catch below shows
+    // the Thai conflict message).
+    try {
+      await saveJob(updatedJob, { expectedUpdatedAt: liveVersion })
+    } catch (err) {
+      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
+      throw err
+    }
     setInterruptionJob(updatedJob)
     if (logToDelete?.is_active) {
       const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []

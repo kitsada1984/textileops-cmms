@@ -464,11 +464,13 @@ describe('workOrderInterruptionHandlers behavior', () => {
 
     await deleteInterruption({ ...d, logId: 'INT-9' })
 
+    // No `updated_at` on the live row → liveVersion is undefined and the save
+    // keeps the absolute path, while the payload is still built from the live row.
     expect(d.saveJob).toHaveBeenCalledWith(expect.objectContaining({
       Status: 'COMPLETED',
       Technicians: 'ช่าง1, ช่าง2',
       Interruption_Logs: [],
-    }))
+    }), { expectedUpdatedAt: undefined })
   })
 
   it('delete: no-ops when logId is missing so it cannot wipe every id-less log', async () => {
@@ -623,6 +625,22 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
     expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1V' })
     expect(d.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('deletes an interruption with the live source version and aborts on a conflict', async () => {
+    const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false }]) }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi })
+
+    await deleteInterruption({ ...d, logId: 'I1' })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    // Abort (no retry): nothing is applied locally and the success toast never fires.
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
   })
 
   it('delete: releases pulled technicians from active target Work Order', async () => {
