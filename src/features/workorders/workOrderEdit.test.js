@@ -880,6 +880,56 @@ describe('workOrderEdit CAS save paths', () => {
     expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
     warnSpy.mockRestore()
   })
+
+  it('saveEditJob: rolls a released repair back from the live row and advances the CAS token', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    // Snapshot sees only X, Y; the live row gained Z while the modal was open.
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', status: 'IN_PROGRESS', technician_name: 'X, Y' }
+    const liveRepair = { ...sourceRepair, technician_name: 'X, Y, Z', updated_at: 'R0' }
+    const targetWo = { id: 'wo-dst-rb-repair', Job_ID: 'JOB-DST-RB-REPAIR', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+
+    const saveJob = vi.fn().mockRejectedValue(conflict()) // main edit save loses the race
+    const updateRepairFn = vi.fn().mockResolvedValue({ data: { ...liveRepair, updated_at: 'R1' } })
+    const syncRepairWoFn = vi.fn().mockResolvedValue({ action: 'none' })
+    const onRepairChanged = vi.fn()
+    const repairRequestApi = { get: vi.fn().mockResolvedValue(liveRepair) }
+    const workOrderApi = { get: vi.fn().mockResolvedValue({ ...targetWo, updated_at: 'U1' }) }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['X'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        X: { isBusy: true, source: 'REPAIR', jobId: 88, jobRecord: sourceRepair },
+      },
+      allJobs: [targetWo],
+      repairRequests: [sourceRepair],
+      workOrderApi,
+      repairRequestApi,
+      updateRepairFn,
+      syncRepairWoFn,
+      onRepairChanged,
+    })
+
+    // Release (call 0) then rollback (call 1); the main save itself goes through saveJob.
+    expect(updateRepairFn).toHaveBeenCalledTimes(2)
+    const rollbackCall = updateRepairFn.mock.calls[1]
+    expect(rollbackCall[0]).toBe(88)
+    // The rollback restores the live pre-release row (keeping the concurrent Z),
+    // not the stale snapshot which only knew X, Y.
+    expect(rollbackCall[1]).toMatchObject({ technician_name: 'X, Y, Z', status: 'IN_PROGRESS' })
+    // And it advances updated_at so the CAS token does not freeze.
+    expect(rollbackCall[1].updated_at).toEqual(expect.any(String))
+    // Still CAS'd against the release's own saved version.
+    expect(rollbackCall[2]).toMatchObject({ skipNotification: true, expectedUpdatedAt: 'R1' })
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
+    warnSpy.mockRestore()
+  })
 })
 
 // CAS: the edit-transfer repair release must compute remaining technicians from
@@ -913,7 +963,8 @@ describe('workOrderEdit repair release (live + CAS)', () => {
       { expectedUpdatedAt: 'R1' }
     )
     expect(onRepairChanged).toHaveBeenCalled()
-    expect(result).toBe('R1')
+    expect(result.version).toBe('R1')
+    expect(result.liveRepair).toBe(liveRepair)
   })
 
   it('releaseSourceRepair: a RECORD_CONFLICT is warned and skipped with no absolute fallback', async () => {

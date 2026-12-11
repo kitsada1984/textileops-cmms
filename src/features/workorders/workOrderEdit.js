@@ -495,11 +495,13 @@ export async function releaseSourceRepair({
     })
   }
 
-  // Return the version our own release save produced so the caller can roll
+  // Return the version our own release save produced (so the caller can roll
   // back through a CAS instead of an absolute write that could clobber a
-  // concurrent edit in the meantime. `null` (returned above) means the release
-  // was skipped (finished live row or conflict); the caller must not roll it back.
-  return updatedRecord?.updated_at
+  // concurrent edit) along with the pre-release live row (so the rollback
+  // restores what was actually there, not the stale modal snapshot). `null`
+  // (returned above) means the release was skipped (finished live row or
+  // conflict); the caller must not roll it back.
+  return { version: updatedRecord?.updated_at, liveRepair }
 }
 
 export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, systemUsers, notifyFn, toast }) {  // Notify newly assigned technicians via LINE (Non-blocking async background)
@@ -693,7 +695,7 @@ async function releaseTransferredSources({
   await Promise.all(
     repairTransfers.map(async (tr) => {
       const { sourceRepair, pulledTechs } = tr
-      const releasedVersion = await releaseSourceRepair({
+      const result = await releaseSourceRepair({
         sourceRepair,
         pulledTechs,
         nowIso,
@@ -705,8 +707,9 @@ async function releaseTransferredSources({
       })
       // `null` means the release lost the race and was skipped (not released);
       // a skipped release must not be rolled back afterwards.
-      if (releasedVersion === null) return
-      tr.releasedVersion = releasedVersion
+      if (result === null) return
+      tr.releasedVersion = result.version
+      tr.liveSourceRepair = result.liveRepair
       succeededRepairTransfers.push(tr)
     })
   )
@@ -873,20 +876,22 @@ export async function saveEditJob({
       }
       for (const tr of releasedRepairTransfers) {
         if (tr?.sourceRepair) {
-          const origProb = tr.sourceRepair.raw_problem_description ?? tr.sourceRepair.problem_description
-          const repairTargetId = tr.sourceRepair.id ?? tr.sourceRepair._id ?? tr.sourceRepair.request_no
+          const rollbackRepair = tr.liveSourceRepair || tr.sourceRepair
+          const origProb = rollbackRepair.raw_problem_description ?? rollbackRepair.problem_description
+          const repairTargetId = rollbackRepair.id ?? rollbackRepair._id ?? rollbackRepair.request_no
           const origPatch = {
-            status: tr.sourceRepair.status,
-            technician_name: tr.sourceRepair.technician_name || '',
-            approval_notes: tr.sourceRepair.approval_notes || '',
+            status: rollbackRepair.status,
+            technician_name: rollbackRepair.technician_name || '',
+            approval_notes: rollbackRepair.approval_notes || '',
             ...(origProb !== undefined ? { problem_description: origProb } : {}),
+            updated_at: new Date().toISOString(),
           }
           await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
             skipNotification: true,
             expectedUpdatedAt: tr.releasedVersion,
           }).catch(() => {})
           if (typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: tr.sourceRepair, woSyncAction: 'none' })
+            onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
           }
         }
       }

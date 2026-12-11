@@ -198,7 +198,7 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
     status_history: nextHist,
   })
   try {
-    await runWithSchemaRetry({ problem_description: encoded }, (p) => {
+    await runWithSchemaRetry({ problem_description: encoded, updated_at: nowIso }, (p) => {
       const q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id).select()
       return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
     })
