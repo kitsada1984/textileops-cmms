@@ -9,6 +9,7 @@ import {
   buildSourceWorkOrderReleasePayload,
   mergeLiveAppendOnlyCollections,
   releaseSourceRepair,
+  toTimeInputValue,
 } from './workOrderEdit'
 import { computeCompleteDuration } from './workOrderInterruptions'
 
@@ -791,6 +792,59 @@ describe('workOrderEdit CAS save paths', () => {
     expect(saved.GrossDurationHours).toBe(expected.grossHoursDecimal)
     expect(saved.OffShiftDurationHours).toBe(expected.offShiftHoursDecimal)
     expect(saved.SundayDurationHours).toBe(expected.sundayHoursDecimal)
+  })
+
+  it('saveEditJob: completing recomputes duration when EndTime is an ISO timestamp (normalized, not zeroed)', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshotA = { id: 'A', task_name: 'งานแทรก A', is_active: true, start_time: '2026-12-11T02:00:00.000Z', end_time: null }
+    const liveB = { id: 'B', task_name: 'งานแทรก B', is_active: true, start_time: '2026-12-11T03:00:00.000Z', end_time: null }
+    // The edit modal stores EndTime as combineDateTimeInput(...).toISOString().
+    const editJob = {
+      id: 'wo-edit-comp-dur-iso',
+      Job_ID: 'JOB-EDIT-COMP-DUR-ISO',
+      Status: 'COMPLETED',
+      _prevStatus: 'IN_PROGRESS',
+      Comment: 'เสร็จสิ้น',
+      Technicians: 'ช่างA',
+      StartTimestamp: '2026-12-11T01:00:00.000Z',
+      EndDate: '2026-12-11',
+      EndTime: '2026-12-11T10:00:00.000Z',
+      Interruption_Logs: [snapshotA],
+    }
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Interruption_Logs: [snapshotA, liveB],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+
+    // Live logs preserved.
+    expect(saved.Interruption_Logs.map((l) => l.id)).toEqual(['A', 'B'])
+
+    // Recompute must use the normalized HH:mm time, not the ISO prefix,
+    // otherwise computeCompleteDuration would return zeros.
+    const expected = computeCompleteDuration(
+      { ...liveJob, Interruption_Logs: saved.Interruption_Logs },
+      saved.EndDate,
+      toTimeInputValue(saved.EndTime)
+    )
+    expect(toTimeInputValue(saved.EndTime)).toBe('17:00')
+    expect(saved.LostDurationHours).toBe(expected.lostHoursDecimal)
+    expect(saved.LostDurationHours).toBeGreaterThan(0)
+    expect(saved.Duration).toBe(expected.netHoursDecimal)
+    expect(saved.WorkingHoursDecimal).toBe(expected.netHoursDecimal)
+    expect(saved.GrossDurationHours).toBe(expected.grossHoursDecimal)
+    expect(saved.GrossDurationHours).toBeGreaterThan(0)
   })
 
   it('saveEditJob: merges a concurrent interruption & daily log from the live row instead of erasing them', async () => {

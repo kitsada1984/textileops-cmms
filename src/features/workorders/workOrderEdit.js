@@ -850,7 +850,7 @@ export async function saveEditJob({
             computeCompleteDuration(
               { ...liveJob, Interruption_Logs: liveClosed },
               payload.EndDate,
-              String(payload.EndTime).slice(0, 5)
+              toTimeInputValue(payload.EndTime)
             )
           ),
         }
