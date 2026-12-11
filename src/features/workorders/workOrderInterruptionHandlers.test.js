@@ -444,6 +444,23 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.warning).toHaveBeenCalledWith('กรุณาเลือกรายการงานแทรก', expect.any(String))
   })
 
+  // Double-stop idempotence (2026-12-11 bug-hunt): a second device still
+  // rendering an already-stopped entry as active must not rewrite its
+  // end_time/duration or append a duplicate status history — no save at all.
+  it('does not rewrite an interruption that was already stopped', async () => {
+    const live = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: 'T1', duration_minutes: 5 }]) }
+    const saveJob = vi.fn()
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({ interruptionJob: live, saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
   it('delete: re-reads the live source job so concurrent status/tech edits survive', async () => {
     const snapshot = {
       ...job,

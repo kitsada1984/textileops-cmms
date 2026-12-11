@@ -618,6 +618,13 @@ async function releaseInterruptionTargets({
   return { released, skipped }
 }
 
+// The stop-side twin of `closeActiveInterruptionsAt`: an entry counts as
+// stopped once it carries `is_active === false` or an `end_time`. Rows written
+// before the flag existed (both absent) stay open and stop normally.
+function isStoppedInterruptionLog(log) {
+  return Boolean(log) && (log.is_active === false || Boolean(log.end_time))
+}
+
 // Was `const handleStopInterruption = async (logId) => {...}`.
 export async function stopInterruption({
   interruptionJob,
@@ -659,9 +666,21 @@ export async function stopInterruption({
         'มีงานแทรกที่ยังเปิดอยู่หลายรายการ กรุณาเลือกอันที่จะหยุด'
       )
     }
+    // Idempotent per-entry stop: when the caller names an entry, the live row
+    // decides. If that entry is already stopped (another device won the race),
+    // rewriting it would stretch the duration, move end_time and duplicate the
+    // status history — report "already stopped" and save nothing instead.
+    if (logId) {
+      const namedLogs = currentLogs.filter((log) => log?.id === logId)
+      if (namedLogs.length > 0 && namedLogs.every(isStoppedInterruptionLog)) {
+        return toast.info('งานแทรกนี้ถูกหยุดไปแล้ว', 'มีอุปกรณ์อื่นหยุดงานแทรกนี้แล้ว ไม่ต้องบันทึกซ้ำ')
+      }
+    }
     const legacyTarget = !logId && activeLogs.length === 1 ? activeLogs[0] : null
     const updatedLogs = currentLogs.map((log) => {
-      const isMatch = logId ? log.id === logId : Boolean(legacyTarget && log === legacyTarget)
+      const isMatch = logId
+        ? log.id === logId && !isStoppedInterruptionLog(log)
+        : Boolean(legacyTarget && log === legacyTarget)
       if (isMatch) {
         const start = new Date(log.start_time || log.created_at)
         const diffMs = Math.max(0, now.getTime() - start.getTime())
