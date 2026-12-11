@@ -104,7 +104,7 @@ describe('Batch B — Concurrency, Rollback, Permissions & KI Integrity Regressi
     expect(lastPatch.problem_description).toContain('<!--PROD:')
   })
 
-  it('B2: interruption ops serialize per job and stopInterruption rolls back source job if target release fails', async () => {
+  it('B2: interruption ops serialize per job and stopInterruption skips (does not roll back) when target release fails', async () => {
     let resolveStart
     const baseJob = {
       id: 'wo-lock-1',
@@ -145,7 +145,9 @@ describe('Batch B — Concurrency, Rollback, Permissions & KI Integrity Regressi
     resolveStart({})
     await startPromise
 
-    // stopInterruption rollback when releaseInterruptionTargets fails
+    // stopInterruption target release is best-effort: a failing target save is
+    // skipped (never rethrown), the source is still saved once with the log
+    // stopped, and the technicians are left on the target (no double assignment).
     const activeJob = {
       id: 'wo-stop-1',
       Job_ID: 'JOB-STOP-1',
@@ -187,9 +189,19 @@ describe('Batch B — Concurrency, Rollback, Permissions & KI Integrity Regressi
       allJobs: [activeJob, targetJob],
     })
 
-    // Must have rolled back activeJob after wo-target-2 save threw
-    expect(stopSaveCalls[stopSaveCalls.length - 1]).toEqual(activeJob)
-    expect(setIntJob).toHaveBeenLastCalledWith(activeJob)
+    // The target is released first (throws → skipped), then the source is saved
+    // once with the log stopped. No source rollback happens and the source
+    // technician list stays empty (the tech stays on the target).
+    expect(stopSaveCalls.map((c) => c.id)).toEqual(['wo-target-2', 'wo-stop-1'])
+    const sourceSave = stopSaveCalls[1]
+    expect(sourceSave.Technicians).toBe('')
+    expect(sourceSave.Interruption_Logs[0].is_active).toBe(false)
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(setIntJob).toHaveBeenLastCalledWith(sourceSave)
   })
 
   it('B3: buildKiHistoryIndex excludes CANCELLED work orders so typos do not poison KI history', () => {

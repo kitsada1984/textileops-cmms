@@ -492,10 +492,13 @@ async function releaseInterruptionTargets({
   onRepairChanged = null,
   workOrderApi = null,
 }) {
-  // Track whether a target Work Order was released, and whether that release
-  // was skipped because the target was concurrently edited (CAS conflict).
+  // Releasing a target is best-effort: a concurrent edit (CAS conflict) or any
+  // other failure must never throw and fail the caller's stop/delete. Instead
+  // it reports `skipped` so the caller can compensate (leave the source
+  // technicians un-restored and warn the user).
   let released = false
   let skipped = false
+  let reason = null
   const targetJobId = stoppedEntry?.target_job_id
   if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0 && typeof saveJob === 'function') {
     const targetSnapshot = allJobs.find(
@@ -527,27 +530,24 @@ async function releaseInterruptionTargets({
             Technicians: remainingTargetTechs.join(', '),
             ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
           }
-          // Best-effort CAS against the freshly-read target version: a target
-          // edited elsewhere since the read is left alone with a warning —
-          // releasing a stale target must never fail the user's stop.
           try {
             await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
             released = true
           } catch (err) {
-            if (err?.code === 'RECORD_CONFLICT') {
-              console.warn('[releaseInterruptionTargets] Target job edited elsewhere; release skipped:', err)
-              return { released: false, skipped: true }
-            }
-            throw err
+            skipped = true
+            reason = err?.code || 'TARGET_SAVE_FAILED'
+            console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
           }
-          syncWorkOrderToRepairRequest(updatedTargetWo, {
-            repairRequests,
-            repairsLoaded,
-            repairRequestApi,
-            onRepairChanged,
-          }).catch((err) => {
-            console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
-          })
+          if (released) {
+            syncWorkOrderToRepairRequest(updatedTargetWo, {
+              repairRequests,
+              repairsLoaded,
+              repairRequestApi,
+              onRepairChanged,
+            }).catch((err) => {
+              console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
+            })
+          }
         }
       }
     }
@@ -602,20 +602,22 @@ async function releaseInterruptionTargets({
           })
         }
         try {
-          const res = await updateRepairRequest(updateId, updatePayload)
+          const res = await updateRepairRequest(updateId, updatePayload, { expectedUpdatedAt: matchedReq?.updated_at })
           const updatedRecord = res?.data || { ...matchedReq, ...updatePayload }
           const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
           }
         } catch (rrErr) {
-          console.warn('[releaseInterruptionTargets] Target repair release warning:', rrErr)
+          skipped = true
+          reason = rrErr?.code || 'REPAIR_RELEASE_FAILED'
+          console.warn('[releaseInterruptionTargets] Target repair release skipped:', rrErr)
         }
       }
     }
   }
 
-  return { released, skipped }
+  return { released, skipped, reason }
 }
 
 // The stop-side twin of `closeActiveInterruptionsAt`: an entry counts as
@@ -700,10 +702,32 @@ export async function stopInterruption({
       return log
     })
 
+    // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
+    const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
+
+    // Release the target FIRST when we are returning the pulled technicians: a
+    // skipped release (concurrent edit) must not also restore them back onto
+    // the source, or the same technicians would end up double-assigned.
+    let releaseResult = { released: false, skipped: false, reason: null }
+    if (returnTechsToJob && pulledList.length > 0) {
+      releaseResult = await releaseInterruptionTargets({
+        stoppedEntry,
+        pulledList,
+        nowIso,
+        allJobs,
+        saveJob,
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+        workOrderApi,
+      })
+    }
+
     let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
 
     // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
-    if (returnTechsToJob && stoppedEntry?.pulled_techs?.length) {
+    if (returnTechsToJob && !releaseResult.skipped && stoppedEntry?.pulled_techs?.length) {
       const currentTechs = parseJobTechnicians(sourceJob)
       const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
       const nextStatus = resolveAutoWaitingStatus({
@@ -721,10 +745,16 @@ export async function stopInterruption({
         Technicians: restoredTechs.join(', '),
         ...(sourceJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
       }
+    } else if (returnTechsToJob && releaseResult.skipped) {
+      // The target release was skipped: technicians stay on the target. Keep the
+      // source technicians/status as-is, but flip to WAITING_TECH when none remain.
+      if (parseJobTechnicians(sourceJob).length === 0) {
+        updatedJob = { ...updatedJob, Status: 'WAITING_TECH' }
+      }
     }
 
     // CAS the source write against the version just read: a concurrent edit
-    // lands first and this stop aborts before any target release runs.
+    // lands first and this stop aborts.
     try {
       savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
     } catch (err) {
@@ -734,21 +764,7 @@ export async function stopInterruption({
     sourceSaved = true
     setInterruptionJob(updatedJob)
 
-    // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
-    const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
-    const releaseResult = await releaseInterruptionTargets({
-      stoppedEntry,
-      pulledList,
-      nowIso,
-      allJobs,
-      saveJob,
-      repairRequests,
-      repairsLoaded,
-      repairRequestApi,
-      onRepairChanged,
-      workOrderApi,
-    })
-    if (releaseResult?.skipped) {
+    if (releaseResult.skipped) {
       toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
     }
 
@@ -762,7 +778,9 @@ export async function stopInterruption({
     })
     const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
     const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
-    const actionNotice = returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
+    const actionNotice = returnTechsToJob
+      ? (releaseResult.skipped ? 'หยุดงานแทรกเรียบร้อย' : 'ช่างกลับมาทำงานต่อเรียบร้อย')
+      : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
     if (sourceSaved) {

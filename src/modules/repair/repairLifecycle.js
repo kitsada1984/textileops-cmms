@@ -342,7 +342,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
  * @returns {Promise<{ ok: boolean, data: object }>}
  */
 export async function updateRepairRequest(id, updatePayload, options = {}) {
-  const { skipNotification = false, expectedStatus = updatePayload?.__expectedStatus || null } = options
+  const { skipNotification = false, expectedStatus = updatePayload?.__expectedStatus || null, expectedUpdatedAt = null } = options
   const cleanPayload = sanitizeRepairRequestPayload(updatePayload)
   delete cleanPayload.id
 
@@ -352,11 +352,15 @@ export async function updateRepairRequest(id, updatePayload, options = {}) {
   const { data: updatedData } = await runWithSchemaRetry(cleanPayload, (p) => {
     let q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id)
     if (expectedStatus) q = q.eq('status', expectedStatus)
+    if (expectedUpdatedAt) q = q.eq('updated_at', expectedUpdatedAt)
     q = q.select()
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
   if (!updatedData) {
+    if (expectedUpdatedAt) {
+      throw Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    }
     throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
   }
 

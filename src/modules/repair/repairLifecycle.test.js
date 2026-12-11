@@ -705,3 +705,39 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     })
   })
 });
+
+describe('updateRepairRequest optimistic concurrency (expectedUpdatedAt)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.setItem('textileops_db_provider', 'supabase')
+    sessionStorage.setItem('textileops_db_provider', 'supabase')
+  })
+
+  it('adds an updated_at filter when expectedUpdatedAt is supplied', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({ data: { id: 802, status: 'IN_PROGRESS' }, error: null })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const mockUpdatedAtEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockIdEq = vi.fn().mockReturnValue({ eq: mockUpdatedAtEq })
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockIdEq })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    await updateRepairRequest(802, { status: 'IN_PROGRESS' }, { expectedUpdatedAt: 'V1' })
+
+    expect(mockUpdate).toHaveBeenCalled()
+    expect(mockIdEq).toHaveBeenCalledWith('id', 802)
+    expect(mockUpdatedAtEq).toHaveBeenCalledWith('updated_at', 'V1')
+  })
+
+  it('throws a RECORD_CONFLICT error when expectedUpdatedAt is supplied and 0 rows match', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const mockUpdatedAtEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockIdEq = vi.fn().mockReturnValue({ eq: mockUpdatedAtEq })
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockIdEq })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    await expect(
+      updateRepairRequest(802, { status: 'IN_PROGRESS' }, { expectedUpdatedAt: 'V1' })
+    ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
+  })
+});
