@@ -499,9 +499,11 @@ async function releaseInterruptionTargets({
   let released = false
   let skipped = false
   let reason = null
+  let targetReleasedVersion = undefined
+  let targetSnapshot = null
   const targetJobId = stoppedEntry?.target_job_id
   if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0 && typeof saveJob === 'function') {
-    const targetSnapshot = allJobs.find(
+    const snapshotTarget = allJobs.find(
       (j) =>
         j &&
         (String(j.id ?? '') === String(targetJobId) ||
@@ -509,8 +511,8 @@ async function releaseInterruptionTargets({
           String(j['Job ID'] || '') === String(targetJobId) ||
           String(j.WO_ID || '') === String(targetJobId))
     )
-    if (targetSnapshot) {
-      const targetWo = await readLiveTargetJob({ targetJob: targetSnapshot, workOrderApi })
+    if (snapshotTarget) {
+      const targetWo = await readLiveTargetJob({ targetJob: snapshotTarget, workOrderApi })
       if (targetWo && !isFinishedStatusValue(targetWo.Status || targetWo.status)) {
         const targetTechs = parseJobTechnicians(targetWo)
         const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
@@ -531,8 +533,10 @@ async function releaseInterruptionTargets({
             ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
           }
           try {
-            await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
+            const savedTarget = await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
             released = true
+            targetReleasedVersion = savedTarget?.updated_at
+            targetSnapshot = targetWo
           } catch (err) {
             skipped = true
             reason = err?.code || 'TARGET_SAVE_FAILED'
@@ -617,7 +621,83 @@ async function releaseInterruptionTargets({
     }
   }
 
-  return { released, skipped, reason }
+  return { released, skipped, reason, targetReleasedVersion, targetSnapshot }
+}
+
+// Build the stopped source payload from a source row. The release outcome
+// (`releaseSkipped`) is already known: it decides both `returned_to_pool` and
+// whether the pulled technicians are restored onto the source.
+function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkipped, now, nowIso }) {
+  const currentLogs = getJobInterruptions(sourceJob)
+  const activeLogs = currentLogs.filter((log) => log?.is_active && !log?.end_time)
+  const legacyTarget = !logId && activeLogs.length === 1 ? activeLogs[0] : null
+  let stoppedEntry = null
+  const updatedLogs = currentLogs.map((log) => {
+    const isMatch = logId
+      ? log.id === logId && !isStoppedInterruptionLog(log)
+      : Boolean(legacyTarget && log === legacyTarget)
+    if (isMatch) {
+      const start = new Date(log.start_time || log.created_at)
+      const diffMs = Math.max(0, now.getTime() - start.getTime())
+      const duration_minutes = Math.floor(diffMs / (1000 * 60))
+      const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
+      stoppedEntry = {
+        ...log,
+        end_time: nowIso,
+        resumed_at: nowIso,
+        duration_minutes,
+        duration_hours,
+        returned_to_pool: !returnTechsToJob && !releaseSkipped,
+        is_active: false,
+      }
+      return stoppedEntry
+    }
+    return log
+  })
+
+  let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
+
+  // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
+  if (returnTechsToJob && !releaseSkipped && stoppedEntry?.pulled_techs?.length) {
+    const currentTechs = parseJobTechnicians(sourceJob)
+    const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
+    const nextStatus = resolveAutoWaitingStatus({
+      currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
+      technicians: restoredTechs,
+    })
+    const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextStatus, {
+      nowIso,
+      techNames: restoredTechs,
+    })
+    updatedJob = {
+      ...updatedJob,
+      Status: nextStatus,
+      StatusHistory: nextHistory,
+      Technicians: restoredTechs.join(', '),
+      ...(sourceJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
+    }
+  } else if (returnTechsToJob && releaseSkipped) {
+    // The target release was skipped: technicians stay on the target. Keep the
+    // source technicians/status as-is, but flip to WAITING_TECH when none remain.
+    if (parseJobTechnicians(sourceJob).length === 0) {
+      updatedJob = { ...updatedJob, Status: 'WAITING_TECH' }
+    }
+  }
+
+  return { updatedJob, stoppedEntry }
+}
+
+// After a successful work-order target release whose source save kept
+// conflicting, put the pulled technicians back on the target so they are not
+// stranded on neither record. CAS against the version our own release
+// produced: a target edited after the release is left alone (warn only).
+async function compensateTargetRelease({ targetSnapshot, targetReleasedVersion, saveJob }) {
+  if (!targetSnapshot || targetReleasedVersion === undefined || typeof saveJob !== 'function') return
+  try {
+    await saveJob(targetSnapshot, { expectedUpdatedAt: targetReleasedVersion })
+  } catch (err) {
+    console.warn('[stopInterruption] Compensation re-add of pulled techs failed:', err)
+  }
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
@@ -652,7 +732,6 @@ export async function stopInterruption({
     const currentLogs = getJobInterruptions(sourceJob)
     const now = new Date()
     const nowIso = now.toISOString()
-    let stoppedEntry = null
 
     const activeLogs = currentLogs.filter((log) => log?.is_active && !log?.end_time)
     if (!logId && activeLogs.length > 1) {
@@ -672,42 +751,25 @@ export async function stopInterruption({
       }
     }
     const legacyTarget = !logId && activeLogs.length === 1 ? activeLogs[0] : null
-    const updatedLogs = currentLogs.map((log) => {
-      const isMatch = logId
-        ? log.id === logId && !isStoppedInterruptionLog(log)
-        : Boolean(legacyTarget && log === legacyTarget)
-      if (isMatch) {
-        const start = new Date(log.start_time || log.created_at)
-        const diffMs = Math.max(0, now.getTime() - start.getTime())
-        const duration_minutes = Math.floor(diffMs / (1000 * 60))
-        const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
-        stoppedEntry = {
-          ...log,
-          end_time: nowIso,
-          resumed_at: nowIso,
-          duration_minutes,
-          duration_hours,
-          returned_to_pool: !returnTechsToJob,
-          is_active: false,
-        }
-        return stoppedEntry
-      }
-      return log
-    })
 
-    // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
-    const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
+    // Identify the entry about to stop so its target can be released FIRST
+    // (on both return paths) before the source is saved.
+    const matchedLog = logId
+      ? (currentLogs.find((log) => log?.id === logId && !isStoppedInterruptionLog(log)) || null)
+      : legacyTarget
+    const pulledList = matchedLog?.pulled_techs || matchedLog?.technicians || []
     const hasTargetRelease = pulledList.length > 0
 
-    let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
-    let releaseResult = { released: false, skipped: false, reason: null }
+    let releaseResult = { released: false, skipped: false, reason: null, targetReleasedVersion: undefined, targetSnapshot: null }
 
-    // When returning the technicians to the source, release the target FIRST: a
-    // skipped release (concurrent edit) must not also restore them back onto
-    // the source, or the same technicians would end up double-assigned.
-    if (returnTechsToJob && hasTargetRelease) {
+    // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start.
+    // Release the target BEFORE the source save on both return paths: a skipped
+    // release (concurrent edit) must never also restore them back onto the
+    // source, or the same technicians would end up double-assigned; on the pool
+    // path it also means the entry cannot claim returned_to_pool.
+    if (hasTargetRelease) {
       releaseResult = await releaseInterruptionTargets({
-        stoppedEntry,
+        stoppedEntry: matchedLog,
         pulledList,
         nowIso,
         allJobs,
@@ -720,65 +782,65 @@ export async function stopInterruption({
       })
     }
 
-    // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
-    if (returnTechsToJob && !releaseResult.skipped && stoppedEntry?.pulled_techs?.length) {
-      const currentTechs = parseJobTechnicians(sourceJob)
-      const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
-      const nextStatus = resolveAutoWaitingStatus({
-        currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
-        technicians: restoredTechs,
-      })
-      const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextStatus, {
-        nowIso,
-        techNames: restoredTechs,
-      })
-      updatedJob = {
-        ...updatedJob,
-        Status: nextStatus,
-        StatusHistory: nextHistory,
-        Technicians: restoredTechs.join(', '),
-        ...(sourceJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
-      }
-    } else if (returnTechsToJob && releaseResult.skipped) {
-      // The target release was skipped: technicians stay on the target. Keep the
-      // source technicians/status as-is, but flip to WAITING_TECH when none remain.
-      if (parseJobTechnicians(sourceJob).length === 0) {
-        updatedJob = { ...updatedJob, Status: 'WAITING_TECH' }
-      }
-    }
+    const built = buildStoppedSourceJob({
+      sourceJob,
+      logId,
+      returnTechsToJob,
+      releaseSkipped: releaseResult.skipped,
+      now,
+      nowIso,
+    })
+    let updatedJob = built.updatedJob
+    const stoppedEntry = built.stoppedEntry
 
-    // CAS the source write against the version just read: a concurrent edit
-    // lands first and this stop aborts.
+    // CAS the source write against the version just read. A concurrent edit
+    // after a successful work-order target release is retried once from the
+    // fresh row before compensating; otherwise it aborts instead of silently
+    // overwriting the concurrent winner.
+    const releasedForThisStop = releaseResult.released && releaseResult.targetReleasedVersion !== undefined
+    let sourceSaveSucceeded = false
     try {
       savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
+      sourceSaveSucceeded = true
     } catch (err) {
-      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
-      throw err
+      if (err?.code !== 'RECORD_CONFLICT') throw err
+      if (!releasedForThisStop) throw createWorkOrderConflictError()
+      // The target was released but the source save conflicted: re-read the
+      // source and retry once, rebuilding the payload from the fresh logs.
+      const freshRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+      const freshBuilt = buildStoppedSourceJob({
+        sourceJob: freshRead.job,
+        logId,
+        returnTechsToJob,
+        releaseSkipped: releaseResult.skipped,
+        now,
+        nowIso,
+      })
+      try {
+        savedSource = await saveJob(freshBuilt.updatedJob, { expectedUpdatedAt: freshRead.liveVersion })
+        sourceSaveSucceeded = true
+        updatedJob = freshBuilt.updatedJob
+      } catch (retryErr) {
+        if (retryErr?.code !== 'RECORD_CONFLICT') throw retryErr
+        // Still conflicting: compensate the already-released target by putting
+        // the pulled technicians back, then abort with the Thai conflict message.
+        await compensateTargetRelease({
+          targetSnapshot: releaseResult.targetSnapshot,
+          targetReleasedVersion: releaseResult.targetReleasedVersion,
+          saveJob,
+        })
+        throw createWorkOrderConflictError()
+      }
     }
-    sourceSaved = true
+    sourceSaved = sourceSaveSucceeded
     setInterruptionJob(updatedJob)
 
-    // On the pool path (returnTechsToJob false) keep the pre-change ordering:
-    // the source is saved first and the target is released afterwards. The
-    // target must still be released so the pulled technicians do not stay
-    // double-assigned on the target.
-    if (!returnTechsToJob && hasTargetRelease) {
-      releaseResult = await releaseInterruptionTargets({
-        stoppedEntry,
-        pulledList,
-        nowIso,
-        allJobs,
-        saveJob,
-        repairRequests,
-        repairsLoaded,
-        repairRequestApi,
-        onRepairChanged,
-        workOrderApi,
-      })
-    }
-
     if (releaseResult.skipped) {
-      toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+      if (releaseResult.reason === 'RECORD_CONFLICT') {
+        toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+      } else {
+        toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+      }
     }
 
     syncWorkOrderToRepairRequest(updatedJob, {
@@ -972,7 +1034,11 @@ export async function deleteInterruption({
       })
       if (releaseResult?.skipped) {
         targetReleaseSkipped = true
-        toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+        if (releaseResult.reason === 'RECORD_CONFLICT') {
+          toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+        } else {
+          toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+        }
       }
     }
     // When the target release was skipped, do not claim the technicians were

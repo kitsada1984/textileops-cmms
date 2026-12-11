@@ -197,8 +197,8 @@ describe('Batch B — Concurrency, Rollback, Permissions & KI Integrity Regressi
     expect(sourceSave.Technicians).toBe('')
     expect(sourceSave.Interruption_Logs[0].is_active).toBe(false)
     expect(toast.warning).toHaveBeenCalledWith(
-      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
-      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+      'บันทึกงานเป้าหมายไม่สำเร็จ',
+      'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่'
     )
     expect(toast.error).not.toHaveBeenCalled()
     expect(setIntJob).toHaveBeenLastCalledWith(sourceSave)
