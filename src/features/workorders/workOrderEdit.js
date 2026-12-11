@@ -10,6 +10,7 @@ import {
   parseStatusHistory,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  isFinishedStatusValue,
 } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
@@ -414,6 +415,12 @@ export async function releaseSourceRepair({
     }
   }
 
+  // Another device may have completed/cancelled the repair while this edit was
+  // open. Releasing now would compute IN_PROGRESS and CAS-write it against the
+  // fresh version, silently reopening a finished request. Skip the release the
+  // same way the conflict path does so the caller never rolls it back.
+  if (isFinishedStatusValue(liveRepair.status || liveRepair.Status)) return null
+
   const prevTechs = parseAssignedTechList(liveRepair.technician_name || liveRepair.technician || '')
   const pulledSet = new Set(parseAssignedTechList(pulledTechs))
   const remainingTechs = prevTechs.filter((t) => !pulledSet.has(t))
@@ -491,7 +498,7 @@ export async function releaseSourceRepair({
   // Return the version our own release save produced so the caller can roll
   // back through a CAS instead of an absolute write that could clobber a
   // concurrent edit in the meantime. `null` (returned above) means the release
-  // was skipped due to a conflict; the caller must not roll it back.
+  // was skipped (finished live row or conflict); the caller must not roll it back.
   return updatedRecord?.updated_at
 }
 

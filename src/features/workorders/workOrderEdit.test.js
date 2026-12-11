@@ -946,4 +946,36 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     expect(warnSpy).toHaveBeenCalled()
     warnSpy.mockRestore()
   })
+
+  it('releaseSourceRepair: skips the release when the live repair was finished by another device', async () => {
+    // The snapshot still says APPROVED (a repair transfer is planned), but the
+    // live row shows another device completed the repair in the meantime. The
+    // release must never reopen it by writing IN_PROGRESS against the fresh version.
+    const sourceRepair = { id: 90, request_no: 'RR202611-090', status: 'APPROVED', technician_name: 'ช่างX, ช่างY' }
+    const liveRepair = { ...sourceRepair, status: 'COMPLETED', technician_name: 'ช่างX, ช่างY', updated_at: 'R1' }
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValue(liveRepair),
+      update: vi.fn(),
+    }
+    const updateRepairFn = vi.fn()
+    const onRepairChanged = vi.fn()
+
+    const result = await releaseSourceRepair({
+      sourceRepair,
+      pulledTechs: ['ช่างX'],
+      nowIso: '2026-12-11T10:00:00.000Z',
+      repairRequestApi,
+      workOrderApi: null,
+      onRepairChanged,
+      updateRepairFn,
+    })
+
+    expect(repairRequestApi.get).toHaveBeenCalledWith(90)
+    // No patch is computed or written against the finished request.
+    expect(updateRepairFn).not.toHaveBeenCalled()
+    expect(repairRequestApi.update).not.toHaveBeenCalled()
+    expect(onRepairChanged).not.toHaveBeenCalled()
+    // null tells the caller the release was skipped (same contract as the conflict path).
+    expect(result).toBeNull()
+  })
 })
