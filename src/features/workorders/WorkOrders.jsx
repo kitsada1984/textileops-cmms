@@ -18,6 +18,7 @@ import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseC
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
 import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
@@ -988,9 +989,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           resolveAndGo()
         }
 
-        let targetJob = null
+        let snapshotJob = null
         if (targetJobId) {
-          targetJob = allJobs.find(
+          snapshotJob = allJobs.find(
             (j) =>
               String(j.id) === String(targetJobId) ||
               String(j.Job_ID) === String(targetJobId) ||
@@ -999,49 +1000,63 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           )
         }
 
-        if (targetJob) {
-          const logs = getJobInterruptions(targetJob)
-          const logIdx = logs.findIndex((l) => String(l.id) === String(targetLogId))
+        if (snapshotJob) {
+          // Re-read the live row before writing so an interruption added (or
+          // accepted) by a concurrent edit after the render snapshot is not
+          // clobbered, and CAS the save against the live updated_at. A failed
+          // live read keeps liveVersion undefined → absolute write as before.
+          const acceptFromLive = async () => {
+            const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi: WorkOrderAPI })
+            const targetJob = liveRead.job
+            const logs = getJobInterruptions(targetJob)
+            const logIdx = logs.findIndex((l) => String(l.id) === String(targetLogId))
 
-          if (logIdx !== -1) {
+            if (logIdx === -1) {
+              routeAfterAccept(null)
+              return
+            }
+
             const log = logs[logIdx]
             const alreadyAccepted =
               (techName && log.accepted_techs?.includes(techName)) ||
               (log.status === 'ACCEPTED' && !techName)
 
-            if (!alreadyAccepted) {
-              const nowStr = new Date().toISOString()
-              const updatedAcceptedTechs = Array.from(
-                new Set([...(log.accepted_techs || []), techName].filter(Boolean))
-              )
-              const updatedLog = {
-                ...log,
-                status: 'ACCEPTED',
-                accepted_at: log.accepted_at || nowStr,
-                accepted_by: log.accepted_by || techName || user?.full_name || 'ช่างเทคนิค',
-                accepted_techs: updatedAcceptedTechs,
-              }
-
-              const updatedLogs = [...logs]
-              updatedLogs[logIdx] = updatedLog
-              const updatedJob = { ...targetJob, Interruption_Logs: updatedLogs }
-
-              saveJob(updatedJob)
-                .then(() => {
-                  toast.success('⚡ รับงานแทรกสำเร็จ', `${log.task_name} (เครื่อง ${targetJob.MC || '-'})`)
-                  routeAfterAccept(updatedLog)
-                })
-                .catch((err) => {
-                  toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err.message)
-                  routeAfterAccept(log)
-                })
-            } else {
+            if (alreadyAccepted) {
               toast.info('คุณได้รับงานแทรกนี้ไปแล้ว', log.task_name)
               routeAfterAccept(log)
+              return
             }
-          } else {
-            routeAfterAccept(null)
+
+            const nowStr = new Date().toISOString()
+            const updatedAcceptedTechs = Array.from(
+              new Set([...(log.accepted_techs || []), techName].filter(Boolean))
+            )
+            const updatedLog = {
+              ...log,
+              status: 'ACCEPTED',
+              accepted_at: log.accepted_at || nowStr,
+              accepted_by: log.accepted_by || techName || user?.full_name || 'ช่างเทคนิค',
+              accepted_techs: updatedAcceptedTechs,
+            }
+
+            const updatedLogs = [...logs]
+            updatedLogs[logIdx] = updatedLog
+            const updatedJob = { ...targetJob, Interruption_Logs: updatedLogs }
+
+            try {
+              await saveJob(updatedJob, { expectedUpdatedAt: liveRead.liveVersion })
+              toast.success('⚡ รับงานแทรกสำเร็จ', `${log.task_name} (เครื่อง ${targetJob.MC || '-'})`)
+              routeAfterAccept(updatedLog)
+            } catch (err) {
+              if (err?.code === 'RECORD_CONFLICT') {
+                toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', createWorkOrderConflictError().message)
+              } else {
+                toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err.message)
+              }
+              routeAfterAccept(log)
+            }
           }
+          acceptFromLive()
         } else {
           routeAfterAccept(null)
         }
