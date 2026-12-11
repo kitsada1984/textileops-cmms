@@ -113,6 +113,25 @@ function syncEditedDateFields(editJob) {
   return patch
 }
 
+// The duration/text fields written to a completed work order, extracted from a
+// `computeCompleteDuration` result. Shared between the modal payload builder and
+// the live-log recompute so both write the exact same shape.
+export function buildCompletionDurationFields(d) {
+  return {
+    Duration: d.netHoursDecimal,
+    WorkingHoursDecimal: d.netHoursDecimal,
+    WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
+    GrossDurationHours: d.grossHoursDecimal,
+    GrossDurationText: d.grossDurationText,
+    OffShiftDurationHours: d.offShiftHoursDecimal,
+    OffShiftDurationText: d.offShiftDurationText,
+    SundayDurationHours: d.sundayHoursDecimal,
+    SundayDurationText: d.sundayDurationText,
+    LostDurationHours: d.lostHoursDecimal,
+    LostDurationText: d.lostDurationText,
+  }
+}
+
 export function buildEditJobPayload(editJob, editTechs, user) {
   const detailVal = editJob.Comment || editJob.Details || ''
   const validTechs = parseAssignedTechList(editTechs)
@@ -178,19 +197,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
       ...(needsEndStamp || needsEndTimeStamp ? { EndTime: formattedEndTime } : {}),
       ...(needsEndStamp || needsEndIsoStamp ? { EndTimestamp: effectiveEndIso, DateEnd: effectiveEndIso } : {}),
       ...(needsCompletedByStamp ? { CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข' } : {}),
-      ...(d ? {
-        Duration: d.netHoursDecimal,
-        WorkingHoursDecimal: d.netHoursDecimal,
-        WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
-        GrossDurationHours: d.grossHoursDecimal,
-        GrossDurationText: d.grossDurationText,
-        OffShiftDurationHours: d.offShiftHoursDecimal,
-        OffShiftDurationText: d.offShiftDurationText,
-        SundayDurationHours: d.sundayHoursDecimal,
-        SundayDurationText: d.sundayDurationText,
-        LostDurationHours: d.lostHoursDecimal,
-        LostDurationText: d.lostDurationText,
-      } : {}),
+      ...(d ? buildCompletionDurationFields(d) : {}),
     }
   } else if (editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd || editJob.WorkingDurationText || editJob.WorkingHoursDecimal) {
     // Reopening from COMPLETED back to active clears stale completion timestamps and cached duration stats
@@ -825,12 +832,28 @@ export async function saveEditJob({
     // log list (which may have gained a concurrently-added entry since the
     // modal opened), not the stale snapshot captured above.
     if (isCompleted) {
-      payload = {
-        ...payload,
-        Interruption_Logs: closeActiveInterruptionsAt(
-          getJobInterruptions(liveJob),
-          payload.EndTimestamp || new Date().toISOString()
-        ),
+      const snapshotLogs = getJobInterruptions(editJob)
+      const liveLogs = getJobInterruptions(liveJob)
+      const liveClosed = closeActiveInterruptionsAt(
+        liveLogs,
+        payload.EndTimestamp || new Date().toISOString()
+      )
+      payload = { ...payload, Interruption_Logs: liveClosed }
+      // The duration fields were computed from the modal-open snapshot logs.
+      // When a concurrent entry landed on the live row, recompute those fields
+      // from the (now closed) live list so Duration/LostDurationHours/etc.
+      // account for the full downtime instead of the stale snapshot.
+      if (JSON.stringify(snapshotLogs) !== JSON.stringify(liveLogs)) {
+        payload = {
+          ...payload,
+          ...buildCompletionDurationFields(
+            computeCompleteDuration(
+              { ...liveJob, Interruption_Logs: liveClosed },
+              payload.EndDate,
+              String(payload.EndTime).slice(0, 5)
+            )
+          ),
+        }
       }
     }
     try {
