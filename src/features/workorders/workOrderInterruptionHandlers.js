@@ -900,7 +900,18 @@ export async function stopInterruption({
       // Our own successful target release, though, still has to be compensated
       // first or the pulled technicians end up on neither record.
       if (!isSameStoppedEntry(matchedLog, freshBuilt.stoppedEntry, logId)) {
-        if (releasedForThisStop) {
+        if (releaseResult.skipped) {
+          // A partially released target (one leg released, another skipped) must
+          // NOT be compensated: re-adding the pulled techs to the released WO
+          // snapshot while the un-released leg still holds them would
+          // double-assign them onto two records. Warn with the reason instead of
+          // hiding the failed release behind the info-only "already stopped" toast.
+          if (releaseResult.reason === 'RECORD_CONFLICT') {
+            toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+          } else {
+            toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+          }
+        } else if (releasedForThisStop) {
           const compensated = await compensateTargetRelease({
             targetSnapshot: releaseResult.targetSnapshot,
             targetReleasedVersion: releaseResult.targetReleasedVersion,
@@ -920,13 +931,18 @@ export async function stopInterruption({
         if (retryErr?.code !== 'RECORD_CONFLICT') throw retryErr
         // Still conflicting: compensate the already-released target by putting
         // the pulled technicians back, then abort with the Thai conflict message.
-        const compensated = await compensateTargetRelease({
-          targetSnapshot: releaseResult.targetSnapshot,
-          targetReleasedVersion: releaseResult.targetReleasedVersion,
-          saveJob,
-        })
-        if (!compensated) {
-          toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+        // A partially released target (skipped) must not be compensated — the
+        // un-released leg still holds the techs, so re-adding them to the
+        // released WO snapshot would double-assign them.
+        if (releasedForThisStop && !releaseResult.skipped) {
+          const compensated = await compensateTargetRelease({
+            targetSnapshot: releaseResult.targetSnapshot,
+            targetReleasedVersion: releaseResult.targetReleasedVersion,
+            saveJob,
+          })
+          if (!compensated) {
+            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+          }
         }
         throw createWorkOrderConflictError()
       }
