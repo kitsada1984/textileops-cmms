@@ -16,6 +16,7 @@ import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
@@ -605,8 +606,20 @@ async function releaseTransferredSources({
   await Promise.all(
     workOrderTransfers.map(async (tr) => {
       const { sourceJob, pulledTechs } = tr
-      const updatedSourceJob = buildSourceWorkOrderReleasePayload(sourceJob, pulledTechs, { nowIso, updatedBy })
-      await saveJob(updatedSourceJob)
+      // Release from the live row and CAS against its version so a concurrent
+      // edit is not silently replaced by the stale render snapshot. A failed
+      // live read keeps the old snapshot/absolute path (liveVersion undefined).
+      const { job: liveSourceJob, liveVersion } = await readLiveSourceJobResult({ job: sourceJob, workOrderApi })
+      const updatedSourceJob = buildSourceWorkOrderReleasePayload(liveSourceJob, pulledTechs, { nowIso, updatedBy })
+      try {
+        await saveJob(updatedSourceJob, { expectedUpdatedAt: liveVersion })
+      } catch (err) {
+        // Best-effort compensation: losing the race skips this source release
+        // (warn and continue) instead of failing the whole edit save.
+        if (err?.code !== 'RECORD_CONFLICT') throw err
+        console.warn('[WorkOrders] Released source work order skipped (edited elsewhere):', err)
+        return
+      }
       succeededWoTransfers.push(tr)
 
       if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
@@ -717,7 +730,18 @@ export async function saveEditJob({
 
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)
 
-    await saveJob(payload)
+    // Save the modal payload with the live row's version so a concurrent CAS'd
+    // write cannot be silently replaced. liveVersion stays undefined when there
+    // is no API or the live read fails, keeping the old absolute-save path.
+    // A conflict aborts without retrying; the catch below surfaces the Thai
+    // conflict message and rolls back any released source transfers.
+    const { liveVersion } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    try {
+      await saveJob(payload, { expectedUpdatedAt: liveVersion })
+    } catch (err) {
+      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
+      throw err
+    }
     toast.success('แก้ไขข้อมูลใบสั่งงานสำเร็จ', editJob.Job_ID || editJob['Job ID'])
 
     // Auto-sync edited PM work order to Monthly PM Schedule

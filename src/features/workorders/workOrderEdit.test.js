@@ -558,3 +558,141 @@ describe('workOrderEdit characterization', () => {
     expect(reCompleted.WorkingHoursDecimal).toBeGreaterThan(12)
   })
 })
+
+// CAS: the edit path must not silently replace a concurrent CAS'd write.
+// Both the modal save and every transfer-source release carry the live row's
+// `updated_at` as the compare-and-set version (Task 5).
+describe('workOrderEdit CAS save paths', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const conflict = () => Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก'), { code: 'RECORD_CONFLICT' })
+  const baseHandlers = () => ({
+    setEditSubmitting: vi.fn(),
+    setEditModalOpen: vi.fn(),
+    setEditJob: vi.fn(),
+  })
+
+  it('saveEditJob: saves the modal payload CAS-guarded with the live row version', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-cas', Job_ID: 'JOB-EDIT-CAS', Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์', Technicians: 'ช่างA', updated_at: 'STALE',
+    }
+    // Live row diverged while the modal was open; the edit payload still wins.
+    const liveJob = { ...editJob, Comment: 'ผู้ใช้อื่นแก้ไขไว้', updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('wo-edit-cas')
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'wo-edit-cas', Status: 'IN_PROGRESS', Comment: 'ซ่อมมอเตอร์' })
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saveEditJob: aborts with the conflict message and no success toast when the CAS save loses the race', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const handlers = baseHandlers()
+    const saveJob = vi.fn().mockRejectedValue(conflict())
+    const editJob = { id: 'wo-edit-conf', Job_ID: 'JOB-CONF', Status: 'IN_PROGRESS', Comment: 'x', Technicians: 'ช่างA' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue({ ...editJob, updated_at: 'U1' }) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...handlers,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    // One-shot save: a conflict aborts without retrying.
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.error).toHaveBeenCalledWith(
+      'ไม่สามารถแก้ไขใบสั่งงานได้',
+      'งานนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่'
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(handlers.setEditModalOpen).not.toHaveBeenCalled()
+    expect(handlers.setEditSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
+  it('saveEditJob: releases transferred source work orders from the live row with their version', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const sourceWo = { id: 'wo-src', Job_ID: 'JOB-SRC', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const targetWo = { id: 'wo-dst', Job_ID: 'JOB-DST', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    // Live source gained another technician while the modal was open.
+    const liveSource = { ...sourceWo, Technicians: 'ช่างA, ช่างD', updated_at: 'S1' }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) => (id === 'wo-src' ? liveSource : { ...targetWo, updated_at: 'U1' })),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['ช่างA'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        ช่างA: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    // Source release computed from the live row (ช่างD stays) and CAS'd at 'S1'.
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'wo-src', Technicians: 'ช่างD' })
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'S1' })
+    // Target edit saved with its own live version.
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'wo-dst', Status: 'IN_PROGRESS', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saveEditJob: a source-release conflict warns and continues instead of failing the edit', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const sourceWo = { id: 'wo-src2', Job_ID: 'JOB-SRC2', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const targetWo = { id: 'wo-dst2', Job_ID: 'JOB-DST2', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    const saveJob = vi.fn().mockImplementation(async (payload) => {
+      if (payload.id === 'wo-src2') throw conflict()
+      return {}
+    })
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) => (id === 'wo-src2' ? { ...sourceWo, updated_at: 'S1' } : { ...targetWo, updated_at: 'U1' })),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['ช่างA'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        ช่างA: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src2', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    // Best-effort compensation: the conflicted release is skipped (warned), and
+    // the edit itself still saves with its live version and succeeds.
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'S1' })
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'wo-dst2' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(warnSpy).toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+})
