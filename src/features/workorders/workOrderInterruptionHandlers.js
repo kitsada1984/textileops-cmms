@@ -196,6 +196,7 @@ export async function startInterruption({
   let targetBaseline = null
   let pendingUpdatedTargetJob = null
   let savedSource = null
+  let savedTarget = null
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
@@ -312,7 +313,7 @@ export async function startInterruption({
         }
         // CAS the target against its freshly-read version so a concurrent
         // target edit aborts (the source then rolls back) instead of clobber.
-        await saveJob(updatedTargetJob, { expectedUpdatedAt: liveTargetJob.updated_at })
+        savedTarget = await saveJob(updatedTargetJob, { expectedUpdatedAt: liveTargetJob.updated_at })
         targetSaved = true
         pendingUpdatedTargetJob = updatedTargetJob
       }
@@ -453,7 +454,12 @@ export async function startInterruption({
   } catch (err) {
     if (targetSaved && targetBaseline) {
       try {
-        await saveJob(targetBaseline)
+        // CAS the target rollback against the version our own target save
+        // produced, so a target edited after our save is left alone instead of
+        // being clobbered by this compensation. A conflict here logs and leaves
+        // the target untouched (same lost-update guard the branch applies on
+        // the source).
+        await saveJob(targetBaseline, { expectedUpdatedAt: savedTarget?.updated_at })
       } catch (targetRollbackErr) {
         console.warn('[startInterruption] Rollback target job failed:', targetRollbackErr)
       }
@@ -486,6 +492,10 @@ async function releaseInterruptionTargets({
   onRepairChanged = null,
   workOrderApi = null,
 }) {
+  // Track whether a target Work Order was released, and whether that release
+  // was skipped because the target was concurrently edited (CAS conflict).
+  let released = false
+  let skipped = false
   const targetJobId = stoppedEntry?.target_job_id
   if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0 && typeof saveJob === 'function') {
     const targetSnapshot = allJobs.find(
@@ -522,10 +532,11 @@ async function releaseInterruptionTargets({
           // releasing a stale target must never fail the user's stop.
           try {
             await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
+            released = true
           } catch (err) {
             if (err?.code === 'RECORD_CONFLICT') {
               console.warn('[releaseInterruptionTargets] Target job edited elsewhere; release skipped:', err)
-              return
+              return { released: false, skipped: true }
             }
             throw err
           }
@@ -603,6 +614,8 @@ async function releaseInterruptionTargets({
       }
     }
   }
+
+  return { released, skipped }
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
@@ -704,7 +717,7 @@ export async function stopInterruption({
 
     // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
     const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
-    await releaseInterruptionTargets({
+    const releaseResult = await releaseInterruptionTargets({
       stoppedEntry,
       pulledList,
       nowIso,
@@ -716,6 +729,9 @@ export async function stopInterruption({
       onRepairChanged,
       workOrderApi,
     })
+    if (releaseResult?.skipped) {
+      toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+    }
 
     syncWorkOrderToRepairRequest(updatedJob, {
       repairRequests,
@@ -889,9 +905,10 @@ export async function deleteInterruption({
       throw err
     }
     setInterruptionJob(updatedJob)
+    let targetReleaseSkipped = false
     if (logToDelete?.is_active) {
       const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []
-      await releaseInterruptionTargets({
+      const releaseResult = await releaseInterruptionTargets({
         stoppedEntry: logToDelete,
         pulledList,
         nowIso: new Date().toISOString(),
@@ -903,8 +920,14 @@ export async function deleteInterruption({
         onRepairChanged,
         workOrderApi,
       })
+      if (releaseResult?.skipped) {
+        targetReleaseSkipped = true
+        toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+      }
     }
-    const techNotice = logToDelete?.pulled_techs?.length
+    // When the target release was skipped, do not claim the technicians were
+    // returned in the success copy — the warning above is the only signal.
+    const techNotice = !targetReleaseSkipped && logToDelete?.pulled_techs?.length
       ? ` (คืนช่าง ${logToDelete.pulled_techs.join(', ')} สู่ส่วนกลาง)`
       : ''
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)

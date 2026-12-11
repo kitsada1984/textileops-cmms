@@ -598,6 +598,44 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'conflict')
   })
 
+  it('rolls the target back through its saved version when a later step fails after the target save', async () => {
+    vi.clearAllMocks()
+    vi.mocked(repairModule.approveRepairRequest).mockRejectedValueOnce(new Error('downstream failed'))
+    const targetWo = {
+      id: 'wo-cas',
+      WO_ID: 'WO-CAS-0001',
+      Status: 'PENDING',
+      MC: 'MC-40',
+      Technicians: '',
+      updated_at: 'T1',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ updated_at: 'U2' }) // source
+      .mockResolvedValueOnce({ updated_at: 'T2' }) // target
+      .mockResolvedValueOnce({})                    // target rollback
+      .mockResolvedValueOnce({})                    // source rollback
+    const d = deps({
+      interruptionTaskName: '[งานแทรก] MC-40: ใบงาน WO-CAS-0001',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [{ id: 'rr-cas', request_no: 'RR-CAS', status: 'PENDING', mc: 'MC-40' }],
+      saveJob,
+      targetInfo: { reqId: 'rr-cas', mc: 'MC-40' },
+      targetJob: targetWo,
+    })
+
+    await startInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1' })
+    // The target rollback must CAS against the version our own target save produced,
+    // never an absolute write that could clobber a concurrent target edit.
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(saveJob.mock.calls[2][0]).toEqual(targetWo)
+    expect(saveJob.mock.calls[3][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'downstream failed')
+  })
+
   it('stops the interruption with the live source version and aborts on a conflict', async () => {
     const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: [] }]) }
     const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
@@ -625,6 +663,31 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
     expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1V' })
     expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+  })
+
+  it('does not fail the delete when releasing a concurrently edited target conflicts, and does not claim the techs were returned', async () => {
+    const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]) }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })                          // source
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target
+    const workOrderApi = { get: vi.fn().mockImplementation((id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await deleteInterruption({ ...d, logId: 'I1' })
+
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    // The success copy must not claim the technicians were returned.
+    expect(d.toast.success.mock.calls[0][1]).not.toContain('คืนช่าง')
   })
 
   it('deletes an interruption with the live source version and aborts on a conflict', async () => {
