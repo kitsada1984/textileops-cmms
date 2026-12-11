@@ -7,6 +7,7 @@ import {
   saveEditJob,
   syncEditStatusOnTechToggle,
   buildSourceWorkOrderReleasePayload,
+  mergeLiveAppendOnlyCollections,
 } from './workOrderEdit'
 
 // Characterization: lock edit-job shaping before extracting it out of
@@ -693,6 +694,105 @@ describe('workOrderEdit CAS save paths', () => {
     expect(warnSpy).toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('saveEditJob: merges a concurrent interruption & daily log from the live row instead of erasing them', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-merge', Job_ID: 'JOB-EDIT-MERGE', Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์', Technicians: 'ช่างA',
+      Interruption_Logs: JSON.stringify([{ id: 'I1' }]),
+      DailyLogs: JSON.stringify([{ id: 'L1' }]),
+    }
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Interruption_Logs: JSON.stringify([{ id: 'I1' }, { id: 'I2' }]),
+      DailyLogs: JSON.stringify([{ id: 'L1' }, { id: 'L2' }]),
+      daily_logs: JSON.stringify([{ id: 'L1' }, { id: 'L2' }]),
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    // Modal-edited fields still win.
+    expect(saved).toMatchObject({ id: 'wo-edit-merge', Status: 'IN_PROGRESS', Comment: 'ซ่อมมอเตอร์' })
+    // Append-only collections come from the live row (includes I2/L2).
+    expect(JSON.parse(saved.Interruption_Logs).map((l) => l.id)).toEqual(['I1', 'I2'])
+    expect(JSON.parse(saved.DailyLogs).map((l) => l.id)).toEqual(['L1', 'L2'])
+    // Saved against the live row's version.
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('mergeLiveAppendOnlyCollections: keeps a payload-changed collection (completion closing) and merges untouched ones', () => {
+    const snapshot = {
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true }]),
+      DailyLogs: JSON.stringify([{ id: 'L1' }]),
+    }
+    // The completion path rewrites Interruption_Logs to its closed form; that
+    // deliberate change must not be overridden by the live row.
+    const closed = JSON.stringify([{ id: 'I1', is_active: false, end_time: 'T1' }])
+    const payload = { ...snapshot, Interruption_Logs: closed }
+    const live = {
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true }, { id: 'I2', is_active: true }]),
+      DailyLogs: JSON.stringify([{ id: 'L1' }, { id: 'L2' }]),
+    }
+
+    const merged = mergeLiveAppendOnlyCollections(payload, snapshot, live)
+
+    expect(merged.Interruption_Logs).toBe(closed)
+    expect(merged.DailyLogs).toBe(live.DailyLogs)
+  })
+
+  it('saveEditJob: rolls a released source back through its own saved version on a target-save conflict', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const sourceWo = { id: 'wo-src-rb', Job_ID: 'JOB-SRC-RB', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const targetWo = { id: 'wo-dst-rb', Job_ID: 'JOB-DST-RB', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    let call = 0
+    const saveJob = vi.fn().mockImplementation(async () => {
+      call += 1
+      if (call === 1) return { updated_at: 'S1' } // release save
+      if (call === 2) throw conflict()            // target edit save
+      return {}                                    // rollback
+    })
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) =>
+        id === 'wo-src-rb' ? { ...sourceWo, updated_at: 'S0' } : { ...targetWo, updated_at: 'U1' }
+      ),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['ช่างA'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        ช่างA: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src-rb', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    // Release save, target edit save (conflict), then rollback.
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'wo-src-rb' })
+    // The rollback restores the snapshot through the release save's own version,
+    // never an absolute write.
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'S1' })
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
     warnSpy.mockRestore()
   })
 })

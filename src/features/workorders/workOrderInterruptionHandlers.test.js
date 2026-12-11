@@ -461,6 +461,36 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).not.toHaveBeenCalled()
   })
 
+  it('stop: treats a legacy entry carrying only EndTime as already stopped instead of rewriting it', async () => {
+    const legacyLog = { id: 'I-legacy-end', task_name: 'งานเดิม', EndTime: '2026-11-01T10:00:00.000Z' }
+    const live = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([legacyLog]) }
+    const saveJob = vi.fn()
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'I-legacy-end', returnTechsToJob: true })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('stop: treats a legacy numeric is_active === 0 entry as already stopped', async () => {
+    const legacyLog = { id: 'I-legacy-zero', task_name: 'งานเดิม', is_active: 0, start_time: '2026-11-01T08:00:00.000Z' }
+    const live = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([legacyLog]) }
+    const saveJob = vi.fn()
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'I-legacy-zero', returnTechsToJob: true })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
   it('delete: re-reads the live source job so concurrent status/tech edits survive', async () => {
     const snapshot = {
       ...job,

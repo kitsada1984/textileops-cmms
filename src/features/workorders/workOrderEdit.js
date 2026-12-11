@@ -611,8 +611,9 @@ async function releaseTransferredSources({
       // live read keeps the old snapshot/absolute path (liveVersion undefined).
       const { job: liveSourceJob, liveVersion } = await readLiveSourceJobResult({ job: sourceJob, workOrderApi })
       const updatedSourceJob = buildSourceWorkOrderReleasePayload(liveSourceJob, pulledTechs, { nowIso, updatedBy })
+      let savedSource
       try {
-        await saveJob(updatedSourceJob, { expectedUpdatedAt: liveVersion })
+        savedSource = await saveJob(updatedSourceJob, { expectedUpdatedAt: liveVersion })
       } catch (err) {
         // Best-effort compensation: losing the race skips this source release
         // (warn and continue) instead of failing the whole edit save.
@@ -620,6 +621,10 @@ async function releaseTransferredSources({
         console.warn('[WorkOrders] Released source work order skipped (edited elsewhere):', err)
         return
       }
+      // Stash the version our own release save produced so a later rollback
+      // restores the source through a CAS instead of an absolute write that
+      // could clobber a concurrent edit in the meantime.
+      tr.releasedVersion = savedSource?.updated_at
       succeededWoTransfers.push(tr)
 
       if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
@@ -659,6 +664,26 @@ async function releaseTransferredSources({
   )
 }
 
+// Collection keys that only ever accumulate (never edited by the modal).
+// When the edit payload leaves one untouched it still carries the stale
+// modal-open snapshot, so the live row's value is merged back in before saving.
+const APPEND_ONLY_COLLECTION_KEYS = ['Interruption_Logs', 'DailyLogs', 'daily_logs']
+
+export function mergeLiveAppendOnlyCollections(payload, snapshotJob, liveJob) {
+  if (!payload) return payload
+  if (!liveJob) return payload
+  const merged = { ...payload }
+  for (const key of APPEND_ONLY_COLLECTION_KEYS) {
+    // Only override when the payload left the collection untouched (still the
+    // modal-open snapshot value). A deliberate change — the completion path's
+    // closed interruptions — wins over the live row.
+    if (payload[key] === snapshotJob?.[key] && liveJob[key] !== undefined) {
+      merged[key] = liveJob[key]
+    }
+  }
+  return merged
+}
+
 // Was `const handleEditJob = async () => {...}` in the WorkOrders component.
 // Stateful submit moved verbatim; every closure variable is a deps field.
 export async function saveEditJob({
@@ -675,7 +700,7 @@ export async function saveEditJob({
   let releasedWoTransfers = []
   let releasedRepairTransfers = []
   try {
-    const payload = buildEditJobPayload(editJob, editTechs, user)
+    let payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
     const wasCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
 
@@ -735,7 +760,16 @@ export async function saveEditJob({
     // is no API or the live read fails, keeping the old absolute-save path.
     // A conflict aborts without retrying; the catch below surfaces the Thai
     // conflict message and rolls back any released source transfers.
-    const { liveVersion } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    const { job: liveJob, liveVersion } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    // The payload is a full-row spread of the modal-open snapshot, so an
+    // append-only collection (interruption log or daily log) written by another
+    // device while the modal was open would be silently erased once the stale
+    // payload passes the CAS at the fresh version. Merge the live row's
+    // append-only collections into the payload instead — modal-edited fields
+    // (status/techs/dates/comment) always win, and the completion path's
+    // deliberate interruption closing is preserved because a changed collection
+    // is never overridden.
+    payload = mergeLiveAppendOnlyCollections(payload, editJob, liveJob)
     try {
       await saveJob(payload, { expectedUpdatedAt: liveVersion })
     } catch (err) {
@@ -772,7 +806,9 @@ export async function saveEditJob({
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed
       for (const tr of releasedWoTransfers) {
         if (tr?.sourceJob) {
-          await saveJob(tr.sourceJob).catch(() => {})
+          await saveJob(tr.sourceJob, { expectedUpdatedAt: tr.releasedVersion }).catch((err) => {
+            console.warn('[WorkOrders] Rollback released source work order failed:', err)
+          })
         }
       }
       for (const tr of releasedRepairTransfers) {

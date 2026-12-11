@@ -624,7 +624,12 @@ async function releaseInterruptionTargets({
 // stopped once it carries `is_active === false` or an `end_time`. Rows written
 // before the flag existed (both absent) stay open and stop normally.
 function isStoppedInterruptionLog(log) {
-  return Boolean(log) && (log.is_active === false || Boolean(log.end_time))
+  return Boolean(log) && (
+    log.is_active === false ||
+    log.is_active === 0 ||
+    Boolean(log.end_time) ||
+    Boolean(log.EndTime)
+  )
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
