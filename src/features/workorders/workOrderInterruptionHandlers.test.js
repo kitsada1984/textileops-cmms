@@ -1707,4 +1707,37 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
     expect(d.toast.success).not.toHaveBeenCalled()
   })
+
+  it('stop: does not retry from a stale snapshot when the post-conflict re-read returns no version', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]),
+    }
+    const freshNoVersion = {
+      id: 'J1', Status: 'IN_PROGRESS', Technicians: 'ช่างB',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                     // target release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // source save #1
+      .mockResolvedValueOnce({})                                                   // compensation
+    const sourceReads = [Promise.resolve(live), Promise.resolve(freshNoVersion)]
+    const workOrderApi = {
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+    }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // Release (1) + failed source save (2): the re-read carries no version, so
+    // there is no absolute-version source retry — compensation (3) instead.
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
 })

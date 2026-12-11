@@ -808,6 +808,18 @@ export async function stopInterruption({
       // The target was released but the source save conflicted: re-read the
       // source and retry once, rebuilding the payload from the fresh logs.
       const freshRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+      if (!freshRead.liveVersion) {
+        // The re-read failed (or the row carries no version): retrying would
+        // fall back to the snapshot absolute save and silently clobber the
+        // concurrent winner (or resurrect a deleted source). Compensate the
+        // already-released target and abort instead.
+        await compensateTargetRelease({
+          targetSnapshot: releaseResult.targetSnapshot,
+          targetReleasedVersion: releaseResult.targetReleasedVersion,
+          saveJob,
+        })
+        throw createWorkOrderConflictError()
+      }
       const freshBuilt = buildStoppedSourceJob({
         sourceJob: freshRead.job,
         logId,
