@@ -81,6 +81,18 @@ export function createEmptyPOItem(overrides = {}) {
   }
 }
 
+/**
+ * Keeps a finite stored quantity intact — including an explicit 0 on a zeroed
+ * or cancelled line — and defaults to 1 only when the quantity is genuinely
+ * missing (undefined/null/blank) or not a number.
+ */
+function resolvePOQty(value) {
+  if (value === undefined || value === null) return 1
+  if (typeof value === 'string' && value.trim() === '') return 1
+  const qty = Number(value)
+  return Number.isFinite(qty) ? qty : 1
+}
+
 function normalizeParsedItem(item = {}, fallbackId = 'item-0') {
   return {
     id: item.id || fallbackId,
@@ -89,7 +101,7 @@ function normalizeParsedItem(item = {}, fallbackId = 'item-0') {
     Category: item.Category || '',
     Unit: item.Unit || '',
     Location_Store: item.Location_Store || '',
-    Qty: Number(item.Qty) || 1,
+    Qty: resolvePOQty(item.Qty),
     UnitPrice: item.UnitPrice !== undefined && item.UnitPrice !== null ? item.UnitPrice : '',
     Total_Amount: item.Total_Amount !== undefined && item.Total_Amount !== null ? item.Total_Amount : '',
     Detail: item.Detail || '',
@@ -98,6 +110,10 @@ function normalizeParsedItem(item = {}, fallbackId = 'item-0') {
 
 export function parsePOItems(row = {}) {
   if (!row) return []
+
+  if (Array.isArray(row)) {
+    return row.map((item, idx) => normalizeParsedItem(item, `item-${idx}`))
+  }
 
   if (Array.isArray(row.Items)) {
     return row.Items.map((item, idx) => normalizeParsedItem(item, `item-${idx}`))
@@ -117,7 +133,7 @@ export function parsePOItems(row = {}) {
   const partCode = getPOPartCode(row)
   const partName = getPOPartName(row)
   const category = getPOCategory(row)
-  const qty = row.Qty !== undefined && row.Qty !== null && row.Qty !== '' ? Number(row.Qty) : 1
+  const qty = resolvePOQty(row.Qty)
   const unitPrice = row.UnitPrice !== undefined && row.UnitPrice !== null ? row.UnitPrice : ''
   const totalAmount = row.Total_Amount !== undefined && row.Total_Amount !== null ? row.Total_Amount : ''
   const detail = row.Detail || ''
