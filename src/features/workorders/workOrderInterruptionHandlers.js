@@ -896,9 +896,20 @@ export async function stopInterruption({
       // Re-validate the entry on the fresh row: if the concurrent winner
       // already stopped or deleted the named entry (or, on the legacy path,
       // left a *different* single active entry), it already settled the
-      // technician accounting — report it and abort without any save or
-      // compensation.
+      // source-side accounting — report it and abort without a source save.
+      // Our own successful target release, though, still has to be compensated
+      // first or the pulled technicians end up on neither record.
       if (!isSameStoppedEntry(matchedLog, freshBuilt.stoppedEntry, logId)) {
+        if (releasedForThisStop) {
+          const compensated = await compensateTargetRelease({
+            targetSnapshot: releaseResult.targetSnapshot,
+            targetReleasedVersion: releaseResult.targetReleasedVersion,
+            saveJob,
+          })
+          if (!compensated) {
+            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+          }
+        }
         return toast.info('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
       }
       try {

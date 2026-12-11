@@ -1899,13 +1899,15 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
   })
 
-  // Retry entry re-validation (2026-12-11b final review): when the target was
-  // already released and the first source save conflicted, the retry must NOT
-  // blindly rewrite the fresh row. A concurrent winner that already stopped or
-  // deleted the named entry (or left a *different* single active entry on the
-  // no-logId legacy path) has settled the technician accounting — report and
-  // abort with no save and no compensation.
-  it('stop: on a source conflict after a release, retry aborts without saving when the named entry was already stopped by a concurrent winner', async () => {
+  // Retry entry re-validation (2026-12-11b final review, corrected by
+  // 2026-12-11c A2): when the target was already released and the first source
+  // save conflicted, the retry must NOT blindly rewrite the fresh row. A
+  // concurrent winner that already stopped or deleted the named entry (or left
+  // a *different* single active entry on the no-logId legacy path) settled the
+  // SOURCE-side accounting — report and abort with no source save. Our own
+  // successful target release, though, must be compensated first, or the
+  // pulled technicians end up on neither record.
+  it('stop: on a source conflict after a release, retry compensates the target and aborts without a source save when the named entry was already stopped by a concurrent winner', async () => {
     const live = {
       id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
       Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
@@ -1919,16 +1921,22 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const saveJob = vi.fn()
       .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+      .mockResolvedValueOnce({ ...target, updated_at: 'T3' })                                     // target compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
 
-    // Release (1) + failed source save (2); no retry save, no compensation.
-    expect(saveJob).toHaveBeenCalledTimes(2)
+    // Release (1) + failed source save (2) + compensation (3). The compensation
+    // re-adds the pulled techs onto the WO snapshot CAS-guarded with the version
+    // our release produced; no retry source save happens afterwards.
+    expect(saveJob).toHaveBeenCalledTimes(3)
     expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
     expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+    expect(d.toast.warning).not.toHaveBeenCalled()
     expect(d.toast.success).not.toHaveBeenCalled()
     expect(d.toast.error).not.toHaveBeenCalled()
     expect(d.setInterruptionJob).not.toHaveBeenCalled()
@@ -1957,13 +1965,57 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const saveJob = vi.fn()
       .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+      .mockResolvedValueOnce({ ...target, updated_at: 'T3' })                                     // target compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
     const d = deps({ interruptionJob: { ...job, id: 'J1', Interruption_Logs: [original] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, returnTechsToJob: true })
 
-    expect(saveJob).toHaveBeenCalledTimes(2)
+    // Release (1) + failed source save (2) + compensation (3): the release won,
+    // so the pulled techs are re-added to the WO snapshot before the abort.
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  // 2026-12-11c A2 + Task 4: when the compensation itself fails on this branch,
+  // the specific warning surfaces, the info toast stays the outcome, and the
+  // handler does not throw (no error toast, no rollback writes).
+  it('stop: on the already-stopped retry branch, a failed compensation warns but keeps the info outcome without throwing', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const relive = {
+      ...live,
+      updated_at: 'U3',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: '2026-11-01T10:00:00.000Z', duration_minutes: 120, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+      .mockRejectedValueOnce(new Error('compensation CAS rejected'))                              // compensation fails
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // Release (1) + failed source save (2) + failed compensation (3); still no
+    // retry source save and no rollback — this branch reports, it never throws.
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
+      'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
+    )
     expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
     expect(d.toast.success).not.toHaveBeenCalled()
     expect(d.toast.error).not.toHaveBeenCalled()
