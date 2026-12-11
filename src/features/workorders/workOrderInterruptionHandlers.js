@@ -1,5 +1,5 @@
 import { getJobInterruptions } from './workOrderInterruptions.js'
-import { readLiveSourceJobResult } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
@@ -195,8 +195,13 @@ export async function startInterruption({
   let targetSaved = false
   let targetBaseline = null
   let pendingUpdatedTargetJob = null
+  let savedSource = null
   try {
-    sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
+    // `liveVersion` is undefined unless a live row was actually read, so a
+    // missing API or failed read keeps today's absolute-save behavior.
+    const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    sourceJob = liveRead.job
+    const sourceVersion = liveRead.liveVersion
     if (isFinishedStatusValue(sourceJob.Status || sourceJob.status)) {
       return toast.warning('ไม่สามารถเริ่มงานแทรกได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
     }
@@ -267,7 +272,14 @@ export async function startInterruption({
       Interruption_Logs: updatedLogs,
     }
 
-    await saveJob(updatedJob)
+    // CAS the source write against the version just read: a concurrent edit
+    // lands first and this start aborts instead of silently overwriting it.
+    try {
+      savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
+    } catch (err) {
+      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
+      throw err
+    }
     sourceSaved = true
     setInterruptionJob(updatedJob)
     setInterruptionTaskName('')
@@ -298,7 +310,9 @@ export async function startInterruption({
           Technicians: mergedTargetTechs.join(', '),
           ...(liveTargetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
         }
-        await saveJob(updatedTargetJob)
+        // CAS the target against its freshly-read version so a concurrent
+        // target edit aborts (the source then rolls back) instead of clobber.
+        await saveJob(updatedTargetJob, { expectedUpdatedAt: liveTargetJob.updated_at })
         targetSaved = true
         pendingUpdatedTargetJob = updatedTargetJob
       }
@@ -446,7 +460,9 @@ export async function startInterruption({
     }
     if (sourceSaved) {
       try {
-        await saveJob(sourceJob)
+        // Roll the source back through the version our own save produced, so
+        // an edit made after it cannot be clobbered by this compensation.
+        await saveJob(sourceJob, { expectedUpdatedAt: savedSource?.updated_at })
         setInterruptionJob(sourceJob)
       } catch (rollbackErr) {
         console.warn('[startInterruption] Rollback source job failed:', rollbackErr)

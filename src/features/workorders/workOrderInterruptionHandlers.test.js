@@ -546,6 +546,56 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'target save failed')
   })
 
+  it('saves the source with the live version and aborts on a conflict without writing', async () => {
+    const live = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U1', Interruption_Logs: '[]' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Status: 'IN_PROGRESS', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      interruptionTaskName: 'งานแทรกใหม่',
+      setInterruptionTaskName: vi.fn(),
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรกใหม่', selectedTechs: ['ช่างA'] })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  it('rolls the source back through the saved version when the target save conflicts', async () => {
+    const source = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U1', Interruption_Logs: '[]' }
+    const target = { id: 'T1', Status: 'IN_PROGRESS', updated_at: 'T1V', Interruption_Logs: '[]' }
+    const savedSource = { ...source, updated_at: 'U2' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce(savedSource)                                            // source
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target
+      .mockResolvedValueOnce({})                                                     // rollback
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) => (id === 'J1' ? source : target)),
+    }
+    const d = deps({
+      interruptionJob: source,
+      saveJob,
+      workOrderApi,
+      interruptionTaskName: 'ไปช่วยงาน T1',
+      setInterruptionTaskName: vi.fn(),
+      targetJob: { Job_ID: 'T1', Status: 'IN_PROGRESS', Technicians: '' },
+    })
+
+    await startInterruption({ ...d, taskName: 'ไปช่วยงาน T1', selectedTechs: ['ช่างA'] })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1V' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    expect(saveJob.mock.calls[2][0]).toEqual(source)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'conflict')
+  })
+
   it('delete: releases pulled technicians from active target Work Order', async () => {
     const targetWo = { id: 'wo-t1', Job_ID: 'JOB-T1', MC: 'MC-02', Status: 'IN_PROGRESS', Technicians: 'ช่าง1' }
     const d = deps({

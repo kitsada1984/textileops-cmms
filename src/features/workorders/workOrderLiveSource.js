@@ -31,3 +31,13 @@ export async function readLiveSourceJob({ job, workOrderApi }) {
   const { job: resolvedJob } = await readLiveSourceJobResult({ job, workOrderApi })
   return resolvedJob
 }
+
+// Thai conflict error for a CAS rejection on a work-order write. Multi-entity
+// flows (interruption start/stop) abort instead of retrying: a blind retry
+// after a partial save could double-apply target/repair side effects, so the
+// caller surfaces this message and the user re-runs on the fresh row.
+export function createWorkOrderConflictError() {
+  const err = new Error('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+  err.code = 'RECORD_CONFLICT'
+  return err
+}
