@@ -874,14 +874,25 @@ export async function stopInterruption({
         // The re-read failed (or the row carries no version): retrying would
         // fall back to the snapshot absolute save and silently clobber the
         // concurrent winner (or resurrect a deleted source). Compensate the
-        // already-released target and abort instead.
-        const compensated = await compensateTargetRelease({
-          targetSnapshot: releaseResult.targetSnapshot,
-          targetReleasedVersion: releaseResult.targetReleasedVersion,
-          saveJob,
-        })
-        if (!compensated) {
-          toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+        // already-released target and abort instead. A partially released
+        // target (one leg released, another skipped) must not be compensated —
+        // the un-released leg still holds the techs, so re-adding them to the
+        // released WO snapshot would double-assign them. Warn instead.
+        if (releaseResult.skipped) {
+          if (releaseResult.reason === 'RECORD_CONFLICT') {
+            toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
+          } else {
+            toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+          }
+        } else if (releasedForThisStop) {
+          const compensated = await compensateTargetRelease({
+            targetSnapshot: releaseResult.targetSnapshot,
+            targetReleasedVersion: releaseResult.targetReleasedVersion,
+            saveJob,
+          })
+          if (!compensated) {
+            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+          }
         }
         throw createWorkOrderConflictError()
       }

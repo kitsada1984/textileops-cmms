@@ -1738,6 +1738,48 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).not.toHaveBeenCalled()
   })
 
+  // 2026-12-11c final fix wave (follow-up): the failed re-read compensation has
+  // the same partial-release double-assign shape. A dual target with the WO
+  // released but the repair release skipped must NOT be compensated here — the
+  // repair leg still holds the techs. Warn with the reason and throw the conflict.
+  it('stop: a skipped repair release on the failed re-read branch warns and does not compensate', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(new Error('network down'))
+
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const freshNoVersion = {
+      id: 'J1', Status: 'IN_PROGRESS', Technicians: 'ช่างB',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'W1' })                                     // WO release (first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
+    const sourceReads = [Promise.resolve(live), Promise.resolve(freshNoVersion)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      allJobs: [target],
+      repairRequests: [{ id: 'rr-both', request_no: 'RR-BOTH', status: 'APPROVED', technician_name: 'ช่างA' }],
+    })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // WO release (1) + failed source save (2); no compensation save follows.
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.warning).toHaveBeenCalledWith('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+    expect(d.toast.warning).not.toHaveBeenCalledWith('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', expect.any(String))
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
   // Stop guard (2026-12-11b Task 5): stopping a named logId that no longer
   // exists in the live logs must NOT perform a no-op full-row save or claim
   // success — it reports the entry is gone and writes nothing, before any
