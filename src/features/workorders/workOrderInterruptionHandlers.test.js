@@ -1557,4 +1557,52 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
     expect(d.toast.success.mock.calls[0][1]).not.toContain('คืนช่าง')
   })
+
+  it('stop: releases the target on the pool path (returnTechsToJob false) with a CAS-guarded target save', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })  // source (saved first on pool path)
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // target release
+    const workOrderApi = { get: vi.fn().mockImplementation(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: false })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    // Source saved first: no restore on the pool path, CAS against the live version.
+    expect(d.saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.saveJob.mock.calls[0][0].Technicians).toBe('')
+    // Target released after, CAS-guarded against the freshly-read target version.
+    expect(d.saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1V' })
+    expect(d.saveJob.mock.calls[1][0].Technicians).toBe('')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('stop: warns and omits the pool-return claim when the pool-path release is skipped', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })      // source (saved first)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target release
+    const workOrderApi = { get: vi.fn().mockImplementation(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: false })
+
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.success.mock.calls[0][0]).not.toContain('ส่งช่างคืนส่วนกลาง')
+  })
 })

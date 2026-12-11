@@ -704,12 +704,15 @@ export async function stopInterruption({
 
     // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start
     const pulledList = stoppedEntry?.pulled_techs || stoppedEntry?.technicians || []
+    const hasTargetRelease = pulledList.length > 0
 
-    // Release the target FIRST when we are returning the pulled technicians: a
+    let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
+    let releaseResult = { released: false, skipped: false, reason: null }
+
+    // When returning the technicians to the source, release the target FIRST: a
     // skipped release (concurrent edit) must not also restore them back onto
     // the source, or the same technicians would end up double-assigned.
-    let releaseResult = { released: false, skipped: false, reason: null }
-    if (returnTechsToJob && pulledList.length > 0) {
+    if (returnTechsToJob && hasTargetRelease) {
       releaseResult = await releaseInterruptionTargets({
         stoppedEntry,
         pulledList,
@@ -723,8 +726,6 @@ export async function stopInterruption({
         workOrderApi,
       })
     }
-
-    let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
 
     // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
     if (returnTechsToJob && !releaseResult.skipped && stoppedEntry?.pulled_techs?.length) {
@@ -764,6 +765,25 @@ export async function stopInterruption({
     sourceSaved = true
     setInterruptionJob(updatedJob)
 
+    // On the pool path (returnTechsToJob false) keep the pre-change ordering:
+    // the source is saved first and the target is released afterwards. The
+    // target must still be released so the pulled technicians do not stay
+    // double-assigned on the target.
+    if (!returnTechsToJob && hasTargetRelease) {
+      releaseResult = await releaseInterruptionTargets({
+        stoppedEntry,
+        pulledList,
+        nowIso,
+        allJobs,
+        saveJob,
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+        workOrderApi,
+      })
+    }
+
     if (releaseResult.skipped) {
       toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
     }
@@ -778,9 +798,9 @@ export async function stopInterruption({
     })
     const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
     const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
-    const actionNotice = returnTechsToJob
-      ? (releaseResult.skipped ? 'หยุดงานแทรกเรียบร้อย' : 'ช่างกลับมาทำงานต่อเรียบร้อย')
-      : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
+    const actionNotice = releaseResult.skipped
+      ? 'หยุดงานแทรกเรียบร้อย'
+      : (returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย')
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
     if (sourceSaved) {
