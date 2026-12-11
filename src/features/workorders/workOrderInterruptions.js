@@ -31,11 +31,29 @@ export function normalizeEndTimeString(timeStr = '') {
   return /^\d{2}:\d{2}$/.test(s) ? `${s}:00` : s
 }
 
+// A log entry counts as stopped once it carries `is_active === false` (or the
+// legacy numeric `0`), an `end_time`, or a legacy `EndTime`. Rows written before
+// the flag existed (all absent) stay open. Shared with the interruption
+// handlers so completion-closing and the stop path agree on the same predicate.
+export function isStoppedInterruptionLog(log) {
+  return Boolean(log) && (
+    log.is_active === false ||
+    log.is_active === 0 ||
+    Boolean(log.end_time) ||
+    Boolean(log.EndTime)
+  )
+}
+
+// Closes every still-open interruption at `endIso`. Returns the input array
+// unchanged (same reference) when nothing was modified, so callers can detect
+// "no active interruption" without allocating a fresh array.
 export function closeActiveInterruptionsAt(logs = [], endIso = new Date().toISOString()) {
   if (!Array.isArray(logs) || logs.length === 0) return logs
   const endMs = new Date(endIso).getTime()
-  return logs.map((log) => {
-    if (!log || log.is_active === false || log.end_time || log.EndTime) return log
+  let changed = false
+  const result = logs.map((log) => {
+    if (!log || isStoppedInterruptionLog(log)) return log
+    changed = true
     const startRaw = log.start_time || log.StartTime || log.created_at
     const startMs = startRaw ? new Date(startRaw).getTime() : NaN
     const diffMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0
@@ -50,6 +68,7 @@ export function closeActiveInterruptionsAt(logs = [], endIso = new Date().toISOS
       is_active: false,
     }
   })
+  return changed ? result : logs
 }
 
 const EMPTY_COMPLETE_DURATION = {

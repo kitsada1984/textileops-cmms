@@ -1,4 +1,4 @@
-import { getJobInterruptions } from './workOrderInterruptions.js'
+import { getJobInterruptions, isStoppedInterruptionLog } from './workOrderInterruptions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
@@ -618,18 +618,6 @@ async function releaseInterruptionTargets({
   }
 
   return { released, skipped, reason }
-}
-
-// The stop-side twin of `closeActiveInterruptionsAt`: an entry counts as
-// stopped once it carries `is_active === false` or an `end_time`. Rows written
-// before the flag existed (both absent) stay open and stop normally.
-function isStoppedInterruptionLog(log) {
-  return Boolean(log) && (
-    log.is_active === false ||
-    log.is_active === 0 ||
-    Boolean(log.end_time) ||
-    Boolean(log.EndTime)
-  )
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.

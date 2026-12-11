@@ -698,6 +698,46 @@ describe('workOrderEdit CAS save paths', () => {
     warnSpy.mockRestore()
   })
 
+  it('saveEditJob: edit-as-COMPLETED closes the interruptions from the live row (a concurrently-added entry survives, closed)', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshotA = { id: 'A', task_name: 'งานแทรก A', is_active: true, start_time: '2026-12-11T08:00:00.000Z', end_time: null }
+    const liveB = { id: 'B', task_name: 'งานแทรก B', is_active: true, start_time: '2026-12-11T09:00:00.000Z', end_time: null }
+    const editJob = {
+      id: 'wo-edit-comp-live',
+      Job_ID: 'JOB-EDIT-COMP-LIVE',
+      Status: 'COMPLETED',
+      _prevStatus: 'IN_PROGRESS',
+      Comment: 'เสร็จสิ้น',
+      Technicians: 'ช่างA',
+      EndDate: '2026-12-11',
+      EndTime: '17:00:00',
+      Interruption_Logs: [snapshotA],
+    }
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Interruption_Logs: [snapshotA, liveB],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    const logs = saved.Interruption_Logs
+    // The concurrent B entry is kept (not erased by the stale snapshot) and both are closed.
+    expect(logs.map((l) => l.id)).toEqual(['A', 'B'])
+    expect(logs[0].is_active).toBe(false)
+    expect(logs[0].end_time).toBeTruthy()
+    expect(logs[1].is_active).toBe(false)
+    expect(logs[1].end_time).toBeTruthy()
+  })
+
   it('saveEditJob: merges a concurrent interruption & daily log from the live row instead of erasing them', async () => {
     const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
     const saveJob = vi.fn().mockResolvedValue({})

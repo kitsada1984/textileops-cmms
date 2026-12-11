@@ -811,6 +811,18 @@ export async function saveEditJob({
     // deliberate interruption closing is preserved because a changed collection
     // is never overridden.
     payload = mergeLiveAppendOnlyCollections(payload, editJob, liveJob)
+    // Completing from the edit modal must close interruptions over the *live*
+    // log list (which may have gained a concurrently-added entry since the
+    // modal opened), not the stale snapshot captured above.
+    if (isCompleted) {
+      payload = {
+        ...payload,
+        Interruption_Logs: closeActiveInterruptionsAt(
+          getJobInterruptions(liveJob),
+          payload.EndTimestamp || new Date().toISOString()
+        ),
+      }
+    }
     try {
       await saveJob(payload, { expectedUpdatedAt: liveVersion })
     } catch (err) {

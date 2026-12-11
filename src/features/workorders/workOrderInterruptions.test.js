@@ -43,4 +43,25 @@ describe('workOrderInterruptions characterization', () => {
     expect(out[1].is_active).toBe(false)
     expect(out[1].duration_minutes).toBe(30)
   })
+
+  it('closeActiveInterruptionsAt treats a numeric is_active: 0 legacy entry as already stopped (no re-close)', () => {
+    const legacyZero = { id: 'INT-LEG-ZERO', is_active: 0, duration_minutes: 45 }
+    const activeEntry = { id: 'INT-ACT', is_active: true, start_time: '2026-11-06T08:00:00.000Z' }
+    const out = closeActiveInterruptionsAt([legacyZero, activeEntry], '2026-11-06T08:30:00.000Z')
+    // The numeric-zero legacy row keeps its own duration and is not stamped with a new end_time.
+    expect(out[0]).toBe(legacyZero)
+    expect(out[0].duration_minutes).toBe(45)
+    expect(out[0].end_time).toBeUndefined()
+    expect(out[1].is_active).toBe(false)
+    expect(out[1].duration_minutes).toBe(30)
+  })
+
+  it('closeActiveInterruptionsAt returns the same array reference when nothing changed', () => {
+    const logs = [
+      { id: 'A', is_active: false, end_time: '2026-11-06T08:30:00.000Z', duration_minutes: 30 },
+      { id: 'B', is_active: false, EndTime: '2026-11-06T09:00:00.000Z' },
+    ]
+    const out = closeActiveInterruptionsAt(logs, '2026-11-06T09:30:00.000Z')
+    expect(out).toBe(logs)
+  })
 })
