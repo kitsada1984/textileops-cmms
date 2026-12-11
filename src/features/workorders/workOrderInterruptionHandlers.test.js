@@ -596,6 +596,35 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'conflict')
   })
 
+  it('stops the interruption with the live source version and aborts on a conflict', async () => {
+    const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: [] }]) }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+  })
+
+  it('does not fail the stop when releasing a concurrently edited target conflicts', async () => {
+    const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]) }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })                          // source
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target
+    const workOrderApi = { get: vi.fn().mockImplementation(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'T1V' })
+    expect(d.toast.error).not.toHaveBeenCalled()
+  })
+
   it('delete: releases pulled technicians from active target Work Order', async () => {
     const targetWo = { id: 'wo-t1', Job_ID: 'JOB-T1', MC: 'MC-02', Status: 'IN_PROGRESS', Technicians: 'ช่าง1' }
     const d = deps({

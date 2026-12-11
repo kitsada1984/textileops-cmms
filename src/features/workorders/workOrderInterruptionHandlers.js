@@ -517,7 +517,18 @@ async function releaseInterruptionTargets({
             Technicians: remainingTargetTechs.join(', '),
             ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
           }
-          await saveJob(updatedTargetWo)
+          // Best-effort CAS against the freshly-read target version: a target
+          // edited elsewhere since the read is left alone with a warning —
+          // releasing a stale target must never fail the user's stop.
+          try {
+            await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
+          } catch (err) {
+            if (err?.code === 'RECORD_CONFLICT') {
+              console.warn('[releaseInterruptionTargets] Target job edited elsewhere; release skipped:', err)
+              return
+            }
+            throw err
+          }
           syncWorkOrderToRepairRequest(updatedTargetWo, {
             repairRequests,
             repairsLoaded,
@@ -616,8 +627,13 @@ export async function stopInterruption({
   inFlightInterruptionOps.add(lockKey)
   let sourceJob = interruptionJob
   let sourceSaved = false
+  let savedSource = null
   try {
-    sourceJob = (await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })).job
+    // `liveVersion` is undefined unless a live row was actually read, so a
+    // missing API or failed read keeps today's absolute-save behavior.
+    const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    sourceJob = liveRead.job
+    const sourceVersion = liveRead.liveVersion
     const currentLogs = getJobInterruptions(sourceJob)
     const now = new Date()
     const nowIso = now.toISOString()
@@ -675,7 +691,14 @@ export async function stopInterruption({
       }
     }
 
-    await saveJob(updatedJob)
+    // CAS the source write against the version just read: a concurrent edit
+    // lands first and this stop aborts before any target release runs.
+    try {
+      savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
+    } catch (err) {
+      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
+      throw err
+    }
     sourceSaved = true
     setInterruptionJob(updatedJob)
 
@@ -708,7 +731,9 @@ export async function stopInterruption({
     toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
   } catch (err) {
     if (sourceSaved) {
-      await saveJob(sourceJob).catch(() => {})
+      // Roll the source back through the version our own save produced, so an
+      // edit made after it cannot be clobbered by this compensation.
+      await saveJob(sourceJob, { expectedUpdatedAt: savedSource?.updated_at }).catch(() => {})
       setInterruptionJob(sourceJob)
     }
     toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err.message)
