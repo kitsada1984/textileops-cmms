@@ -383,7 +383,7 @@ export function buildSourceWorkOrderReleasePayload(
   }
 }
 
-async function releaseSourceRepair({
+export async function releaseSourceRepair({
   sourceRepair,
   pulledTechs,
   nowIso,
@@ -394,23 +394,41 @@ async function releaseSourceRepair({
   syncRepairWoFn,
 }) {
   const targetId = sourceRepair.id ?? sourceRepair._id ?? sourceRepair.request_no
-  if (!targetId) return
+  if (!targetId) return null
 
-  const prevTechs = parseAssignedTechList(sourceRepair.technician_name || sourceRepair.technician || '')
+  // Release from the live repair row so a concurrent completion/reassignment is
+  // reflected in the remaining-tech merge, and CAS the release against the live
+  // `updated_at`. A failed live read keeps the snapshot + old absolute path
+  // (liveUpdatedAt stays undefined).
+  let liveRepair = sourceRepair
+  let liveUpdatedAt
+  if (repairRequestApi && typeof repairRequestApi.get === 'function') {
+    try {
+      const live = await repairRequestApi.get(targetId)
+      if (live) {
+        liveRepair = live
+        liveUpdatedAt = live.updated_at
+      }
+    } catch (err) {
+      console.warn('[WorkOrders] Live repair read failed; falling back to snapshot:', err)
+    }
+  }
+
+  const prevTechs = parseAssignedTechList(liveRepair.technician_name || liveRepair.technician || '')
   const pulledSet = new Set(parseAssignedTechList(pulledTechs))
   const remainingTechs = prevTechs.filter((t) => !pulledSet.has(t))
   const remainingStr = remainingTechs.join(', ')
-  const prevCanon = canonicalizeTimelineStatus(sourceRepair.status || sourceRepair.Status)
+  const prevCanon = canonicalizeTimelineStatus(liveRepair.status || liveRepair.Status)
   const nextStatus = remainingTechs.length === 0
     ? 'WAITING_TECH'
     : (prevCanon === 'APPROVED' ? 'APPROVED' : 'IN_PROGRESS')
-  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceRepair), nextStatus, {
+  const nextHistory = appendStatusHistoryEntry(parseStatusHistory(liveRepair), nextStatus, {
     nowIso,
     techNames: remainingTechs,
   })
 
-  const normSource = normalizeRepairRecord(sourceRepair) || sourceRepair
-  const encodedProblem = (sourceRepair.raw_problem_description || sourceRepair.problem_description)
+  const normSource = normalizeRepairRecord(liveRepair) || liveRepair
+  const encodedProblem = (liveRepair.raw_problem_description || liveRepair.problem_description)
     ? encodeRepairProblemDescription(normSource.problem_description || '', {
         Design: normSource.Design,
         KI: normSource.KI,
@@ -433,12 +451,22 @@ async function releaseSourceRepair({
   let updateError = null
   if (typeof updateRepairFn === 'function') {
     try {
-      const res = await updateRepairFn(targetId, patch)
+      const res = liveUpdatedAt
+        ? await updateRepairFn(targetId, patch, { expectedUpdatedAt: liveUpdatedAt })
+        : await updateRepairFn(targetId, patch)
       updatedRecord = res?.data || null
     } catch (err) {
       updateError = err
     }
   }
+
+  if (!updatedRecord && updateError?.code === 'RECORD_CONFLICT') {
+    // Best-effort: losing the race skips this source release instead of
+    // clobbering a concurrent edit with an absolute write.
+    console.warn('[WorkOrders] Released source repair skipped (edited elsewhere):', updateError)
+    return null
+  }
+
   if (!updatedRecord && repairRequestApi && typeof repairRequestApi.update === 'function') {
     updatedRecord = await repairRequestApi.update(targetId, patch)
     updateError = null
@@ -447,7 +475,7 @@ async function releaseSourceRepair({
   }
 
   const mergedRecord = {
-    ...sourceRepair,
+    ...liveRepair,
     ...(updatedRecord || {}),
     ...patch,
     status_history: nextHistory,
@@ -459,6 +487,12 @@ async function releaseSourceRepair({
       console.warn('[WorkOrders] Failed to sync released source repair to work order:', e)
     })
   }
+
+  // Return the version our own release save produced so the caller can roll
+  // back through a CAS instead of an absolute write that could clobber a
+  // concurrent edit in the meantime. `null` (returned above) means the release
+  // was skipped due to a conflict; the caller must not roll it back.
+  return updatedRecord?.updated_at
 }
 
 export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, systemUsers, notifyFn, toast }) {  // Notify newly assigned technicians via LINE (Non-blocking async background)
@@ -623,8 +657,11 @@ async function releaseTransferredSources({
       }
       // Stash the version our own release save produced so a later rollback
       // restores the source through a CAS instead of an absolute write that
-      // could clobber a concurrent edit in the meantime.
+      // could clobber a concurrent edit in the meantime. Also stash the live
+      // pre-release row so the rollback restores what was actually there (not
+      // the stale modal snapshot).
       tr.releasedVersion = savedSource?.updated_at
+      tr.liveSourceJob = liveSourceJob
       succeededWoTransfers.push(tr)
 
       if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
@@ -649,7 +686,7 @@ async function releaseTransferredSources({
   await Promise.all(
     repairTransfers.map(async (tr) => {
       const { sourceRepair, pulledTechs } = tr
-      await releaseSourceRepair({
+      const releasedVersion = await releaseSourceRepair({
         sourceRepair,
         pulledTechs,
         nowIso,
@@ -659,6 +696,10 @@ async function releaseTransferredSources({
         updateRepairFn,
         syncRepairWoFn,
       })
+      // `null` means the release lost the race and was skipped (not released);
+      // a skipped release must not be rolled back afterwards.
+      if (releasedVersion === null) return
+      tr.releasedVersion = releasedVersion
       succeededRepairTransfers.push(tr)
     })
   )
@@ -805,8 +846,8 @@ export async function saveEditJob({
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed
       for (const tr of releasedWoTransfers) {
-        if (tr?.sourceJob) {
-          await saveJob(tr.sourceJob, { expectedUpdatedAt: tr.releasedVersion }).catch((err) => {
+        if (tr?.liveSourceJob) {
+          await saveJob(tr.liveSourceJob, { expectedUpdatedAt: tr.releasedVersion }).catch((err) => {
             console.warn('[WorkOrders] Rollback released source work order failed:', err)
           })
         }
@@ -821,7 +862,10 @@ export async function saveEditJob({
             approval_notes: tr.sourceRepair.approval_notes || '',
             ...(origProb !== undefined ? { problem_description: origProb } : {}),
           }
-          await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, { skipNotification: true }).catch(() => {})
+          await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
+            skipNotification: true,
+            expectedUpdatedAt: tr.releasedVersion,
+          }).catch(() => {})
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: tr.sourceRepair, woSyncAction: 'none' })
           }

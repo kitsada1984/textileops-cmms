@@ -8,6 +8,7 @@ import {
   syncEditStatusOnTechToggle,
   buildSourceWorkOrderReleasePayload,
   mergeLiveAppendOnlyCollections,
+  releaseSourceRepair,
 } from './workOrderEdit'
 
 // Characterization: lock edit-job shaping before extracting it out of
@@ -793,6 +794,116 @@ describe('workOrderEdit CAS save paths', () => {
     // never an absolute write.
     expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'S1' })
     expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
+    warnSpy.mockRestore()
+  })
+
+  it('saveEditJob: rolls a released work order back from the live pre-release row, not the stale snapshot', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const sourceWo = { id: 'wo-src-rb2', Job_ID: 'JOB-SRC-RB2', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'X' }
+    const liveSource = { ...sourceWo, Technicians: 'X, W', updated_at: 'S0' }
+    const targetWo = { id: 'wo-dst-rb2', Job_ID: 'JOB-DST-RB2', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    let call = 0
+    const saveJob = vi.fn().mockImplementation(async () => {
+      call += 1
+      if (call === 1) return { updated_at: 'S1' } // release save
+      if (call === 2) throw Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }) // target edit
+      return {} // rollback
+    })
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) =>
+        id === 'wo-src-rb2' ? liveSource : { ...targetWo, updated_at: 'U1' }
+      ),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['X'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        X: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src-rb2', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    // Release save, target edit save (conflict), then rollback.
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    // The rollback restores the live pre-release row (keeping the concurrent W)
+    // instead of the stale snapshot (which only had X).
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'wo-src-rb2', Technicians: 'X, W' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'S1' })
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
+    warnSpy.mockRestore()
+  })
+})
+
+// CAS: the edit-transfer repair release must compute remaining technicians from
+// the live row and CAS-guard the update, with no absolute fallback on conflict.
+describe('workOrderEdit repair release (live + CAS)', () => {
+  it('releaseSourceRepair: merges from the live technician list and CAS-guards the update', async () => {
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', status: 'IN_PROGRESS', technician_name: 'ช่างX, ช่างY' }
+    const liveRepair = { ...sourceRepair, technician_name: 'ช่างX, ช่างY, ช่างZ', updated_at: 'R1' }
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValue(liveRepair),
+      update: vi.fn(),
+    }
+    const updateRepairFn = vi.fn().mockResolvedValue({ data: { ...liveRepair, updated_at: 'R1' } })
+    const onRepairChanged = vi.fn()
+
+    const result = await releaseSourceRepair({
+      sourceRepair,
+      pulledTechs: ['ช่างX'],
+      nowIso: '2026-12-11T10:00:00.000Z',
+      repairRequestApi,
+      workOrderApi: null,
+      onRepairChanged,
+      updateRepairFn,
+    })
+
+    expect(repairRequestApi.get).toHaveBeenCalledWith(88)
+    // The remaining list keeps ช่างZ, which the snapshot did not know about.
+    expect(updateRepairFn).toHaveBeenCalledWith(
+      88,
+      expect.objectContaining({ technician_name: 'ช่างY, ช่างZ' }),
+      { expectedUpdatedAt: 'R1' }
+    )
+    expect(onRepairChanged).toHaveBeenCalled()
+    expect(result).toBe('R1')
+  })
+
+  it('releaseSourceRepair: a RECORD_CONFLICT is warned and skipped with no absolute fallback', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const sourceRepair = { id: 89, request_no: 'RR202611-089', status: 'IN_PROGRESS', technician_name: 'ช่างX' }
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValue({ ...sourceRepair, updated_at: 'R1' }),
+      update: vi.fn().mockResolvedValue({ data: {} }),
+    }
+    const updateRepairFn = vi.fn().mockRejectedValue(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+    const onRepairChanged = vi.fn()
+
+    const result = await releaseSourceRepair({
+      sourceRepair,
+      pulledTechs: ['ช่างX'],
+      nowIso: '2026-12-11T10:00:00.000Z',
+      repairRequestApi,
+      workOrderApi: null,
+      onRepairChanged,
+      updateRepairFn,
+    })
+
+    expect(updateRepairFn).toHaveBeenCalled()
+    // No absolute write to clobber the concurrent edit.
+    expect(repairRequestApi.update).not.toHaveBeenCalled()
+    expect(onRepairChanged).not.toHaveBeenCalled()
+    expect(result).toBeNull()
+    expect(warnSpy).toHaveBeenCalled()
     warnSpy.mockRestore()
   })
 })
