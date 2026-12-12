@@ -233,6 +233,176 @@ export function isPOItemFullyApplied(appliedItems = {}, item = {}, po = {}) {
 }
 
 /**
+ * True when two PO lines refer to the same spare part regardless of spacing or
+ * letter case. A line's warehouse is a separate dimension (see
+ * `getPOItemApplyKey`), so only the part code is compared here.
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function isSamePOPartIdentity(a, b) {
+  return String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+}
+
+/**
+ * Splits one applied-quantity pool across the PO lines that share an apply key,
+ * consuming it greedily in line order. Used to know which line actually owns
+ * the applied stock before a warehouse/identity edit is allowed.
+ *
+ * @param {Array<Object>} [items] lines sharing one apply key, in row order
+ * @param {number} [appliedQty] stock quantity already applied for that key
+ * @returns {Array<{ item: Object, allocated: number, remaining: number }>}
+ */
+export function allocatePOAppliedQtyByKey(items = [], appliedQty = 0) {
+  const list = Array.isArray(items) ? items : []
+  let pool = Math.max(0, toNumber(appliedQty))
+  return list.map((item) => {
+    const qty = Math.max(0, toNumber(item?.Qty))
+    const allocated = Math.max(0, Math.min(qty, pool))
+    pool -= allocated
+    return {
+      item,
+      allocated,
+      remaining: Math.max(0, qty - allocated),
+    }
+  })
+}
+
+const PO_APPLIED_PART_CHANGED_MESSAGE = 'ไม่สามารถเปลี่ยนรหัสอะไหล่ของรายการที่รับของแล้วได้ กรุณารับของให้ครบหรือยกเลิกใบสั่งซื้อก่อน'
+const PO_APPLIED_KEY_AMBIGUOUS_MESSAGE = 'ไม่สามารถย้ายคลังของรายการที่รับบางส่วนแล้วได้ เพราะมีหลายรายการแชร์คลังเดิม กรุณาแยกแก้ทีละรายการหลังรับของครบ'
+const PO_APPLIED_QTY_REDUCED_MESSAGE = 'ไม่สามารถย้ายคลังพร้อมลดจำนวนต่ำกว่าที่รับแล้วได้ กรุณาปรับจำนวนที่คลังเดิมก่อน'
+
+/**
+ * Decides whether the applied-stock metadata (`InventoryAppliedItems`) must be
+ * re-keyed, refused, or left alone when a PO is edited without being received.
+ *
+ * The applied qty is stored under `Part_Code::Location_Store`, so a warehouse
+ * change makes the old key look like a deleted line to the receive/reverse
+ * loop. A warehouse-only change re-keys the same applied qty (metadata only);
+ * changing the part identity while stock is applied, or moving one of several
+ * lines that share the old key, is refused before any stock write.
+ *
+ * @param {{ appliedItems?: Object, prevItems?: Array<Object>, prevPo?: Object, nextItems?: Array<Object>, nextPo?: Object }} [params]
+ * @returns {{ blocked: null | { code: string, prevKey: string, partCode: string, appliedQty: number, message: string }, rekeys: Array<{ prevKey: string, targetKey: string, appliedQty: number, partCode: string }> }}
+ */
+export function resolvePOAppliedKeyReconciliation({
+  appliedItems = {},
+  prevItems = [],
+  prevPo = {},
+  nextItems = [],
+  nextPo = {},
+} = {}) {
+  const prevList = Array.isArray(prevItems) ? prevItems : []
+  const nextList = Array.isArray(nextItems) ? nextItems : []
+  const findNextItem = (item) => nextList.find((next) => next?.id === item?.id) || null
+
+  // Step 1: group the previous lines by item key and resolve how much of the
+  // stored applied pool each line actually owns.
+  const groups = new Map()
+  prevList.forEach((item) => {
+    const itemKey = getPOItemApplyKey(item, prevPo)
+    if (!itemKey) return
+    if (!groups.has(itemKey)) groups.set(itemKey, [])
+    groups.get(itemKey).push(item)
+  })
+
+  const allocations = []
+  for (const group of groups.values()) {
+    // The applied key is whatever actually lives in InventoryAppliedItems — a
+    // legacy bare `SP-001` must be re-keyed as `SP-001`, not silently
+    // normalized to the item-level composite key.
+    const appliedInfo = getItemAppliedInfo(appliedItems, group[0], prevPo)
+    allocations.push({
+      prevKey: appliedInfo.key,
+      appliedQty: toNumber(appliedInfo.qty),
+      allocated: allocatePOAppliedQtyByKey(group, appliedInfo.qty),
+    })
+  }
+
+  // Step 2: refuse a real part-identity change while stock is applied. A
+  // deleted line is not an identity change; the existing reverse path owns it.
+  for (const entry of allocations) {
+    for (const { item, allocated } of entry.allocated) {
+      if (allocated <= 0) continue
+      const next = findNextItem(item)
+      if (!next) continue
+      if (!isSamePOPartIdentity(item?.Part_Code, next?.Part_Code)) {
+        return {
+          blocked: {
+            code: 'PO_APPLIED_PART_CHANGED',
+            prevKey: entry.prevKey,
+            partCode: String(item?.Part_Code || '').trim(),
+            appliedQty: entry.appliedQty,
+            message: PO_APPLIED_PART_CHANGED_MESSAGE,
+          },
+          rekeys: [],
+        }
+      }
+    }
+  }
+
+  // Step 3: re-key groups whose location component changed.
+  const rekeys = []
+  for (const entry of allocations) {
+    if (entry.appliedQty <= 0) continue
+
+    const owners = entry.allocated.map(({ item }) => ({ item, next: findNextItem(item) }))
+    // A removed line (or a mixed delete+move) is left to the existing reverse
+    // logic: deleting a line must still reverse the applied stock.
+    if (owners.some((owner) => !owner.next)) continue
+
+    const prevItemKeys = owners.map(({ item }) => getPOItemApplyKey(item, prevPo))
+    const nextKeys = owners.map(({ next }) => getPOItemApplyKey(next, nextPo))
+    // Nothing moved at the item-key level: leave legacy bare keys untouched so
+    // an unrelated edit does not rewrite the metadata.
+    if (prevItemKeys.every((key, index) => key === nextKeys[index])) continue
+
+    const targetKey = nextKeys[0]
+    // One old key can only follow a move when every owner lands on the same
+    // new key; otherwise the applied qty cannot be attributed safely.
+    if (!nextKeys.every((key) => key === targetKey)) {
+      return {
+        blocked: {
+          code: 'PO_APPLIED_KEY_AMBIGUOUS',
+          prevKey: entry.prevKey,
+          partCode: parsePOAppliedKey(entry.prevKey).partCode,
+          appliedQty: entry.appliedQty,
+          message: PO_APPLIED_KEY_AMBIGUOUS_MESSAGE,
+        },
+        rekeys: [],
+      }
+    }
+    if (prevItemKeys.every((key) => key === targetKey)) continue
+
+    const groupTotal = nextList
+      .filter((next) => getPOItemApplyKey(next, nextPo) === targetKey)
+      .reduce((sum, next) => sum + toNumber(next?.Qty), 0)
+    if (groupTotal < entry.appliedQty) {
+      return {
+        blocked: {
+          code: 'PO_APPLIED_QTY_REDUCED',
+          prevKey: entry.prevKey,
+          partCode: parsePOAppliedKey(entry.prevKey).partCode,
+          appliedQty: entry.appliedQty,
+          message: PO_APPLIED_QTY_REDUCED_MESSAGE,
+        },
+        rekeys: [],
+      }
+    }
+
+    rekeys.push({
+      prevKey: entry.prevKey,
+      targetKey,
+      appliedQty: entry.appliedQty,
+      partCode: parsePOAppliedKey(entry.prevKey).partCode,
+    })
+  }
+
+  return { blocked: null, rekeys }
+}
+
+/**
  * Stable idempotency key for one PO line receive pass.
  *
  * The previous/target applied quantities are part of the key so that:

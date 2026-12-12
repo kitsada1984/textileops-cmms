@@ -80,6 +80,7 @@ import {
   parsePOAppliedKey,
   getItemAppliedInfo,
   isPOItemFullyApplied,
+  resolvePOAppliedKeyReconciliation,
   doesPOItemMatchSelectedCode,
   buildPOReceiveKey,
   buildPOReverseKey,
@@ -997,12 +998,31 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     } else {
       nextAppliedItems = { ...previousAppliedItems }
       const groupedCurrent = aggregateItemsByKey(items, nextForm)
-      const prevItems = currentRecord ? parsePOItems(currentRecord) : []
+      const prevItems = parsePOItems(currentRecord || nextForm)
+      // A warehouse-only edit keeps the same received stock but changes the
+      // applied key (`Part_Code::Location_Store`). Re-key the metadata instead
+      // of letting the loop below treat the old key as a deleted line, and
+      // refuse identity/ambiguous edits before any stock write.
+      const { blocked, rekeys } = resolvePOAppliedKeyReconciliation({
+        appliedItems: previousAppliedItems,
+        prevItems,
+        prevPo: currentRecord || nextForm,
+        nextItems: items,
+        nextPo: nextForm,
+      })
+      if (blocked) {
+        const err = new Error(blocked.message)
+        err.code = blocked.code
+        throw err
+      }
+      const rekeyByPrevKey = new Map(rekeys.map((r) => [r.prevKey, r]))
       let modifiedAny = false
       for (const [prevKey, rawPrevQty] of Object.entries(previousAppliedItems)) {
         const prevQty = toNumber(rawPrevQty)
         const { partCode, locationStore } = parsePOAppliedKey(prevKey)
         let matchedKey = groupedCurrent.has(prevKey) ? prevKey : ''
+        const rekey = rekeyByPrevKey.get(prevKey)
+        if (!matchedKey && rekey) matchedKey = rekey.targetKey
         if (!matchedKey && !locationStore) {
           const hadPrevBareItem = prevItems.some((it) => getPOItemApplyKey(it, currentRecord) === partCode)
           const sameCodeKeys = Array.from(groupedCurrent.keys()).filter((k) => parsePOAppliedKey(k).partCode === partCode)
@@ -1011,6 +1031,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           }
         }
         const matchedGroup = matchedKey ? groupedCurrent.get(matchedKey) : null
+        if (rekey && matchedGroup) {
+          delete nextAppliedItems[prevKey]
+          nextAppliedItems[matchedKey] = (toNumber(nextAppliedItems[matchedKey]) || 0) + prevQty
+          continue // metadata only: no stock movement, no loadParts
+        }
         if (!matchedGroup && prevQty > 0) {
           await updateSparePartStock(partCode, -prevQty, nextForm, {
             Part_Code: partCode,
@@ -2140,6 +2165,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                           คลังปลายทาง
                         </label>
                         <select
+                          aria-label="คลังปลายทาง"
                           className="select text-xs py-1.5 px-2.5 w-full"
                           value={item.Location_Store || ''}
                           onChange={(e) => handleItemFieldChange(idx, 'Location_Store', e.target.value)}
