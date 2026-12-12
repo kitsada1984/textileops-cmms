@@ -277,6 +277,27 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(payload.updated_at).toEqual(expect.any(String))
   })
 
+  it('approveRepairRequest refuses to approve a request that is no longer PENDING when expectedStatus is given', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    const statusEq = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle }),
+    })
+    const idEq = vi.fn().mockReturnValue({
+      eq: statusEq,
+      select: vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle }),
+    })
+    supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: idEq }) })
+
+    await expect(
+      approveRepairRequest(
+        'RR9',
+        { status: 'APPROVED', technician_name: 'ช่างA' },
+        { expectedStatus: 'PENDING' }
+      )
+    ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
+    expect(statusEq).toHaveBeenCalledWith('status', 'PENDING')
+  })
+
   it('completeRepairRequest bumps updated_at even when closing', async () => {
     const mockSingle = vi.fn().mockResolvedValue({
       data: { id: 902, request_no: 'RR1', status: 'COMPLETED' },

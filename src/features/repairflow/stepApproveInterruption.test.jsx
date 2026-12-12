@@ -8,6 +8,17 @@ import { approveRepairRequest, updateRepairRequest } from '../../modules/repair'
 import { notifyLineInterruptionAssigned } from '../../utils/line'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 
+const { listJob } = vi.hoisted(() => ({
+  listJob: {
+    id: 'job-101',
+    Job_ID: 'JOB-20261110-001',
+    MC: 'DB-3013M',
+    Technicians: 'ช่างทดสอบ',
+    Status: 'IN_PROGRESS',
+    Interruption_Logs: [],
+  },
+}))
+
 vi.mock('../../api/entities', async (importOriginal) => {
   const orig = await importOriginal()
   return {
@@ -16,17 +27,10 @@ vi.mock('../../api/entities', async (importOriginal) => {
       list: vi.fn(async () => [{ Name: 'ช่างทดสอบ' }, { Name: 'ช่างสมชาย' }]),
     },
     WorkOrderAPI: {
-      list: vi.fn(async () => [
-        {
-          id: 'job-101',
-          Job_ID: 'JOB-20261110-001',
-          MC: 'DB-3013M',
-          Technicians: 'ช่างทดสอบ',
-          Status: 'IN_PROGRESS',
-          Interruption_Logs: [],
-        },
-      ]),
+      list: vi.fn(async () => [{ ...listJob }]),
+      get: vi.fn(async () => ({ ...listJob, updated_at: 'L1' })),
       update: vi.fn(async (id, job) => job),
+      updateCas: vi.fn(async (id, job) => ({ ...job, updated_at: 'L2' })),
       save: vi.fn(async (job) => job),
     },
     RepairRequestAPI: {
@@ -105,7 +109,7 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     ).toBeInTheDocument()
   })
 
-  it('clicking orange interruption button pauses old job, saves via WorkOrderAPI, dispatches LINE, and approves request', async () => {
+  it('approves against the live source work order with its version instead of the list snapshot', async () => {
     const onUpdated = vi.fn()
     render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
 
@@ -120,10 +124,15 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     fireEvent.click(approveBtn)
 
     await waitFor(() => {
-      // 1. Old job was saved with paused timer
-      expect(WorkOrderAPI.update).toHaveBeenCalled()
-      const savedJob = WorkOrderAPI.update.mock.calls[0][1]
-      expect(savedJob.Technicians).toBe('') // Tech was pulled
+      // 1. The live row is re-read and the release is CAS-guarded with its version
+      expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+      expect(WorkOrderAPI.get).toHaveBeenCalledWith('job-101')
+      expect(WorkOrderAPI.updateCas).toHaveBeenCalledWith(
+        'job-101',
+        expect.objectContaining({ Status: 'WAITING_TECH', Technicians: '' }),
+        { expectedUpdatedAt: 'L1' }
+      )
+      const savedJob = WorkOrderAPI.updateCas.mock.calls[0][1]
       expect(savedJob.Interruption_Logs).toHaveLength(1)
       expect(savedJob.Interruption_Logs[0].is_active).toBe(true)
       expect(savedJob.Interruption_Logs[0].status).toBe('PENDING_ACCEPT')
@@ -136,20 +145,58 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         })
       )
 
-      // 3. Current repair request was approved with skipNotification: true
+      // 3. Current repair request was approved with skipNotification: true and the PENDING guard
       expect(approveRepairRequest).toHaveBeenCalledWith(
         'rr-35',
         expect.objectContaining({
           status: 'APPROVED',
           technician_name: 'ช่างทดสอบ',
         }),
-        { skipNotification: true }
+        expect.objectContaining({ skipNotification: true, expectedStatus: 'PENDING' })
       )
 
-      // 4. Old job transitioned automatically to WAITING_TECH and callback invoked
-      expect(savedJob.Status).toBe('WAITING_TECH')
+      // 4. Callback invoked
       expect(onUpdated).toHaveBeenCalled()
     })
+  })
+
+  it('aborts the interruption when the live source was completed by another device', async () => {
+    WorkOrderAPI.get.mockResolvedValueOnce({ ...listJob, Status: 'COMPLETED', updated_at: 'L9' })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ปิดงานไปแล้ว|ตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source no longer lists that technician', async () => {
+    WorkOrderAPI.get.mockResolvedValueOnce({ ...listJob, Technicians: 'ช่างคนอื่น', updated_at: 'L1' })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
   })
 
   it('blocks non-privileged user from approving a repair request', () => {
@@ -199,7 +246,7 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     expect(screen.getByText(/ไม่มีสิทธิ์อนุมัติใบแจ้งซ่อม/)).toBeInTheDocument()
   })
 
-  it('rolls back busy WorkOrder interruption if approveRepairRequest fails', async () => {
+  it('rolls back the live pre-release row through the release version when approval fails', async () => {
     approveRepairRequest.mockRejectedValueOnce(new Error('DB write error'))
     render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
 
@@ -210,17 +257,17 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     fireEvent.click(approveBtn)
 
     await waitFor(() => {
-      // Called twice: 1st to interrupt, 2nd to roll back original job state
-      expect(WorkOrderAPI.update).toHaveBeenCalledTimes(2)
-      expect(WorkOrderAPI.update.mock.calls[1][0]).toBe('job-101')
-      expect(WorkOrderAPI.update.mock.calls[1][1]).toEqual(
+      // Called twice: 1st to interrupt (CAS on L1), 2nd to roll back (CAS on L2)
+      expect(WorkOrderAPI.updateCas).toHaveBeenCalledTimes(2)
+      expect(WorkOrderAPI.updateCas.mock.calls[1][0]).toBe('job-101')
+      expect(WorkOrderAPI.updateCas.mock.calls[1][1]).toEqual(
         expect.objectContaining({
-          id: 'job-101',
           Status: 'IN_PROGRESS',
           Technicians: 'ช่างทดสอบ',
           Interruption_Logs: [],
         })
       )
+      expect(WorkOrderAPI.updateCas.mock.calls[1][2]).toEqual({ expectedUpdatedAt: 'L2' })
       expect(screen.getByText(/DB write error/)).toBeInTheDocument()
     })
   })
@@ -236,6 +283,7 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         status: 'APPROVED',
         technician_name: 'ช่างสมชาย',
         created_at: new Date().toISOString(),
+        updated_at: 'R1',
       },
     ])
 
@@ -251,7 +299,8 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         expect.objectContaining({
           status: 'WAITING_TECH',
           technician_name: '',
-        })
+        }),
+        expect.objectContaining({ expectedUpdatedAt: 'R1' })
       )
     })
   })

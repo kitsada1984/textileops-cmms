@@ -15,6 +15,7 @@ import {
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
   parseStatusHistory,
+  isFinishedStatusValue,
   computeStatusDurations,
   formatStatusDurationsText,
 } from '../../modules/repair'
@@ -397,8 +398,43 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
 
         let interruptionLineSent = false
         if (busyJob) {
-          const currentLogs = getJobInterruptions(busyJob)
-          const originalTechs = parseJobTechnicians(busyJob)
+          const targetBusyId = busyJob.id || busyJob._id || busyJob.Job_ID
+          const cannotVerifyMsg = 'ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่'
+
+          // Re-read the source immediately before building the interruption: the
+          // list snapshot may be stale, and another device may have closed the
+          // job, removed this technician, or rewritten its logs meanwhile.
+          const readLiveBusyJob = async (id) => {
+            if (!id || typeof WorkOrderAPI.get !== 'function') return null
+            try {
+              return (await WorkOrderAPI.get(id)) || null
+            } catch {
+              return null
+            }
+          }
+          const liveBusyJob = await readLiveBusyJob(targetBusyId)
+          if (!liveBusyJob) {
+            setError(cannotVerifyMsg)
+            return
+          }
+          if (isFinishedStatusValue(liveBusyJob.Status || liveBusyJob.status) || isDeletedRecord(liveBusyJob)) {
+            setError('งานต้นทางถูกปิดงานไปแล้ว กรุณาตรวจสอบข้อมูลล่าสุด')
+            return
+          }
+          if (!parseJobTechnicians(liveBusyJob).includes(tech.trim())) {
+            setError('ช่างคนนี้ถูกย้ายออกจากงานต้นทางแล้ว กรุณาตรวจสอบข้อมูลล่าสุด')
+            return
+          }
+          const hasCas = typeof WorkOrderAPI.updateCas === 'function'
+          if (hasCas && !liveBusyJob.updated_at) {
+            // Fail closed: a CAS write needs the version, otherwise it degrades
+            // into the absolute overwrite this flow must never perform again.
+            setError(cannotVerifyMsg)
+            return
+          }
+
+          const currentLogs = getJobInterruptions(liveBusyJob)
+          const originalTechs = parseJobTechnicians(liveBusyJob)
           const pulledTechList = [tech.trim()]
           const remainingTechs = deductTechnicians(originalTechs, pulledTechList)
           const effectiveNoTech = remainingTechs.length === 0
@@ -431,30 +467,48 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           }
 
           const nextBusyStatus = resolveAutoWaitingStatus({
-            currentStatus: busyJob.Status || busyJob.status || 'IN_PROGRESS',
+            currentStatus: liveBusyJob.Status || liveBusyJob.status || 'IN_PROGRESS',
             technicians: remainingTechs,
           })
-          const nextBusyHistory = appendStatusHistoryEntry(parseStatusHistory(busyJob), nextBusyStatus, {
+          const nextBusyHistory = appendStatusHistoryEntry(parseStatusHistory(liveBusyJob), nextBusyStatus, {
             nowIso: newEntry.start_time,
             techNames: remainingTechs,
           })
 
           const updatedBusyJob = {
-            ...busyJob,
+            ...liveBusyJob,
             Status: nextBusyStatus,
             StatusHistory: nextBusyHistory,
             Technicians: remainingTechs.join(', '),
-            ...(busyJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
+            ...(liveBusyJob.Tech !== undefined ? { Tech: remainingTechs.join(', ') } : {}),
             Interruption_Logs: [...currentLogs, newEntry],
           }
 
-          const targetBusyId = busyJob.id || busyJob._id || busyJob.Job_ID
-          if (typeof WorkOrderAPI.update === 'function') {
-            await WorkOrderAPI.update(targetBusyId, updatedBusyJob)
+          let savedBusyJob = null
+          if (hasCas) {
+            try {
+              savedBusyJob = await WorkOrderAPI.updateCas(targetBusyId, updatedBusyJob, {
+                expectedUpdatedAt: liveBusyJob.updated_at,
+              })
+            } catch (casErr) {
+              if (casErr?.code === 'RECORD_CONFLICT') {
+                setError('งานต้นทางถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+                return
+              }
+              throw casErr
+            }
+          } else if (typeof WorkOrderAPI.update === 'function') {
+            savedBusyJob = await WorkOrderAPI.update(targetBusyId, updatedBusyJob)
           } else if (typeof WorkOrderAPI.save === 'function') {
-            await WorkOrderAPI.save(updatedBusyJob)
+            savedBusyJob = await WorkOrderAPI.save(updatedBusyJob)
           }
-          interruptedWoRollback = { targetBusyId, prevBusyJob: busyJob }
+          // Registered only after the release landed, so a failed write is never
+          // "rolled back" over a row this flow never touched.
+          interruptedWoRollback = {
+            targetBusyId,
+            prevBusyJob: liveBusyJob,
+            releasedVersion: savedBusyJob?.updated_at,
+          }
           await syncWorkOrderToRepairRequest(updatedBusyJob, {
             repairRequests: allRepairsList,
             repairsLoaded: true,
@@ -498,12 +552,24 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             problem_cause: normBusy.problem_cause,
             status_history: sourceNextHist,
           })
-          await updateRepairRequest(busyRepair.id, {
-            status: nextBusyRepairStatus,
-            technician_name: busyRemainingTechs.join(', '),
-            problem_description: sourceProblem,
-            updated_at: pullIso,
-          })
+          try {
+            await updateRepairRequest(
+              busyRepair.id,
+              {
+                status: nextBusyRepairStatus,
+                technician_name: busyRemainingTechs.join(', '),
+                problem_description: sourceProblem,
+                updated_at: pullIso,
+              },
+              { expectedUpdatedAt: busyRepair.updated_at }
+            )
+          } catch (srcErr) {
+            if (srcErr?.code === 'RECORD_CONFLICT') {
+              setError('งานต้นทางถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+              return
+            }
+            throw srcErr
+          }
           detachedRepairRollback = busyRepair
         }
 
@@ -516,7 +582,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             approved_at: new Date().toISOString(),
             approved_by: activeUser?.full_name || activeUser?.username || 'หัวหน้างาน (งานแทรก)',
           },
-          { skipNotification: Boolean(busyJob && interruptionLineSent) }
+          { skipNotification: Boolean(busyJob && interruptionLineSent), expectedStatus: 'PENDING' }
         )
         interruptedWoRollback = null
         detachedRepairRollback = null
@@ -537,14 +603,19 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         onUpdated(data)
       }
     } catch (e) {
-      if (interruptedWoRollback) {
+      if (interruptedWoRollback?.prevBusyJob) {
         try {
-          if (typeof WorkOrderAPI.update === 'function') {
-            await WorkOrderAPI.update(interruptedWoRollback.targetBusyId, interruptedWoRollback.prevBusyJob)
+          const { targetBusyId, prevBusyJob, releasedVersion } = interruptedWoRollback
+          if (typeof WorkOrderAPI.updateCas === 'function' && releasedVersion) {
+            // Roll back against the version the release produced, so a concurrent
+            // edit on another device is never overwritten by the undo either.
+            await WorkOrderAPI.updateCas(targetBusyId, prevBusyJob, { expectedUpdatedAt: releasedVersion })
+          } else if (typeof WorkOrderAPI.update === 'function') {
+            await WorkOrderAPI.update(targetBusyId, prevBusyJob)
           } else if (typeof WorkOrderAPI.save === 'function') {
-            await WorkOrderAPI.save(interruptedWoRollback.prevBusyJob)
+            await WorkOrderAPI.save(prevBusyJob)
           }
-          await syncWorkOrderToRepairRequest(interruptedWoRollback.prevBusyJob, {
+          await syncWorkOrderToRepairRequest(prevBusyJob, {
             repairRequests: allRepairsList,
             repairsLoaded: true,
             repairRequestApi: RepairRequestAPI,
@@ -1458,7 +1529,7 @@ export default function RepairPage() {
     }
   }, [serial, reqId, needleReqId, activeUserId])
 
-  useRealtimeTables(['cylinders', 'machines', 'repair_requests', 'spare_needle_requests'], () => {
+  useRealtimeTables(['cylinders', 'machines', 'repair_requests', 'spare_needle_requests', 'workorders'], () => {
     load({ silent: true })
   }, { enabled: Boolean(activeUserId) })
 

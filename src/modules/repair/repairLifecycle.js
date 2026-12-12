@@ -210,11 +210,11 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
  * Step 2: Approve or Reject a Repair Request.
  * @param {string|number} id Repair request ID
  * @param {object} approvalPayload { status, technician_name, approval_notes, approved_by, approved_at }
- * @param {object} options Optional parameters: { skipNotification }
+ * @param {object} options Optional parameters: { skipNotification, expectedStatus }
  * @returns {Promise<{ ok: boolean, data: object }>}
  */
 export async function approveRepairRequest(id, approvalPayload, options = {}) {
-  const { skipNotification = false } = options
+  const { skipNotification = false, expectedStatus = null } = options
   const status = approvalPayload.status || 'APPROVED'
 
   const payload = {
@@ -230,11 +230,16 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
   const idField = isReqNo ? 'request_no' : 'id'
 
   const { data: updatedData } = await runWithSchemaRetry(payload, (p) => {
-    const q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id).select()
+    let q = db.from('repair_requests').update(p, skipNotification ? { skipNotification: true } : undefined).eq(idField, id)
+    if (expectedStatus) q = q.eq('status', expectedStatus)
+    q = q.select()
     return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
   })
 
   if (!updatedData) {
+    if (expectedStatus) {
+      throw Object.assign(new Error('ใบแจ้งซ่อมนี้ถูกดำเนินการโดยผู้ใช้อื่นแล้ว'), { code: 'RECORD_CONFLICT' })
+    }
     throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
   }
 
