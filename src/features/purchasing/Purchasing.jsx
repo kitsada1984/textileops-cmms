@@ -1344,7 +1344,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setReceiveItem(null)
       await load()
     } catch (e) {
-      if (e?.claimConflict || e?.status === 409) {
+      // The stock CAS throws `status: 409, stale: true` but never `claimConflict`;
+      // only the claim endpoint sets `claimConflict = true` (src/api/entities.js:985-991).
+      if (e?.claimConflict === true) {
         toast.warning(
           'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น',
           'มีผู้ใช้อีกคนกำลังรับสินค้าใบสั่งซื้อนี้อยู่ กรุณารอสักครู่ (ไม่เกิน 5 นาที) แล้วโหลดใหม่เพื่อลองอีกครั้ง'
