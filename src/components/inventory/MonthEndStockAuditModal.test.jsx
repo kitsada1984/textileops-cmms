@@ -103,4 +103,26 @@ describe('MonthEndStockAuditModal', () => {
       expect(onSuccess).toHaveBeenCalled()
     })
   })
+
+  it('includes legacy warehouse values with trailing spaces when the trimmed filter is selected', () => {
+    const legacyParts = [
+      { id: 'sp-7', Part_Code: 'SP-007', Part_Name_EN: 'ตัวล๊อคแกนม้วนผ้า', Stock_Qty: 20, Min_Qty: 0, Location_Store: 'Store ' },
+      { id: 'sp-8', Part_Code: 'SP-008', Part_Name_EN: 'Belt', Stock_Qty: 5, Location_Store: 'GMK3' },
+      { id: 'sp-9', Part_Code: 'SP-009', Part_Name_EN: 'Blade', Stock_Qty: 1, Location_Store: 'Store' },
+    ]
+
+    render(<MonthEndStockAuditModal open={true} onClose={vi.fn()} parts={legacyParts} />)
+
+    fireEvent.change(screen.getByLabelText('กรองตามคลัง'), { target: { value: 'Store' } })
+
+    expect(screen.getByLabelText('นับจริง SP-007')).toBeInTheDocument()
+    expect(screen.getByLabelText('นับจริง SP-009')).toBeInTheDocument()
+    expect(screen.queryByLabelText('นับจริง SP-008')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('กรองตามคลัง'), { target: { value: 'GMK3' } })
+
+    expect(screen.getByLabelText('นับจริง SP-008')).toBeInTheDocument()
+    expect(screen.queryByLabelText('นับจริง SP-007')).toBeNull()
+    expect(screen.queryByLabelText('นับจริง SP-009')).toBeNull()
+  })
 })

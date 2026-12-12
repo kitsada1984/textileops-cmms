@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { MachineAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { resolveLatestPartRecord, rollbackSparePartMutation, toNumber } from '../../utils/inventory'
+import { normalizeWarehouseName, resolveLatestPartRecord, rollbackSparePartMutation, toNumber } from '../../utils/inventory'
 import { WAREHOUSE_OPTIONS } from '../../features/stock/stockMovementHelpers.jsx'
 import {
   buildAuditReconciliationPayloads,
@@ -217,7 +217,7 @@ export default function MonthEndStockAuditModal({ open, onClose, parts = [], onS
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase()
     return enrichedRows.filter((r) => {
-      if (warehouseFilter && String(r.part.Location_Store || '') !== warehouseFilter) return false
+      if (warehouseFilter && normalizeWarehouseName(r.part.Location_Store) !== normalizeWarehouseName(warehouseFilter)) return false
       if (statusFilter === 'PENDING' && r.hasCount) return false
       if (statusFilter === 'MATCHED' && (!r.hasCount || r.diff !== 0)) return false
       if (statusFilter === 'DISCREPANT' && (!r.hasCount || r.diff === 0)) return false
