@@ -3,6 +3,7 @@ import {
   isFinishedStatusValue,
   isCompletedStatusValue,
   isCancelledStatusValue,
+  isOpenRepairStatus,
   appendStatusHistoryEntry,
   computeStatusDurations,
   formatStatusDurationsText,
@@ -30,6 +31,26 @@ describe('statusHistory domain module', () => {
 
     for (const active of ['PENDING', 'APPROVED', 'WAITING_TECH', 'IN_PROGRESS', 'WAIT_PARTS', 'WAITING_PARTS', 'WAITING_SUMMARY', 'WAITING_DYE_TEST', 'รอเทส-ย้อม']) {
       expect(isFinishedStatusValue(active)).toBe(false)
+    }
+  })
+
+  it('isOpenRepairStatus covers paused and active repair statuses', () => {
+    for (const status of [
+      'PENDING',
+      'WAITING_TECH',
+      'APPROVED',
+      'WAIT_PARTS',
+      'WAITING_PARTS',
+      'IN_PROGRESS',
+      'WAITING_SUMMARY',
+      'WAITING_DYE_TEST',
+    ]) {
+      expect(isOpenRepairStatus(status)).toBe(true)
+    }
+    expect(isOpenRepairStatus('waiting_parts')).toBe(true)
+
+    for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', '', null]) {
+      expect(isOpenRepairStatus(status)).toBe(false)
     }
   })
 

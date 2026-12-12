@@ -775,6 +775,34 @@ describe('workOrderInterruptionHandlers behavior', () => {
     })
   })
 
+  it('delete: releases a paused WAITING_DYE_TEST repair target instead of skipping it', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-dye', status: 'WAITING_DYE_TEST', technician_name: '' },
+    })
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Technicians: 'ช่าง2',
+        Interruption_Logs: [
+          { id: 'INT-RR-DYE', is_active: true, pulled_techs: ['ช่าง1'], target_req_id: 'rr-dye' },
+        ],
+      },
+      repairRequests: [
+        { id: 'rr-dye', status: 'WAITING_DYE_TEST', technician_name: 'ช่าง1', updated_at: 'RR-DYE-V1' },
+      ],
+    })
+
+    await deleteInterruption({ ...d, logId: 'INT-RR-DYE' })
+
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-dye',
+      expect.objectContaining({ status: 'WAITING_DYE_TEST', technician_name: '' }),
+      expect.any(Object)
+    )
+  })
+
   it('stop: releases auto-approved RepairRequest when stopping interruption targeting req_id', async () => {
     const updateFn = vi.fn().mockResolvedValue({ ok: true, data: { id: 'rr-9', status: 'WAITING_TECH', technician_name: '' } })
     const onRepairChanged = vi.fn()
@@ -803,6 +831,36 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'INT-RR', returnTechsToJob: true })
     expect(d.saveJob).toHaveBeenCalled()
     expect(d.saveJob.mock.calls[0][0].Technicians).toBe('ช่าง1')
+  })
+
+  it('stop: releases a paused WAITING_PARTS repair target and keeps its paused status', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-parts', status: 'WAITING_PARTS', technician_name: 'ช่าง2' },
+    })
+    const d = deps({
+      interruptionJob: {
+        ...job,
+        Technicians: '',
+        Status: 'WAITING_TECH',
+        Interruption_Logs: [
+          { id: 'INT-RR-PARTS', is_active: true, pulled_techs: ['ช่าง1'], target_req_id: 'rr-parts', start_time: '2026-11-01T08:00:00.000Z' },
+        ],
+      },
+      repairRequests: [
+        { id: 'rr-parts', status: 'WAITING_PARTS', technician_name: 'ช่าง1, ช่าง2', updated_at: 'RR-PARTS-V1' },
+      ],
+    })
+
+    await stopInterruption({ ...d, logId: 'INT-RR-PARTS', returnTechsToJob: true })
+
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-parts',
+      expect.objectContaining({ status: 'WAITING_PARTS', technician_name: 'ช่าง2' }),
+      expect.objectContaining({ expectedUpdatedAt: expect.anything() })
+    )
+    expect(d.saveJob).toHaveBeenCalled()
   })
 
   it('stop: does not modify a COMPLETED target WorkOrder when releasing interruption targets', async () => {

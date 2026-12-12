@@ -42,6 +42,27 @@ export function isCancelledStatusValue(status) {
   return FINISHED_CANCELLED_ALIASES.has(upper) || FINISHED_CANCELLED_ALIASES.has(raw)
 }
 
+// The single open-status set for repair targets: the statuses an interruption
+// may pull a technician from (start) and must release them from (stop/delete).
+// Values are compared upper-cased only — no Thai aliases — so start eligibility
+// stays exactly what it is today. Paused statuses (WAITING_PARTS /
+// WAITING_SUMMARY / WAITING_DYE_TEST) stay paused when their last technician is
+// pulled; only APPROVED / IN_PROGRESS fall back to WAITING_TECH.
+export const OPEN_REPAIR_STATUSES = new Set([
+  'PENDING',
+  'WAITING_TECH',
+  'APPROVED',
+  'WAIT_PARTS',
+  'WAITING_PARTS',
+  'IN_PROGRESS',
+  'WAITING_SUMMARY',
+  'WAITING_DYE_TEST',
+])
+
+export function isOpenRepairStatus(status) {
+  return OPEN_REPAIR_STATUSES.has(String(status ?? '').trim().toUpperCase())
+}
+
 export function canonicalizeTimelineStatus(status) {
   const raw = String(status || '').trim()
   const upper = raw.toUpperCase()

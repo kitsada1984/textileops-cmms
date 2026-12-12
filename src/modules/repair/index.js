@@ -50,6 +50,8 @@ export {
   isFinishedStatusValue,
   isCompletedStatusValue,
   isCancelledStatusValue,
+  OPEN_REPAIR_STATUSES,
+  isOpenRepairStatus,
   canonicalizeTimelineStatus,
   STATUS_DISPLAY_META,
   stripStatusHistTag,

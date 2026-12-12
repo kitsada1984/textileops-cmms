@@ -15,6 +15,7 @@ import {
   appendStatusHistoryEntry,
   parseStatusHistory,
   isFinishedStatusValue,
+  isOpenRepairStatus,
 } from '../../modules/repair'
 
 // Stateful interruption handlers moved verbatim out of the WorkOrders
@@ -322,16 +323,6 @@ export async function startInterruption({
     // Auto-approve or auto-assign the target repair request BEFORE triggering reverse WorkOrder syncs
     const targetReqId = newEntry.target_req_id
     if (targetReqId) {
-      const OPEN_REPAIR_STATUSES = new Set([
-        'PENDING',
-        'WAITING_TECH',
-        'APPROVED',
-        'WAIT_PARTS',
-        'WAITING_PARTS',
-        'IN_PROGRESS',
-        'WAITING_SUMMARY',
-        'WAITING_DYE_TEST',
-      ])
       const targetReqKey = String(targetReqId).trim().toUpperCase()
       const snapshotReq = (Array.isArray(repairRequests) ? repairRequests : []).find(
         (r) =>
@@ -346,7 +337,7 @@ export async function startInterruption({
       const currentReqStatus = matchedReq
         ? String(matchedReq.status || 'PENDING').trim().toUpperCase()
         : (targetJob?.source === 'REPAIR_REQUEST' ? String(targetJob?.status || 'PENDING').trim().toUpperCase() : '')
-      const isOpenReq = currentReqStatus && OPEN_REPAIR_STATUSES.has(currentReqStatus)
+      const isOpenReq = isOpenRepairStatus(currentReqStatus)
       const canAutoAssign = !user?.role || isPrivilegedStaff(user)
       if (isOpenReq && canAutoAssign && techList.length > 0) {
         if (currentReqStatus === 'PENDING') {
@@ -587,11 +578,15 @@ async function releaseInterruptionTargets({
       repairRequestApi,
     }) || snapshotReq
     const reqStatus = String(matchedReq?.status || '').trim().toUpperCase()
-    if (matchedReq && (reqStatus === 'APPROVED' || reqStatus === 'IN_PROGRESS')) {
+    if (matchedReq && isOpenRepairStatus(reqStatus)) {
       const reqTechs = parseAssignedTechList(matchedReq.technician_name || '')
       const remainingReqTechs = deductTechnicians(reqTechs, pulledList)
       if (remainingReqTechs.length !== reqTechs.length) {
-        const nextReqStatus = remainingReqTechs.length === 0 ? 'WAITING_TECH' : reqStatus
+        // One open-status rule: paused targets keep their paused status when a
+        // technician is pulled; only an active target whose last technician is
+        // pulled falls back to WAITING_TECH.
+        const isActiveStatus = reqStatus === 'APPROVED' || reqStatus === 'IN_PROGRESS'
+        const nextReqStatus = isActiveStatus && remainingReqTechs.length === 0 ? 'WAITING_TECH' : reqStatus
         const updateId = matchedReq.id || matchedReq.request_no
         const updatePayload = {
           status: nextReqStatus,
