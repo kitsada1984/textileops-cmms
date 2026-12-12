@@ -93,3 +93,78 @@ export function durationHoursBetween(startIso, endIso) {
   const diffMs = Math.max(0, endMs - startMs)
   return Math.max(0.25, Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100)
 }
+
+/**
+ * Resolves the target row id used by `get`/`updateCas`/`update`.
+ * @returns {string|null}
+ */
+function resolveSyncedWoTargetId(matchedWo) {
+  if (!matchedWo) return null
+  return matchedWo.id || matchedWo._id || matchedWo.WO_ID || null
+}
+
+/**
+ * Reads the live row immediately before the write. Without `get` (legacy/local
+ * mocks) the caller's snapshot is the best available source. A falsy read means
+ * the row is gone: throw so the caller can warn and skip, never rebuild from
+ * the snapshot (that would resurrect a deleted synced work order).
+ */
+async function readLiveWorkOrder(workOrderApi, woTargetId, matchedWo) {
+  if (typeof workOrderApi?.get !== 'function') return matchedWo
+  const liveWo = await workOrderApi.get(woTargetId)
+  if (!liveWo) {
+    throw Object.assign(new Error('ไม่พบใบสั่งงานที่เชื่อมโยง'), { code: 'SYNC_WO_MISSING' })
+  }
+  return liveWo
+}
+
+/**
+ * Writes a repair-synced work order against the *live* row.
+ *
+ * The `Comment` column is the single carrier for daily/interruption logs,
+ * status history and other meta, so a payload built from a `list()` snapshot
+ * silently erases anything another device appended after that snapshot. This
+ * writer therefore re-reads the row with `get()` immediately before building
+ * the payload, CASes with the live `updated_at`, and retries once from a fresh
+ * read when another writer won the race. A failed/missing live read writes
+ * nothing (fail closed): a deleted synced WO is never resurrected.
+ *
+ * Legacy clients/rows without `get()` or `updated_at` keep the absolute
+ * `update` path (accepted A4).
+ *
+ * @param {object} args
+ * @param {object} args.workOrderApi Work-order client (`get`/`updateCas`/`update`)
+ * @param {object} args.matchedWo     Row found by the caller's `list()` snapshot
+ * @param {(liveWo: object) => object} args.buildPayload Payload builder fed the live row
+ * @param {number} [args.attempts=2]  Total write attempts (one retry on conflict)
+ * @returns {Promise<object|null>} The written row, or null when there is no target
+ */
+export async function writeSyncedWorkOrder({ workOrderApi, matchedWo, buildPayload, attempts = 2 } = {}) {
+  const woTargetId = resolveSyncedWoTargetId(matchedWo)
+  if (!woTargetId || typeof buildPayload !== 'function') return null
+
+  const maxAttempts = Math.max(1, Number(attempts) || 1)
+  let liveWo = await readLiveWorkOrder(workOrderApi, woTargetId, matchedWo)
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const payload = buildPayload(liveWo)
+    if (typeof workOrderApi?.updateCas === 'function' && liveWo?.updated_at) {
+      try {
+        return await workOrderApi.updateCas(woTargetId, payload, { expectedUpdatedAt: liveWo.updated_at })
+      } catch (err) {
+        if (err?.code !== 'RECORD_CONFLICT') throw err
+        if (attempt >= maxAttempts - 1 || typeof workOrderApi?.get !== 'function') throw err
+        const nextLive = await workOrderApi.get(woTargetId)
+        if (!nextLive) throw err
+        liveWo = nextLive
+        continue
+      }
+    }
+    if (typeof workOrderApi?.update === 'function') {
+      console.warn(`[writeSyncedWorkOrder] Work order ${woTargetId} has no updated_at; writing absolutely (no CAS).`)
+      return await workOrderApi.update(woTargetId, payload)
+    }
+    return payload
+  }
+  return null
+}

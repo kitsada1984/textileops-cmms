@@ -11,8 +11,9 @@ import { db } from '../../api/dbClient'
 import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { normalizeRepairRecord, encodeRepairProblemDescription } from './repairNormalizer'
-import { buildRepairWorkOrderPayload, durationHoursBetween } from './repairWorkOrderSync'
+import { buildRepairWorkOrderPayload, durationHoursBetween, writeSyncedWorkOrder } from './repairWorkOrderSync'
 import { isFinishedStatusValue, parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
+import { isMissingRowError } from '../../utils/inventory'
 import {
   dispatchNewRepairNotification,
   dispatchTechnicianAssignedNotification,
@@ -562,6 +563,14 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const repairHistory = parseStatusHistory(savedRecord)
   const woHistory = existingWo ? parseStatusHistory(existingWo) : []
   const mergedHistory = repairHistory.length >= woHistory.length ? repairHistory : woHistory
+  const liveDailyLogs = Array.isArray(existingMeta?.daily_logs)
+    ? existingMeta.daily_logs
+    : (Array.isArray(existingWo?.DailyLogs)
+        ? existingWo.DailyLogs
+        : (Array.isArray(existingWo?.daily_logs) ? existingWo.daily_logs : null))
+  const liveInterruptions = Array.isArray(existingMeta?.interruption_logs)
+    ? existingMeta.interruption_logs
+    : (Array.isArray(existingWo?.Interruption_Logs) ? existingWo.Interruption_Logs : null)
   const clonedExistingMeta = existingMeta && typeof existingMeta === 'object' ? { ...existingMeta } : {}
   if (!isClosed) {
     delete clonedExistingMeta.net_working_hours
@@ -591,8 +600,8 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   }
   const extraComment = {
     ...clonedExistingMeta,
-    ...(Array.isArray(existingMeta?.daily_logs) && existingMeta.daily_logs.length > 0 ? { daily_logs: existingMeta.daily_logs } : {}),
-    ...(Array.isArray(existingMeta?.interruption_logs) && existingMeta.interruption_logs.length > 0 ? { interruption_logs: existingMeta.interruption_logs } : {}),
+    ...(Array.isArray(liveDailyLogs) && liveDailyLogs.length > 0 ? { daily_logs: liveDailyLogs } : {}),
+    ...(Array.isArray(liveInterruptions) && liveInterruptions.length > 0 ? { interruption_logs: liveInterruptions } : {}),
     ...(mergedHistory.length > 0 ? { status_history: mergedHistory } : {}),
     ...(fallback?.extraComment && typeof fallback.extraComment === 'object' ? fallback.extraComment : {}),
   }
@@ -614,6 +623,29 @@ async function findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId) {
   const existingWOs = await workOrderApi.list()
   if (!Array.isArray(existingWOs)) return null
   return existingWOs.find((wo) => isWorkOrderLinkedToRepair(wo, { reqNo, reqId })) || null
+}
+
+/**
+ * Updates an already-synced work order through the shared live-row writer.
+ * A failed/missing live read is fail-closed: never rebuild from the list
+ * snapshot and never resurrect a deleted synced WO. Other failures (a second
+ * CAS conflict, a write error) keep propagating to callers, which already
+ * warn and continue.
+ */
+async function syncExistingWorkOrder({ savedRecord, existingWo, woId, targetStatus, fallback, workOrderApi }) {
+  let updated
+  try {
+    updated = await writeSyncedWorkOrder({
+      workOrderApi,
+      matchedWo: existingWo,
+      buildPayload: (live) => buildSyncedWoPayload(savedRecord, live, live.WO_ID || woId, targetStatus, fallback),
+    })
+  } catch (err) {
+    if (err?.code !== 'SYNC_WO_MISSING' && !isMissingRowError(err)) throw err
+    console.warn('[syncRepairWorkOrderRecord] Live work-order read failed; skipping the sync:', err)
+    return { action: 'none', workOrder: null, error: err }
+  }
+  return { action: updated ? 'updated' : 'none', workOrder: updated || null }
 }
 
 /**
@@ -647,12 +679,7 @@ export async function syncRepairWorkOrderRecord(savedRecord, {
     return { action: 'created', workOrder: created || payload }
   }
 
-  const updatePayload = buildSyncedWoPayload(savedRecord, existingWo, existingWo.WO_ID || woId, targetStatus, fallback)
-  const woTargetId = existingWo.id || existingWo._id || existingWo.WO_ID
-  const updated = woTargetId && typeof workOrderApi.update === 'function'
-    ? await workOrderApi.update(woTargetId, updatePayload)
-    : updatePayload
-  return { action: 'updated', workOrder: updated || updatePayload }
+  return syncExistingWorkOrder({ savedRecord, existingWo, woId, targetStatus, fallback, workOrderApi })
 }
 
 export const WO_TO_REPAIR_STATUS_MAP = {

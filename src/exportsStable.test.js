@@ -46,6 +46,7 @@ describe('Public export stability', () => {
       'mapRepairStatusToWorkOrderStatus', 'syncRepairWorkOrderRecord',
       'sanitizeRepairRequestPayload', 'normalizeRepairRecord', 'encodeRepairProblemDescription',
       'buildMonthlyRequestNo', 'buildRepairWorkOrderPayload', 'durationHoursBetween',
+      'writeSyncedWorkOrder',
       'dispatchNewRepairNotification', 'dispatchTechnicianAssignedNotification',
       'dispatchRepairCompletedNotification',
     ], 'repair')

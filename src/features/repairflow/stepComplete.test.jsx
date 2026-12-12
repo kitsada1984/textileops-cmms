@@ -8,6 +8,20 @@ import { completeRepairRequest, updateRepairRequest } from '../../modules/repair
 // Characterization: lock StepComplete status-gate behavior before
 // splitting the gates out (no logic change).
 
+const workOrderApiMocks = vi.hoisted(() => {
+  const list = vi.fn(async () => [])
+  return {
+    list,
+    get: vi.fn(async (id) => {
+      const rows = await list()
+      return (Array.isArray(rows) ? rows : []).find((row) => (row.id || row._id || row.WO_ID) === id) || null
+    }),
+    update: vi.fn(async () => ({})),
+    updateCas: vi.fn(async (id, patch) => ({ ...patch, id })),
+    create: vi.fn(async () => ({})),
+  }
+})
+
 vi.mock('../../api/entities', async (importOriginal) => {
   const orig = await importOriginal()
   return {
@@ -18,7 +32,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
       update: vi.fn(async () => ({})),
     },
     StockTxnAPI: { ...(orig.StockTxnAPI || {}), create: vi.fn(async () => ({})) },
-    WorkOrderAPI: { ...(orig.WorkOrderAPI || {}), list: vi.fn(async () => []), update: vi.fn(async () => ({})), create: vi.fn(async () => ({})) },
+    WorkOrderAPI: { ...(orig.WorkOrderAPI || {}), ...workOrderApiMocks },
   }
 })
 
@@ -270,5 +284,51 @@ describe('StepComplete characterization', () => {
         })
       )
     })
+  })
+
+  it('merges a daily log added to the live work order before the completion sync', async () => {
+    const listRow = {
+      id: 'wo-88',
+      WO_ID: 'WO-RR-88',
+      JobType: 'REPAIR',
+      updated_at: 'U1',
+      Comment: JSON.stringify({ request_no: 'RR-88', daily_logs: [{ id: 'D1' }] }),
+    }
+    const liveRow = {
+      ...listRow,
+      updated_at: 'U2',
+      Comment: JSON.stringify({ request_no: 'RR-88', daily_logs: [{ id: 'D1' }, { id: 'D2' }] }),
+    }
+    WorkOrderAPI.list.mockResolvedValue([listRow])
+    WorkOrderAPI.get.mockResolvedValue(liveRow)
+    WorkOrderAPI.update.mockClear()
+    WorkOrderAPI.updateCas.mockClear()
+    WorkOrderAPI.updateCas.mockResolvedValue({ ...liveRow, updated_at: 'U3' })
+    const onUpdated = vi.fn()
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-merge',
+          request_no: 'RR-88',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+        }}
+        onUpdated={onUpdated}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'เปลี่ยนสายพานสำเร็จ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(WorkOrderAPI.updateCas).toHaveBeenCalledWith('wo-88', expect.any(Object), { expectedUpdatedAt: 'U2' })
+    })
+    const patch = WorkOrderAPI.updateCas.mock.calls[0][1]
+    expect(JSON.parse(patch.Comment).daily_logs).toEqual(expect.arrayContaining([{ id: 'D2' }]))
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(onUpdated).toHaveBeenCalled()
   })
 })

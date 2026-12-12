@@ -15,6 +15,7 @@ import {
   updateRepairRequest,
   isWorkOrderLinkedToRepair,
   syncRepairWorkOrderRecord,
+  writeSyncedWorkOrder,
   encodeRepairProblemDescription,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
@@ -1194,7 +1195,9 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         ...(encodedProblem ? { problem_description: encodedProblem } : {}),
       }, { expectedStatus: request.status || null })
 
-      // 4. Bidirectional WorkOrder Sync (merge Comment meta instead of wiping daily_logs, avoid create on list() error)
+      // 4. Bidirectional WorkOrder Sync (re-read the live WO in the shared
+      //    writer so daily/interruption logs added by another device survive;
+      //    CAS on the live version. Create only when no synced WO is matched.)
       try {
         const fallbackCode = request.request_no || (request.id ? `REQ-${String(request.id).slice(0, 6)}` : Date.now())
         const woId = `WO-${fallbackCode}`
@@ -1202,43 +1205,51 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         const matchedWo = (Array.isArray(existingWOs) ? existingWOs : []).find(
           (w) => isWorkOrderLinkedToRepair(w, { reqNo: request.request_no, reqId: request.id }) || String(w.WO_ID || '') === woId
         )
-        let existingCommentMeta = {}
-        if (matchedWo && typeof matchedWo.Comment === 'string' && matchedWo.Comment.trim().startsWith('{')) {
-          try { existingCommentMeta = JSON.parse(matchedWo.Comment) || {} } catch {}
+        const buildWoPayload = (liveWo) => {
+          let existingCommentMeta = {}
+          if (liveWo && typeof liveWo.Comment === 'string' && liveWo.Comment.trim().startsWith('{')) {
+            try { existingCommentMeta = JSON.parse(liveWo.Comment) || {} } catch {}
+          }
+          const mergedInterruptions =
+            closedInterruptions.length > 0
+              ? closedInterruptions
+              : (Array.isArray(existingCommentMeta.interruption_logs) ? existingCommentMeta.interruption_logs : [])
+          return buildRepairWorkOrderPayload({
+            woId: liveWo?.WO_ID || matchedWo?.WO_ID || woId,
+            record: {
+              ...request,
+              ...(data || {}),
+              parts_used: partsSummary,
+              status: closingStatus,
+              machine_mc: fallbackMc || request.machine_mc,
+            },
+            techName: tech.trim(),
+            startIso: startTimeStr,
+            endIso: isClosedStatus ? nowIso : '',
+            durationHours: closingStatus === 'COMPLETED' ? netHours : 0,
+            detail: details.trim(),
+            woStatus: closingStatus,
+            extraComment: {
+              ...(Array.isArray(liveWo?.DailyLogs) ? { daily_logs: liveWo.DailyLogs } : {}),
+              ...(Array.isArray(liveWo?.Interruption_Logs) ? { interruption_logs: liveWo.Interruption_Logs } : {}),
+              ...existingCommentMeta,
+              gross_duration_hours: grossHours,
+              sunday_duration_hours: submitDuration.sundayHoursDecimal,
+              lost_duration_hours: lostHours,
+              net_working_hours: netHours,
+              interruption_logs: mergedInterruptions,
+              status_history: nextHist,
+            },
+          })
         }
-        const mergedInterruptions =
-          closedInterruptions.length > 0
-            ? closedInterruptions
-            : (Array.isArray(existingCommentMeta.interruption_logs) ? existingCommentMeta.interruption_logs : [])
-        const woPayload = buildRepairWorkOrderPayload({
-          woId: matchedWo?.WO_ID || woId,
-          record: {
-            ...request,
-            ...(data || {}),
-            parts_used: partsSummary,
-            status: closingStatus,
-            machine_mc: fallbackMc || request.machine_mc,
-          },
-          techName: tech.trim(),
-          startIso: startTimeStr,
-          endIso: isClosedStatus ? nowIso : '',
-          durationHours: closingStatus === 'COMPLETED' ? netHours : 0,
-          detail: details.trim(),
-          woStatus: closingStatus,
-          extraComment: {
-            ...existingCommentMeta,
-            gross_duration_hours: grossHours,
-            sunday_duration_hours: submitDuration.sundayHoursDecimal,
-            lost_duration_hours: lostHours,
-            net_working_hours: netHours,
-            interruption_logs: mergedInterruptions,
-            status_history: nextHist,
-          },
-        })
-        if (matchedWo && (matchedWo.id || matchedWo._id || matchedWo.WO_ID) && typeof WorkOrderAPI.update === 'function') {
-          await WorkOrderAPI.update(matchedWo.id || matchedWo._id || matchedWo.WO_ID, woPayload)
+        if (matchedWo && (matchedWo.id || matchedWo._id || matchedWo.WO_ID)) {
+          await writeSyncedWorkOrder({
+            workOrderApi: WorkOrderAPI,
+            matchedWo,
+            buildPayload: buildWoPayload,
+          })
         } else if (!matchedWo && typeof WorkOrderAPI.create === 'function') {
-          await WorkOrderAPI.create(woPayload)
+          await WorkOrderAPI.create(buildWoPayload(null))
         }
       } catch (woErr) {
         console.warn('Work order auto-sync warning (will continue):', woErr)

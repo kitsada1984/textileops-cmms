@@ -596,6 +596,175 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(updatedCalls[1].patch.DateEnd).toBe('')
     })
 
+    it('syncRepairWorkOrderRecord merges the live Comment and CASes with the live version', async () => {
+      const existingWo = {
+        id: 'wo-501',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          daily_logs: [{ id: 'D1' }],
+          interruption_logs: [{ id: 'I1' }],
+        }),
+      }
+      const liveWo = {
+        ...existingWo,
+        updated_at: 'U2',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          daily_logs: [{ id: 'D1' }, { id: 'D2' }],
+          interruption_logs: [{ id: 'I1' }],
+          custom_tag: 'keep',
+        }),
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue(liveWo),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        KI: '261382',
+        Design: 'RAY-051',
+        problem_description: 'เข็มหัก',
+        problem_cause: 'เครื่องจักร',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      expect(api.get).toHaveBeenCalledWith('wo-501')
+      expect(api.updateCas).toHaveBeenCalledWith('wo-501', expect.any(Object), { expectedUpdatedAt: 'U2' })
+      const patch = api.updateCas.mock.calls[0][1]
+      const meta = JSON.parse(patch.Comment)
+      expect(meta.daily_logs).toEqual([{ id: 'D1' }, { id: 'D2' }])
+      expect(meta.custom_tag).toBe('keep')
+      expect(api.update).not.toHaveBeenCalled()
+    })
+
+    it('syncRepairWorkOrderRecord retries once from a fresh live row on a sync conflict', async () => {
+      const existingWo = {
+        id: 'wo-501',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          daily_logs: [{ id: 'D1' }],
+          interruption_logs: [{ id: 'I1' }],
+        }),
+      }
+      const liveWoU2 = {
+        ...existingWo,
+        updated_at: 'U2',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          daily_logs: [{ id: 'D1' }, { id: 'D2' }],
+          interruption_logs: [{ id: 'I1' }],
+        }),
+      }
+      const liveWoU3 = {
+        ...existingWo,
+        updated_at: 'U3',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          daily_logs: [{ id: 'D1' }, { id: 'D2' }, { id: 'D3' }],
+          interruption_logs: [{ id: 'I1' }],
+        }),
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValueOnce(liveWoU2).mockResolvedValueOnce(liveWoU3),
+        updateCas: vi
+          .fn()
+          .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+          .mockImplementation(async (id, patch) => ({ ...patch, updated_at: 'U4' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        KI: '261382',
+        Design: 'RAY-051',
+        problem_description: 'เข็มหัก',
+        problem_cause: 'เครื่องจักร',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      expect(api.updateCas).toHaveBeenCalledTimes(2)
+      expect(api.updateCas.mock.calls[0][2]).toEqual({ expectedUpdatedAt: 'U2' })
+      expect(api.updateCas.mock.calls[1][2]).toEqual({ expectedUpdatedAt: 'U3' })
+      expect(JSON.parse(api.updateCas.mock.calls[1][1].Comment).daily_logs).toEqual([
+        { id: 'D1' },
+        { id: 'D2' },
+        { id: 'D3' },
+      ])
+    })
+
+    it('syncRepairWorkOrderRecord writes nothing when the live row cannot be read', async () => {
+      const existingWo = {
+        id: 'wo-501',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202611-0009', req_id: 501 }),
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockRejectedValue(Object.assign(new Error('missing'), { code: 'PGRST116', status: 404 })),
+        updateCas: vi.fn(),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).not.toBe('updated')
+      expect(api.updateCas).not.toHaveBeenCalled()
+      expect(api.update).not.toHaveBeenCalled()
+      expect(api.create).not.toHaveBeenCalled()
+    })
+
     it('emits triggerLocalTableChange on updateRepairRequest and deleteRepairRequestCascade', async () => {
       const spy = vi.spyOn(realtimeSync, 'triggerLocalTableChange')
       const mockSingle = vi.fn().mockResolvedValue({ data: { id: 'RR-EMIT', status: 'IN_PROGRESS' }, error: null })
