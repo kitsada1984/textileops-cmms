@@ -1461,7 +1461,13 @@ export async function onRequestPost(context) {
           await notifyRepairInsertIfNeeded(resRow)
         }
 
-        return jr({ data: inserted, error: null })
+        // The stored row may carry fields the caller never received (the
+        // technician PII merge above), so the response must go through the same
+        // role projection the upsert path uses.
+        const safeBatchInserted = inserted
+          .map((row) => sanitizeRowForRole(table, row, auth?.role || 'viewer'))
+          .filter((row) => row !== null)
+        return jr({ data: safeBatchInserted, error: null })
       }
 
       for (const source of records) {
@@ -1496,7 +1502,12 @@ export async function onRequestPost(context) {
         await notifyRepairInsertIfNeeded(saved)
       }
 
-      return jr({ data: Array.isArray(data) ? inserted : inserted[0], error: null })
+      // Same role projection as upsert: the row stored above may hold restored
+      // technician PII that a non-admin must not read back.
+      const safeInserted = inserted
+        .map((row) => sanitizeRowForRole(table, row, auth?.role || 'viewer'))
+        .filter((row) => row !== null)
+      return jr({ data: Array.isArray(data) ? safeInserted : safeInserted[0], error: null })
     }
 
     // C) UPDATE — filters are mandatory to prevent mass overwrite

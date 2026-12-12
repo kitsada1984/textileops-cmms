@@ -983,7 +983,7 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
       return method === 'first' ? undefined : { results: [] }
     })
 
-    const { res } = await postQuery({
+    const { res, json } = await postQuery({
       db,
       body: {
         table: 'appconfigs',
@@ -995,8 +995,69 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
     expect(res.status).toBe(200)
     const insertStmt = statements.find((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))
     expect(insertStmt).toBeTruthy()
+    // The stored row keeps the merged PII...
     expect(insertStmt.args[1]).toContain('"Line_ID":"U1"')
     expect(insertStmt.args[1]).toContain('"Phone":"081"')
+    // ...but the response must only echo the non-admin projection (like upsert).
+    const returned = JSON.parse(json.data.value)
+    expect(returned[0].Name).toBe('A2')
+    expect(returned[0].Line_ID).toBeUndefined()
+    expect(returned[0].Phone).toBeUndefined()
+    expect(json.data.value).not.toContain('Line_ID')
+    expect(json.data.value).not.toContain('Phone')
+  })
+
+  it('redacts the multi-record batch insert response for non-admin technicians', async () => {
+    const statements = []
+    const db = {
+      prepare: vi.fn((sql) => {
+        const record = { sql, args: [] }
+        statements.push(record)
+        const respond = () => ({
+          all: vi.fn(async () => ({ results: [] })),
+          first: vi.fn(async () => {
+            if (sql.includes('FROM users')) return { role: 'technician', status: 'active', permissions: {}, token_version: 0 }
+            if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
+            return undefined
+          }),
+          run: vi.fn(async () => ({})),
+        })
+        const stmt = { __record: record, ...respond() }
+        stmt.bind = vi.fn((...args) => {
+          record.args = args
+          return { __record: record, ...respond() }
+        })
+        return stmt
+      }),
+      batch: vi.fn(async (stmts) => stmts.map((s) => {
+        const args = s.__record.args
+        return { results: [{ id: 'cfg-batch', key: args[0], value: args[1] }] }
+      })),
+    }
+
+    const { res, json } = await postQuery({
+      db,
+      body: {
+        table: 'appconfigs',
+        action: 'insert',
+        data: [
+          { key: 'technicians', value: SYS_COMMENT_INCOMING, updated_at: '2026-12-12T00:00:00.000Z' },
+          { key: 'technicians', value: SYS_COMMENT_INCOMING, updated_at: '2026-12-12T00:00:01.000Z' },
+        ],
+      },
+    })
+
+    expect(res.status).toBe(200)
+    const insertStmts = statements.filter((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))
+    expect(insertStmts).toHaveLength(2)
+    for (const stmt of insertStmts) {
+      expect(stmt.args[1]).toContain('"Line_ID":"U1"')
+    }
+    expect(json.data).toHaveLength(2)
+    for (const row of json.data) {
+      expect(row.value).not.toContain('Line_ID')
+      expect(row.value).not.toContain('Phone')
+    }
   })
 
   it('rejects an empty first insert/upsert while the legacy roster is populated', async () => {
