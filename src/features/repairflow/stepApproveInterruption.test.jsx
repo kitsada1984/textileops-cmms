@@ -35,6 +35,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
     },
     RepairRequestAPI: {
       list: vi.fn(async () => []),
+      get: vi.fn(async () => null),
     },
   }
 })
@@ -68,6 +69,17 @@ const baseRequest = {
   problem_description: '<!--PROD:{"Design":"Ruhddh","KI":"554525","roll_no":"2"}-->\nผ้าลายเพี้ยน',
   reported_by: 'Operator 1',
   created_at: new Date().toISOString(),
+}
+
+const busyRepairSource = {
+  id: 'rr-source',
+  request_no: 'RR202611-0010',
+  machine_mc: 'MC-SOURCE',
+  repair_type: 'COMPLEX',
+  status: 'APPROVED',
+  technician_name: 'ช่างสมชาย',
+  created_at: new Date().toISOString(),
+  updated_at: 'R1',
 }
 
 describe('StepApprove One-Stop Interruption Flow', () => {
@@ -386,19 +398,33 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     })
   })
 
-  it('aborts the busy-repair interruption when the source repair request has no version', async () => {
+  it('busy-repair: aborts when the live source repair was completed by another device', async () => {
     WorkOrderAPI.list.mockResolvedValueOnce([])
-    RepairRequestAPI.list.mockResolvedValueOnce([
-      {
-        id: 'rr-source-noversion',
-        request_no: 'RR202611-0011',
-        machine_mc: 'MC-SOURCE',
-        repair_type: 'COMPLEX',
-        status: 'APPROVED',
-        technician_name: 'ช่างสมชาย',
-        created_at: new Date().toISOString(),
-      },
-    ])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockResolvedValueOnce({ ...busyRepairSource, status: 'COMPLETED', updated_at: 'R1' })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ใบแจ้งซ่อมต้นทางถูกปิดงานไปแล้ว/)).toBeInTheDocument()
+    })
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('busy-repair: aborts when the live source no longer lists the technician', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockResolvedValueOnce({
+      ...busyRepairSource,
+      technician_name: 'ช่างคนอื่น',
+      updated_at: 'R1',
+    })
     const onUpdated = vi.fn()
     render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
 
@@ -407,7 +433,62 @@ describe('StepApprove One-Stop Interruption Flow', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่/)
+        screen.getByText(/ช่างคนนี้ถูกย้ายออกจากใบแจ้งซ่อมต้นทางแล้ว กรุณาตรวจสอบข้อมูลล่าสุด/)
+      ).toBeInTheDocument()
+    })
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('busy-repair: uses a repair-specific cannot-verify message when the live read fails', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockRejectedValueOnce(Object.assign(new Error('read failed'), { status: 500 }))
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบแจ้งซ่อมต้นทางได้ กรุณาลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    // The banner is repair-specific, never the work-order copy.
+    expect(
+      screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบแจ้งซ่อมต้นทางได้ กรุณาลองใหม่/).textContent
+    ).not.toMatch(/ใบสั่งงาน/)
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the busy-repair interruption when the source repair request has no version', async () => {
+    const versionlessSource = {
+      id: 'rr-source-noversion',
+      request_no: 'RR202611-0011',
+      machine_mc: 'MC-SOURCE',
+      repair_type: 'COMPLEX',
+      status: 'APPROVED',
+      technician_name: 'ช่างสมชาย',
+      created_at: new Date().toISOString(),
+    }
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([versionlessSource])
+    RepairRequestAPI.get.mockResolvedValueOnce({ ...versionlessSource })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบแจ้งซ่อมต้นทางได้ กรุณาลองใหม่/)
       ).toBeInTheDocument()
     })
     expect(updateRepairRequest).not.toHaveBeenCalled()
@@ -417,19 +498,19 @@ describe('StepApprove One-Stop Interruption Flow', () => {
   })
 
   it('H5: sets source APPROVED Complex repair with single tech to WAITING_TECH when that tech is pulled via StepApprove interruption', async () => {
+    const source = {
+      id: 'rr-source-approved',
+      request_no: 'RR202611-0010',
+      machine_mc: 'MC-SOURCE',
+      repair_type: 'COMPLEX',
+      status: 'APPROVED',
+      technician_name: 'ช่างสมชาย',
+      created_at: new Date().toISOString(),
+      updated_at: 'R1',
+    }
     WorkOrderAPI.list.mockResolvedValueOnce([])
-    RepairRequestAPI.list.mockResolvedValueOnce([
-      {
-        id: 'rr-source-approved',
-        request_no: 'RR202611-0010',
-        machine_mc: 'MC-SOURCE',
-        repair_type: 'COMPLEX',
-        status: 'APPROVED',
-        technician_name: 'ช่างสมชาย',
-        created_at: new Date().toISOString(),
-        updated_at: 'R1',
-      },
-    ])
+    RepairRequestAPI.list.mockResolvedValueOnce([source])
+    RepairRequestAPI.get.mockResolvedValueOnce({ ...source })
 
     render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
 
@@ -447,5 +528,88 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         expect.objectContaining({ expectedUpdatedAt: 'R1' })
       )
     })
+  })
+
+  it('busy-repair: rolls the detached repair back through the release version when approval fails', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockResolvedValueOnce({
+      id: 'rr-source',
+      status: 'APPROVED',
+      technician_name: 'ช่างสมชาย',
+      updated_at: 'R1',
+    })
+    updateRepairRequest.mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-source', updated_at: 'R2' },
+    })
+    approveRepairRequest.mockRejectedValueOnce(new Error('DB write error'))
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledTimes(2)
+      expect(updateRepairRequest).toHaveBeenNthCalledWith(
+        2,
+        'rr-source',
+        expect.objectContaining({
+          status: 'APPROVED',
+          technician_name: 'ช่างสมชาย',
+        }),
+        { expectedUpdatedAt: 'R2' }
+      )
+      expect(screen.getByText(/DB write error/)).toBeInTheDocument()
+    })
+  })
+
+  it('busy-repair: falls back to the legacy rollback when the release returns no version', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockResolvedValueOnce({ ...busyRepairSource })
+    updateRepairRequest.mockResolvedValueOnce({ ok: true, data: { id: 'rr-source' } })
+    approveRepairRequest.mockRejectedValueOnce(new Error('DB write error'))
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledTimes(2)
+    })
+    expect(updateRepairRequest.mock.calls[1][0]).toBe('rr-source')
+    expect(updateRepairRequest.mock.calls[1][2]).toEqual({})
+  })
+
+  it('busy-repair: warns instead of throwing when the rollback loses its CAS', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      WorkOrderAPI.list.mockResolvedValueOnce([])
+      RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+      RepairRequestAPI.get.mockResolvedValueOnce({ ...busyRepairSource })
+      updateRepairRequest
+        .mockResolvedValueOnce({ ok: true, data: { id: 'rr-source', updated_at: 'R2' } })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+        )
+      approveRepairRequest.mockRejectedValueOnce(new Error('DB write error'))
+      render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+      fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+      fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+      await waitFor(() => {
+        expect(updateRepairRequest).toHaveBeenCalledTimes(2)
+        expect(screen.getByText(/DB write error/)).toBeInTheDocument()
+      })
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Rollback detached repair failed'),
+        expect.objectContaining({ code: 'RECORD_CONFLICT' })
+      )
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

@@ -397,6 +397,9 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         autoNotes = autoNotes ? `${autoNotes} (${tag})` : tag
 
         const cannotVerifyMsg = 'ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่'
+        const repairCannotVerifyMsg = 'ไม่สามารถตรวจสอบสถานะล่าสุดของใบแจ้งซ่อมต้นทางได้ กรุณาลองใหม่'
+        const repairFinishedMsg = 'ใบแจ้งซ่อมต้นทางถูกปิดงานไปแล้ว กรุณาตรวจสอบข้อมูลล่าสุด'
+        const repairTechRemovedMsg = 'ช่างคนนี้ถูกย้ายออกจากใบแจ้งซ่อมต้นทางแล้ว กรุณาตรวจสอบข้อมูลล่าสุด'
         let interruptionLineSent = false
         if (busyJob) {
           const targetBusyId = busyJob.id || busyJob._id || busyJob.Job_ID
@@ -527,47 +530,72 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             console.warn('[StepApprove] notifyLineInterruptionAssigned error:', lineErr)
           }
         } else if (busyRepair) {
-          if (!busyRepair.updated_at) {
-            // Without the source repair's version the patch would degrade into an
-            // unguarded overwrite of a row another device may have changed.
-            setError(cannotVerifyMsg)
+          // Source job is an active RepairRequest without a WorkOrder yet.
+          // Re-read it immediately before building the release: the list snapshot
+          // may be stale, and another device may have closed the repair, removed
+          // this technician, or rewritten its history meanwhile.
+          const readLiveBusyRepair = async (id) => {
+            if (!id || typeof RepairRequestAPI.get !== 'function') return null
+            try {
+              return (await RepairRequestAPI.get(id)) || null
+            } catch {
+              return null
+            }
+          }
+          const liveRow = await readLiveBusyRepair(busyRepair.id || busyRepair.request_no)
+          if (!liveRow) {
+            setError(repairCannotVerifyMsg)
             return
           }
-          // Source job is an active RepairRequest without a WorkOrder yet:
-          // deduct only the pulled technician so any co-assigned technicians remain on busyRepair.
+          const liveBusyRepair = normalizeRepairRecord(liveRow)
+          if (isFinishedStatusValue(liveBusyRepair.status)) {
+            setError(repairFinishedMsg)
+            return
+          }
+          if (!parseJobTechnicians({ Technicians: liveBusyRepair.technician_name }).includes(tech.trim())) {
+            setError(repairTechRemovedMsg)
+            return
+          }
+          if (!liveBusyRepair.updated_at) {
+            // Without the source repair's version the patch would degrade into an
+            // unguarded overwrite of a row another device may have changed.
+            setError(repairCannotVerifyMsg)
+            return
+          }
+          // Deduct only the pulled technician so any co-assigned technicians remain on the live repair.
           const pullIso = new Date().toISOString()
-          const busyOrigTechs = parseJobTechnicians({ Technicians: busyRepair.technician_name })
+          const busyOrigTechs = parseJobTechnicians({ Technicians: liveBusyRepair.technician_name })
           const busyRemainingTechs = deductTechnicians(busyOrigTechs, [tech.trim()])
           const nextBusyRepairStatus = busyRemainingTechs.length === 0
             ? 'WAITING_TECH'
             : resolveAutoWaitingStatus({
-                currentStatus: busyRepair.status || 'APPROVED',
+                currentStatus: liveBusyRepair.status || 'APPROVED',
                 technicians: busyRemainingTechs,
               })
-          const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(busyRepair), nextBusyRepairStatus, {
+          const sourceNextHist = appendStatusHistoryEntry(parseStatusHistory(liveBusyRepair), nextBusyRepairStatus, {
             nowIso: pullIso,
             techNames: busyRemainingTechs,
           })
-          const normBusy = normalizeRepairRecord(busyRepair)
-          const sourceProblem = encodeRepairProblemDescription(normBusy.problem_description || '', {
-            Design: normBusy.Design,
-            KI: normBusy.KI,
-            roll_no: normBusy.roll_no || normBusy.RollNo,
-            priority: normBusy.priority || 'ปกติ',
-            repair_type: normBusy.repair_type || 'COMPLEX',
-            problem_cause: normBusy.problem_cause,
+          const sourceProblem = encodeRepairProblemDescription(liveBusyRepair.problem_description || '', {
+            Design: liveBusyRepair.Design,
+            KI: liveBusyRepair.KI,
+            roll_no: liveBusyRepair.roll_no || liveBusyRepair.RollNo,
+            priority: liveBusyRepair.priority || 'ปกติ',
+            repair_type: liveBusyRepair.repair_type || 'COMPLEX',
+            problem_cause: liveBusyRepair.problem_cause,
             status_history: sourceNextHist,
           })
+          const liveRepairId = liveBusyRepair.id || liveBusyRepair.request_no
+          let releaseRes = null
           try {
-            await updateRepairRequest(
-              busyRepair.id,
+            releaseRes = await updateRepairRequest(
+              liveRepairId,
               {
                 status: nextBusyRepairStatus,
                 technician_name: busyRemainingTechs.join(', '),
                 problem_description: sourceProblem,
-                updated_at: pullIso,
               },
-              { expectedUpdatedAt: busyRepair.updated_at }
+              { expectedUpdatedAt: liveBusyRepair.updated_at }
             )
           } catch (srcErr) {
             if (srcErr?.code === 'RECORD_CONFLICT') {
@@ -576,7 +604,13 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             }
             throw srcErr
           }
-          detachedRepairRollback = busyRepair
+          // Registered only after the release landed: the rollback must undo the
+          // version this release produced, never a snapshot the page still holds.
+          detachedRepairRollback = {
+            repairId: liveRepairId,
+            liveRepair: liveBusyRepair,
+            releasedVersion: releaseRes?.data?.updated_at ?? null,
+          }
         }
 
         const { data } = await approveRepairRequest(
@@ -632,12 +666,18 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
       }
       if (detachedRepairRollback) {
         try {
-          await updateRepairRequest(detachedRepairRollback.id, {
-            status: detachedRepairRollback.status,
-            technician_name: detachedRepairRollback.technician_name || '',
-            problem_description: detachedRepairRollback.raw_problem_description || detachedRepairRollback.problem_description,
-            updated_at: new Date().toISOString(),
-          })
+          const { repairId, liveRepair, releasedVersion } = detachedRepairRollback
+          // Restore the live pre-release row and CAS on the version the release
+          // produced. A concurrent edit since then loses the CAS and only warns.
+          await updateRepairRequest(
+            repairId,
+            {
+              status: liveRepair.status,
+              technician_name: liveRepair.technician_name || '',
+              problem_description: liveRepair.raw_problem_description || liveRepair.problem_description,
+            },
+            releasedVersion ? { expectedUpdatedAt: releasedVersion } : {}
+          )
         } catch (rbErr) {
           console.warn('[StepApprove] Rollback detached repair failed:', rbErr)
         }
