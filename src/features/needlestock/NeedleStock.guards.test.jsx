@@ -159,6 +159,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'LOG-VOID-LOG-1' })
     )
+    expect(NeedleHistoryAPI.deleteManyByIds).not.toHaveBeenCalled()
   })
 
   it('aborts before the stock CAS when another tab already created the void marker', async () => {
@@ -190,6 +191,56 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     NeedleSetAPI.updateStockCas.mockRejectedValueOnce(
       Object.assign(new Error('conflict'), { code: 'NEEDLE_STOCK_CONFLICT' })
     )
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(NeedleHistoryAPI.deleteManyByIds).toHaveBeenCalledWith(['LOG-VOID-LOG-1'])
+    })
+    expect(mocks.toast.error).toHaveBeenCalled()
+    expect(mocks.toast.success).not.toHaveBeenCalledWith('ยกเลิกรายการสำเร็จ', expect.any(String))
+  })
+
+  it('keeps the void marker when a generic CAS error is ambiguous and the live quantity changed', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let reads = 0
+    NeedleSetAPI.getById.mockImplementation(async (id) => {
+      const base = mocks.sets.find((s) => s.id === id || s.setId === id)
+      if (!base) return null
+      reads += 1
+      // First read is the pre-void balance; the post-error re-read shows the
+      // reversal already committed (the CAS response was lost).
+      return { ...base, quantity: reads === 1 ? 50 : 70 }
+    })
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(new Error('network timeout'))
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(mocks.toast.error).toHaveBeenCalledWith('ยกเลิกรายการไม่สำเร็จ', expect.any(String))
+    })
+    expect(NeedleHistoryAPI.deleteManyByIds).not.toHaveBeenCalled()
+    expect(mocks.toast.success).not.toHaveBeenCalledWith('ยกเลิกรายการสำเร็จ', expect.any(String))
+    expect(
+      errorSpy.mock.calls.some((args) => args.some((arg) => typeof arg === 'string' && arg.includes('LOG-VOID-LOG-1')))
+    ).toBe(true)
+  })
+
+  it('removes the void marker when a generic CAS error did not apply', async () => {
+    NeedleSetAPI.getById.mockImplementation(async (id) => mocks.sets.find((s) => s.id === id || s.setId === id) || null)
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(new Error('network down'))
 
     render(<NeedleStock />)
     await screen.findAllByText('SET-B-01')

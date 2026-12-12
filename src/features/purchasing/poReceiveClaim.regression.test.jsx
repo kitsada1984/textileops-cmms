@@ -127,6 +127,7 @@ describe('PO receive claim lock', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     SparePartAPI.update.mockImplementation((id, payload) => Promise.resolve({ id, ...payload }))
+    SparePartAPI.updateStockCas = undefined
     mockState.orders = null
     mockState.parts = [
       {
@@ -283,6 +284,70 @@ describe('PO receive claim lock', () => {
     )
     expect(applyIndex).toBeGreaterThanOrEqual(0)
     expect(rollbackIndex).toBeGreaterThan(applyIndex)
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('rolls back the first line when a later line hits a stock-CAS 409 via updateStockCas', async () => {
+    mockState.orders = [
+      {
+        id: 'po-two',
+        PO_Number: 'PO-2026-TWO',
+        Status: 'ORDERED',
+        Location_Store: 'Store',
+        Items: JSON.stringify([
+          { id: 'line-a', Part_Code: 'SP-001', Location_Store: 'Store', Qty: 4 },
+          { id: 'line-b', Part_Code: 'SP-002', Location_Store: 'Store', Qty: 3 },
+        ]),
+      },
+    ]
+    mockState.parts = [
+      {
+        id: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+      {
+        id: 'sp-2',
+        Part_Code: 'SP-002',
+        Part_Name_EN: 'Bearing 6205',
+        Location_Store: 'Store',
+        Stock_Qty: 10,
+        Min_Qty: 2,
+      },
+    ]
+    const staleError = Object.assign(
+      new Error('สต็อกถูกแก้ไขโดยผู้ใช้อื่น (ล่าสุด 10) กรุณาตรวจสอบแล้วลองใหม่'),
+      { status: 409, stale: true }
+    )
+    SparePartAPI.updateStockCas = vi.fn().mockImplementation(({ id, nextStock }) => {
+      if (id === 'sp-2') return Promise.reject(staleError)
+      const part = mockState.parts.find((p) => p.id === id)
+      return Promise.resolve({ data: { ...part, Stock_Qty: nextStock } })
+    })
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาดในการรับสินค้า',
+        expect.stringContaining('สต็อก')
+      )
+      expect(mockState.releaseReceive).toHaveBeenCalledWith('po-two')
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith(
+      'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น',
+      expect.any(String)
+    )
+    expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 14 })
+    )
+    expect(SparePartAPI.update).toHaveBeenCalledWith(
+      'sp-1',
+      expect.objectContaining({ Stock_Qty: 10 })
+    )
     expect(mockState.save).not.toHaveBeenCalled()
   })
 })

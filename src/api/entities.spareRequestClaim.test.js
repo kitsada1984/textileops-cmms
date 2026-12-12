@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   updatePayload: null,
   eqCalls: [],
   getSystemConfig: vi.fn((_key, options) => Promise.resolve(options?.defaultValue)),
+  saveSystemConfig: vi.fn(() => Promise.resolve(true)),
 }))
 
 vi.mock('./dbClient', () => {
@@ -37,7 +38,7 @@ vi.mock('./dbClient', () => {
 
 vi.mock('../modules/systemConfig', () => ({
   getSystemConfig: mocks.getSystemConfig,
-  saveSystemConfig: vi.fn(() => Promise.resolve(true)),
+  saveSystemConfig: mocks.saveSystemConfig,
   saveSystemConfigVersioned: vi.fn(() => Promise.resolve(true)),
   deleteSystemConfig: vi.fn(() => Promise.resolve(true)),
 }))
@@ -52,6 +53,7 @@ describe('SpareNeedleRequestAPI optimistic claim', () => {
     mocks.eqCalls = []
     mocks.getSystemConfig.mockReset()
     mocks.getSystemConfig.mockImplementation((_key, options) => Promise.resolve(options?.defaultValue))
+    mocks.saveSystemConfig.mockClear()
   })
 
   it('rejects with SPARE_REQUEST_CLAIM_CONFLICT when the versioned update matches no row', async () => {
@@ -157,5 +159,24 @@ describe('SpareNeedleRequestAPI optimistic claim', () => {
     const meta = await SpareNeedleRequestAPI.getById('req-legacy', { withMeta: true })
     expect(meta.record.id).toBe('req-legacy')
     expect(meta.storedUpdatedAt).toBe('V1')
+  })
+
+  it('enforces the claim on the sys-config fallback and saves only when the stored version matches', async () => {
+    const tableMissing = { message: 'relation "spare_needle_requests" does not exist' }
+    mocks.updateResult = { data: null, error: tableMissing }
+    mocks.getSystemConfig.mockResolvedValue([
+      { id: 'req-1', request_no: 'SNR-1', status: 'PREPARED', updated_at: 'V1' },
+    ])
+
+    await expect(
+      SpareNeedleRequestAPI.update('req-1', { expectedUpdatedAt: 'V2' })
+    ).rejects.toMatchObject({ code: 'SPARE_REQUEST_CLAIM_CONFLICT' })
+    expect(mocks.saveSystemConfig).not.toHaveBeenCalled()
+
+    mocks.updateResult = { data: null, error: tableMissing }
+    await expect(
+      SpareNeedleRequestAPI.update('req-1', { expectedUpdatedAt: 'V1' })
+    ).resolves.toEqual(expect.objectContaining({ id: 'req-1', request_no: 'SNR-1' }))
+    expect(mocks.saveSystemConfig).toHaveBeenCalledTimes(1)
   })
 })

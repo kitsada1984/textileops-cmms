@@ -274,6 +274,7 @@ export default function NeedleStock() {
         const latest = await NeedleHistoryAPI.list().catch(() => null)
         if (latest && findVoidEntry(latest, log.logId || log.id)) {
           setHistoryLogs(latest)
+          console.warn(`Void marker ${entry.id} already exists; leaving it untouched. If it is stale, remove it manually before retrying.`)
           toast.warning('รายการนี้ถูกยกเลิกไปแล้ว', 'ไม่สามารถยกเลิกซ้ำได้')
           return
         }
@@ -295,12 +296,44 @@ export default function NeedleStock() {
           },
         })
       } catch (casErr) {
-        // Only this attempt's marker is removed, and only when the CAS lost, so
-        // a later retry can void again with the same deterministic id. Never
-        // delete the marker after a successful CAS: stock would stay reversed
-        // without its ledger row.
-        if (markerCreated && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
-          await NeedleHistoryAPI.deleteManyByIds([entry.id]).catch(() => {})
+        // Only this attempt's marker is removed, and only when the CAS definitely
+        // did not apply, so a later retry can void again with the same
+        // deterministic id. A NEEDLE_STOCK_CONFLICT is a definite loss, but any
+        // other CAS error is ambiguous: the write may have committed before the
+        // response was lost, so re-read the set and remove the marker only when
+        // the live quantity still equals the pre-void quantity. Never delete the
+        // marker after a successful CAS: stock would stay reversed without its
+        // ledger row.
+        const canRemoveMarker = markerCreated && typeof NeedleHistoryAPI.deleteManyByIds === 'function'
+        const removeMarker = async (reason) => {
+          await NeedleHistoryAPI.deleteManyByIds([entry.id]).catch((cleanupErr) => {
+            console.error(`Failed to remove the void marker ${entry.id} (${reason}); remove it manually before retrying:`, cleanupErr)
+          })
+        }
+        let definitelyLost = casErr?.code === 'NEEDLE_STOCK_CONFLICT'
+        let ambiguousReason = ''
+        if (canRemoveMarker && !definitelyLost) {
+          try {
+            const liveSet = await NeedleSetAPI.getById(setRecord.id || setRecord.setId)
+            const rawLiveQty = liveSet ? (liveSet.quantity ?? liveSet.Quantity) : null
+            const liveQty = rawLiveQty === null || rawLiveQty === undefined || rawLiveQty === ''
+              ? null
+              : (parseInt(rawLiveQty, 10) || 0)
+            if (liveSet && liveQty !== null && liveQty === voidLiveQty) {
+              definitelyLost = true
+            } else {
+              ambiguousReason = liveSet && liveQty !== null
+                ? `live quantity ${liveQty} differs from the pre-void quantity ${voidLiveQty}`
+                : 'the live set could not be read'
+            }
+          } catch (readErr) {
+            ambiguousReason = `the live set could not be read (${readErr?.message || readErr})`
+          }
+        }
+        if (canRemoveMarker && definitelyLost) {
+          await removeMarker(casErr?.code === 'NEEDLE_STOCK_CONFLICT' ? 'stock CAS conflict' : 'stock CAS did not apply')
+        } else if (canRemoveMarker) {
+          console.error(`Void marker ${entry.id} was kept because the stock CAS outcome is unknown (${ambiguousReason}); inspect the set before removing it manually.`, casErr)
         }
         throw casErr
       }
