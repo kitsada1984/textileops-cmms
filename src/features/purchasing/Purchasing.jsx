@@ -79,7 +79,6 @@ import {
   getPOItemApplyKey,
   parsePOAppliedKey,
   getItemAppliedInfo,
-  isPOItemFullyApplied,
   resolvePOAppliedKeyReconciliation,
   doesPOItemMatchSelectedCode,
   buildPOReceiveKey,
@@ -92,6 +91,8 @@ import {
   buildPOReceiveConflictMessage,
   buildPurchasePayload,
   buildQuickReceivePayload,
+  buildPOReceiveSelectionPlan,
+  aggregatePOItemsByKey,
   buildCancelPOPayload,
   computeReceiveDelta,
   PURCHASE_IMAGE_FOLDER,
@@ -138,7 +139,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const [pdfItem, setPdfItem] = useState(null)
   const [previewImageModal, setPreviewImageModal] = useState(null)
   const [receiveItem, setReceiveItem] = useState(null)
-  const [selectedReceiveCodes, setSelectedReceiveCodes] = useState([])
+  const [selectedReceiveLineIds, setSelectedReceiveLineIds] = useState([])
   const [receiveDate, setReceiveDate] = useState('')
   const [receiveNote, setReceiveNote] = useState('')
   const [receiving, setReceiving] = useState(false)
@@ -896,24 +897,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     return true
   }
 
-  const aggregateItemsByKey = (items, poContext) => {
-    const grouped = new Map()
-    for (const item of items) {
-      const code = String(item?.Part_Code || '').trim()
-      const applyKey = getPOItemApplyKey(item, poContext)
-      if (!code || !applyKey) continue
-      const existingGroup = grouped.get(applyKey)
-      const itemQty = toNumber(item.Qty)
-      if (existingGroup) {
-        existingGroup.totalQty += itemQty
-      } else {
-        grouped.set(applyKey, { code, item, totalQty: itemQty })
-      }
-    }
-    return grouped
-  }
-
-  const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null, operations = null) => {
+  const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null, operations = null, options = {}) => {
     const nextStatus = nextForm.Status
     const previousStatus = currentRecord?.Status || 'ORDERED'
     const items = parsePOItems(nextForm)
@@ -929,7 +913,29 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       targetQty,
     })
 
-    if (Array.isArray(selectedCodes)) {
+    if (options?.quickReceivePlan) {
+      // Quick receive selects per PO line id. Apply each selected line's
+      // remaining qty, but persist the aggregate applied qty under the apply
+      // key so duplicate lines keep one stock entry (no new metadata shape).
+      const plan = options.quickReceivePlan
+      nextAppliedItems = { ...previousAppliedItems }
+      for (const target of plan.targets) {
+        const prevEntry = getItemAppliedInfo(previousAppliedItems, target.item, currentRecord || nextForm)
+        if (prevEntry.key !== target.applyKey && prevEntry.key in nextAppliedItems) {
+          delete nextAppliedItems[prevEntry.key]
+        }
+        const delta = computeReceiveDelta(target.targetQty, prevEntry.qty)
+        if (delta !== 0) {
+          await updateSparePartStock(target.code, delta, nextForm, target.item, operations, {
+            receiveKey: delta > 0 ? buildReceiveKeyFor(target.applyKey, prevEntry.qty, target.targetQty) : '',
+            allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
+            targetQty: target.targetQty,
+          })
+        }
+        nextAppliedItems[target.applyKey] = target.targetQty
+      }
+      await loadParts()
+    } else if (Array.isArray(selectedCodes)) {
       const selectedSet = new Set(selectedCodes.map((c) => String(c).trim()).filter(Boolean))
       const itemEntries = items
         .map((item) => ({
@@ -941,7 +947,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const selectedItems = itemEntries
         .filter((entry) => doesPOItemMatchSelectedCode(entry, itemEntries, selectedSet))
         .map((entry) => entry.item)
-      const grouped = aggregateItemsByKey(selectedItems, nextForm)
+      const grouped = aggregatePOItemsByKey(selectedItems, nextForm)
       nextAppliedItems = { ...previousAppliedItems }
       for (const [applyKey, group] of grouped.entries()) {
         const prevEntry = getItemAppliedInfo(previousAppliedItems, group.item, currentRecord || nextForm)
@@ -960,7 +966,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       await loadParts()
     } else if (nextStatus === 'RECEIVED') {
-      const grouped = aggregateItemsByKey(items, nextForm)
+      const grouped = aggregatePOItemsByKey(items, nextForm)
       for (const [applyKey, group] of grouped.entries()) {
         const prevEntry = getItemAppliedInfo(previousAppliedItems, group.item, currentRecord || nextForm)
         const delta = computeReceiveDelta(group.totalQty, prevEntry.qty)
@@ -997,7 +1003,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       nextAppliedItems = {}
     } else {
       nextAppliedItems = { ...previousAppliedItems }
-      const groupedCurrent = aggregateItemsByKey(items, nextForm)
+      const groupedCurrent = aggregatePOItemsByKey(items, nextForm)
       const prevItems = parsePOItems(currentRecord || nextForm)
       // A warehouse-only edit keeps the same received stock but changes the
       // applied key (`Part_Code::Location_Store`). Re-key the metadata instead
@@ -1263,17 +1269,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (st === 'CANCELLED' || st === 'ยกเลิก' || st === 'RECEIVED' || st === 'รับของแล้ว' || st === 'ได้รับของแล้ว') {
       return
     }
-    const items = parsePOItems(po)
-    const appliedItems = getPOAppliedItems(po)
-    const unappliedCodes = items
-      .filter((it) => {
-        const key = getPOItemApplyKey(it, po)
-        return Boolean(key) && !isPOItemFullyApplied(appliedItems, it, po)
-      })
-      .map((it) => getPOItemApplyKey(it, po))
+    const plan = buildPOReceiveSelectionPlan({ po, selectedLineIds: null })
 
     setReceiveItem(po)
-    setSelectedReceiveCodes(unappliedCodes)
+    setSelectedReceiveLineIds(plan.selectableEntries.map((entry) => entry.selectionKey))
     setReceiveDate(format(new Date(), 'yyyy-MM-dd'))
     setReceiveNote('')
   }
@@ -1285,7 +1284,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       return
     }
 
-    if (!selectedReceiveCodes || selectedReceiveCodes.length === 0) {
+    if (!selectedReceiveLineIds || selectedReceiveLineIds.length === 0) {
       toast.warning('กรุณาเลือกรายการ', 'กรุณาติ๊กเลือกรายการอะไหล่ที่ต้องการรับอย่างน้อย 1 รายการ')
       return
     }
@@ -1323,26 +1322,30 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         return
       }
       const items = parsePOItems(livePO)
-      const selectedSet = new Set(selectedReceiveCodes.map((c) => String(c).trim()).filter(Boolean))
-      const liveEntries = items
-        .map((it) => ({ applyKey: getPOItemApplyKey(it, livePO), code: String(it.Part_Code || '').trim() }))
-        .filter((e) => Boolean(e.applyKey))
-      const matchedValidKeys = liveEntries
-        .filter((e) => doesPOItemMatchSelectedCode(e, liveEntries, selectedSet))
-        .map((e) => e.applyKey)
-      if (matchedValidKeys.length === 0) {
-        toast.warning('ไม่สามารถรับสินค้าได้', 'กรุณาระบุรหัสอะไหล่ (Part Code) ก่อนรับเข้าสต็อก')
+      const plan = buildPOReceiveSelectionPlan({
+        po: livePO,
+        selectedLineIds: selectedReceiveLineIds,
+      })
+      if (plan.targets.length === 0) {
+        toast.warning(
+          'ไม่สามารถรับสินค้าได้',
+          plan.selectableEntries.length > 0
+            ? 'ไม่พบรายการที่เลือก กรุณาโหลดใหม่แล้วลองอีกครั้ง'
+            : 'กรุณาระบุรหัสอะไหล่ (Part Code) ก่อนรับเข้าสต็อก'
+        )
         return
       }
       const formToSync = buildQuickReceivePayload({
         po: livePO,
         receivedDate: receiveDate,
         note: receiveNote,
-        selectedItemCodes: matchedValidKeys,
+        selectedLineIds: selectedReceiveLineIds,
       })
 
-      // Sync inventory for selected items
-      const syncedForm = await syncInventoryOnStatusChange(formToSync, livePO, matchedValidKeys, rollbackOps)
+      // Sync inventory for the selected PO lines
+      const syncedForm = await syncInventoryOnStatusChange(formToSync, livePO, null, rollbackOps, {
+        quickReceivePlan: plan,
+      })
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
@@ -1353,7 +1356,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const isComplete = syncedForm.Status === 'RECEIVED'
       toast.success(
         isComplete ? 'รับสินค้าเข้าสต็อกครบทุกรายการแล้ว' : 'รับสินค้าเข้าสต็อกบางส่วนแล้ว',
-        `PO: ${livePO.PO_Number} (รับ ${selectedReceiveCodes.length} จาก ${items.length} รายการ, วันที่รับ: ${receiveDate})`
+        `PO: ${livePO.PO_Number} (รับ ${plan.selectedCount} จาก ${items.length} รายการ, วันที่รับ: ${receiveDate})`
       )
 
       if (detailRec && (detailRec.id || detailRec._id) === poId) {
@@ -2346,7 +2349,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               type="button"
               className="btn-primary flex-1 sm:flex-initial sm:ml-auto px-2.5 sm:px-5 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap"
               onClick={confirmQuickReceive}
-              disabled={receiving || cancellingPO || selectedReceiveCodes.length === 0}
+              disabled={receiving || cancellingPO || selectedReceiveLineIds.length === 0}
             >
               {receiving ? (
                 <>
@@ -2358,10 +2361,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                 <>
                   <Check size={14} className="shrink-0" />
                   <span className="hidden sm:inline">
-                    ยืนยันรับของเข้าสต็อก{selectedReceiveCodes.length > 0 ? ` (${selectedReceiveCodes.length} รายการ)` : ''}
+                    ยืนยันรับของเข้าสต็อก{selectedReceiveLineIds.length > 0 ? ` (${selectedReceiveLineIds.length} รายการ)` : ''}
                   </span>
                   <span className="sm:hidden">
-                    ยืนยันรับของ{selectedReceiveCodes.length > 0 ? ` (${selectedReceiveCodes.length})` : ''}
+                    ยืนยันรับของ{selectedReceiveLineIds.length > 0 ? ` (${selectedReceiveLineIds.length})` : ''}
                   </span>
                 </>
               )}
@@ -2372,13 +2375,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         {receiveItem && (() => {
           const items = parsePOItems(receiveItem)
           const totals = calculatePOTotals(items)
-          const appliedItems = getPOAppliedItems(receiveItem)
-          const unappliedCodes = items
-            .filter((it) => getPOItemApplyKey(it, receiveItem) && !isPOItemFullyApplied(appliedItems, it, receiveItem))
-            .map((it) => getPOItemApplyKey(it, receiveItem))
+          const { entries, selectableEntries } = buildPOReceiveSelectionPlan({
+            po: receiveItem,
+            selectedLineIds: null,
+          })
 
-          const selectedItems = items.filter((it) => selectedReceiveCodes.includes(getPOItemApplyKey(it, receiveItem)))
-          const selectedTotalQty = selectedItems.reduce((sum, it) => sum + (Number(it.Qty) || 1), 0)
+          const selectedEntries = entries.filter(
+            (entry) => entry.applyKey && entry.remainingQty > 0 && selectedReceiveLineIds.includes(entry.selectionKey)
+          )
+          const selectedTotalQty = selectedEntries.reduce((sum, entry) => sum + entry.remainingQty, 0)
 
           return (
             <div className="space-y-4 text-xs">
@@ -2406,7 +2411,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                   <div className="flex items-center gap-1.5">
                     <span>เลือกรายการที่จะรับเข้าสต็อก</span>
                     <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-blue-50 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300 font-mono">
-                      {selectedReceiveCodes.length} / {unappliedCodes.length} รายการ
+                      {selectedReceiveLineIds.length} / {selectableEntries.length} รายการ
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2415,7 +2420,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedReceiveCodes(unappliedCodes)}
+                      onClick={() => setSelectedReceiveLineIds(selectableEntries.map((entry) => entry.selectionKey))}
                       className="text-[10px] text-blue-600 hover:text-blue-700 dark:text-blue-400 font-semibold underline cursor-pointer"
                     >
                       เลือกทั้งหมด
@@ -2423,7 +2428,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                     <span className="text-slate-300 dark:text-slate-700">|</span>
                     <button
                       type="button"
-                      onClick={() => setSelectedReceiveCodes([])}
+                      onClick={() => setSelectedReceiveLineIds([])}
                       className="text-[10px] text-slate-500 hover:text-slate-700 dark:text-slate-400 font-semibold underline cursor-pointer"
                     >
                       ล้างการเลือก
@@ -2438,12 +2443,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                         <th className="py-2 px-2.5 w-10 text-center">
                           <input
                             type="checkbox"
-                            checked={unappliedCodes.length > 0 && selectedReceiveCodes.length === unappliedCodes.length}
+                            checked={
+                              selectableEntries.length > 0 &&
+                              selectableEntries.every((entry) => selectedReceiveLineIds.includes(entry.selectionKey))
+                            }
                             onChange={(e) => {
                               if (e.target.checked) {
-                                setSelectedReceiveCodes(unappliedCodes)
+                                setSelectedReceiveLineIds(selectableEntries.map((entry) => entry.selectionKey))
                               } else {
-                                setSelectedReceiveCodes([])
+                                setSelectedReceiveLineIds([])
                               }
                             }}
                             className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -2458,16 +2466,19 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-[11px]">
-                      {items.map((it, idx) => {
-                        const code = String(it.Part_Code || '').trim()
-                        const applyKey = getPOItemApplyKey(it, receiveItem)
-                        const isAlreadyApplied = Boolean(applyKey && isPOItemFullyApplied(appliedItems, it, receiveItem))
-                        const isSelected = selectedReceiveCodes.includes(applyKey)
+                      {entries.map((entry, idx) => {
+                        const { item: it } = entry
+                        const isAlreadyApplied = entry.fullyApplied
+                        const isSelected =
+                          Boolean(entry.applyKey) &&
+                          entry.remainingQty > 0 &&
+                          selectedReceiveLineIds.includes(entry.selectionKey)
                         const qty = Number(it.Qty || 1)
+                        const rowSelectionLabel = `เลือกรับรายการที่ ${idx + 1}`
 
                         return (
                           <tr
-                            key={it.id || idx}
+                            key={entry.selectionKey}
                             className={`transition-colors ${
                               isAlreadyApplied
                                 ? 'bg-slate-50/50 dark:bg-slate-900/30 opacity-70'
@@ -2477,11 +2488,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                             }`}
                           >
                             <td className="py-1.5 px-2.5 text-center">
-                              {!applyKey ? (
+                              {!entry.applyKey ? (
                                 <input
                                   type="checkbox"
                                   checked={false}
                                   disabled
+                                  aria-label={rowSelectionLabel}
                                   className="rounded border-slate-300 text-slate-400 opacity-60 cursor-not-allowed"
                                   title="ต้องระบุรหัสอะไหล่ก่อนรับเข้าสต็อก"
                                 />
@@ -2490,6 +2502,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                                   type="checkbox"
                                   checked
                                   disabled
+                                  aria-label={rowSelectionLabel}
                                   className="rounded border-slate-300 text-slate-400 opacity-60 cursor-not-allowed"
                                   title="รับเข้าสต็อกไปแล้ว"
                                 />
@@ -2497,11 +2510,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                                 <input
                                   type="checkbox"
                                   checked={isSelected}
+                                  disabled={entry.remainingQty <= 0}
+                                  aria-label={rowSelectionLabel}
+                                  title={entry.remainingQty <= 0 ? 'ไม่มีจำนวนคงเหลือให้รับ' : undefined}
                                   onChange={() => {
                                     if (isSelected) {
-                                      setSelectedReceiveCodes(selectedReceiveCodes.filter((c) => c !== applyKey))
+                                      setSelectedReceiveLineIds(
+                                        selectedReceiveLineIds.filter((id) => id !== entry.selectionKey)
+                                      )
                                     } else {
-                                      setSelectedReceiveCodes([...selectedReceiveCodes, applyKey])
+                                      setSelectedReceiveLineIds([...selectedReceiveLineIds, entry.selectionKey])
                                     }
                                   }}
                                   className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -2583,13 +2601,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-start gap-2">
                 <CheckCircle2 size={15} className="text-emerald-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  {selectedReceiveCodes.length === unappliedCodes.length && unappliedCodes.length > 0 ? (
+                  {selectedReceiveLineIds.length === selectableEntries.length && selectableEntries.length > 0 ? (
                     <span>
-                      เมื่อกดยืนยัน ระบบจะปรับสถานะใบสั่งซื้อเป็น <strong>"รับสินค้าแล้ว" (RECEIVED)</strong> และเพิ่มจำนวนสต็อกเข้าคลังอะไหล่ ({selectedReceiveCodes.length} รายการ) ทันที
+                      เมื่อกดยืนยัน ระบบจะปรับสถานะใบสั่งซื้อเป็น <strong>"รับสินค้าแล้ว" (RECEIVED)</strong> และเพิ่มจำนวนสต็อกเข้าคลังอะไหล่ ({selectedReceiveLineIds.length} รายการ) ทันที
                     </span>
-                  ) : selectedReceiveCodes.length > 0 ? (
+                  ) : selectedReceiveLineIds.length > 0 ? (
                     <span>
-                      เมื่อกดยืนยัน ระบบจะเพิ่มสต็อกเฉพาะ <strong>{selectedReceiveCodes.length} รายการที่เลือก</strong> และคงสถานะใบสั่งซื้อเป็น <strong>"รอของ (รับบางส่วน)"</strong> จนกว่าจะรับครบ
+                      เมื่อกดยืนยัน ระบบจะเพิ่มสต็อกเฉพาะ <strong>{selectedReceiveLineIds.length} รายการที่เลือก</strong> และคงสถานะใบสั่งซื้อเป็น <strong>"รอของ (รับบางส่วน)"</strong> จนกว่าจะรับครบ
                     </span>
                   ) : (
                     <span className="text-amber-700 dark:text-amber-400">

@@ -269,6 +269,151 @@ export function allocatePOAppliedQtyByKey(items = [], appliedQty = 0) {
   })
 }
 
+/**
+ * Aggregates PO lines that share one applied key (`Part_Code::Location_Store`).
+ * Kept as a shared helper so quick receive, the receive plan, and the edit-modal
+ * inventory sync all use exactly one grouping rule.
+ *
+ * @param {Array<Object>} [items]
+ * @param {Object} [po]
+ * @returns {Map<string, { code: string, item: Object, totalQty: number }>}
+ */
+export function aggregatePOItemsByKey(items = [], po = {}) {
+  const grouped = new Map()
+  for (const item of Array.isArray(items) ? items : []) {
+    const code = String(item?.Part_Code || '').trim()
+    const applyKey = getPOItemApplyKey(item, po)
+    if (!code || !applyKey) continue
+    const existingGroup = grouped.get(applyKey)
+    const itemQty = toNumber(item.Qty)
+    if (existingGroup) {
+      existingGroup.totalQty += itemQty
+    } else {
+      grouped.set(applyKey, { code, item, totalQty: itemQty })
+    }
+  }
+  return grouped
+}
+
+/**
+ * Builds one quick-receive row per PO line, in item order.
+ *
+ * The selection key is the transient line id — never the apply key — so two
+ * lines sharing `Part_Code::Location_Store` remain independently selectable.
+ * The applied qty itself is still stored once per apply key and is allocated
+ * across the duplicate lines greedily in row order.
+ *
+ * @param {Object} [po]
+ * @returns {Array<{ item: Object, index: number, selectionKey: string, applyKey: string, code: string, qty: number, appliedKey: string, appliedQty: number, allocatedQty: number, remainingQty: number, fullyApplied: boolean }>}
+ */
+export function buildPOReceiveLineEntries(po = {}) {
+  const items = parsePOItems(po)
+  const applied = getPOAppliedItems(po)
+
+  const usedSelectionKeys = new Set()
+  const entries = items.map((item, index) => {
+    const baseKey = String(item?.id || '').trim() || `item-${index}`
+    let selectionKey = baseKey
+    let suffix = 0
+    while (usedSelectionKeys.has(selectionKey)) {
+      suffix += 1
+      selectionKey = `${baseKey}#${index}${suffix > 1 ? `-${suffix}` : ''}`
+    }
+    usedSelectionKeys.add(selectionKey)
+
+    const qty = toNumber(item?.Qty)
+    return {
+      item,
+      index,
+      selectionKey,
+      applyKey: getPOItemApplyKey(item, po),
+      code: String(item?.Part_Code || '').trim(),
+      qty,
+      appliedKey: '',
+      appliedQty: 0,
+      allocatedQty: 0,
+      remainingQty: qty,
+      fullyApplied: false,
+    }
+  })
+
+  const groups = new Map()
+  entries.forEach((entry) => {
+    if (!entry.applyKey) return
+    if (!groups.has(entry.applyKey)) groups.set(entry.applyKey, [])
+    groups.get(entry.applyKey).push(entry)
+  })
+
+  for (const group of groups.values()) {
+    const appliedInfo = getItemAppliedInfo(applied, group[0].item, po)
+    const allocations = allocatePOAppliedQtyByKey(group.map((entry) => entry.item), appliedInfo.qty)
+    group.forEach((entry, index) => {
+      entry.appliedKey = appliedInfo.key
+      entry.appliedQty = appliedInfo.qty
+      entry.allocatedQty = allocations[index].allocated
+      entry.remainingQty = allocations[index].remaining
+      entry.fullyApplied = entry.qty > 0 && entry.remainingQty === 0
+    })
+  }
+
+  return entries
+}
+
+/**
+ * Resolves which PO lines quick receive will apply and the aggregate qty each
+ * apply key must hold afterwards. `selectedLineIds` keys the plan by
+ * `selectionKey` (line id); `null`/`undefined` selects every selectable line.
+ *
+ * @param {{ po?: Object, selectedLineIds?: string[]|null }} [params]
+ * @returns {{ entries: Array<Object>, selectableEntries: Array<Object>, selectedEntries: Array<Object>, targets: Array<{ applyKey: string, item: Object, code: string, prevKey: string, prevQty: number, targetQty: number }>, isAllReceived: boolean, selectedCount: number, selectableCount: number }}
+ */
+export function buildPOReceiveSelectionPlan({ po = {}, selectedLineIds = null } = {}) {
+  const entries = buildPOReceiveLineEntries(po)
+  const selectableEntries = entries.filter((entry) => entry.applyKey && entry.remainingQty > 0)
+  const selectedSet = Array.isArray(selectedLineIds)
+    ? new Set(selectedLineIds.map((id) => String(id).trim()).filter(Boolean))
+    : null
+  const selectedEntries = selectedSet
+    ? selectableEntries.filter((entry) => selectedSet.has(entry.selectionKey))
+    : selectableEntries
+
+  const groups = new Map()
+  selectedEntries.forEach((entry) => {
+    if (!groups.has(entry.applyKey)) groups.set(entry.applyKey, [])
+    groups.get(entry.applyKey).push(entry)
+  })
+
+  const targets = []
+  for (const group of groups.values()) {
+    const first = group[0]
+    const prevQty = first.appliedQty
+    const targetQty = prevQty + group.reduce((sum, entry) => sum + entry.remainingQty, 0)
+    targets.push({
+      applyKey: first.applyKey,
+      item: first.item,
+      code: first.code,
+      prevKey: first.appliedKey,
+      prevQty,
+      targetQty,
+    })
+  }
+
+  const effectiveSelectedKeys = new Set(selectedEntries.map((entry) => entry.selectionKey))
+  const isAllReceived = entries.every(
+    (entry) => !entry.applyKey || entry.remainingQty === 0 || effectiveSelectedKeys.has(entry.selectionKey)
+  )
+
+  return {
+    entries,
+    selectableEntries,
+    selectedEntries,
+    targets,
+    isAllReceived,
+    selectedCount: selectedEntries.length,
+    selectableCount: selectableEntries.length,
+  }
+}
+
 const PO_APPLIED_PART_CHANGED_MESSAGE = 'ไม่สามารถเปลี่ยนรหัสอะไหล่ของรายการที่รับของแล้วได้ กรุณารับของให้ครบหรือยกเลิกใบสั่งซื้อก่อน'
 const PO_APPLIED_KEY_AMBIGUOUS_MESSAGE = 'ไม่สามารถย้ายคลังของรายการที่รับบางส่วนแล้วได้ เพราะมีหลายรายการแชร์คลังเดิม กรุณาแยกแก้ทีละรายการหลังรับของครบ'
 const PO_APPLIED_QTY_REDUCED_MESSAGE = 'ไม่สามารถย้ายคลังพร้อมลดจำนวนต่ำกว่าที่รับแล้วได้ กรุณาปรับจำนวนที่คลังเดิมก่อน'
@@ -804,7 +949,12 @@ export function buildPurchasePayload(form = {}) {
 /**
  * Builds the next PO payload after receiving selected items in Quick Receive.
  *
- * @param {{ po: Object, receivedDate: string, note?: string, selectedItemCodes?: string[]|null }} params
+ * When `selectedLineIds` is an array, selection is keyed per PO line id (the
+ * quick-receive UI path) so duplicate lines sharing one apply key can be
+ * received independently. Otherwise the legacy `selectedItemCodes` path is
+ * preserved unchanged for unit/contract callers.
+ *
+ * @param {{ po: Object, receivedDate: string, note?: string, selectedItemCodes?: string[]|null, selectedLineIds?: string[]|null }} params
  * @returns {Object|null}
  */
 export function doesPOItemMatchSelectedCode(entry = {}, itemKeys = [], selectedSet = new Set()) {
@@ -815,10 +965,46 @@ export function doesPOItemMatchSelectedCode(entry = {}, itemKeys = [], selectedS
   return !itemKeys.some((other) => other !== entry && other.applyKey === entry.code)
 }
 
-export function buildQuickReceivePayload({ po, receivedDate, note = '', selectedItemCodes = null } = {}) {
+export function buildQuickReceivePayload({ po, receivedDate, note = '', selectedItemCodes = null, selectedLineIds = null } = {}) {
   if (!po) return null
   const items = parsePOItems(po)
   const cleanNote = stripHiddenNoteMeta(po.Note || '')
+
+  if (Array.isArray(selectedLineIds)) {
+    const plan = buildPOReceiveSelectionPlan({ po, selectedLineIds })
+    const allCodesCount = plan.entries.filter((entry) => entry.applyKey).length
+    const isAllReceived = plan.isAllReceived
+    const isPartial = !isAllReceived && plan.selectedCount > 0
+
+    let summaryText = ''
+    if (isPartial) {
+      const noteText = note && note.trim() ? `: ${note.trim()}` : ''
+      summaryText = `[รับของบางส่วนเมื่อ ${receivedDate} (${plan.selectedCount}/${allCodesCount} รายการ)]${noteText}`
+    } else if (note && note.trim()) {
+      summaryText = `[รับของเมื่อ ${receivedDate}]: ${note.trim()}`
+    }
+
+    const nextNote = summaryText
+      ? (cleanNote ? `${cleanNote}\n${summaryText}` : summaryText)
+      : cleanNote
+
+    return {
+      ...po,
+      Status: isAllReceived ? 'RECEIVED' : (po.Status || 'ORDERED'),
+      Received_Date: receivedDate,
+      Items: items,
+      Note: appendPOMetaToNote(nextNote, {
+        imageUrl: getPOImageUrl(po),
+        category: getPOCategory(po),
+        partCode: getPOPartCode(po),
+        partName: getPOPartName(po),
+        appliedQty: getPOAppliedQty(po),
+        appliedPartCode: getPOAppliedPartCode(po),
+        appliedItems: extractHiddenNoteValue(po.Note, APPLIED_ITEMS_NOTE_PREFIX),
+      }),
+    }
+  }
+
   const previouslyApplied = getPOAppliedItems(po)
 
   const itemKeys = items
