@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseValidDate, formatSafeDate, addDaysFormattedSafe } from './safeDate'
+import { parseValidDate, formatSafeDate, addDaysFormattedSafe, shouldRejectEndBeforeStart } from './safeDate'
 
 describe('safeDate helpers', () => {
   it('returns null from parseValidDate for placeholders and invalid dates without throwing', () => {
@@ -29,5 +29,16 @@ describe('safeDate helpers', () => {
     const parsed = parseValidDate('2026-12-01 01:30:00')
     expect(parsed).toBeInstanceOf(Date)
     expect(parsed.toISOString()).toBe('2026-12-01T01:30:00.000Z')
+  })
+
+  it('rejects an end at or beyond one minute before the start', () => {
+    expect(shouldRejectEndBeforeStart('2026-12-12T10:00:00', '2026-12-12T09:00:00')).toBe(true)
+    expect(shouldRejectEndBeforeStart('2026-12-12T10:00:00', '2026-12-12T09:59:30')).toBe(false)
+    expect(shouldRejectEndBeforeStart('2026-12-12T10:00:00', '2026-12-12T09:59:00')).toBe(true)
+    // Missing/invalid dates are not this guard's job.
+    expect(shouldRejectEndBeforeStart(null, '2026-12-12T09:00:00')).toBe(false)
+    expect(shouldRejectEndBeforeStart('2026-12-12T10:00:00', undefined)).toBe(false)
+    expect(shouldRejectEndBeforeStart('not-a-date', '2026-12-12T09:00:00')).toBe(false)
+    expect(shouldRejectEndBeforeStart('2026-12-12T10:00:00', 'not-a-date')).toBe(false)
   })
 })

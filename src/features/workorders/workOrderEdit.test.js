@@ -209,6 +209,48 @@ describe('workOrderEdit characterization', () => {
     expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์จบงาน', expect.any(String))
   })
 
+  it('saveEditJob: rejects completing with an end before the start before any transfer or write', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'j-bad-end',
+      Job_ID: 'JOB-BAD-END',
+      Status: 'COMPLETED',
+      _prevStatus: 'IN_PROGRESS',
+      Comment: 'ปิดงาน',
+      Technicians: 'ช่างA',
+      StartDate: '2026-12-12',
+      StartTime: '2026-12-12T10:00:00',
+      StartTimestamp: '2026-12-12T10:00:00',
+      EndDate: '2026-12-12',
+      EndTime: '09:00',
+    }
+    const liveJob = { ...editJob, _prevStatus: undefined, updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob,
+      editTechs: ['ช่างA'],
+      user,
+      saveJob,
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+      technicians: [],
+      systemUsers: [],
+      notifyFn: vi.fn(),
+      cylinders: [],
+      toast,
+      workOrderApi,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      'เวลาจบงานไม่ถูกต้อง',
+      expect.stringContaining('ก่อนเวลาเริ่มงาน')
+    )
+  })
+
   it('saveEditJob: no-ops without a job, saves and closes on success', async () => {
     const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
     const saveJob = vi.fn().mockResolvedValue({})

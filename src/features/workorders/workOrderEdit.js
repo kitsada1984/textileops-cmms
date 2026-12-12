@@ -15,7 +15,8 @@ import {
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 
@@ -881,6 +882,33 @@ export async function saveEditJob({
     let payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
     const wasCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
+
+    // Reject an inverted completion before any transfer release or write. The
+    // guard runs on a fresh completion transition or a date edit only, so a
+    // comment-only save of a legacy completed row stays untouched. Parsed-time
+    // comparison avoids a false "changed" when syncEditedDateFields normalizes
+    // HH:mm to an ISO EndTime on an otherwise unchanged row.
+    const sameDateValue = (a, b) => {
+      const ta = String(a || '').trim()
+      const tb = String(b || '').trim()
+      if (!ta && !tb) return true
+      const ma = Date.parse(ta)
+      const mb = Date.parse(tb)
+      return Number.isFinite(ma) && Number.isFinite(mb) ? ma === mb : ta === tb
+    }
+    const datesChanged =
+      !sameDateValue(payload.StartTimestamp, editJob.StartTimestamp) ||
+      !sameDateValue(payload.EndTimestamp, editJob.EndTimestamp) ||
+      !sameDateValue(payload.EndDate, editJob.EndDate) ||
+      !sameDateValue(payload.EndTime, editJob.EndTime)
+    if (isCompleted && (!wasCompleted || datesChanged)) {
+      const startValue = resolveWorkOrderStartValue(payload)
+      const endValue = payload.EndTimestamp || payload.DateEnd
+      if (shouldRejectEndBeforeStart(startValue, endValue)) {
+        toast.error('เวลาจบงานไม่ถูกต้อง', 'เวลาจบงานต้องไม่ก่อนเวลาเริ่มงานเกิน 1 นาที กรุณาตรวจสอบอีกครั้ง')
+        return
+      }
+    }
 
     if (isCompleted && !wasCompleted) {
       let authJob = editJob

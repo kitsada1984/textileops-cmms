@@ -49,6 +49,38 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(ok.toast.success).toHaveBeenCalled()
   })
 
+  it('save: refuses to complete when the start time is more than a minute in the future', async () => {
+    const futureJob = {
+      id: 'job-future',
+      Job_ID: 'JOB-FUTURE',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างA',
+      StartTimestamp: new Date(Date.now() + 2 * 3600_000).toISOString(),
+    }
+    const d = deps({
+      dailyLogJob: futureJob,
+      allJobs: [futureJob],
+      dailyLogDetails: 'ปิดงานหน้างาน',
+      dailyLogDate: '',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เวลาจบงานไม่ถูกต้อง',
+      expect.stringContaining('ก่อนเวลาเริ่มงาน')
+    )
+    expect(d.setDailyLogSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
   it('save: reports failures and always resets submitting', async () => {
     const d = deps({
       dailyLogDetails: 'x', dailyLogDate: '', dailyLogStatus: 'IN_PROGRESS',

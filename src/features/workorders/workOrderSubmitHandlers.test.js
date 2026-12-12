@@ -592,6 +592,41 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(saved.WorkingHoursDecimal).toBeGreaterThanOrEqual(0)
   })
 
+  it('complete: rejects an end time more than a minute before the start', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const setCompSubmitting = vi.fn()
+
+    await completeJob({
+      compJob: {
+        id: 'j-bad-end',
+        Job_ID: 'JOB-BAD-END',
+        Status: 'IN_PROGRESS',
+        Technicians: 'ช่างเอ',
+        StartDate: '2026-12-12',
+        StartTime: '2026-12-12T10:00:00',
+        StartTimestamp: '2026-12-12T10:00:00',
+      },
+      compEndDate: '2026-12-12',
+      compEndTime: '09:00',
+      compSubmitting: false,
+      cylinders: [],
+      saveJob,
+      setCompSubmitting,
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith(
+      'เวลาจบงานไม่ถูกต้อง',
+      expect.stringContaining('ก่อนเวลาเริ่มงาน')
+    )
+    expect(setCompSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
   it('start: links the interruption log on the live source job without overwriting concurrent status/technicians', async () => {
     const staleSource = {
       id: 'src-live-1',

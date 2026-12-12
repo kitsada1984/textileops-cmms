@@ -1,7 +1,8 @@
 import { format } from 'date-fns'
 import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { combineDateTimeInput } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
@@ -185,6 +186,16 @@ export async function saveDailyLog({
       if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(liveJob, user)) {
         toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(liveJob, user))
         return
+      }
+      // Only a fresh completion is validated; a log added to an already
+      // completed job keeps its legacy dates untouched.
+      if (nextMeta.isCompleted && (!currentMeta.isCompleted || !liveJob.EndDate)) {
+        const startValue = resolveWorkOrderStartValue(liveJob)
+        const endValue = payload.EndTimestamp || payload.DateEnd
+        if (shouldRejectEndBeforeStart(startValue, endValue)) {
+          toast.error('เวลาจบงานไม่ถูกต้อง', 'เวลาจบงานต้องไม่ก่อนเวลาเริ่มงานเกิน 1 นาที กรุณาตรวจสอบอีกครั้ง')
+          return
+        }
       }
 
       try {

@@ -5,8 +5,10 @@ import {
   getJobInterruptions,
   closeActiveInterruptionsAt,
   normalizeEndTimeString,
+  resolveWorkOrderStartValue,
   REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
+import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, isWorkOrderLinkedToRepair } from '../../modules/repair'
@@ -261,15 +263,11 @@ export async function completeJob({
       return
     }
     let endMs = parsedEnd.getTime()
-    const startRaw =
-      latestCompJob.StartTimestamp ||
-      latestCompJob.DateStart ||
-      (latestCompJob.StartDate && latestCompJob.StartTime
-        ? (String(latestCompJob.StartTime).includes('T')
-            ? latestCompJob.StartTime
-            : `${latestCompJob.StartDate}T${latestCompJob.StartTime}`)
-        : null) ||
-      latestCompJob.created_at
+    const startRaw = resolveWorkOrderStartValue(latestCompJob)
+    if (shouldRejectEndBeforeStart(startRaw, parsedEnd)) {
+      toast.error('เวลาจบงานไม่ถูกต้อง', 'เวลาจบงานต้องไม่ก่อนเวลาเริ่มงานเกิน 1 นาที กรุณาตรวจสอบอีกครั้ง')
+      return
+    }
     const startMs = startRaw ? new Date(startRaw).getTime() : NaN
     let clampedSameMinute = false
     if (Number.isFinite(startMs) && endMs < startMs && startMs - endMs < 60_000) {

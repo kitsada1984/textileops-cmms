@@ -90,8 +90,15 @@ export function computeCompleteDuration(compJob, compEndDate, compEndTime) {
   if (!compJob || !compEndDate || !compEndTime) {
     return { ...EMPTY_COMPLETE_DURATION }
   }
-  const start = compJob.StartTimestamp || compJob.DateStart || (compJob.StartDate && compJob.StartTime ? (compJob.StartTime.includes('T') ? compJob.StartTime : `${compJob.StartDate}T${compJob.StartTime}`) : null) || compJob.created_at
+  const start = resolveWorkOrderStartValue(compJob)
   const end = `${compEndDate}T${normalizeEndTimeString(compEndTime)}`
   const interruptions = closeActiveInterruptionsAt(getJobInterruptions(compJob), end)
   return calculateDuration(start, end, interruptions)
+}
+
+// Single source of truth for the start used by duration math and the
+// end-before-start completion guard.
+export function resolveWorkOrderStartValue(job) {
+  if (!job) return null
+  return job.StartTimestamp || job.DateStart || (job.StartDate && job.StartTime ? (job.StartTime.includes('T') ? job.StartTime : `${job.StartDate}T${job.StartTime}`) : null) || job.created_at
 }
