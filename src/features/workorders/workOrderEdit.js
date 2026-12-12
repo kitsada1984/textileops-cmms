@@ -885,10 +885,11 @@ export async function saveEditJob({
 
     // Reject an inverted completion before any transfer release or write. The
     // guard runs on a fresh completion transition or a date edit only, so a
-    // comment-only save of a legacy completed row stays untouched. Parsed-time
-    // comparison avoids a false "changed" when syncEditedDateFields normalizes
-    // HH:mm to an ISO EndTime on an otherwise unchanged row.
-    const sameDateValue = (a, b) => {
+    // comment-only save of a legacy completed row stays untouched. Dates are
+    // compared as instants (start/end resolved exactly like duration math), not
+    // raw fields: syncEditedDateFields rewrites a bare EndTime to an ISO string,
+    // which is the same instant and must not count as a change.
+    const sameInstant = (a, b) => {
       const ta = String(a || '').trim()
       const tb = String(b || '').trim()
       if (!ta && !tb) return true
@@ -896,11 +897,13 @@ export async function saveEditJob({
       const mb = Date.parse(tb)
       return Number.isFinite(ma) && Number.isFinite(mb) ? ma === mb : ta === tb
     }
+    const snapshotStart = resolveWorkOrderStartValue(editJob)
+    const payloadStart = resolveWorkOrderStartValue(payload)
+    const snapshotEnd = editJob.EndTimestamp || editJob.DateEnd || combineDateTimeInput(editJob.EndDate, editJob.EndTime)
+    const payloadEnd = payload.EndTimestamp || payload.DateEnd || combineDateTimeInput(payload.EndDate, payload.EndTime)
     const datesChanged =
-      !sameDateValue(payload.StartTimestamp, editJob.StartTimestamp) ||
-      !sameDateValue(payload.EndTimestamp, editJob.EndTimestamp) ||
-      !sameDateValue(payload.EndDate, editJob.EndDate) ||
-      !sameDateValue(payload.EndTime, editJob.EndTime)
+      !sameInstant(snapshotStart, payloadStart) ||
+      !sameInstant(snapshotEnd, payloadEnd)
     if (isCompleted && (!wasCompleted || datesChanged)) {
       const startValue = resolveWorkOrderStartValue(payload)
       const endValue = payload.EndTimestamp || payload.DateEnd

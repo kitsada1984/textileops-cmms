@@ -48,6 +48,12 @@ function captureCompletionSnapshot(job = {}) {
   return snapshot
 }
 
+// One "fresh completion" predicate shared by the completion patch builder and
+// the end-before-start guard so the two can never disagree.
+export function isFreshCompletion(currentMeta, nextMeta, currentJob) {
+  return Boolean(nextMeta?.isCompleted) && (!currentMeta?.isCompleted || !currentJob?.EndDate)
+}
+
 function buildDailyLogSavePayload({
   currentJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
 }) {
@@ -97,7 +103,7 @@ function buildDailyLogSavePayload({
   }
   const updatedLogs = [...existingLogs, newEntry]
   let completionPatch = {}
-  if (nextMeta.isCompleted && (!currentMeta.isCompleted || !currentJob.EndDate)) {
+  if (isFreshCompletion(currentMeta, nextMeta, currentJob)) {
     const now = new Date()
     const endDate = dailyLogDate || format(now, 'yyyy-MM-dd')
     const endTime = format(now, 'HH:mm:ss')
@@ -189,7 +195,7 @@ export async function saveDailyLog({
       }
       // Only a fresh completion is validated; a log added to an already
       // completed job keeps its legacy dates untouched.
-      if (nextMeta.isCompleted && (!currentMeta.isCompleted || !liveJob.EndDate)) {
+      if (isFreshCompletion(currentMeta, nextMeta, liveJob)) {
         const startValue = resolveWorkOrderStartValue(liveJob)
         const endValue = payload.EndTimestamp || payload.DateEnd
         if (shouldRejectEndBeforeStart(startValue, endValue)) {

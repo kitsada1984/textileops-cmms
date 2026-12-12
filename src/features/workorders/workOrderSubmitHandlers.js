@@ -8,7 +8,7 @@ import {
   resolveWorkOrderStartValue,
   REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
-import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
+import { shouldRejectEndBeforeStart, WORK_ORDER_END_START_TOLERANCE_MS } from '../../utils/safeDate.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, isWorkOrderLinkedToRepair } from '../../modules/repair'
@@ -270,7 +270,7 @@ export async function completeJob({
     }
     const startMs = startRaw ? new Date(startRaw).getTime() : NaN
     let clampedSameMinute = false
-    if (Number.isFinite(startMs) && endMs < startMs && startMs - endMs < 60_000) {
+    if (Number.isFinite(startMs) && endMs < startMs && startMs - endMs < WORK_ORDER_END_START_TOLERANCE_MS) {
       endMs = startMs
       normalizedEndTime = format(new Date(startMs), 'HH:mm:ss')
       clampedSameMinute = true

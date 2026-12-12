@@ -251,6 +251,45 @@ describe('workOrderEdit characterization', () => {
     )
   })
 
+  it('saveEditJob: allows a comment-only save of a legacy inverted completed row but rejects an end-date edit', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const legacyJob = {
+      id: 'j-legacy-inverted',
+      Job_ID: 'JOB-LEGACY-INVERTED',
+      Status: 'COMPLETED',
+      _prevStatus: 'COMPLETED',
+      Comment: 'งานที่ปิดไปแล้ว',
+      Technicians: 'ช่างA',
+      StartDate: '2026-12-12',
+      StartTime: '2026-12-12T10:00:00',
+      StartTimestamp: '2026-12-12T10:00:00',
+      EndDate: '2026-12-12',
+      EndTime: '09:00:00',
+      EndTimestamp: '2026-12-12T09:00:00',
+      DateEnd: '2026-12-12T09:00:00',
+    }
+    const base = {
+      editTechs: ['ช่างA'], user, saveJob,
+      setEditSubmitting: vi.fn(), setEditModalOpen: vi.fn(), setEditJob: vi.fn(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn(), cylinders: [], toast,
+    }
+
+    // Comment-only save: the legacy inverted dates are unchanged, so it is allowed.
+    await saveEditJob({ ...base, editJob: { ...legacyJob } })
+    expect(saveJob).toHaveBeenCalledTimes(1)
+
+    // Changing the end date makes it a date edit -> the inverted pair is rejected.
+    saveJob.mockClear()
+    toast.error.mockClear()
+    await saveEditJob({ ...base, editJob: { ...legacyJob, EndDate: '2026-12-11' } })
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      'เวลาจบงานไม่ถูกต้อง',
+      expect.stringContaining('ก่อนเวลาเริ่มงาน')
+    )
+  })
+
   it('saveEditJob: no-ops without a job, saves and closes on success', async () => {
     const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
     const saveJob = vi.fn().mockResolvedValue({})
