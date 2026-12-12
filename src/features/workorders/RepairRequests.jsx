@@ -582,7 +582,11 @@ export default function RepairRequests({
     } catch (e) {
       if (e?.code === 'RECORD_CONFLICT') {
         toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
-        await load()
+        try {
+          await load()
+        } catch (reloadErr) {
+          console.warn('[RepairRequests] Reload after repair conflict failed:', reloadErr)
+        }
         if (mySession === modalSessionRef.current) {
           setModal(false)
         }
@@ -739,7 +743,11 @@ export default function RepairRequests({
     } catch (e) {
       if (e?.code === 'RECORD_CONFLICT') {
         toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
-        await load()
+        try {
+          await load()
+        } catch (reloadErr) {
+          console.warn('[RepairRequests] Reload after status conflict failed:', reloadErr)
+        }
         return
       }
       toast.error('เกิดข้อผิดพลาด', e.message)

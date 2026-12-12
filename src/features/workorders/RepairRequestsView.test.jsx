@@ -456,7 +456,44 @@ describe('RepairRequests characterization', () => {
     })
     expect(mockReload).toHaveBeenCalled()
     expect(toastSpies.success).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.queryByText('save')).toBeNull())
+    await waitFor(() => expect(screen.queryByLabelText('สถานะ')).toBeNull())
+    expect(screen.queryByText('save')).toBeNull()
+  })
+
+  it('save: closes the stale form even when the conflict reload rejects', async () => {
+    const mockReload = vi.fn().mockRejectedValueOnce(new Error('reload failed'))
+    updateRepairRequest.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cas',
+            request_no: 'REQ-CAS',
+            status: 'APPROVED',
+            cylinder_serial: 'CYL-CAS',
+            technician_name: 'ช่างทดสอบ',
+            updated_at: 'U1',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={mockReload}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => expect(screen.queryByLabelText('สถานะ')).toBeNull())
+    expect(screen.queryByText('save')).toBeNull()
+    expect(toastSpies.error).toHaveBeenCalledWith(
+      'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น',
+      'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง'
+    )
+    expect(mockReload).toHaveBeenCalled()
   })
 
   it('quick status: a stale status shows a conflict, reloads, and reports no success', async () => {

@@ -811,12 +811,39 @@ describe('updateRepairRequest optimistic concurrency (expectedUpdatedAt)', () =>
     supabase.from.mockReturnValue({ update: mockUpdate })
 
     const before = Date.now()
-    await updateRepairRequest(802, { status: 'APPROVED', updated_at: 'OLD-SNAPSHOT' })
+    const res = await updateRepairRequest(802, { status: 'APPROVED', updated_at: 'OLD-SNAPSHOT' })
 
     const payload = mockUpdate.mock.calls[0][0]
     expect(payload.updated_at).not.toBe('OLD-SNAPSHOT')
     expect(Number.isFinite(Date.parse(payload.updated_at))).toBe(true)
     expect(Date.parse(payload.updated_at)).toBeGreaterThanOrEqual(before - 1000)
+    expect(res.data.updated_at).toBe('NEW')
+  })
+
+  it('throws RECORD_CONFLICT when a status-only CAS matches 0 rows', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const mockStatusEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockIdEq = vi.fn().mockReturnValue({ eq: mockStatusEq })
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockIdEq })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    await expect(
+      updateRepairRequest(802, { status: 'IN_PROGRESS' }, { expectedStatus: 'APPROVED' })
+    ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
+    expect(mockStatusEq).toHaveBeenCalledWith('status', 'APPROVED')
+  })
+
+  it('keeps the not-found error when 0 rows match and no CAS token is supplied', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    await expect(updateRepairRequest(802, { status: 'IN_PROGRESS' })).rejects.toThrow(
+      'ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)'
+    )
   })
 
   it('throws a RECORD_CONFLICT error when expectedUpdatedAt is supplied and 0 rows match', async () => {

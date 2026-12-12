@@ -367,8 +367,11 @@ export async function updateRepairRequest(id, updatePayload, options = {}) {
   })
 
   if (!updatedData) {
-    if (expectedUpdatedAt) {
-      throw Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    if (expectedUpdatedAt || expectedStatus) {
+      throw Object.assign(
+        new Error('ใบแจ้งซ่อมนี้ถูกแก้ไขหรือลบโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง'),
+        { code: 'RECORD_CONFLICT' }
+      )
     }
     throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
   }
@@ -376,6 +379,8 @@ export async function updateRepairRequest(id, updatePayload, options = {}) {
   const normalized = normalizeRepairRecord({
     ...updatedData,
     ...updatePayload,
+    // The DB row owns the version; never re-publish a stale caller snapshot.
+    updated_at: updatedData.updated_at ?? cleanPayload.updated_at,
   })
 
   emitRepairTableChange('UPDATE', { new: normalized })
