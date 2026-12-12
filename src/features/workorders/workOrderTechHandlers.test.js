@@ -110,6 +110,47 @@ describe('workOrderTechHandlers behavior', () => {
     expect(t.success).toHaveBeenCalled()
   })
 
+  it('saveTech/deleteTech: warn (without failing the save) when the notification roster mirror is rejected', async () => {
+    const t = toast()
+    TechnicianAPI.create = vi.fn().mockResolvedValue({ id: 'TECH-001', Name: 'ช่างใหม่' })
+    const base = {
+      technicians: [], saveTechFn: TechnicianAPI, setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(), reloadFn: vi.fn(), toast: t,
+    }
+
+    syncTechToNotifications.mockResolvedValueOnce({
+      ok: false,
+      errors: [{ channel: 'LINE', message: 'forbidden' }],
+    })
+    await saveTech({ ...base, techForm: { Name: 'ช่างใหม่' }, editingTechId: null })
+
+    expect(t.success).toHaveBeenCalledWith('เพิ่มช่างใหม่เรียบร้อย', 'ช่างใหม่')
+    expect(t.warning).toHaveBeenCalledWith(
+      'ซิงค์รายชื่อแจ้งเตือนไม่สำเร็จ',
+      expect.stringContaining('LINE')
+    )
+    expect(t.warning.mock.calls[0][1]).toContain('forbidden')
+
+    TechnicianAPI.delete = vi.fn().mockResolvedValue({})
+    t.warning.mockClear()
+    syncTechToNotifications.mockResolvedValueOnce({
+      ok: false,
+      errors: [{ channel: 'TELEGRAM', message: 'forbidden' }],
+    })
+    await deleteTech({
+      tech: { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+      confirmFn: vi.fn().mockReturnValue(true), deleteTechFn: TechnicianAPI,
+      technicians: [{ id: 'TECH-001', Technician_ID: 'TECH-001' }],
+      setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+    })
+
+    expect(t.success).toHaveBeenCalledWith('ลบข้อมูลช่างเรียบร้อย', 'ช่างA')
+    expect(t.warning).toHaveBeenCalledWith(
+      'ซิงค์รายชื่อแจ้งเตือนไม่สำเร็จ',
+      expect.stringContaining('TELEGRAM')
+    )
+  })
+
   it('loadTechData: fills state from APIs and parses KPI map', async () => {
     TechnicianAPI.list = vi.fn().mockResolvedValue([{ id: 't1' }])
     UserAPI.list = vi.fn().mockResolvedValue([{ id: 'u1' }])

@@ -71,6 +71,25 @@ export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setT
 
 let isSavingTechInFlight = false
 
+// Human-readable description of a failed notification-roster mirror:
+// names the channels that rejected the write plus the first underlying message.
+function describeNotificationSyncFailure(errors = []) {
+  const list = Array.isArray(errors) ? errors.filter(Boolean) : []
+  const channels = [...new Set(list.map((e) => e.channel).filter(Boolean))]
+  const firstMessage = list.find((e) => e.message)?.message || ''
+  const channelText = channels.length > 0 ? channels.join(', ') : 'ไม่ทราบช่องทาง'
+  return firstMessage ? `${channelText}: ${firstMessage}` : channelText
+}
+
+function warnIfNotificationSyncFailed(syncRes, toast) {
+  if (syncRes && syncRes.ok === false) {
+    toast?.warning?.(
+      'ซิงค์รายชื่อแจ้งเตือนไม่สำเร็จ',
+      describeNotificationSyncFailure(syncRes.errors)
+    )
+  }
+}
+
 // Was `const handleSaveTech = async () => {...}`.
 export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
@@ -107,7 +126,8 @@ export async function saveTech({
       toast.success('เพิ่มช่างใหม่เรียบร้อย', payload.Name)
     }
     setTechModalOpen(false)
-    await syncTechToNotifications(nextList)
+    const syncRes = await syncTechToNotifications(nextList)
+    warnIfNotificationSyncFailed(syncRes, toast)
     await reloadFn()
   } catch (err) {
     console.warn('Backend update failed:', err)
@@ -131,7 +151,8 @@ export async function deleteTech({
     await deleteTechFn.delete(techId)
     const nextList = technicians.filter((t) => t.id !== techId && t.Technician_ID !== techId)
     setTechnicians(nextList)
-    await syncTechToNotifications(nextList)
+    const syncRes = await syncTechToNotifications(nextList)
+    warnIfNotificationSyncFailed(syncRes, toast)
     await reloadFn()
     toast.success('ลบข้อมูลช่างเรียบร้อย', tech.Name)
   } catch (e) {

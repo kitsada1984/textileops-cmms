@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from './index'
+import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned, deleteSystemConfig } from './index'
 import { supabase } from '../../supabase'
 
 describe('System Configuration Repository & Seam', () => {
@@ -205,5 +205,173 @@ describe('System Configuration Repository & Seam', () => {
         throwOnCloudError: true,
       })
     ).rejects.toMatchObject({ code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+  })
+
+  it('returns the row version alongside the value when withMeta is requested', async () => {
+    const mockData = [{ id: 'tech_1', name: 'ช่างทดสอบ' }]
+
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { value: JSON.stringify(mockData), updated_at: 'U1' },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      return {}
+    })
+
+    const result = await getSystemConfig('technicians', {
+      withMeta: true,
+      localCacheKey: 'txops_tbl_technicians',
+    })
+    expect(result).toEqual({ value: mockData, updatedAt: 'U1', source: 'appconfigs' })
+
+    const plain = await getSystemConfig('technicians', { localCacheKey: 'txops_tbl_technicians' })
+    expect(plain).toEqual(mockData)
+  })
+
+  it('rejects a stale versioned technicians write instead of overwriting the row', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const legacyUpdate = vi.fn()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: 'cfg-1', value: JSON.stringify(techs), updated_at: 'U2' },
+                error: null,
+              }),
+            }),
+          }),
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                select: vi.fn().mockResolvedValue({ data: [], error: null }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'workorders') {
+        return { update: legacyUpdate, select: vi.fn() }
+      }
+      return {}
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, {
+        expectedUpdatedAt: 'U1',
+        legacyWorkOrderId: 'SYS_TECHNICIANS',
+        localCacheKey: 'txops_tbl_technicians',
+      })
+    ).rejects.toMatchObject({ code: 'TECH_REGISTRY_CONFLICT' })
+
+    expect(legacyUpdate).not.toHaveBeenCalled()
+    expect(setItemSpy).not.toHaveBeenCalledWith('txops_tbl_technicians', expect.anything())
+  })
+
+  it('writes the versioned value, the legacy mirror, and the local cache only on success', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const appUpdateCalls = []
+    const legacyUpdateCalls = []
+
+    const chain = {
+      eq: vi.fn(() => chain),
+      select: vi.fn().mockResolvedValue({ data: [{ id: 'cfg-1' }], error: null }),
+    }
+    const appUpdate = vi.fn((payload) => {
+      appUpdateCalls.push(payload)
+      return chain
+    })
+    const legacyUpdate = vi.fn((payload) => {
+      legacyUpdateCalls.push(payload)
+      const legacyChain = { eq: vi.fn().mockResolvedValue({ data: null, error: null }) }
+      return legacyChain
+    })
+
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: 'cfg-1', value: JSON.stringify([]), updated_at: 'U1' },
+                error: null,
+              }),
+            }),
+          }),
+          update: appUpdate,
+        }
+      }
+      if (table === 'workorders') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue({ data: [{ id: 'wo_sys_1' }], error: null }),
+            }),
+          }),
+          update: legacyUpdate,
+        }
+      }
+      return {}
+    })
+
+    const res = await saveSystemConfigVersioned('technicians', techs, {
+      expectedUpdatedAt: 'U1',
+      legacyWorkOrderId: 'SYS_TECHNICIANS',
+      localCacheKey: 'txops_tbl_technicians',
+    })
+
+    expect(res).toEqual(techs)
+    expect(appUpdateCalls).toHaveLength(1)
+    expect(appUpdateCalls[0].value).toBe(JSON.stringify(techs))
+    expect(typeof appUpdateCalls[0].updated_at).toBe('string')
+    expect(appUpdateCalls[0].updated_at).not.toBe('U1')
+    expect(legacyUpdateCalls[0].Comment).toBe(JSON.stringify(techs))
+    expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(techs))
+  })
+
+  it('accepts the D1 adapter single-row shape on a successful versioned write', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const chain = {
+      eq: vi.fn(() => chain),
+      // D1's query endpoint returns the single updated row as an object,
+      // not as a one-element array like PostgREST.
+      select: vi.fn().mockResolvedValue({ data: { id: 'cfg-1' }, error: null }),
+    }
+
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: 'cfg-1', value: JSON.stringify([]), updated_at: 'U1' },
+                error: null,
+              }),
+            }),
+          }),
+          update: vi.fn(() => chain),
+        }
+      }
+      return {}
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, {
+        expectedUpdatedAt: 'U1',
+        localCacheKey: 'txops_tbl_technicians',
+      })
+    ).resolves.toEqual(techs)
+    expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(techs))
   })
 })

@@ -29,17 +29,28 @@ import { db } from '../../api/dbClient'
  * @param {*} [options.defaultValue] - Value returned if not found anywhere
  * @param {boolean} [options.throwOnCloudError] - When true, a failed cloud read throws
  *   instead of silently returning the local cache or default value (code: 'SYSTEM_CONFIG_CLOUD_ERROR')
+ * @param {boolean} [options.withMeta] - When true, return `{ value, updatedAt, source }`
+ *   instead of the bare value (callers that need the row version for compare-and-set writes)
  * @returns {Promise<*>}
  */
 export async function getSystemConfig(configKey, options = {}) {
-  const { legacyWorkOrderId, localCacheKey, defaultValue = null, throwOnCloudError = false } = options
+  const {
+    legacyWorkOrderId,
+    localCacheKey,
+    defaultValue = null,
+    throwOnCloudError = false,
+    withMeta = false,
+  } = options
   let cloudError = false
+
+  const withValue = (value, updatedAt, source) =>
+    withMeta ? { value, updatedAt: updatedAt ?? null, source } : value
 
   // 1. Primary: Load from dedicated `appconfigs` table
   try {
     const { data, error } = await db
       .from('appconfigs')
-      .select('value')
+      .select('value, updated_at')
       .eq('key', configKey)
       .maybeSingle()
 
@@ -60,7 +71,7 @@ export async function getSystemConfig(configKey, options = {}) {
             localStorage.setItem(localCacheKey, typeof parsed === 'string' ? parsed : JSON.stringify(parsed))
           } catch {}
         }
-        return parsed
+        return withValue(parsed, data?.updated_at ?? null, 'appconfigs')
       }
     }
   } catch (err) {
@@ -107,7 +118,7 @@ export async function getSystemConfig(configKey, options = {}) {
               localStorage.setItem(localCacheKey, typeof parsed === 'string' ? parsed : JSON.stringify(parsed))
             } catch {}
           }
-          return parsed
+          return withValue(parsed, null, 'legacy')
         }
       }
     } catch (legacyErr) {
@@ -132,9 +143,9 @@ export async function getSystemConfig(configKey, options = {}) {
       const raw = localStorage.getItem(localCacheKey)
       if (raw) {
         try {
-          return JSON.parse(raw)
+          return withValue(JSON.parse(raw), null, 'cache')
         } catch {
-          return raw
+          return withValue(raw, null, 'cache')
         }
       }
     } catch {}
@@ -145,7 +156,43 @@ export async function getSystemConfig(configKey, options = {}) {
   }
 
   // 5. Default Fallback
-  return defaultValue
+  return withValue(defaultValue, null, 'default')
+}
+
+/**
+ * Mirrors a serialized config blob into its legacy `workorders` row.
+ * Shared by the absolute (`saveSystemConfig`) and compare-and-set
+ * (`saveSystemConfigVersioned`) writers so both keep the exact same
+ * best-effort legacy semantics: failures are warnings, never fatal.
+ */
+async function mirrorLegacyConfigRow(legacyWorkOrderId, serialized) {
+  try {
+    const { data: existing } = await db
+      .from('workorders')
+      .select('id')
+      .eq('WO_ID', legacyWorkOrderId)
+      .limit(1)
+
+    if (existing && existing.length > 0) {
+      await db
+        .from('workorders')
+        .update({
+          Comment: serialized,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existing[0].id)
+    } else {
+      await db.from('workorders').insert({
+        MC: '__SYSTEM__',
+        Problem: '__SYS_CONFIG__',
+        WO_ID: legacyWorkOrderId,
+        Comment: serialized,
+        Status: 'COMPLETED',
+      })
+    }
+  } catch (legacyErr) {
+    console.warn(`[SystemConfig] Legacy sync warning for ${legacyWorkOrderId}:`, legacyErr)
+  }
 }
 
 /**
@@ -213,37 +260,110 @@ export async function saveSystemConfig(configKey, value, options = {}) {
 
   // 3. Dual-Write to Legacy `workorders` row for zero-regression safety
   if (legacyWorkOrderId) {
-    try {
-      if (value === null || value === undefined) {
+    if (value === null || value === undefined) {
+      try {
         await db.from('workorders').delete().eq('WO_ID', legacyWorkOrderId)
-      } else {
-        const { data: existing } = await db
-          .from('workorders')
-          .select('id')
-          .eq('WO_ID', legacyWorkOrderId)
-          .limit(1)
-
-        if (existing && existing.length > 0) {
-          await db
-            .from('workorders')
-            .update({
-              Comment: serialized,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existing[0].id)
-        } else {
-          await db.from('workorders').insert({
-            MC: '__SYSTEM__',
-            Problem: '__SYS_CONFIG__',
-            WO_ID: legacyWorkOrderId,
-            Comment: serialized,
-            Status: 'COMPLETED',
-          })
-        }
+      } catch (legacyErr) {
+        console.warn(`[SystemConfig] Legacy sync warning for ${legacyWorkOrderId}:`, legacyErr)
       }
-    } catch (legacyErr) {
-      console.warn(`[SystemConfig] Legacy sync warning for ${legacyWorkOrderId}:`, legacyErr)
+    } else {
+      await mirrorLegacyConfigRow(legacyWorkOrderId, serialized)
     }
+  }
+
+  return value
+}
+
+/**
+ * Saves a technicians-style config with compare-and-set on the `appconfigs`
+ * row version (`updated_at`).
+ *
+ * Unlike {@link saveSystemConfig}, this writer:
+ * - reads the live row strictly first (a failed read throws; it never falls
+ *   through to a blind upsert that could clobber a concurrent edit),
+ * - only updates when the row still carries `expectedUpdatedAt`, and
+ * - reports a lost race as `TECH_REGISTRY_CONFLICT` so callers can retry once
+ *   against a freshly read snapshot.
+ *
+ * The server merge (non-admin technician writes) restores PII, so the client
+ * only ever sends the array it read.
+ *
+ * @param {string} configKey
+ * @param {*} value
+ * @param {Object} [options]
+ * @param {string} [options.legacyWorkOrderId]
+ * @param {string} [options.localCacheKey]
+ * @param {string|null} [options.expectedUpdatedAt] - Version the caller read; null = unversioned row
+ * @returns {Promise<*>} the saved value
+ */
+export async function saveSystemConfigVersioned(configKey, value, options = {}) {
+  const { legacyWorkOrderId, localCacheKey, expectedUpdatedAt = null } = options
+  const hasExpectedVersion = Object.prototype.hasOwnProperty.call(options, 'expectedUpdatedAt')
+  const serialized = typeof value === 'string' ? value : JSON.stringify(value)
+  const updatedAt = new Date().toISOString()
+
+  const conflictError = () => {
+    const err = new Error('ทะเบียนช่างถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
+    err.code = 'TECH_REGISTRY_CONFLICT'
+    return err
+  }
+
+  // 1. Strict live read of the target row: never blind-upsert over a row we
+  // could not read (or did not read yet).
+  const { data: liveRow, error: readErr } = await db
+    .from('appconfigs')
+    .select('id, value, updated_at')
+    .eq('key', configKey)
+    .maybeSingle()
+  if (readErr) throw readErr
+
+  // 2. Compare-and-set write.
+  if (liveRow) {
+    if (hasExpectedVersion && !expectedUpdatedAt && liveRow.updated_at) {
+      // The caller read this row but could not capture its version. Writing
+      // unguarded now would clobber whatever landed in between: fail closed.
+      throw conflictError()
+    }
+
+    let query = db
+      .from('appconfigs')
+      .update({ value: serialized, updated_at: updatedAt })
+      .eq('id', liveRow.id)
+    if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt)
+
+    const { data: updatedRows, error: writeErr } = await query.select()
+    if (writeErr) throw writeErr
+    // PostgREST returns an array; the D1 adapter returns the single updated row
+    // as an object (and `[]`/null when the version filter matched nothing).
+    if (expectedUpdatedAt) {
+      const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
+      if (matched === 0) throw conflictError()
+    }
+  } else {
+    try {
+      const { error: insertErr } = await db
+        .from('appconfigs')
+        .insert({ key: configKey, value: serialized, updated_at: updatedAt })
+      if (insertErr) throw insertErr
+    } catch (err) {
+      // Another device created the row between our read and this insert: the
+      // UNIQUE(key) violation must surface as a conflict, not as a lost update.
+      if (/unique|duplicate|constraint/i.test(String(err?.message || err))) throw conflictError()
+      throw err
+    }
+  }
+
+  // 3. Legacy mirror — only after the cloud write won.
+  if (legacyWorkOrderId) {
+    await mirrorLegacyConfigRow(legacyWorkOrderId, serialized)
+  }
+
+  // 4. Local cache — only after the cloud write won, so a rejected write never
+  // leaves this device believing the new list is the last-known-good copy.
+  if (localCacheKey && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(localCacheKey, serialized)
+    } catch {}
   }
 
   return value

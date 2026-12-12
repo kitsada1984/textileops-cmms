@@ -9,5 +9,6 @@
 export {
   getSystemConfig,
   saveSystemConfig,
+  saveSystemConfigVersioned,
   deleteSystemConfig,
 } from './systemConfigRepository'

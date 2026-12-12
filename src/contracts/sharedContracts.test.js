@@ -83,6 +83,19 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     expect(created.id).toBe('TECH-003')
   })
 
+  it('3b. Technician mutations abort without saving when the registry read fails', async () => {
+    vi.spyOn(TechnicianAPI, 'list').mockRejectedValue(
+      Object.assign(new Error('ไม่สามารถอ่านทะเบียนช่างได้'), { code: 'TECH_REGISTRY_UNAVAILABLE' })
+    )
+    const saveSpy = vi.spyOn(TechnicianAPI, 'saveAll')
+    saveSpy.mockClear()
+
+    await expect(TechnicianAPI.create({ Name: 'X' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+    await expect(TechnicianAPI.update('TECH-002', { Name: 'Y' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+    await expect(TechnicianAPI.delete('TECH-002')).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+    expect(saveSpy).not.toHaveBeenCalled()
+  })
+
   it('4. Live Auth Role & Inactive User Contract: resolveLiveAuthUser', async () => {
     const dbActive = {
       prepare: () => ({ bind: () => ({ first: async () => ({ role: 'admin', status: 'active' }) }) }),

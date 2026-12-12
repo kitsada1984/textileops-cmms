@@ -34,7 +34,7 @@ describe('workOrderTechSync behavior', () => {
   it('survives db failures without throwing', async () => {
     maybeSingle.mockRejectedValueOnce(new Error('db down'))
 
-    await expect(syncTechToNotifications([])).resolves.toBeUndefined()
+    await expect(syncTechToNotifications([])).resolves.toMatchObject({ ok: false })
   })
 
   it('skips upsert when db select returns { data: null, error } so existing credentials are not wiped', async () => {
@@ -45,5 +45,26 @@ describe('workOrderTechSync behavior', () => {
 
     await syncTechToNotifications([{ Name: 'ช่างA', Line_ID: 'L1', Telegram_ID: 'T1' }])
     expect(upsert).not.toHaveBeenCalled()
+  })
+
+  it('reports the rejected channel instead of pretending the roster synced', async () => {
+    upsert.mockClear()
+    maybeSingle.mockResolvedValue({ data: null })
+    upsert
+      .mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
+      .mockResolvedValueOnce({})
+    localStorage.removeItem('line_settings')
+    localStorage.removeItem('telegram_settings')
+
+    const res = await syncTechToNotifications([{ Name: 'ช่างA', Line_ID: 'L1', Telegram_ID: 'T1' }])
+
+    expect(res.ok).toBe(false)
+    expect(res.errors).toHaveLength(1)
+    expect(res.errors[0].channel).toBe('LINE')
+    expect(res.errors[0].message).toMatch(/forbidden/)
+    expect(localStorage.getItem('line_settings')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('telegram_settings')).technicians).toEqual([
+      { name: 'ช่างA', chat_id: 'T1' },
+    ])
   })
 })

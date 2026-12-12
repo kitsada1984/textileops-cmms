@@ -145,5 +145,36 @@ describe('technicianSync utility', () => {
       expect(savedList[0].Name).toBe('ช่างเก่าในระบบ')
       expect(savedList[1].Name).toBe('ช่างใหม่')
     })
+
+    it('aborts without saving when the registry cannot be read', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list.mockRejectedValueOnce(
+        Object.assign(new Error('read failed'), { code: 'TECH_REGISTRY_UNAVAILABLE' })
+      )
+
+      await expect(
+        syncNotificationTechsToRegistry([{ name: 'ช่างA', user_id: 'U1' }], 'LINE')
+      ).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+      expect(TechnicianAPI.saveAll).not.toHaveBeenCalled()
+    })
+
+    it('retries once against a fresh registry version on a CAS conflict', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list
+        .mockResolvedValueOnce({ value: [], updatedAt: 'U1' })
+        .mockResolvedValueOnce({ value: [], updatedAt: 'U2' })
+      TechnicianAPI.saveAll
+        .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'TECH_REGISTRY_CONFLICT' }))
+        .mockResolvedValueOnce(undefined)
+
+      const res = await syncNotificationTechsToRegistry([{ name: 'ช่างA', user_id: 'U1' }], 'LINE')
+
+      expect(res.createdCount).toBe(1)
+      expect(TechnicianAPI.saveAll).toHaveBeenCalledTimes(2)
+      expect(TechnicianAPI.saveAll.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+      expect(TechnicianAPI.saveAll.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    })
   })
 })

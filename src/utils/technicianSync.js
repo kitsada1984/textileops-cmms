@@ -23,27 +23,10 @@ export function getNextTechnicianId(techList = []) {
 }
 
 /**
- * Synchronizes technicians from notification settings into Technician Registry.
- *
- * @param {Array<{ name: string, user_id?: string, chat_id?: string }>} notificationTechs
- * @param {'LINE' | 'TELEGRAM'} channelType
- * @returns {Promise<{ updatedCount: number, createdCount: number, createdNames: string[], list: Array }>}
+ * Merges notification contacts into a technician list (pure: never mutates the
+ * input). Returns the merged list plus the per-run counters.
  */
-export async function syncNotificationTechsToRegistry(notificationTechs = [], channelType = 'LINE') {
-  if (!Array.isArray(notificationTechs) || notificationTechs.length === 0) {
-    return { updatedCount: 0, createdCount: 0, createdNames: [], list: [] }
-  }
-
-  // 1. Fetch current technician list
-  let currentList = []
-  try {
-    currentList = await TechnicianAPI.list()
-  } catch (err) {
-    console.warn('Failed to load technician registry, starting with empty list:', err)
-    currentList = []
-  }
-  if (!Array.isArray(currentList)) currentList = []
-
+function mergeNotificationTechs(currentList, notificationTechs, channelType) {
   // Create a mutable copy of the registry
   const updatedList = [...currentList]
   let createdCount = 0
@@ -136,25 +119,73 @@ export async function syncNotificationTechsToRegistry(notificationTechs = [], ch
     }
   }
 
-  // 4. Save to registry if there were additions or updates
-  if (createdCount > 0 || updatedCount > 0) {
-    try {
-      await TechnicianAPI.saveAll(updatedList)
-      if (typeof localStorage !== 'undefined') {
-        try {
-          localStorage.setItem('txops_tbl_technicians', JSON.stringify(updatedList))
-        } catch {}
+  return { updatedList, createdCount, updatedCount, createdNames }
+}
+
+/**
+ * Normalizes the strict registry snapshot read by the sync (same shape rules as
+ * `readRegistrySnapshot` in the entity seam).
+ */
+function normalizeRegistrySnapshot(snap) {
+  const items = Array.isArray(snap) ? snap : (Array.isArray(snap?.value) ? snap.value : [])
+  const updatedAt = Array.isArray(snap) ? undefined : (snap?.updatedAt ?? null)
+  return { items: Array.isArray(items) ? items : [], updatedAt }
+}
+
+/**
+ * Synchronizes technicians from notification settings into Technician Registry.
+ *
+ * A failed registry read is NOT swallowed: `TechnicianAPI.list({ strict: true })`
+ * throws `TECH_REGISTRY_UNAVAILABLE` so the caller never saves a roster built on
+ * an empty/unknown registry. A compare-and-set conflict re-reads the registry
+ * and retries exactly once.
+ *
+ * @param {Array<{ name: string, user_id?: string, chat_id?: string }>} notificationTechs
+ * @param {'LINE' | 'TELEGRAM'} channelType
+ * @returns {Promise<{ updatedCount: number, createdCount: number, createdNames: string[], list: Array }>}
+ */
+export async function syncNotificationTechsToRegistry(notificationTechs = [], channelType = 'LINE') {
+  if (!Array.isArray(notificationTechs) || notificationTechs.length === 0) {
+    return { updatedCount: 0, createdCount: 0, createdNames: [], list: [] }
+  }
+
+  let lastErr = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // 1. Fetch the current registry AND the version the save must be based on.
+    const { items, updatedAt } = normalizeRegistrySnapshot(
+      await TechnicianAPI.list({ strict: true, withMeta: true })
+    )
+
+    const { updatedList, createdCount, updatedCount, createdNames } = mergeNotificationTechs(
+      items,
+      notificationTechs,
+      channelType
+    )
+
+    // 4. Save to registry if there were additions or updates
+    if (createdCount > 0 || updatedCount > 0) {
+      try {
+        await TechnicianAPI.saveAll(updatedList, { expectedUpdatedAt: updatedAt })
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem('txops_tbl_technicians', JSON.stringify(updatedList))
+          } catch {}
+        }
+      } catch (saveErr) {
+        lastErr = saveErr
+        if (saveErr?.code === 'TECH_REGISTRY_CONFLICT' && attempt === 0) continue
+        console.error('Failed to save updated technician registry:', saveErr)
+        throw saveErr
       }
-    } catch (saveErr) {
-      console.error('Failed to save updated technician registry:', saveErr)
-      throw saveErr
+    }
+
+    return {
+      updatedCount,
+      createdCount,
+      createdNames,
+      list: updatedList,
     }
   }
 
-  return {
-    updatedCount,
-    createdCount,
-    createdNames,
-    list: updatedList,
-  }
+  throw lastErr
 }

@@ -4,7 +4,7 @@ import { getAuthToken } from './d1Client'
 import { toNumber, buildStockTxnRecord } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
-import { getSystemConfig, saveSystemConfig, deleteSystemConfig } from '../modules/systemConfig'
+import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned, deleteSystemConfig } from '../modules/systemConfig'
 import { resolveNeedleImageSource, resolveNeedleSetMachine, resolveNeedleSetGrade, resolveNeedleSetDates, resolveNeedleSetPlace, resolveNeedleLogHead, resolveNeedleLogMeta, resolveNeedleLogStock } from './needleNormalize'
 import { resolveSlaStart, buildDirectHoursSla, buildEmptySla, resolveSlaNetHours, buildDurationSla, buildWaitingTechSla, isJobWaitingTech } from './slaPerformance'
 import {
@@ -367,46 +367,99 @@ export const WorkOrderAPI = {
   },
 }
 
+function technicianRegistryUnavailable(cause) {
+  const err = new Error('ไม่สามารถอ่านทะเบียนช่างได้')
+  err.code = 'TECH_REGISTRY_UNAVAILABLE'
+  if (cause) err.cause = cause
+  return err
+}
+
+/**
+ * Reads the technician registry plus the row version the mutation must be
+ * applied against. A failed cloud read becomes `TECH_REGISTRY_UNAVAILABLE` so
+ * writers abort instead of saving a partial/empty list over the registry.
+ */
+async function readRegistrySnapshot() {
+  const snap = await TechnicianAPI.list({ strict: true, withMeta: true })
+  const items = Array.isArray(snap) ? snap : (Array.isArray(snap?.value) ? snap.value : [])
+  const updatedAt = Array.isArray(snap) ? undefined : (snap?.updatedAt ?? null)
+  return { items, updatedAt }
+}
+
+/**
+ * Read → mutate → compare-and-set save, retried exactly once when another
+ * admin won the race (the retry recomputes from a freshly read snapshot so
+ * both mutations survive). Anything else is surfaced to the caller.
+ */
+async function mutateTechnicianRegistry(mutate) {
+  let lastErr = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { items, updatedAt } = await readRegistrySnapshot()
+    const { next, result } = mutate(items)
+    try {
+      await TechnicianAPI.saveAll(next, { expectedUpdatedAt: updatedAt })
+      return { list: next, result }
+    } catch (err) {
+      lastErr = err
+      if (err?.code === 'TECH_REGISTRY_CONFLICT' && attempt === 0) continue
+      throw err
+    }
+  }
+  throw lastErr
+}
+
 export const TechnicianAPI = {
   tableName: 'appconfigs',
   realtimeTables: ['appconfigs', 'workorders'],
-  list: async () => {
-    return getSystemConfig('technicians', {
-      legacyWorkOrderId: 'SYS_TECHNICIANS',
-      localCacheKey: 'txops_tbl_technicians',
-      defaultValue: DEFAULT_TECHS,
-    })
+  // No options = the legacy lenient read every UI path depends on (offline
+  // cache / DEFAULT_TECHS). `strict`/`withMeta` are opt-in write-path reads.
+  list: async (options = {}) => {
+    try {
+      return await getSystemConfig('technicians', {
+        legacyWorkOrderId: 'SYS_TECHNICIANS',
+        localCacheKey: 'txops_tbl_technicians',
+        defaultValue: DEFAULT_TECHS,
+        throwOnCloudError: Boolean(options.strict),
+        withMeta: Boolean(options.withMeta),
+      })
+    } catch (cause) {
+      if (cause?.code === 'SYSTEM_CONFIG_CLOUD_ERROR') throw technicianRegistryUnavailable(cause)
+      throw cause
+    }
   },
-  saveAll: async (techsList) => {
+  saveAll: async (techsList, options = {}) => {
     const normalized = Array.isArray(techsList) ? techsList : []
-    await saveSystemConfig('technicians', normalized, {
+    await saveSystemConfigVersioned('technicians', normalized, {
       legacyWorkOrderId: 'SYS_TECHNICIANS',
       localCacheKey: 'txops_tbl_technicians',
+      expectedUpdatedAt: options.expectedUpdatedAt ?? null,
     })
   },
   create: async (item) => {
-    const list = await TechnicianAPI.list()
-    const maxNum = list.reduce((max, t) => {
-      const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
-      return m ? Math.max(max, Number(m[1])) : max
-    }, 0)
-    const nextNum = Math.max(maxNum, list.length) + 1
-    const nextId = item.id || item.Technician_ID || `TECH-${String(nextNum).padStart(3, '0')}`
-    const newItem = { ...item, id: nextId, Technician_ID: nextId }
-    const updated = [...list, newItem]
-    await TechnicianAPI.saveAll(updated)
-    return newItem
+    const { result } = await mutateTechnicianRegistry((list) => {
+      const maxNum = list.reduce((max, t) => {
+        const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
+        return m ? Math.max(max, Number(m[1])) : max
+      }, 0)
+      const nextNum = Math.max(maxNum, list.length) + 1
+      const nextId = item.id || item.Technician_ID || `TECH-${String(nextNum).padStart(3, '0')}`
+      const newItem = { ...item, id: nextId, Technician_ID: nextId }
+      return { next: [...list, newItem], result: newItem }
+    })
+    return result
   },
   update: async (id, item) => {
-    const list = await TechnicianAPI.list()
-    const updated = list.map((t) => (t.id === id || t.Technician_ID === id ? { ...t, ...item, id } : t))
-    await TechnicianAPI.saveAll(updated)
-    return { ...item, id }
+    const { result } = await mutateTechnicianRegistry((list) => ({
+      next: list.map((t) => (t.id === id || t.Technician_ID === id ? { ...t, ...item, id } : t)),
+      result: { ...item, id },
+    }))
+    return result
   },
   delete: async (id) => {
-    const list = await TechnicianAPI.list()
-    const updated = list.filter((t) => t.id !== id && t.Technician_ID !== id)
-    await TechnicianAPI.saveAll(updated)
+    await mutateTechnicianRegistry((list) => ({
+      next: list.filter((t) => t.id !== id && t.Technician_ID !== id),
+      result: undefined,
+    }))
   },
 }
 
