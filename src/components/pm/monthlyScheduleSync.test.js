@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
 import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems, saveScheduleItems, mergeExplicitScheduleSave } from './monthlyScheduleSync.js'
-import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
+import { syncPMWorkOrderToMonthlySchedule, syncWorkOrdersToMonthlyPlan } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
 describe('monthlySyncItem & monthlyScheduleSync guards', () => {
@@ -451,6 +451,90 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     await expect(
       persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a' }], { expectedUpdatedAt: 'U1' })
     ).rejects.toThrow('network down')
+  })
+})
+
+describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
+  function duplicateBlocks() {
+    return [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'SCHEDULED',
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-05',
+        plannedEndDate: '2026-11-07',
+        status: 'SCHEDULED',
+      },
+    ]
+  }
+
+  it('sync: updates the block whose window contains the WO start date, not the first block of that machine', () => {
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-05',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(duplicateBlocks(), [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0].status).toBe('SCHEDULED')
+    expect(synced[0].workOrderId).toBeUndefined()
+    expect(synced[1].status).toBe('COMPLETED')
+    expect(synced[1].workOrderId).toBe('WO-B20')
+  })
+
+  it('sync: appends an unplanned item instead of guessing between duplicate unlinked blocks', () => {
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-20',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(duplicateBlocks(), [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(3)
+    expect(synced[0].status).toBe('SCHEDULED')
+    expect(synced[1].status).toBe('SCHEDULED')
+    expect(synced[2].isUnplanned).toBe(true)
+    expect(synced[2].workOrderId).toBe('WO-B20')
+  })
+
+  it('sync: uses the only unlinked duplicate block when every other block is already linked', () => {
+    const items = duplicateBlocks()
+    items[0].status = 'IN_PROGRESS'
+    items[0].workOrderId = 'WO-OTHER'
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-20',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0].status).toBe('IN_PROGRESS')
+    expect(synced[0].workOrderId).toBe('WO-OTHER')
+    expect(synced[1].status).toBe('COMPLETED')
+    expect(synced[1].workOrderId).toBe('WO-B20')
   })
 })
 

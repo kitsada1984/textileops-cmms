@@ -39,6 +39,7 @@ import {
   isMonthlyPmWorkOrder,
   matchSyncMachine,
   matchSyncPlanItem,
+  selectRemovalPlanItemIndex,
 } from './monthlyMachineResolve'
 import {
   resolveSyncWoDates,
@@ -80,7 +81,6 @@ import {
   matchEffectiveMachine,
   resolveEffectiveKeys,
   findAlternativeWO,
-  matchMonthlyItem,
   buildRelinkedItem,
   resetPlannedItem,
 } from './monthlyPlanRemoval'
@@ -312,8 +312,11 @@ export function syncWorkOrdersToMonthlyPlan(
     const { techName, woNotes, woId } = resolveSyncWoMeta(wo)
     const woFields = { sDate, rawEndDate, eDate, mappedStatus, techName, woNotes, woId, progressDate, latestLog }
 
-    // Find existing item in plan (workOrderId first, fallback KI/MC)
-    const existingIndex = matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId)
+    // Find the existing block for this work order: workOrderId first, then the
+    // planned window containing the WO start date, then the only/unlinked
+    // machine block. -1 means the match is ambiguous: append unplanned instead
+    // of resetting another block of the same machine.
+    const existingIndex = matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId, sDate)
 
     if (existingIndex >= 0) {
       const item = updatedItems[existingIndex]
@@ -409,24 +412,45 @@ export function removePMWorkOrderFromMonthlyPlan(
 ) {
   if (!deletedWorkOrder || !Array.isArray(monthlyItems)) return monthlyItems
 
-  const { delWoId, delMC, delKI } = resolveDeletedWoKeys(deletedWorkOrder)
+  const { delWoId, delMC, delKI, delStartDate } = resolveDeletedWoKeys(deletedWorkOrder)
 
   // Match deleted work order to effective machines if available
   const matchedMachine = matchEffectiveMachine(effectiveMachines, delMC, delKI)
 
   const { effectiveMC, effectiveKI } = resolveEffectiveKeys(matchedMachine, delMC, delKI)
 
+  // Exactly one block is affected: the block linked to the WO, else the block
+  // whose planned window contains the WO start date, else the only machine
+  // match. A machine can legitimately have several blocks in a month, so an
+  // ambiguous match changes nothing rather than resetting another block.
+  const matchIndex = selectRemovalPlanItemIndex(monthlyItems, {
+    delWoId,
+    effectiveMC,
+    effectiveKI,
+    startDate: delStartDate,
+  })
+
+  if (matchIndex < 0) {
+    if (monthlyItems.length > 0) {
+      console.warn(
+        `[PM] No unambiguous schedule block for work order ${delWoId || '-'} — leaving the monthly plan unchanged`
+      )
+    }
+    return [...monthlyItems]
+  }
+
   const updatedItems = []
 
-  for (const item of monthlyItems) {
-    const { itemMC, itemKI, isMatch } = matchMonthlyItem(item, { delWoId, effectiveMC, effectiveKI })
-
-    if (!isMatch) {
+  monthlyItems.forEach((item, index) => {
+    if (index !== matchIndex) {
       updatedItems.push(item)
-      continue
+      return
     }
 
     // It is a match! Check if it's unplanned or in-plan
+    const itemMC = String(item.mc || '').toUpperCase()
+    const itemKI = String(item.ki || '').toUpperCase()
+
     if (item.isUnplanned) {
       const altWO = findAlternativeWO(remainingWorkOrders, delWoId, itemMC, itemKI, year, month)
       if (altWO) {
@@ -445,7 +469,7 @@ export function removePMWorkOrderFromMonthlyPlan(
         updatedItems.push(resetPlannedItem(item))
       }
     }
-  }
+  })
 
   return updatedItems
 }

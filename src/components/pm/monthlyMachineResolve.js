@@ -120,17 +120,89 @@ export function matchSyncMachine(effectiveMachines, woKI, woMC) {
   })
 }
 
-export function matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId = '') {
+function normalizeMachineCode(value) {
+  return String(value || '').trim().toUpperCase()
+}
+
+function isMachineMatch(item, effectiveKI, effectiveMC) {
+  const itemMC = normalizeMachineCode(item.mc)
+  const itemKI = normalizeMachineCode(item.ki)
+  if (effectiveKI && itemKI && effectiveKI === itemKI) return true
+  if (effectiveMC && itemMC && effectiveMC === itemMC) return true
+  return false
+}
+
+function collectMachineMatchIndexes(list, effectiveKI, effectiveMC) {
+  const normalizedKI = normalizeMachineCode(effectiveKI)
+  const normalizedMC = normalizeMachineCode(effectiveMC)
+  const indexes = []
+  list.forEach((item, index) => {
+    if (isMachineMatch(item, normalizedKI, normalizedMC)) indexes.push(index)
+  })
+  return indexes
+}
+
+export function isDateInPlannedWindow(item, dateStr) {
+  const target = String(dateStr || '').trim()
+  const start = String(item?.plannedStartDate || '').trim()
+  if (!target || !start || target < start) return false
+  const end = String(item?.plannedEndDate || '').trim()
+  if (!end) return target === start
+  return target <= end
+}
+
+export function selectSyncPlanItemIndex(
+  items = [],
+  { effectiveKI = '', effectiveMC = '', woId = '', startDate = '' } = {}
+) {
+  const list = Array.isArray(items) ? items : []
   const cleanWoId = String(woId || '').trim()
   if (cleanWoId) {
-    const byWoIdx = updatedItems.findIndex(item => String(item.workOrderId || '').trim() === cleanWoId)
+    const byWoIdx = list.findIndex(item => String(item.workOrderId || '').trim() === cleanWoId)
     if (byWoIdx >= 0) return byWoIdx
   }
-  return updatedItems.findIndex(item => {
-    const itemMC = String(item.mc || '').toUpperCase()
-    const itemKI = String(item.ki || '').toUpperCase()
-    if (effectiveKI && itemKI && effectiveKI.toUpperCase() === itemKI) return true
-    if (effectiveMC && itemMC && effectiveMC.toUpperCase() === itemMC) return true
-    return false
-  })
+
+  const machineIndexes = collectMachineMatchIndexes(list, effectiveKI, effectiveMC)
+
+  const byWindowIndex = machineIndexes.find(index => isDateInPlannedWindow(list[index], startDate))
+  if (byWindowIndex !== undefined) return byWindowIndex
+
+  if (machineIndexes.length === 1) return machineIndexes[0]
+
+  // A linked block belongs to its own work order. Only an unambiguous free
+  // block can be claimed without guessing; two or more free blocks are
+  // ambiguous and the caller appends an unplanned item instead.
+  const unlinkedIndexes = machineIndexes.filter(index => !String(list[index].workOrderId || '').trim())
+  if (unlinkedIndexes.length === 1) return unlinkedIndexes[0]
+
+  return -1
+}
+
+export function selectRemovalPlanItemIndex(
+  items = [],
+  { delWoId = '', effectiveKI = '', effectiveMC = '', startDate = '' } = {}
+) {
+  const list = Array.isArray(items) ? items : []
+  const cleanWoId = String(delWoId || '').trim()
+  if (cleanWoId) {
+    const byWoIdx = list.findIndex(item => {
+      const itemWoId = String(item.workOrderId || '').trim()
+      const itemId = String(item.id || '')
+      return itemWoId === cleanWoId || itemId.endsWith(`-UNPLANNED-${cleanWoId}`)
+    })
+    if (byWoIdx >= 0) return byWoIdx
+  }
+
+  const machineIndexes = collectMachineMatchIndexes(list, effectiveKI, effectiveMC)
+
+  const byWindowIndex = machineIndexes.find(index => isDateInPlannedWindow(list[index], startDate))
+  if (byWindowIndex !== undefined) return byWindowIndex
+
+  if (machineIndexes.length === 1) return machineIndexes[0]
+
+  return -1
+}
+
+export function matchSyncPlanItem(updatedItems, effectiveKI, effectiveMC, woId = '', startDate = '') {
+  return selectSyncPlanItemIndex(updatedItems, { effectiveKI, effectiveMC, woId, startDate })
 }

@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { matchMonthlyItem } from './monthlyPlanRemoval'
+import { removePMWorkOrderFromMonthlyPlan } from './PMMonthlyScheduleView.jsx'
 
 describe('monthlyPlanRemoval exact matching (#3)', () => {
   it('does not false-match planned item IDs like PMSCH-202612-01 when delWoId is a substring like "1"', () => {
@@ -31,5 +32,95 @@ describe('monthlyPlanRemoval exact matching (#3)', () => {
         { delWoId: '1', effectiveMC: 'MC-05', effectiveKI: 'KI-05' }
       ).isMatch
     ).toBe(true)
+  })
+})
+
+describe('removePMWorkOrderFromMonthlyPlan duplicate blocks (B20)', () => {
+  function duplicateBlocks() {
+    return [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        actualTech: 'A',
+        isUnplanned: false,
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-05',
+        plannedEndDate: '2026-11-07',
+        status: 'COMPLETED',
+        actualTech: 'B',
+        workOrderId: 'WO-2',
+        isUnplanned: false,
+      },
+    ]
+  }
+
+  it('resets only the block linked to the deleted work order', () => {
+    const items = duplicateBlocks()
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-2', MC: 'M1', KI: 'K1', StartDate: '2026-11-05' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(2)
+    expect(result[1].status).toBe('SCHEDULED')
+    expect(result[1].workOrderId).toBeNull()
+    expect(result[0].status).toBe('IN_PROGRESS')
+    expect(result[0].actualTech).toBe('A')
+  })
+
+  it('uses the deleted work order start date when no block is linked', () => {
+    const items = duplicateBlocks()
+    delete items[1].workOrderId
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-2', MC: 'M1', KI: 'K1', StartDate: '2026-11-05' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(2)
+    expect(result[0].status).toBe('IN_PROGRESS')
+    expect(result[0].actualTech).toBe('A')
+    expect(result[1].status).toBe('SCHEDULED')
+    expect(result[1].workOrderId).toBeNull()
+  })
+
+  it('leaves duplicate unlinked blocks untouched when the date is outside every window', () => {
+    const items = duplicateBlocks()
+    delete items[0].workOrderId
+    delete items[1].workOrderId
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-2', MC: 'M1', KI: 'K1', StartDate: '2026-11-20' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(2)
+    expect(result[0]).toEqual(items[0])
+    expect(result[1]).toEqual(items[1])
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    warnSpy.mockRestore()
   })
 })

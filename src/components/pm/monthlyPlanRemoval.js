@@ -1,11 +1,16 @@
 // Pure helpers moved verbatim from removePMWorkOrderFromMonthlyPlan
 // (key resolution, matching, and item shaping only — no storage I/O).
 
+import { extractLocalScheduleDateStr } from './monthlyMachineResolve.js'
+
 export function resolveDeletedWoKeys(deletedWorkOrder) {
   return {
     delWoId: String(deletedWorkOrder.Job_ID || deletedWorkOrder.WO_ID || deletedWorkOrder.id || '').trim(),
     delMC: String(deletedWorkOrder.MC || deletedWorkOrder.Mc || deletedWorkOrder.machine_mc || deletedWorkOrder.Machine_MC || '').trim().toUpperCase(),
     delKI: String(deletedWorkOrder.KI || deletedWorkOrder.Ki || deletedWorkOrder.Machine_KI || deletedWorkOrder.Serial_OLD || '').trim().toUpperCase(),
+    delStartDate: extractLocalScheduleDateStr(
+      deletedWorkOrder.StartDate || deletedWorkOrder.DateStart || deletedWorkOrder.StartTime || deletedWorkOrder.StartTimestamp || deletedWorkOrder.created_at
+    ),
   }
 }
 
