@@ -1,6 +1,7 @@
 import { TechnicianAPI, KpiSettingsAPI, UserAPI, CylinderAPI } from '../../api/entities'
 import { db } from '../../api/dbClient'
 import { buildTechFromUser } from './WorkOrders.jsx'
+import { isAdminUser } from './workOrderNormalize.js'
 import { syncTechToNotifications } from './workOrderTechSync.js'
 
 // Technician management + initial data load moved verbatim out of the
@@ -139,10 +140,17 @@ export async function saveTech({
 
 // Was `const handleDeleteTech = async (tech) => {...}`.
 export async function deleteTech({
-  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true,
+  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true, user = null,
 }) {
   if (!canDelete) {
     toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถลบข้อมูลช่างได้')
+    return
+  }
+  // Only an admin may clear the registry: the server rejects an empty-registry
+  // write, so block before confirmation/API instead of surfacing a raw 409.
+  const isAdmin = isAdminUser(user)
+  if (!isAdmin && Array.isArray(technicians) && technicians.length === 1) {
+    toast?.warning?.('ต้องเก็บช่างอย่างน้อย 1 คน', 'เฉพาะ Admin เท่านั้นที่ล้างทะเบียนช่างทั้งหมดได้')
     return
   }
   const techId = tech.id || tech.Technician_ID
@@ -157,6 +165,13 @@ export async function deleteTech({
     toast.success('ลบข้อมูลช่างเรียบร้อย', tech.Name)
   } catch (e) {
     console.warn('Backend delete error:', e)
+    // Race/legacy path: the pre-check passed but the registry is empty server
+    // side. Adapters differ on `status`, so the message is the stable signal.
+    const isEmptyRegistryWrite = /ทะเบียนช่างว่างเปล่า/.test(String(e?.message || ''))
+    if (isEmptyRegistryWrite) {
+      toast.error('ต้องเก็บช่างอย่างน้อย 1 คน', 'เฉพาะ Admin เท่านั้นที่ล้างทะเบียนช่างทั้งหมดได้')
+      return
+    }
     toast.error('ไม่สามารถลบข้อมูลช่างได้', e.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')
   }
 }

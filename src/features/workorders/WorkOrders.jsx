@@ -1405,7 +1405,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   const handleDeleteTech = async (tech) => {
-    await deleteTech({ tech, confirmFn: (msg) => confirm(msg), deleteTechFn: TechnicianAPI, technicians, setTechnicians, reloadFn: loadTechsAndSettings, toast, canDelete })
+    await deleteTech({ tech, confirmFn: (msg) => confirm(msg), deleteTechFn: TechnicianAPI, technicians, setTechnicians, reloadFn: loadTechsAndSettings, toast, canDelete, user })
   }
 
   // Save KPI Settings

@@ -100,6 +100,7 @@ describe('workOrderTechHandlers behavior', () => {
       confirmFn: vi.fn().mockReturnValue(false), deleteTechFn: TechnicianAPI,
       technicians: [{ id: 'TECH-001', Technician_ID: 'TECH-001' }],
       setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+      user: { role: 'admin' },
     }
     await deleteTech(d)
     expect(TechnicianAPI.delete).not.toHaveBeenCalled()
@@ -108,6 +109,59 @@ describe('workOrderTechHandlers behavior', () => {
     expect(TechnicianAPI.delete).toHaveBeenCalledWith('TECH-001')
     expect(d.setTechnicians).toHaveBeenCalledWith([])
     expect(t.success).toHaveBeenCalled()
+  })
+
+  it('deleteTech: blocks a non-admin from deleting the last technician with a clear message', async () => {
+    const t = toast()
+    TechnicianAPI.delete = vi.fn()
+    const d = {
+      tech: { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+      confirmFn: vi.fn(),
+      deleteTechFn: TechnicianAPI,
+      technicians: [{ id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' }],
+      setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+      user: { role: 'technician' },
+    }
+
+    await deleteTech(d)
+
+    expect(d.confirmFn).not.toHaveBeenCalled()
+    expect(TechnicianAPI.delete).not.toHaveBeenCalled()
+    expect(d.setTechnicians).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith(
+      'ต้องเก็บช่างอย่างน้อย 1 คน',
+      expect.stringContaining('Admin')
+    )
+  })
+
+  it('deleteTech: maps the server empty-registry 409 to the clear message', async () => {
+    const t = toast()
+    const serverError = Object.assign(
+      new Error('ไม่อนุญาต: ทะเบียนช่างว่างเปล่า (การอ่านค่าอาจล้มเหลว) กรุณาลองใหม่'),
+      { status: 409 }
+    )
+    const deleteTechFn = { delete: vi.fn().mockRejectedValue(serverError) }
+    const d = {
+      tech: { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+      confirmFn: vi.fn().mockReturnValue(true),
+      deleteTechFn,
+      technicians: [
+        { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+        { id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'ช่างB' },
+      ],
+      setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+      user: { role: 'technician' },
+    }
+
+    await deleteTech(d)
+
+    expect(t.error).toHaveBeenCalledWith(
+      'ต้องเก็บช่างอย่างน้อย 1 คน',
+      expect.stringContaining('Admin')
+    )
+    const body = t.error.mock.calls[0][1]
+    expect(body).not.toContain('ทะเบียนช่างว่างเปล่า')
+    expect(d.setTechnicians).not.toHaveBeenCalled()
   })
 
   it('saveTech/deleteTech: warn (without failing the save) when the notification roster mirror is rejected', async () => {
@@ -142,6 +196,7 @@ describe('workOrderTechHandlers behavior', () => {
       confirmFn: vi.fn().mockReturnValue(true), deleteTechFn: TechnicianAPI,
       technicians: [{ id: 'TECH-001', Technician_ID: 'TECH-001' }],
       setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+      user: { role: 'admin' },
     })
 
     expect(t.success).toHaveBeenCalledWith('ลบข้อมูลช่างเรียบร้อย', 'ช่างA')
