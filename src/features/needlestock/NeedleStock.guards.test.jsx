@@ -329,4 +329,22 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
+
+  it('skips the atomic claim for a legacy versionless row and still refunds', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: null },
+      storedUpdatedAt: null,
+    })
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedQty: 50, nextQty: 60 })
+    )
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2' })
+    )
+  })
 })

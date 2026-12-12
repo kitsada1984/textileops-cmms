@@ -2956,6 +2956,9 @@ export const SpareNeedleRequestAPI = {
         const record = normalizeSpareNeedleRequest(data)
         return options.withMeta ? { record, storedUpdatedAt: stored } : record
       }
+      // A clean answer with no row is authoritative: never let a stale
+      // sys-config blob resurrect a request the table reports as deleted.
+      if (!error) return null
     } catch (e) {
       const msg = String(e?.message || '')
       if (e?.status === 401 || e?.status === 403 || /unauthor|401|403/i.test(msg)) {
