@@ -517,7 +517,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
 
           try {
             const lineRes = await notifyLineInterruptionAssigned({
-              job: busyJob,
+              job: liveBusyJob,
               logEntry: newEntry,
               pulledTechs: pulledTechList,
               extra: { technicians: techList },

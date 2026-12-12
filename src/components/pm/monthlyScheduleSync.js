@@ -74,6 +74,30 @@ export function createScheduleConflictError() {
   )
 }
 
+/**
+ * An explicit "Save Plan" writes the rows the user is looking at, but the month
+ * may have gained items from another device since this page loaded. Rebuild the
+ * write on top of the live month: a live row with the same id keeps the local
+ * (snapshot) values, live-only rows are kept as they are, and snapshot-only ids
+ * are NOT re-added (another device deleted them on purpose).
+ */
+export function mergeExplicitScheduleSave(liveItems, snapshotItems) {
+  const live = Array.isArray(liveItems) ? liveItems : []
+  const snapshotById = new Map()
+  if (Array.isArray(snapshotItems)) {
+    for (const item of snapshotItems) {
+      if (!item || typeof item !== 'object') continue
+      const id = item.id
+      if (!id || snapshotById.has(id)) continue
+      snapshotById.set(id, item)
+    }
+  }
+  return live.map((item) => {
+    const id = item && typeof item === 'object' ? item.id : undefined
+    return id && snapshotById.has(id) ? snapshotById.get(id) : item
+  })
+}
+
 export async function loadScheduleSnapshot(configKey) {
   // 1. Load current items (and the row version that produced them) from
   // AppConfigAPI / localStorage. The version must travel with the items: a

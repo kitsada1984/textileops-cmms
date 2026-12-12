@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems, saveScheduleItems } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems, saveScheduleItems, mergeExplicitScheduleSave } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -377,5 +377,35 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     await expect(
       persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a' }], { expectedUpdatedAt: 'U1' })
     ).rejects.toThrow('network down')
+  })
+})
+
+describe('mergeExplicitScheduleSave (explicit Save Plan must not be last-writer-wins)', () => {
+  it('keeps a concurrent live item, applies local edits and does not resurrect a remote delete', () => {
+    const live = [
+      { id: 'other-1', mc: 'OTHER-1', status: 'SCHEDULED' },
+      { id: 'old', mc: 'DA-306M', status: 'SCHEDULED', notes: 'stale-server' },
+    ]
+    const snapshot = [
+      { id: 'old', mc: 'DA-306M', status: 'SCHEDULED', notes: 'edited-locally' },
+      { id: 'deleted-2', mc: 'SC-368M', status: 'SCHEDULED' },
+    ]
+
+    const merged = mergeExplicitScheduleSave(live, snapshot)
+
+    expect(merged.map((i) => i.id)).toEqual(['other-1', 'old'])
+    expect(merged.find((i) => i.id === 'other-1')).toEqual(live[0])
+    // The local edit wins over the live row for the same id.
+    expect(merged.find((i) => i.id === 'old').notes).toBe('edited-locally')
+    // A row deleted remotely must not come back from the local snapshot.
+    expect(merged.some((i) => i.id === 'deleted-2')).toBe(false)
+  })
+
+  it('passes malformed input through without throwing', () => {
+    expect(mergeExplicitScheduleSave(null, undefined)).toEqual([])
+    expect(mergeExplicitScheduleSave([{ id: 'a' }, null], [{ id: 'a', notes: 'x' }, null])).toEqual([
+      { id: 'a', notes: 'x' },
+      null,
+    ])
   })
 })

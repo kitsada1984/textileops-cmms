@@ -138,12 +138,15 @@ describe('StepApprove One-Stop Interruption Flow', () => {
       expect(savedJob.Interruption_Logs[0].status).toBe('PENDING_ACCEPT')
       expect(savedJob.Interruption_Logs[0].pulled_techs).toEqual(['ช่างทดสอบ'])
 
-      // 2. LINE notification was dispatched
+      // 2. LINE notification was dispatched with the live source row, not the
+      // stale list snapshot (only the live read carries updated_at 'L1').
       expect(notifyLineInterruptionAssigned).toHaveBeenCalledWith(
         expect.objectContaining({
           pulledTechs: ['ช่างทดสอบ'],
         })
       )
+      const linePayload = notifyLineInterruptionAssigned.mock.calls[0][0]
+      expect(linePayload.job.updated_at).toBe('L1')
 
       // 3. Current repair request was approved with skipNotification: true and the PENDING guard
       expect(approveRepairRequest).toHaveBeenCalledWith(

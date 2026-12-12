@@ -345,7 +345,7 @@ const EMPTY_TECHNICIAN_REGISTRY_ERROR =
 const TECHNICIAN_READ_FAILED_ERROR =
   'ไม่อนุญาต: ไม่สามารถอ่านทะเบียนช่างได้ชั่วคราว กรุณาลองใหม่'
 const WORKORDER_READ_FAILED_ERROR =
-  'ไม่อนุญาต: ไม่สามารถอ่านข้อมูลเดิมของใบสั่งงานได้ชั่วคราว กรุณาลองใหม่'
+  'ไม่สามารถตรวจสอบข้อมูลใบสั่งงานได้ชั่วคราว กรุณาลองใหม่'
 const EMPTY_REGISTRY_WRITE = Object.freeze({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
 
 const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic)_/i
@@ -425,11 +425,17 @@ function technicianEntryId(entry) {
   return ''
 }
 
-const TECHNICIAN_ENTRY_MARKERS = new Set(['technician_id', 'skilllevel', 'status', 'specialization'])
+// Identity-ish markers only: a bare `status` (PM schedule items, stock rows and
+// many other arrays carry it) must never make a write look like a technician
+// registry, or an unrelated write fails closed when the guard read fails.
+const TECHNICIAN_ENTRY_MARKERS = new Set(['technician_id', 'skilllevel', 'specialization'])
 
 function isTechnicianEntryShape(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
-  return Object.keys(entry).some((k) => TECHNICIAN_ENTRY_MARKERS.has(String(k).toLowerCase()))
+  const keys = Object.keys(entry).map((k) => String(k).toLowerCase())
+  if (keys.some((k) => TECHNICIAN_ENTRY_MARKERS.has(k))) return true
+  // Legacy registries may only carry `{ id, Name }` (no Technician_ID).
+  return keys.includes('id') && keys.includes('name')
 }
 
 // Used when the target key cannot be read: a payload that parses to a
@@ -444,6 +450,19 @@ function looksLikeTechnicianRegistry(value) {
     }
   }
   return Array.isArray(parsed) && parsed.some(isTechnicianEntryShape)
+}
+
+// An empty JSON array is never a work-order note. When the target row could not
+// be read it cannot be proven harmless (writing it to SYS_TECHNICIANS wipes the
+// roster), so a caller that cannot classify the target must fail closed.
+function isEmptyJsonArray(value) {
+  if (typeof value !== 'string') return false
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) && parsed.length === 0
+  } catch {
+    return false
+  }
 }
 
 function isPossibleTechnicianWrite(data, filters) {
@@ -542,6 +561,28 @@ export function mergeTechnicianPiiValue(incoming, live) {
   }
 
   return returnsString ? JSON.stringify(merged) : merged
+}
+
+// C1: when the `appconfigs` row does not exist yet, the legacy workorders row
+// (WO_ID='SYS_TECHNICIANS') is the only place the full roster still lives. The
+// client's self-heal / first save carries the PII-redacted projection it read,
+// so the first write must merge the legacy roster or the registry loses PII for
+// good. A failed read cannot prove the payload is complete: fail closed.
+async function mergeLegacyTechnicianPiiForWrite(db, value) {
+  let legacyRow
+  try {
+    legacyRow = await db
+      .prepare('SELECT "Comment" FROM "workorders" WHERE "WO_ID" = \'SYS_TECHNICIANS\' LIMIT 1')
+      .first()
+  } catch {
+    return { ok: false, status: 503, error: TECHNICIAN_READ_FAILED_ERROR }
+  }
+  const stored = getFieldCaseInsensitive(legacyRow, 'Comment')
+  const merged = stored.has ? mergeTechnicianPiiValue(value, stored.value) : value
+  if (isEmptyRegistryWrite(merged)) {
+    return { ok: false, status: 409, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }
+  }
+  return { ok: true, value: merged }
 }
 
 function redactTechnicianValueForRole(role, value) {
@@ -1136,8 +1177,19 @@ export async function onRequestPost(context) {
               error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
             }, 403)
           }
-          // An absent row means the upsert inserts: there is no stored PII to lose.
-          if (!existing) continue
+          // An absent row means the upsert inserts: there is no stored PII in
+          // `appconfigs` to lose, but the legacy roster may still hold it.
+          if (!existing) {
+            if (!techniciansWrite) continue
+            const legacyValueField = getFieldCaseInsensitive(rec, 'value')
+            if (!legacyValueField.has) continue
+            const legacyMerge = await mergeLegacyTechnicianPiiForWrite(db, legacyValueField.value)
+            if (!legacyMerge.ok) {
+              return jr({ data: null, error: legacyMerge.error }, legacyMerge.status)
+            }
+            rec[legacyValueField.key] = legacyMerge.value
+            continue
+          }
           if (!techniciansWrite && !isTechniciansConfigKey(getRecordAppConfigKey(existing))) continue
           const valueField = getFieldCaseInsensitive(rec, 'value')
           if (!valueField.has) continue
@@ -1147,6 +1199,20 @@ export async function onRequestPost(context) {
             return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
           }
           rec[valueField.key] = mergedValue
+        }
+      } else if (normAction === 'insert') {
+        // The documented migration path: no `appconfigs` row yet, so the legacy
+        // roster is the only full-PII source and the incoming value is redacted.
+        const records = Array.isArray(data) ? data : [data]
+        for (const rec of records) {
+          if (!rec || typeof rec !== 'object' || !isTechniciansConfigKey(getRecordAppConfigKey(rec))) continue
+          const valueField = getFieldCaseInsensitive(rec, 'value')
+          if (!valueField.has) continue
+          const legacyMerge = await mergeLegacyTechnicianPiiForWrite(db, valueField.value)
+          if (!legacyMerge.ok) {
+            return jr({ data: null, error: legacyMerge.error }, legacyMerge.status)
+          }
+          rec[valueField.key] = legacyMerge.value
         }
       }
     }
@@ -1464,19 +1530,23 @@ export async function onRequestPost(context) {
       // PII-redacted Comment it read. Merge stored PII for retained technicians.
       const commentField = getFieldCaseInsensitive(updateData, 'Comment')
       if (auth?.role !== 'admin' && normTable === 'workorders' && commentField.has) {
-        // Without the pre-read the target row cannot be classified; writing the
-        // redacted Comment could wipe the SYS_TECHNICIANS roster, so fail closed.
         if (oldRowsReadFailed) {
-          return jr({ data: null, error: WORKORDER_READ_FAILED_ERROR }, 503)
-        }
-        const sysRow = oldRows.find((r) => resolveWorkOrderRowId(r) === SYS_TECHNICIANS_WO_ID)
-        const storedComment = getFieldCaseInsensitive(sysRow, 'Comment')
-        if (storedComment.has) {
-          const mergedComment = mergeTechnicianPiiValue(commentField.value, storedComment.value)
-          if (isEmptyRegistryWrite(mergedComment)) {
-            return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
+          // Without the pre-read the target row cannot be classified. Only a
+          // technician-registry-shaped Comment can lose PII here, so only that
+          // write fails closed — a normal work-order note proceeds.
+          if (looksLikeTechnicianRegistry(commentField.value) || isEmptyJsonArray(commentField.value)) {
+            return jr({ data: null, error: WORKORDER_READ_FAILED_ERROR }, 503)
           }
-          updateData[commentField.key] = mergedComment
+        } else {
+          const sysRow = oldRows.find((r) => resolveWorkOrderRowId(r) === SYS_TECHNICIANS_WO_ID)
+          const storedComment = getFieldCaseInsensitive(sysRow, 'Comment')
+          if (storedComment.has) {
+            const mergedComment = mergeTechnicianPiiValue(commentField.value, storedComment.value)
+            if (isEmptyRegistryWrite(mergedComment)) {
+              return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
+            }
+            updateData[commentField.key] = mergedComment
+          }
         }
       }
 

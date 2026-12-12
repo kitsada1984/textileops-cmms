@@ -1551,3 +1551,80 @@ describe('PM monthly schedule save failure — honest failure (versioned UI save
     expect(saved.map((item) => item.mc)).toEqual(['DA-306M'])
   })
 })
+
+describe('Explicit Save Plan preserves concurrent live items (no last-writer-wins)', () => {
+  const testMachines = [
+    { mc: 'DA-306M', ki: '66936', location: 'GK3', type: 'D' },
+    { mc: 'SC-368M', ki: '62407', location: 'GK1', type: 'S' },
+  ]
+
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const monthConfigKey = `pm_monthly_schedule_${year}-${month}`
+  const range = { plannedStartDate: `${year}-${month}-01`, plannedEndDate: `${year}-${month}-03` }
+  const localEdit = { id: 'old', mc: 'DA-306M', ki: '66936', location: 'GK3', ...range, status: 'SCHEDULED', notes: 'edited-locally' }
+  const staleServerCopy = { ...localEdit, notes: 'stale-server' }
+  const concurrentItem = { id: 'other-1', mc: 'SC-368M', ki: '62407', location: 'GK1', ...range, status: 'SCHEDULED' }
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    AppConfigAPI.list.mockReset().mockResolvedValue([])
+    AppConfigAPI.create.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.update.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.updateCas.mockReset().mockResolvedValue({ ok: true })
+    localStorage.clear()
+  })
+
+  function mountWithConcurrentWrite() {
+    localStorage.setItem(monthConfigKey, JSON.stringify([localEdit]))
+    const state = { concurrent: false }
+    AppConfigAPI.list.mockImplementation(async () => [{
+      id: 'cfg-1',
+      key: monthConfigKey,
+      value: JSON.stringify(state.concurrent ? [concurrentItem, staleServerCopy] : [localEdit]),
+      updated_at: state.concurrent ? 'U2' : 'U1',
+    }])
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+    return state
+  }
+
+  it('keeps a concurrent live item and the local edit when the versioned save lands', async () => {
+    const state = mountWithConcurrentWrite()
+    const saveBtn = await screen.findByRole('button', { name: /บันทึกแผน/ })
+    await waitFor(() => expect(AppConfigAPI.list).toHaveBeenCalled())
+
+    // Another device adds an item and re-saves right before this device saves.
+    state.concurrent = true
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => expect(AppConfigAPI.updateCas).toHaveBeenCalled())
+    const payload = JSON.parse(AppConfigAPI.updateCas.mock.calls[0][1].value)
+    expect(payload.map((i) => i.id)).toEqual(['other-1', 'old'])
+    expect(payload.find((i) => i.id === 'old').notes).toBe('edited-locally')
+    expect(payload.find((i) => i.id === 'other-1')).toEqual(concurrentItem)
+    await waitFor(() => expect(toastSpies.success).toHaveBeenCalled())
+  })
+
+  it('does not report success for a rejected explicit save even after the merge', async () => {
+    const state = mountWithConcurrentWrite()
+    AppConfigAPI.updateCas.mockRejectedValue(new Error('network down'))
+    const saveBtn = await screen.findByRole('button', { name: /บันทึกแผน/ })
+    await waitFor(() => expect(AppConfigAPI.list).toHaveBeenCalled())
+
+    state.concurrent = true
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => expect(toastSpies.error).toHaveBeenCalledWith('บันทึกไม่สำเร็จ', expect.any(String)))
+    expect(toastSpies.success).not.toHaveBeenCalled()
+    const payload = JSON.parse(AppConfigAPI.updateCas.mock.calls[0][1].value)
+    expect(payload.map((i) => i.id)).toEqual(['other-1', 'old'])
+    expect(payload.find((i) => i.id === 'old').notes).toBe('edited-locally')
+  })
+})

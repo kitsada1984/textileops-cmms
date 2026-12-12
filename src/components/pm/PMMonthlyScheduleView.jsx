@@ -73,6 +73,7 @@ import {
   scheduleSyncQueue,
   saveScheduleItems,
   createScheduleConflictError,
+  mergeExplicitScheduleSave,
 } from './monthlyScheduleSync'
 import {
   resolveDeletedWoKeys,
@@ -951,9 +952,13 @@ export default function PMMonthlyScheduleView({
   // Explicit Save Plan button handler
   const handleExplicitSaveSchedule = async () => {
     if (!canEdit) return
-    await saveSchedule(currentItems, configKey, {
+    // The rows on screen are what the user edited, but the month may have gained
+    // items on another device since this page loaded: merge the local edits into
+    // the live month instead of replacing it whole.
+    const snapshotItems = currentItems
+    await saveSchedule((live) => mergeExplicitScheduleSave(live, snapshotItems), configKey, {
       title: 'บันทึกแผนสำเร็จ 💾',
-      desc: `บันทึกแผนงานเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} (${currentItems.length} เครื่อง) เรียบร้อยแล้ว`,
+      desc: `บันทึกแผนงานเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} (${snapshotItems.length} เครื่อง) เรียบร้อยแล้ว`,
     })
   }
 

@@ -919,7 +919,7 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
     })
 
     expect(res.status).toBe(503)
-    expect(json.error).toContain('ไม่อนุญาต')
+    expect(json.error).toContain('ไม่สามารถตรวจสอบข้อมูลใบสั่งงาน')
     expect(statements.some((s) => s.sql.startsWith('UPDATE "workorders"'))).toBe(false)
   })
 
@@ -942,5 +942,245 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
     expect(list[0].Line_ID).toBe('U1')
     expect(list[1].Name).toBe('B')
     expect(list[1].Phone).toBe('082')
+  })
+})
+
+// ── Final review: legacy self-heal insert (C1) + narrowed fail-closed guards (M1) ──
+const LEGACY_COMMENT_READ = 'SELECT "Comment" FROM "workorders"'
+
+describe('technician PII guards — legacy self-heal insert and narrowed markers (final review)', () => {
+  it('merges the legacy SYS_TECHNICIANS roster into a non-admin upsert when no appconfigs row exists', async () => {
+    const { db, statements } = apiDb('technician', ({ sql, args, method }) => {
+      // No appconfigs row: this upsert is the documented migration insert.
+      if (sql.startsWith('SELECT "key"')) return undefined
+      if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
+      if (sql.startsWith('INSERT INTO "appconfigs"')) return { id: 'cfg-new', key: args[0], value: args[1] }
+      return method === 'first' ? undefined : { results: [] }
+    })
+
+    const { res } = await postQuery({
+      db,
+      body: {
+        table: 'appconfigs',
+        action: 'upsert',
+        onConflict: 'key',
+        data: { key: 'technicians', value: SYS_COMMENT_INCOMING },
+      },
+    })
+
+    expect(res.status).toBe(200)
+    const upsertStmt = statements.find((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))
+    expect(upsertStmt).toBeTruthy()
+    expect(upsertStmt.args[1]).toContain('"Line_ID":"U1"')
+    expect(upsertStmt.args[1]).toContain('"Phone":"081"')
+    expect(upsertStmt.args[1]).toContain('"Name":"A2"')
+  })
+
+  it('merges the legacy SYS_TECHNICIANS roster into a non-admin first insert', async () => {
+    const { db, statements } = apiDb('technician', ({ sql, args, method }) => {
+      if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
+      if (sql.startsWith('INSERT INTO "appconfigs"')) return { id: 'cfg-new', key: args[0], value: args[1] }
+      return method === 'first' ? undefined : { results: [] }
+    })
+
+    const { res } = await postQuery({
+      db,
+      body: {
+        table: 'appconfigs',
+        action: 'insert',
+        data: { key: 'technicians', value: SYS_COMMENT_INCOMING },
+      },
+    })
+
+    expect(res.status).toBe(200)
+    const insertStmt = statements.find((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))
+    expect(insertStmt).toBeTruthy()
+    expect(insertStmt.args[1]).toContain('"Line_ID":"U1"')
+    expect(insertStmt.args[1]).toContain('"Phone":"081"')
+  })
+
+  it('rejects an empty first insert/upsert while the legacy roster is populated', async () => {
+    const upsertCase = apiDb('technician', ({ sql, method }) => {
+      if (sql.startsWith('SELECT "key"')) return undefined
+      if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
+      return method === 'first' ? undefined : { results: [] }
+    })
+    const upsert = await postQuery({
+      db: upsertCase.db,
+      body: { table: 'appconfigs', action: 'upsert', onConflict: 'key', data: { key: 'technicians', value: '[]' } },
+    })
+    expect(upsert.res.status).toBe(409)
+    expect(upsert.json.error).toContain('ทะเบียนช่างว่างเปล่า')
+    expect(upsertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
+
+    const insertCase = apiDb('technician', ({ sql, method }) => {
+      if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
+      return method === 'first' ? undefined : { results: [] }
+    })
+    const insert = await postQuery({
+      db: insertCase.db,
+      body: { table: 'appconfigs', action: 'insert', data: { key: 'technicians', value: '[]' } },
+    })
+    expect(insert.res.status).toBe(409)
+    expect(insert.json.error).toContain('ทะเบียนช่างว่างเปล่า')
+    expect(insertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
+  })
+
+  it('fails closed with 503 when the legacy roster read fails for a first insert/upsert', async () => {
+    const upsertCase = apiDb('technician', ({ sql, method }) => {
+      if (sql.startsWith('SELECT "key"')) return undefined
+      if (sql.startsWith(LEGACY_COMMENT_READ)) throw new Error('D1_ERROR: network unavailable')
+      return method === 'first' ? undefined : { results: [] }
+    })
+    const upsert = await postQuery({
+      db: upsertCase.db,
+      body: {
+        table: 'appconfigs',
+        action: 'upsert',
+        onConflict: 'key',
+        data: { key: 'technicians', value: SYS_COMMENT_INCOMING },
+      },
+    })
+    expect(upsert.res.status).toBe(503)
+    expect(upsert.json.error).toContain('ไม่สามารถอ่านทะเบียนช่าง')
+    expect(upsertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
+
+    const insertCase = apiDb('technician', ({ sql, method }) => {
+      if (sql.startsWith(LEGACY_COMMENT_READ)) throw new Error('D1_ERROR: network unavailable')
+      return method === 'first' ? undefined : { results: [] }
+    })
+    const insert = await postQuery({
+      db: insertCase.db,
+      body: { table: 'appconfigs', action: 'insert', data: { key: 'technicians', value: SYS_COMMENT_INCOMING } },
+    })
+    expect(insert.res.status).toBe(503)
+    expect(insert.json.error).toContain('ไม่สามารถอ่านทะเบียนช่าง')
+    expect(insertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
+  })
+
+  it('does not fail closed on a PM-schedule-shaped appconfigs write when the guard read fails', async () => {
+    const pmValue = JSON.stringify([
+      { id: 'PMSCH-202612-01', mc: 'DA-306M', status: 'SCHEDULED', plannedStartDate: '2026-12-01' },
+    ])
+    const { db, statements } = apiDb('technician', ({ sql }) => {
+      if (sql.startsWith('SELECT "key"')) throw new Error('D1_ERROR: network unavailable')
+      if (sql.startsWith('UPDATE "appconfigs"')) {
+        return { results: [{ id: 'cfg-pm', key: 'pm_monthly_schedule_2026-12', value: pmValue }] }
+      }
+      return undefined
+    })
+
+    const { res, json } = await postQuery({
+      db,
+      body: {
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'cfg-pm' }],
+        data: { value: pmValue },
+      },
+    })
+
+    expect(res.status).toBe(200)
+    expect(json.error).toBeNull()
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(true)
+  })
+
+  it('detects and merges a legacy {id, Name} roster', async () => {
+    const legacyShaped = JSON.stringify([{ id: 'T1', Name: 'A' }])
+    const detected = apiDb('technician', failingRead((sql) => sql.startsWith('SELECT * FROM "workorders"')))
+    const failed = await postQuery({
+      db: detected.db,
+      body: {
+        table: 'workorders',
+        action: 'update',
+        filters: [{ column: 'WO_ID', op: 'eq', value: 'SYS_TECHNICIANS' }],
+        data: { Comment: legacyShaped },
+      },
+    })
+    expect(failed.res.status).toBe(503)
+
+    const { db, statements } = apiDb('technician', ({ sql, args, method }) => {
+      if (sql.startsWith('SELECT * FROM "workorders"')) {
+        return { results: [{ id: 'row-1', WO_ID: 'SYS_TECHNICIANS', Comment: JSON.stringify([{ id: 'T1', Name: 'A', Phone: '081', Line_ID: 'U1' }]) }] }
+      }
+      if (sql.startsWith('UPDATE "workorders"')) {
+        return { results: [{ id: 'row-1', WO_ID: 'SYS_TECHNICIANS', Comment: args[0] }] }
+      }
+      return method === 'first' ? undefined : { results: [] }
+    })
+    const merged = await postQuery({
+      db,
+      body: {
+        table: 'workorders',
+        action: 'update',
+        filters: [{ column: 'WO_ID', op: 'eq', value: 'SYS_TECHNICIANS' }],
+        data: { Comment: JSON.stringify([{ id: 'T1', Name: 'A2' }]) },
+      },
+    })
+    expect(merged.res.status).toBe(200)
+    const updateStmt = statements.find((s) => s.sql.startsWith('UPDATE "workorders"'))
+    expect(updateStmt.args[0]).toContain('"Phone":"081"')
+    expect(updateStmt.args[0]).toContain('"Line_ID":"U1"')
+    expect(updateStmt.args[0]).toContain('"Name":"A2"')
+  })
+
+  it('fails closed on an empty-array Comment when the target row could not be read', async () => {
+    const { db, statements } = apiDb('technician', failingRead((sql) => sql.startsWith('SELECT * FROM "workorders"')))
+
+    const { res } = await postQuery({
+      db,
+      body: {
+        table: 'workorders',
+        action: 'update',
+        filters: [{ column: 'WO_ID', op: 'eq', value: 'SYS_TECHNICIANS' }],
+        data: { Comment: '[]' },
+      },
+    })
+
+    expect(res.status).toBe(503)
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "workorders"'))).toBe(false)
+  })
+
+  it('does not block a normal workorders Comment edit when the pre-read fails', async () => {
+    const { db, statements } = apiDb('technician', ({ sql, args, method }) => {
+      if (sql.startsWith('SELECT * FROM "workorders"')) throw new Error('D1_ERROR: network unavailable')
+      if (sql.startsWith('UPDATE "workorders"')) {
+        return { results: [{ id: 'wo-1', WO_ID: 'WO-1', Comment: args[0] }] }
+      }
+      return method === 'first' ? undefined : { results: [] }
+    })
+
+    const { res, json } = await postQuery({
+      db,
+      body: {
+        table: 'workorders',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'wo-1' }],
+        data: { Comment: 'note <!--INTERRUPT_LOGS:abc--> more' },
+      },
+    })
+
+    expect(res.status).toBe(200)
+    expect(json.error).toBeNull()
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "workorders"'))).toBe(true)
+  })
+
+  it('still fails closed with the work-order message for a technician-shaped Comment when the pre-read fails', async () => {
+    const { db, statements } = apiDb('technician', failingRead((sql) => sql.startsWith('SELECT * FROM "workorders"')))
+
+    const { res, json } = await postQuery({
+      db,
+      body: {
+        table: 'workorders',
+        action: 'update',
+        filters: [{ column: 'WO_ID', op: 'eq', value: 'SYS_TECHNICIANS' }],
+        data: { Comment: SYS_COMMENT_INCOMING },
+      },
+    })
+
+    expect(res.status).toBe(503)
+    expect(json.error).toContain('ไม่สามารถตรวจสอบข้อมูลใบสั่งงาน')
+    expect(json.error).not.toContain('ทะเบียนช่าง')
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "workorders"'))).toBe(false)
   })
 })
