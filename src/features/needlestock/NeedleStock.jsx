@@ -260,31 +260,49 @@ export default function NeedleStock() {
 
       const nextStatus = needleStatusForQuantity(entry.balanceAfter)
       const voidLiveQty = parseInt(setRecord.quantity, 10) || 0
-      await NeedleSetAPI.updateStockCas({
-        id: setRecord.id || setRecord.setId,
-        expectedQty: voidLiveQty,
-        nextQty: entry.balanceAfter,
-        fields: {
-          ...setRecord,
-          quantity: entry.balanceAfter,
-          Quantity: entry.balanceAfter,
-          status: nextStatus,
-          Status: nextStatus,
-        },
-      })
+
+      // The marker is written before the stock CAS: its deterministic id is the
+      // cross-tab claim (the PK rejects a duplicate), so a losing tab aborts
+      // here and can never reverse stock a second time.
+      let markerCreated = false
       try {
         await NeedleHistoryAPI.create(entry)
-      } catch (histErr) {
-        // Roll the reversal back through the same quantity CAS (undo the value
-        // this flow just wrote); a conflict means another writer already moved
-        // the stock, so leave it alone.
+        markerCreated = true
+      } catch (markerErr) {
+        // The re-read is authoritative: a marker for this log means another tab
+        // won (or a partial create landed its row before failing).
+        const latest = await NeedleHistoryAPI.list().catch(() => null)
+        if (latest && findVoidEntry(latest, log.logId || log.id)) {
+          setHistoryLogs(latest)
+          toast.warning('รายการนี้ถูกยกเลิกไปแล้ว', 'ไม่สามารถยกเลิกซ้ำได้')
+          return
+        }
+        console.error(`Void marker ${entry.id} was not created; if it exists it must be removed before retrying:`, markerErr)
+        throw markerErr
+      }
+
+      try {
         await NeedleSetAPI.updateStockCas({
           id: setRecord.id || setRecord.setId,
-          expectedQty: entry.balanceAfter,
-          nextQty: voidLiveQty,
-          fields: setRecord,
-        }).catch(() => {})
-        throw histErr
+          expectedQty: voidLiveQty,
+          nextQty: entry.balanceAfter,
+          fields: {
+            ...setRecord,
+            quantity: entry.balanceAfter,
+            Quantity: entry.balanceAfter,
+            status: nextStatus,
+            Status: nextStatus,
+          },
+        })
+      } catch (casErr) {
+        // Only this attempt's marker is removed, and only when the CAS lost, so
+        // a later retry can void again with the same deterministic id. Never
+        // delete the marker after a successful CAS: stock would stay reversed
+        // without its ledger row.
+        if (markerCreated && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+          await NeedleHistoryAPI.deleteManyByIds([entry.id]).catch(() => {})
+        }
+        throw casErr
       }
 
       setNeedleSets((prev) => prev.map((x) => (

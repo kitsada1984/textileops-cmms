@@ -143,6 +143,69 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
 
+  it('creates the void marker before reversing stock', async () => {
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => expect(NeedleSetAPI.updateStockCas).toHaveBeenCalled())
+    const markerOrder = NeedleHistoryAPI.create.mock.invocationCallOrder[0]
+    const casOrder = NeedleSetAPI.updateStockCas.mock.invocationCallOrder[0]
+    expect(markerOrder).toBeLessThan(casOrder)
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-VOID-LOG-1' })
+    )
+  })
+
+  it('aborts before the stock CAS when another tab already created the void marker', async () => {
+    NeedleHistoryAPI.create.mockImplementationOnce(async () => {
+      mocks.liveLogs = [
+        ...mocks.initialLogs,
+        { id: 'LOG-VOID-LOG-1', actionType: 'ยกเลิกรายการ (Void)', setId: 'SET-B-01', remarks: '[อ้างอิง LOG-1]' },
+      ]
+      const e = new Error('UNIQUE constraint failed: needle_history_logs.id')
+      e.code = 'SQLITE_CONSTRAINT'
+      throw e
+    })
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(mocks.toast.warning).toHaveBeenCalledWith('รายการนี้ถูกยกเลิกไปแล้ว', 'ไม่สามารถยกเลิกซ้ำได้')
+    })
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+  })
+
+  it('removes the void marker when the stock CAS loses', async () => {
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'NEEDLE_STOCK_CONFLICT' })
+    )
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+    fireEvent.click(await screen.findByTitle('ยกเลิกรายการนี้ และคืนยอดกลับเข้าชุดเข็ม'))
+    fireEvent.change(screen.getByPlaceholderText(/เช่น บันทึกจำนวนผิด/), { target: { value: 'บันทึกผิด' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยกเลิก & คืนยอด/ }))
+
+    await waitFor(() => {
+      expect(NeedleHistoryAPI.deleteManyByIds).toHaveBeenCalledWith(['LOG-VOID-LOG-1'])
+    })
+    expect(mocks.toast.error).toHaveBeenCalled()
+    expect(mocks.toast.success).not.toHaveBeenCalledWith('ยกเลิกรายการสำเร็จ', expect.any(String))
+  })
+
   it('#6: handleConfirmVoidLedger aborts without updating deleted set when NeedleSetAPI.getById returns null', async () => {
     NeedleSetAPI.getById.mockResolvedValue(null)
     render(<NeedleStock />)

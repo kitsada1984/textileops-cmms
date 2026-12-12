@@ -402,10 +402,16 @@ export function buildVoidLedgerEntry({ log = {}, set = {}, technician = '', reas
   const setGrade = set.grade || set.Grade || ''
   const setCond = set.conditionDetail || set.Condition_Detail || ''
   const stamp = now.getTime()
+  // The marker id is deterministic so a second tab's insert hits the PK and
+  // aborts before it can reverse stock a second time. Legacy rows with no id
+  // keep a random id (the pre-check remains their only guard).
+  const markerId = originalId
+    ? `LOG-VOID-${originalId}`
+    : `LOG-VOID-${stamp}-${Math.floor(Math.random() * 1000)}`
 
   return {
-    id: `LOG-VOID-${stamp}-${Math.floor(Math.random() * 1000)}`,
-    logId: `LOG-VOID-${stamp}-${Math.floor(Math.random() * 1000)}`,
+    id: markerId,
+    logId: markerId,
     setId: log.setId || log.Set_ID,
     actionType: VOID_ACTION_LABEL,
     movementType: 'VOID',

@@ -142,6 +142,34 @@ describe('ledger reversal helpers', () => {
     expect(entry._void).toMatchObject({ originalId: 'LOG-1', originalQty: -10 })
   })
 
+  it('builds a deterministic void marker id from the original log id', () => {
+    const log = { id: 'LOG-1', logId: 'LOG-1', setId: 'NS-9', actionType: 'เบิกออก (Stock Out)', qtyChange: '-10' }
+    const first = buildVoidLedgerEntry({ log, set: { quantity: 50 } })
+    const second = buildVoidLedgerEntry({ log, set: { quantity: 50 } })
+
+    expect(first.id).toBe('LOG-VOID-LOG-1')
+    expect(first.logId).toBe('LOG-VOID-LOG-1')
+    expect(second.id).toBe('LOG-VOID-LOG-1')
+    expect(second.logId).toBe('LOG-VOID-LOG-1')
+
+    // Legacy rows without any id keep the random fallback (the PK backstop
+    // cannot apply when the original row has no id).
+    const legacyLog = { setId: 'NS-9', actionType: 'เบิกออก (Stock Out)', qtyChange: '-10' }
+    const legacyA = buildVoidLedgerEntry({
+      log: legacyLog,
+      set: { quantity: 50 },
+      now: new Date(2026, 11, 3, 1, 30, 0),
+    })
+    const legacyB = buildVoidLedgerEntry({
+      log: legacyLog,
+      set: { quantity: 50 },
+      now: new Date(2026, 11, 3, 1, 30, 1),
+    })
+    expect(legacyA.id).toMatch(/^LOG-VOID-/)
+    expect(legacyB.id).toMatch(/^LOG-VOID-/)
+    expect(legacyA.id).not.toBe(legacyB.id)
+  })
+
   it('reverses a stock-in by subtracting, and never goes below zero', () => {
     const inLog = { id: 'LOG-2', setId: 'NS-9', actionType: 'รับเข้า (Stock In)', qtyChange: 500 }
     const entry = buildVoidLedgerEntry({ log: inLog, set: { id: 'NS-9', quantity: 600 } })
