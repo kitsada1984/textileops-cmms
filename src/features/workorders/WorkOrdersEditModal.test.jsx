@@ -81,6 +81,17 @@ describe('WorkOrdersEditModal characterization', () => {
     expect(h.setEditJob).not.toHaveBeenCalled()
   })
 
+  it('marks statusTouched when the status select changes through the fallback setter', () => {
+    const h = renderModal()
+    const selects = screen.getAllByRole('combobox')
+    const statusSelect = selects[selects.length - 1]
+
+    fireEvent.change(statusSelect, { target: { value: 'WAITING_TECH' } })
+    expect(h.setEditJob).toHaveBeenCalledWith(
+      expect.objectContaining({ statusTouched: true, Status: 'WAITING_TECH' })
+    )
+  })
+
   it('auto-defaults empty DateEnd when admin edits EndTime first', () => {
     const h = renderModal({
       editJob: {

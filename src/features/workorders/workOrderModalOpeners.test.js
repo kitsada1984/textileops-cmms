@@ -22,6 +22,14 @@ describe('workOrderModalOpeners characterization', () => {
     expect(s.editTechs).toEqual(['ช่างA', 'ช่างB'])
   })
 
+  it('buildEditModalState: starts with statusTouched false', () => {
+    const s = buildEditModalState({
+      Job_ID: 'JOB-001', Status: 'IN_PROGRESS', Comment: '', Technicians: 'ช่างA',
+    })
+
+    expect(s.editJob.statusTouched).toBe(false)
+  })
+
   it('buildEditModalState: keeps an existing comment', () => {
     const s = buildEditModalState({ Status: 'IN_PROGRESS', Comment: 'ซ่อมมอเตอร์', Technicians: '' })
 

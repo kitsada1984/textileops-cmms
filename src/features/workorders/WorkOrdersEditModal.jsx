@@ -223,7 +223,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                     if (typeof onEditStatusChange === 'function') {
                       onEditStatusChange(nextStatusVal)
                     } else {
-                      setEditJob({ ...editJob, Status: nextStatusVal })
+                      setEditJob({ ...editJob, Status: nextStatusVal, statusTouched: true })
                     }
                   }}
                   className="select font-semibold"

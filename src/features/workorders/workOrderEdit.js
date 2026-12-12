@@ -161,7 +161,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     })
   }
 
-  const { _rawRepairCommentMeta, _originalComment, _prevStatus, ...cleanJob } = editJob
+  const { _rawRepairCommentMeta, _originalComment, _prevStatus, statusTouched, ...cleanJob } = editJob
   const syncedDates = syncEditedDateFields(editJob)
   const syncedJob = { ...cleanJob, ...syncedDates }
 
@@ -804,10 +804,11 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
  * spread of the modal-open snapshot, so saving it as-is would restore the stale
  * Status/StatusHistory/completion stamps and drop the live `_wo_meta`.
  *
- * The merge only runs when the user left the status selector alone
- * (`payload.Status` still equals the snapshot's `_prevStatus`, which also covers
- * the auto IN_PROGRESS <-> WAITING_TECH flip: that changes `payload.Status`, so
- * the deliberate change wins). Completion keys are copied only when the payload
+ * `statusTouched` (UI-only, set by the status dropdown) is authoritative when
+ * present: the auto IN_PROGRESS <-> WAITING_TECH flip from editing technicians
+ * must not count as a deliberate status change. Legacy snapshots without the
+ * flag keep the old `payload.Status !== _prevStatus` heuristic.
+ * Completion keys are copied only when the payload
  * still carries the snapshot value, so a user-edited value always wins.
  * `Technicians` and the comment text are never taken from the live row. A live
  * reopen (finished snapshot → active live status) clears the completion output
@@ -817,8 +818,10 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   if (!payload || !liveJob) return payload
   // No live row was read: the payload already came from the only row we have.
   if (liveJob === snapshotJob) return payload
-  const statusEdited =
-    snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus
+  const hasStatusTouched = typeof snapshotJob?.statusTouched === 'boolean'
+  const statusEdited = hasStatusTouched
+    ? snapshotJob.statusTouched
+    : (snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus)
   if (statusEdited) return payload
 
   const merged = { ...payload }
@@ -1009,9 +1012,10 @@ export async function saveEditJob({
     }
     // Applied last: when the user left the status selector untouched, the live
     // row's status/history/completion meta (and `_wo_meta`) win over the stale
-    // modal-open snapshot, so a concurrent completion is not reverted. A
-    // deliberate status change — including the auto IN_PROGRESS <-> WAITING_TECH
-    // flip from editing technicians — keeps the payload exactly as today.
+    // modal-open snapshot, so a concurrent completion is not reverted. The
+    // explicit `statusTouched` flag decides: an auto IN_PROGRESS <->
+    // WAITING_TECH flip from editing technicians is not a status edit, while a
+    // deliberate dropdown change keeps the payload exactly as today.
     payload = mergeLiveStatusFields(payload, editJob, liveJob)
     try {
       await saveJob(payload, { expectedUpdatedAt: liveVersion })

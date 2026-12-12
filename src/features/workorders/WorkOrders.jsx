@@ -1227,7 +1227,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   const handleEditStatusChange = (nextStatusCode) => {
-    setEditJob((prev) => (prev ? { ...prev, Status: nextStatusCode } : prev))
+    setEditJob((prev) => (prev ? { ...prev, Status: nextStatusCode, statusTouched: true } : prev))
     if (nextStatusCode === 'WAITING_TECH') {
       setEditTechs([])
     }

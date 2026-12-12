@@ -1344,6 +1344,84 @@ describe('workOrderEdit CAS save paths', () => {
     expect(edited.StatusHistory).toEqual(payload.StatusHistory)
     expect(edited.CompletedBy).toBe('')
   })
+
+  it('mergeLiveStatusFields: an auto tech-driven flip is not a deliberate status edit when statusTouched is false', () => {
+    const payload = {
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      StatusHistory: [{ status: 'WAITING_TECH', start_at: 'S3', end_at: null }],
+    }
+    const live = {
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+      ],
+    }
+
+    // The flip came from clearing technicians, not from the status dropdown:
+    // the concurrent completion survives.
+    const autoFlip = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: false }, live)
+    expect(autoFlip.Status).toBe('COMPLETED')
+    expect(autoFlip.CompletedBy).toBe('admin')
+
+    // The user picked WAITING_TECH explicitly: the payload wins as today.
+    const explicit = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: true }, live)
+    expect(explicit.Status).toBe('WAITING_TECH')
+
+    // Legacy snapshot without the flag keeps the old _prevStatus heuristic.
+    const legacy = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS' }, live)
+    expect(legacy.Status).toBe('WAITING_TECH')
+  })
+
+  it('saveEditJob: a technician-only edit preserves a concurrent completion', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-m2', Job_ID: 'JOB-M2', Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS',
+      statusTouched: false, Technicians: 'ช่างA', updated_at: 'STALE',
+    }
+    // Another device completed the job while the technician list was edited.
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 12,
+      LostDurationHours: 1,
+      EndDate: '2026-12-12',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-12T10:00:00.000Z',
+      DateEnd: '2026-12-12T10:00:00.000Z',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      // Clearing the technicians auto-flips the payload to WAITING_TECH.
+      editJob, editTechs: [], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved).toMatchObject({
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 12,
+      LostDurationHours: 1,
+      // The technician edit still wins over the live row.
+      Technicians: '',
+    })
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+  })
 })
 
 // CAS: the edit-transfer repair release must compute remaining technicians from

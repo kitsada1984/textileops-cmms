@@ -72,6 +72,9 @@ export function buildEditModalState(job) {
       ProblemCause: job.ProblemCause || job.problem_cause || '',
       Status: statusCode,
       _prevStatus: statusCode,
+      // UI-only signal: the merge treats a status change as deliberate only when
+      // the user touched the status dropdown (never the auto technician flip).
+      statusTouched: false,
       _rawRepairCommentMeta: rawCommentMeta,
       _originalComment: job.Comment,
     },
