@@ -6,6 +6,7 @@ import {
   canWriteTable,
   canCountWithFilters,
   wouldRemoveLastActiveAdmin,
+  mergeTechnicianPiiValue,
   onRequestPost,
 } from './query.js'
 import { createAuthToken } from '../_auth.js'
@@ -391,5 +392,163 @@ describe('query.js server-side data guards (TDD)', () => {
       env,
     })
     expect(res.status).toBe(403)
+  })
+})
+
+// ── Technician PII preservation (B1 server half) + legacy row redaction (B14) ──
+const TECH_LIVE_ONE = JSON.stringify([
+  {
+    id: 'T1',
+    Technician_ID: 'T1',
+    Name: 'A',
+    SkillLevel: 'Senior',
+    Status: 'ACTIVE',
+    Phone: '081',
+    Line_ID: 'U1',
+    line_id: 'U1',
+    Telegram_ID: 'tg1',
+    User_ID: 'u1',
+  },
+])
+
+const TECH_LIVE_TWO = JSON.stringify([
+  { id: 'T1', Technician_ID: 'T1', Name: 'A', Phone: '081', Line_ID: 'U1' },
+  { id: 'T2', Technician_ID: 'T2', Name: 'B', Phone: '082', Line_ID: 'U2' },
+])
+
+const TECH_INCOMING_ONE = JSON.stringify([
+  { id: 'T1', Technician_ID: 'T1', Name: 'A2', SkillLevel: 'Senior', Status: 'ACTIVE', Phone: '', Line_ID: '', Telegram_ID: '', User_ID: '' },
+  { id: 'T2', Technician_ID: 'T2', Name: 'B' },
+])
+
+// Records every prepared statement + bound args so a test can assert on the SQL
+// that actually ran (e.g. "no UPDATE happened").
+function techniciansDb({ liveRows, liveValue, role = 'technician' }) {
+  const statements = []
+  const db = {
+    prepare: vi.fn((sql) => {
+      const record = { sql, args: [] }
+      statements.push(record)
+      const rows = () => {
+        if (sql.startsWith('SELECT "key"')) return { results: liveRows }
+        if (sql.startsWith('SELECT *')) return { results: [{ id: 'cfg-tech', key: 'technicians', value: liveValue }] }
+        if (sql.startsWith('UPDATE')) return { results: [{ id: 'cfg-tech', key: 'technicians', value: record.args[0] }] }
+        return { results: [] }
+      }
+      const respond = () => ({
+        all: vi.fn(async () => rows()),
+        first: vi.fn(async () => (sql.includes('FROM users') ? { role, status: 'active', permissions: '{}', token_version: 0 } : undefined)),
+        run: vi.fn(async () => ({})),
+      })
+      return {
+        bind: vi.fn((...args) => {
+          record.args = args
+          return respond()
+        }),
+        ...respond(),
+      }
+    }),
+  }
+  return { db, statements }
+}
+
+async function updateTechniciansViaApi({ liveRows, liveValue, value }) {
+  const { db, statements } = techniciansDb({ liveRows, liveValue })
+  const env = { AUTH_SECRET: 'test-sec', DB: db }
+  const token = await createAuthToken(env, {
+    uid: 'u1',
+    role: 'technician',
+    permissions: { workorders: ['add', 'edit', 'delete'] },
+  })
+  const res = await onRequestPost({
+    request: new Request('https://test/api/d1/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'cfg-tech' }],
+        data: { value },
+      }),
+    }),
+    env,
+  })
+  return { res, json: await res.json(), statements }
+}
+
+describe('technician PII merge on non-admin writes (B1 server half)', () => {
+  it('merges stored technician PII back into a non-admin technicians write', () => {
+    const merged = JSON.parse(mergeTechnicianPiiValue(TECH_INCOMING_ONE, TECH_LIVE_ONE))
+    const t1 = merged.find((t) => t.id === 'T1')
+    expect(t1.Name).toBe('A2')
+    expect(t1.Phone).toBe('081')
+    expect(t1.Line_ID).toBe('U1')
+    expect(t1.line_id).toBe('U1')
+    expect(t1.Telegram_ID).toBe('tg1')
+    expect(t1.User_ID).toBe('u1')
+    expect(merged.find((t) => t.id === 'T2')).toEqual({ id: 'T2', Technician_ID: 'T2', Name: 'B' })
+  })
+
+  it('does not resurrect a technician deleted by a non-admin', () => {
+    const merged = JSON.parse(
+      mergeTechnicianPiiValue(JSON.stringify([{ id: 'T1', Name: 'A' }]), TECH_LIVE_TWO)
+    )
+    expect(merged).toHaveLength(1)
+    expect(merged.some((t) => t.id === 'T2')).toBe(false)
+  })
+
+  it('keeps an explicitly cleared PII value for an admin-shaped payload', () => {
+    const merged = JSON.parse(
+      mergeTechnicianPiiValue(JSON.stringify([{ id: 'T1', Phone: '081-2' }]), TECH_LIVE_ONE)
+    )
+    expect(merged[0].Phone).toBe('081-2')
+    expect(mergeTechnicianPiiValue('{"a":1}', TECH_LIVE_ONE)).toBe('{"a":1}')
+    expect(mergeTechnicianPiiValue('not-json', TECH_LIVE_ONE)).toBe('not-json')
+  })
+
+  it('redacts the SYS_TECHNICIANS legacy workorders row for non-admin readers', () => {
+    const sysRow = {
+      id: 'row-1',
+      WO_ID: 'SYS_TECHNICIANS',
+      Comment: JSON.stringify([
+        { id: 'T1', Technician_ID: 'T1', Name: 'A', Phone: '081', Line_ID: 'U1', Telegram_ID: 'tg1', User_ID: 'u1' },
+      ]),
+    }
+    const [safeEntry] = JSON.parse(sanitizeRowForRole('workorders', sysRow, 'viewer').Comment)
+    expect(safeEntry.Name).toBe('A')
+    expect(safeEntry.Phone).toBeUndefined()
+    expect(safeEntry.Line_ID).toBeUndefined()
+    expect(safeEntry.Telegram_ID).toBeUndefined()
+    expect(safeEntry.User_ID).toBeUndefined()
+    expect(sanitizeRowForRole('workorders', sysRow, 'admin')).toBe(sysRow)
+
+    const normalRow = { WO_ID: 'WO-1', Comment: 'note <!--INTERRUPT_LOGS:abc--> more' }
+    expect(sanitizeRowForRole('workorders', normalRow, 'viewer')).toBe(normalRow)
+  })
+
+  it('applies the PII merge on a non-admin appconfigs update through the query API', async () => {
+    const { res, statements } = await updateTechniciansViaApi({
+      liveRows: [{ key: 'technicians', value: TECH_LIVE_ONE }],
+      liveValue: TECH_LIVE_ONE,
+      value: TECH_INCOMING_ONE,
+    })
+    expect(res.status).toBe(200)
+    const updateStmt = statements.find((s) => s.sql.startsWith('UPDATE "appconfigs"'))
+    expect(updateStmt).toBeTruthy()
+    expect(updateStmt.args[0]).toContain('"Line_ID":"U1"')
+    expect(updateStmt.args[0]).toContain('"Name":"A2"')
+  })
+
+  it('rejects a non-admin empty technicians write so a failed read cannot wipe the registry', async () => {
+    const { res, json, statements } = await updateTechniciansViaApi({
+      liveRows: [{ key: 'technicians', value: TECH_LIVE_TWO }],
+      liveValue: TECH_LIVE_TWO,
+      value: '[]',
+    })
+    expect(res.status).toBe(409)
+    expect(json.error).toContain('ทะเบียนช่างว่างเปล่า')
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(false)
+    expect(mergeTechnicianPiiValue('[]', TECH_LIVE_TWO)).toEqual({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
+    expect(mergeTechnicianPiiValue('[]', '[]')).toBe('[]')
   })
 })

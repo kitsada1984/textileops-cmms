@@ -323,6 +323,24 @@ const SECRET_ROW_KEYS = new Set(['cfg_cloudflare_api_token'])
 const JSON_SECRET_KEYS = new Set(['line_settings', 'telegram_settings', 'gemini_settings'])
 const PII_APP_CONFIG_KEYS = new Set(['technicians', 'line_contacts'])
 const TECHNICIAN_SAFE_FIELDS = new Set(['id', 'Technician_ID', 'Name', 'name', 'SkillLevel', 'Specialization', 'Status'])
+// Fields hidden from non-admins. A non-admin write echoes back only the safe
+// projection, so a merge restores these from the stored value by technician id.
+const TECHNICIAN_PII_FIELDS = [
+  'Line_ID',
+  'line_id',
+  'Telegram_ID',
+  'telegram_id',
+  'Phone',
+  'phone',
+  'User_ID',
+  'user_id',
+  'Avatar_URL',
+  'avatar_url',
+]
+const SYS_TECHNICIANS_WO_ID = 'SYS_TECHNICIANS'
+const EMPTY_TECHNICIAN_REGISTRY_ERROR =
+  'ไม่อนุญาต: ทะเบียนช่างว่างเปล่า (การอ่านค่าอาจล้มเหลว) กรุณาลองใหม่'
+const EMPTY_REGISTRY_WRITE = Object.freeze({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
 
 const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic)_/i
 
@@ -381,6 +399,88 @@ function redactPiiAppConfigValue(key, value) {
   return JSON.stringify(safe)
 }
 
+function isBlankPiiValue(value) {
+  if (value === undefined || value === null) return true
+  return String(value).trim() === ''
+}
+
+function technicianEntryId(entry) {
+  if (!entry || typeof entry !== 'object') return ''
+  return String(entry.id ?? entry.Technician_ID ?? '').trim()
+}
+
+function resolveWorkOrderRowId(row) {
+  if (!row || typeof row !== 'object') return ''
+  return String(row.WO_ID ?? row.wo_id ?? row.Job_ID ?? row.job_id ?? row.id ?? '').trim()
+}
+
+function isEmptyRegistryWrite(result) {
+  return (
+    Boolean(result) &&
+    typeof result === 'object' &&
+    !Array.isArray(result) &&
+    result.ok === false &&
+    result.reason === 'EMPTY_REGISTRY_WRITE'
+  )
+}
+
+// Restores technician PII a non-admin never received (the read projection keeps
+// only TECHNICIAN_SAFE_FIELDS). Without this, write-back of a redacted roster
+// deletes Line_ID/Telegram_ID/Phone/User_ID for every technician.
+// Non-PII edits win, non-blank incoming PII wins, technicians absent from
+// `incoming` stay deleted, and an unparseable shape passes through untouched.
+export function mergeTechnicianPiiValue(incoming, live) {
+  const returnsString = typeof incoming === 'string'
+  let incomingList = incoming
+  if (returnsString) {
+    try {
+      incomingList = JSON.parse(incoming)
+    } catch {
+      return incoming
+    }
+  }
+  if (!Array.isArray(incomingList)) return incoming
+
+  let liveList = live
+  if (typeof liveList === 'string') {
+    try {
+      liveList = JSON.parse(liveList)
+    } catch {
+      return incoming
+    }
+  }
+  if (!Array.isArray(liveList)) return incoming
+
+  // A failed/empty read must not wipe a populated registry (admins bypass this).
+  if (incomingList.length === 0 && liveList.length > 0) return { ...EMPTY_REGISTRY_WRITE }
+
+  const storedById = new Map()
+  for (const stored of liveList) {
+    const id = technicianEntryId(stored)
+    if (!id || storedById.has(id)) continue
+    storedById.set(id, stored)
+  }
+
+  const merged = incomingList.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry
+    const stored = storedById.get(technicianEntryId(entry))
+    if (!stored) return entry
+    const out = { ...entry }
+    for (const field of TECHNICIAN_PII_FIELDS) {
+      if (!isBlankPiiValue(out[field])) continue
+      if (isBlankPiiValue(stored[field])) continue
+      out[field] = stored[field]
+    }
+    return out
+  })
+
+  return returnsString ? JSON.stringify(merged) : merged
+}
+
+function redactTechnicianValueForRole(role, value) {
+  return role === 'admin' ? value : redactPiiAppConfigValue('technicians', value)
+}
+
 function stripHashFields(row) {
   if (!row || typeof row !== 'object') return row
   const safe = {}
@@ -416,6 +516,18 @@ export function sanitizeRowForRole(table, row, role) {
     const redacted = redactAppConfigValue(keyVal, rawValue)
     if (redacted === null) return null
     return redacted === rawValue ? row : { ...row, [valueKey]: redacted }
+  }
+  // The legacy technician registry also lives on a workorders row
+  // (WO_ID='SYS_TECHNICIANS'). Redact its Comment JSON through the same
+  // technician-safe projection instead of returning raw PII.
+  if (normTable === 'workorders') {
+    if (resolveWorkOrderRowId(row) !== SYS_TECHNICIANS_WO_ID) return row
+    const commentField = getFieldCaseInsensitive(row, 'Comment')
+    if (!commentField.has) return row
+    const redactedComment = redactTechnicianValueForRole(role, commentField.value)
+    if (redactedComment === commentField.value) return row
+    const commentKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'comment')
+    return commentKey === undefined ? row : { ...row, [commentKey]: redactedComment }
   }
   return row
 }
@@ -872,12 +984,25 @@ export async function onRequestPost(context) {
     if (auth?.role !== 'admin' && normTable === 'appconfigs') {
       if ((normAction === 'update' || normAction === 'delete') && whereSql) {
         try {
-          const checkRes = await db.prepare(`SELECT "key" FROM "appconfigs"${whereSql}`).bind(...whereParams).all()
-          if (Array.isArray(checkRes?.results) && checkRes.results.some((r) => isSecretAppConfigKey(getRecordAppConfigKey(r)))) {
+          const checkRes = await db.prepare(`SELECT "key", "value" FROM "appconfigs"${whereSql}`).bind(...whereParams).all()
+          const matchedConfigRows = Array.isArray(checkRes?.results) ? checkRes.results : []
+          if (matchedConfigRows.some((r) => isSecretAppConfigKey(getRecordAppConfigKey(r)))) {
             return jr({
               data: null,
               error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
             }, 403)
+          }
+          // A non-admin writes back the PII-redacted technicians value it read.
+          // Merge the stored PII for retained technicians so the write cannot wipe it.
+          if (normAction === 'update' && data && typeof data === 'object' && data.value !== undefined) {
+            const technicianRow = matchedConfigRows.find((r) => getRecordAppConfigKey(r) === 'technicians')
+            if (technicianRow) {
+              const mergedValue = mergeTechnicianPiiValue(data.value, technicianRow.value)
+              if (isEmptyRegistryWrite(mergedValue)) {
+                return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
+              }
+              data.value = mergedValue
+            }
           }
         } catch {}
       } else if (normAction === 'upsert') {
@@ -1192,19 +1317,40 @@ export async function onRequestPost(context) {
       // ignore whatever the client sent.
       const bumpTokenVersion = normTable === 'users' && Object.prototype.hasOwnProperty.call(updateData, 'password_hash')
       if (bumpTokenVersion) delete updateData.token_version
-      const keys = Object.keys(updateData)
-      if (keys.length === 0) {
-        return jr({ data: null, error: 'No data to update' }, 400)
-      }
-      keys.forEach((k) => assertIdent(k, 'column name'))
 
-      // Fetch existing rows before update to compute diff
+      // Fetch existing rows before update to compute diff. This read also feeds
+      // the technician PII merge below, so it must run before the payload is
+      // frozen into keys/setValues.
       let oldRows = []
       try {
         const findOldSql = `SELECT * FROM "${table}"${whereSql}`
         const findOldRes = await db.prepare(findOldSql).bind(...whereParams).all()
         oldRows = findOldRes?.results || []
       } catch {}
+
+      // Legacy technician registry: a non-admin client writes back the
+      // PII-redacted Comment it read. Merge stored PII for retained technicians.
+      if (
+        auth?.role !== 'admin' &&
+        normTable === 'workorders' &&
+        Object.prototype.hasOwnProperty.call(updateData, 'Comment')
+      ) {
+        const sysRow = oldRows.find((r) => resolveWorkOrderRowId(r) === SYS_TECHNICIANS_WO_ID)
+        const storedComment = getFieldCaseInsensitive(sysRow, 'Comment')
+        if (storedComment.has) {
+          const mergedComment = mergeTechnicianPiiValue(updateData.Comment, storedComment.value)
+          if (isEmptyRegistryWrite(mergedComment)) {
+            return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
+          }
+          updateData.Comment = mergedComment
+        }
+      }
+
+      const keys = Object.keys(updateData)
+      if (keys.length === 0) {
+        return jr({ data: null, error: 'No data to update' }, 400)
+      }
+      keys.forEach((k) => assertIdent(k, 'column name'))
 
       const setClauses = keys.map((k) => `"${k}" = ?`).join(', ') + (bumpTokenVersion ? ', "token_version" = COALESCE("token_version", 0) + 1' : '')
       const setValues = keys.map((k) => serialize(updateData[k]))
