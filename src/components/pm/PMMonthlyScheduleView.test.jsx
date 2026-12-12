@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PMMonthlyScheduleView, {
   getMonthlyWorkingDays,
   buildThreeDayBlocks,
@@ -1626,5 +1626,51 @@ describe('Explicit Save Plan preserves concurrent live items (no last-writer-win
     const payload = JSON.parse(AppConfigAPI.updateCas.mock.calls[0][1].value)
     expect(payload.map((i) => i.id)).toEqual(['other-1', 'old'])
     expect(payload.find((i) => i.id === 'old').notes).toBe('edited-locally')
+  })
+})
+
+describe('Annual PM summary — prefetch the twelve month rows', () => {
+  const testMachines = [
+    { mc: 'DA-306M', ki: '66936', location: 'GK3', type: 'D' },
+  ]
+  const year = new Date().getFullYear()
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+  })
+
+  it('prefetches all twelve months for the annual summary without visiting them', async () => {
+    AppConfigAPI.list.mockResolvedValue([
+      {
+        id: 'cfg-jan',
+        key: `pm_monthly_schedule_${year}-01`,
+        value: JSON.stringify([{ id: 'jan-1' }, { id: 'jan-2' }]),
+        updated_at: 'J1',
+      },
+      {
+        id: 'cfg-feb',
+        key: `pm_monthly_schedule_${year}-02`,
+        value: JSON.stringify([{ id: 'feb-1' }]),
+        updated_at: 'F1',
+      },
+    ])
+
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+    fireEvent.click(screen.getByRole('button', { name: /สรุปภาพรวมทั้งปี/ }))
+
+    await waitFor(() => {
+      const janRow = screen.getByText('มกราคม').closest('tr')
+      // cells: [0] month number, [1] month name, [2] "แผนทั้งหมด (เครื่อง)"
+      expect(within(janRow).getAllByRole('cell')[2]).toHaveTextContent(/^2$/)
+    })
+
+    const febRow = screen.getByText('กุมภาพันธ์').closest('tr')
+    expect(within(febRow).getAllByRole('cell')[2]).toHaveTextContent(/^1$/)
+
+    // Restore so later tests do not inherit these config rows.
+    AppConfigAPI.list.mockResolvedValue([])
   })
 })

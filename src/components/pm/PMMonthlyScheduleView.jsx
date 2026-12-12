@@ -832,6 +832,45 @@ export default function PMMonthlyScheduleView({
     }
   }, [])
 
+  // Annual view only: fetch the config list once for the selected year and seed
+  // every month that was never loaded into state (new device / cleared cache).
+  // Missing keys only — the loaded/edited month is never overwritten. This is a
+  // read-only prefetch: no localStorage write, no machine resolution, no toast.
+  // It must not depend on allSchedules, otherwise every merge would re-fetch.
+  useEffect(() => {
+    if (viewMode !== 'annual') return undefined
+    let cancelled = false
+    ;(async () => {
+      try {
+        const list = await AppConfigAPI.list()
+        if (cancelled || !Array.isArray(list)) return
+        const prefix = `pm_monthly_schedule_${selectedYear}-`
+        const incoming = {}
+        for (const row of list) {
+          const key = row?.key
+          if (!key || !key.startsWith(prefix)) continue
+          try {
+            const parsed = JSON.parse(row.value)
+            if (Array.isArray(parsed)) incoming[key] = parsed
+          } catch {
+            // Malformed row: skip it, that month stays at its current value.
+          }
+        }
+        if (Object.keys(incoming).length === 0) return
+        setAllSchedules((prev) => {
+          const next = { ...prev }
+          for (const [key, items] of Object.entries(incoming)) {
+            if (!Object.hasOwn(next, key)) next[key] = items
+          }
+          return next
+        })
+      } catch {
+        // Read failure: keep the months already known, no user-facing error.
+      }
+    })()
+    return () => { cancelled = true }
+  }, [viewMode, selectedYear])
+
   // Raw and resolved current items for the selected month
   const rawCurrentItems = useMemo(() => {
     return allSchedules[configKey] || []
