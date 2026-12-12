@@ -33,6 +33,13 @@ function shouldFallbackSpareTableError(error) {
   return /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(msg)
 }
 
+function buildSpareRequestClaimConflictError() {
+  return Object.assign(
+    new Error('ใบเบิกนี้ถูกแก้ไขหรือลบโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง'),
+    { code: 'SPARE_REQUEST_CLAIM_CONFLICT' }
+  )
+}
+
 function isAuthOrPermError(err) {
   if (!err) return false
   if (err.status === 401 || err.status === 403) return true
@@ -2867,8 +2874,15 @@ export const SpareNeedleRequestAPI = {
     return norm
   },
   update: async (id, item) => {
-    const { expectedStatus, __expectedStatus, ...rest } = item || {}
+    const {
+      expectedStatus,
+      __expectedStatus,
+      expectedUpdatedAt,
+      __expectedUpdatedAt,
+      ...rest
+    } = item || {}
     const targetExpectedStatus = expectedStatus ?? __expectedStatus
+    const targetExpectedUpdatedAt = expectedUpdatedAt ?? __expectedUpdatedAt ?? null
     const updatedFields = {
       ...rest,
       updated_at: new Date().toISOString(),
@@ -2880,6 +2894,11 @@ export const SpareNeedleRequestAPI = {
     if (targetExpectedStatus) {
       query = query.eq('status', targetExpectedStatus)
     }
+    // Compare-and-set claim: the update only lands while the row still carries
+    // the version the caller read; without it a second tab would refund stock too.
+    if (targetExpectedUpdatedAt) {
+      query = query.eq('updated_at', targetExpectedUpdatedAt)
+    }
     const { data, error } = await query
       .select()
       .maybeSingle()
@@ -2890,6 +2909,7 @@ export const SpareNeedleRequestAPI = {
       throw new Error(error.message || 'อัปเดตคำขอเบิกเข็มไม่สำเร็จ')
     }
     if (!error && !data) {
+      if (targetExpectedUpdatedAt) throw buildSpareRequestClaimConflictError()
       throw new Error(
         targetExpectedStatus
           ? 'คำขอเบิกเข็มนี้ถูกดำเนินการไปแล้ว หรือสถานะเปลี่ยนไปแล้ว'
@@ -2904,6 +2924,9 @@ export const SpareNeedleRequestAPI = {
         if (targetExpectedStatus && String(r.status || '').toUpperCase() !== String(targetExpectedStatus).toUpperCase()) {
           throw new Error('คำขอเบิกเข็มนี้ถูกดำเนินการไปแล้ว หรือสถานะเปลี่ยนไปแล้ว')
         }
+        if (targetExpectedUpdatedAt && String(r.updated_at ?? '') !== String(targetExpectedUpdatedAt)) {
+          throw buildSpareRequestClaimConflictError()
+        }
         mergedRecord = normalizeSpareNeedleRequest({ ...r, ...updatedFields })
         return mergedRecord
       }
@@ -2915,7 +2938,7 @@ export const SpareNeedleRequestAPI = {
     await SpareNeedleRequestAPI.saveAll(updated)
     return mergedRecord
   },
-  getById: async (id) => {
+  getById: async (id, options = {}) => {
     try {
       const { data, error } = await db
         .from('spare_needle_requests')
@@ -2928,7 +2951,11 @@ export const SpareNeedleRequestAPI = {
           throw error
         }
       }
-      if (!error && data) return normalizeSpareNeedleRequest(data)
+      if (!error && data) {
+        const stored = data.updated_at ?? null
+        const record = normalizeSpareNeedleRequest(data)
+        return options.withMeta ? { record, storedUpdatedAt: stored } : record
+      }
     } catch (e) {
       const msg = String(e?.message || '')
       if (e?.status === 401 || e?.status === 403 || /unauthor|401|403/i.test(msg)) {
@@ -2936,8 +2963,24 @@ export const SpareNeedleRequestAPI = {
       }
     }
 
-    const list = await SpareNeedleRequestAPI.list()
-    return list.find((r) => r.id === id) || null
+    // Sys-config fallback: read the raw array so `storedUpdatedAt` is the value
+    // actually stored (null for legacy rows), never the timestamp normalize()
+    // fabricates on every read.
+    const fallbackList = await getSystemConfig('spare_needle_requests', {
+      legacyWorkOrderId: 'SYS_SPARE_NEEDLE_REQUESTS',
+      localCacheKey: 'txops_tbl_spare_needle_requests',
+      defaultValue: [],
+    })
+    const rows = Array.isArray(fallbackList) ? fallbackList : []
+    const rawRow = rows.find((r) => {
+      if (!r) return false
+      const rowId = r.id || r.request_no
+      return String(rowId ?? '') === String(id)
+    })
+    if (!rawRow) return null
+    const record = normalizeSpareNeedleRequest(rawRow)
+    if (options.withMeta) return { record, storedUpdatedAt: rawRow.updated_at ?? null }
+    return record
   },
   delete: async (id) => {
     const { error } = await db

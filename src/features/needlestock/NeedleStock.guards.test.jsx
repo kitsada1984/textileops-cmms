@@ -70,11 +70,13 @@ vi.mock('../../api/entities', async (importOriginal) => {
       ...orig.NeedleHistoryAPI,
       list: vi.fn(),
       create: vi.fn(async (payload) => payload),
+      deleteManyByIds: vi.fn(async () => ({ ok: true })),
     },
     SpareNeedleRequestAPI: {
       ...orig.SpareNeedleRequestAPI,
       list: vi.fn(async () => mocks.spareReqs),
       getById: vi.fn(),
+      update: vi.fn(),
       delete: vi.fn(async () => ({ ok: true })),
     },
   }
@@ -104,7 +106,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     fireEvent.click(confirmBtn)
 
     await waitFor(() => {
-      expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('req-del-1')
+      expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('req-del-1', { withMeta: true })
     })
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
     expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
@@ -182,7 +184,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
 
   it('rolls the refund back through the CAS when the request delete fails', async () => {
     SpareNeedleRequestAPI.getById.mockResolvedValue({ ...mocks.spareReqs[0] })
-    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
+    NeedleSetAPI.updateStockCas.mockResolvedValue({})
     SpareNeedleRequestAPI.delete.mockRejectedValueOnce(new Error('delete failed'))
 
     render(<NeedleStock />)
@@ -193,8 +195,8 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
 
     await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalled())
-    expect(casSpy).toHaveBeenCalledTimes(2)               // refund + rollback
-    expect(casSpy.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 60, nextQty: 50 }))
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenCalledTimes(2)               // refund + rollback
+    expect(NeedleSetAPI.updateStockCas.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 60, nextQty: 50 }))
   })
 
   it('OS-5: does NOT resurrect initialNeedleSetsData when NeedleSetAPI.list() and NeedleHistoryAPI.list() return empty in a fresh browser', async () => {
@@ -209,5 +211,122 @@ describe('NeedleStock concurrent deletion and void guards', () => {
 
     // Bundled initialNeedleSetsData starts with NS-0001 / DG-341M; list must remain empty instead of resurrecting samples
     expect(screen.queryByText('NS-0001')).not.toBeInTheDocument()
+  })
+})
+
+describe('NeedleStock spare-request atomic claim on delete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.liveLogs = [...mocks.initialLogs]
+    NeedleHistoryAPI.list.mockImplementation(async () => mocks.liveLogs)
+    SpareNeedleRequestAPI.getById.mockResolvedValue(null)
+    delete mocks.spareReqs[0].updated_at
+  })
+
+  const openDeleteConfirm = async () => {
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+    fireEvent.click(screen.getByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
+  }
+
+  it('claims the spare request with its live version before refunding stock', async () => {
+    mocks.spareReqs[0].updated_at = 'V1'
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], updated_at: 'V2' })
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+      'req-del-1',
+      expect.objectContaining({ expectedUpdatedAt: 'V1' })
+    )
+    const claimOrder = SpareNeedleRequestAPI.update.mock.invocationCallOrder[0]
+    const stockOrder = NeedleSetAPI.updateStockCas.mock.invocationCallOrder[0]
+    expect(claimOrder).toBeLessThan(stockOrder)
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedQty: 50, nextQty: 60 })
+    )
+  })
+
+  it('aborts without refunding when another tab already claimed the deletion', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockRejectedValueOnce(
+      Object.assign(new Error('ใบเบิกนี้ถูกแก้ไขหรือลบโดยผู้ใช้อื่น'), {
+        code: 'SPARE_REQUEST_CLAIM_CONFLICT',
+      })
+    )
+
+    await openDeleteConfirm()
+
+    await waitFor(() => {
+      expect(mocks.toast.warning).toHaveBeenCalledWith(
+        expect.stringContaining('กำลังถูกลบ'),
+        expect.any(String)
+      )
+    })
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+  })
+
+  it('writes the deterministic RETURN log after the refund and rolls the refund back when the log write fails', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], updated_at: 'V2' })
+    NeedleSetAPI.updateStockCas.mockResolvedValue({})
+    NeedleHistoryAPI.create.mockRejectedValueOnce(new Error('mirror down'))
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    const stockOrder = NeedleSetAPI.updateStockCas.mock.invocationCallOrder[0]
+    const logOrder = NeedleHistoryAPI.create.mock.invocationCallOrder[0]
+    expect(stockOrder).toBeLessThan(logOrder)
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2' })
+    )
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenCalledTimes(2)
+    expect(NeedleSetAPI.updateStockCas.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ expectedQty: 60, nextQty: 50 })
+    )
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+  })
+
+  it('skips the refund when the deterministic return log already exists', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], updated_at: 'V2' })
+    mocks.liveLogs = [
+      ...mocks.initialLogs,
+      {
+        id: 'LOG-RETURN-SPARE-req-del-1-s2',
+        actionType: 'RETURN_SPARE',
+        requestId: 'req-del-1',
+        setId: 's2',
+        quantity: 10,
+        qtyChange: '+10',
+        balanceAfter: 60,
+      },
+    ]
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
 })

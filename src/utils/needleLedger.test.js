@@ -19,6 +19,8 @@ import {
   isInSystemIssuedItem,
   getInSystemIssuedItems,
   doesLedgerLogBelongToSpareRequest,
+  buildSpareReturnLogId,
+  findSpareReturnLog,
 } from './needleLedger'
 
 describe('classifyNeedleAction', () => {
@@ -290,5 +292,27 @@ describe('QR spare needle ledger helpers', () => {
     expect(voidEntry.qtyChange).toBe(-40)
     expect(voidEntry.quantity).toBe(40)
     expect(voidEntry.dateAction).toBe('2026-12-03')
+  })
+
+  it('builds a deterministic return log id per request and set', () => {
+    expect(buildSpareReturnLogId({ id: 'req-1' }, 's2')).toBe('LOG-RETURN-SPARE-req-1-s2')
+    expect(buildSpareReturnLogId({ id: 'req-1' }, 's2')).toBe(buildSpareReturnLogId({ id: 'req-1' }, 's2'))
+    expect(buildSpareReturnLogId({ id: 'req-1' }, 's3')).toBe('LOG-RETURN-SPARE-req-1-s3')
+    expect(buildSpareReturnLogId({}, 's2')).toBe('')
+    expect(buildSpareReturnLogId({ id: 'req-1' }, '')).toBe('')
+  })
+
+  it('finds an existing return log by id or by request/set', () => {
+    const byId = { id: 'LOG-RETURN-SPARE-req-1-s2', actionType: 'RETURN_SPARE' }
+    expect(findSpareReturnLog([byId], { id: 'req-1' }, 's2')).toBe(byId)
+
+    const byKeys = { id: 'random-log-id', actionType: 'RETURN_SPARE', requestId: 'req-1', setId: 's2' }
+    expect(findSpareReturnLog([byKeys], { id: 'req-1' }, 's2')).toBe(byKeys)
+    expect(findSpareReturnLog([byKeys], { id: 'req-2' }, 's2')).toBeNull()
+    expect(findSpareReturnLog([byKeys], { id: 'req-1' }, 's3')).toBeNull()
+
+    const issueLog = { id: 'random-log-id', actionType: 'ISSUE_SPARE', requestId: 'req-1', setId: 's2' }
+    expect(findSpareReturnLog([issueLog], { id: 'req-1' }, 's2')).toBeNull()
+    expect(findSpareReturnLog([], { id: 'req-1' }, 's2')).toBeNull()
   })
 })

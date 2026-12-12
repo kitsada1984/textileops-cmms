@@ -34,6 +34,8 @@ import {
   doesLedgerLogBelongToSpareRequest,
   resolveSpareLedgerDisplayMeta,
   formatLocalDateYMD,
+  buildSpareReturnLogId,
+  findSpareReturnLog,
 } from '../../utils/needleLedger'
 import {
   NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI, normalizeNeedleLog
@@ -315,9 +317,12 @@ export default function NeedleStock() {
     const createdLogIds = []
     try {
       let req = initialReq
+      let storedUpdatedAt
       const fetchLiveReq = SpareNeedleRequestAPI?.getById || SpareNeedleRequestAPI?.get
       if (typeof fetchLiveReq === 'function') {
-        const liveReq = await fetchLiveReq(initialReq.id).catch(() => null)
+        const liveResult = await fetchLiveReq(initialReq.id, { withMeta: true }).catch(() => null)
+        const liveReq = liveResult?.record ?? liveResult
+        storedUpdatedAt = liveResult?.record ? liveResult.storedUpdatedAt : undefined
         if (!liveReq) {
           toast.warning('ไม่พบใบเบิกเข็ม', 'รายการนี้อาจถูกลบไปแล้ว')
           setDeleteConfirmModalOpen(false)
@@ -339,12 +344,43 @@ export default function NeedleStock() {
         return
       }
 
+      // Claim the request (CAS on its live updated_at) before any stock or log
+      // write. Without it, two tabs could both refund every issued set.
+      const claimVersion = storedUpdatedAt !== undefined ? storedUpdatedAt : req.updated_at
+      if (claimVersion) {
+        try {
+          const claimed = await SpareNeedleRequestAPI.update(req.id, { expectedUpdatedAt: claimVersion })
+          if (claimed) req = claimed
+        } catch (e) {
+          if (e?.code === 'SPARE_REQUEST_CLAIM_CONFLICT') {
+            toast.warning('ใบเบิกนี้กำลังถูกลบโดยผู้ใช้อื่น', 'กรุณารอสักครู่แล้วโหลดใหม่ก่อนลองอีกครั้ง')
+            setDeleteConfirmModalOpen(false)
+            setSelectedDeleteReq(null)
+            loadData(true)
+            return
+          }
+          throw e
+        }
+      } else {
+        // Legacy row with no stored version: keep the live-read guard instead of
+        // fabricating a version normalize() invented locally.
+        console.warn('SpareNeedleRequest: stored updated_at is empty; skipping the atomic claim on delete', { id: req.id })
+      }
+
       let returnedCount = 0
       const missingSets = []
 
       // 1. Return issued stock & create RETURN_SPARE logs FIRST so a refund failure
       // cannot leave SpareNeedleRequest permanently deleted.
       if (inSystemItems.length > 0) {
+        let liveLogs = historyLogs
+        try {
+          const fetchedLogs = await NeedleHistoryAPI.list()
+          if (Array.isArray(fetchedLogs)) liveLogs = fetchedLogs
+        } catch (e) {
+          console.warn('NeedleHistoryAPI.list failed during spare-request delete; using loaded logs:', e)
+        }
+
         const groupedBySetId = new Map()
         for (const item of inSystemItems) {
           if (!isInSystemIssuedItem(item) || !item.setId) continue
@@ -354,6 +390,12 @@ export default function NeedleStock() {
         }
 
         for (const [targetSetId, totalReturnQty] of groupedBySetId.entries()) {
+          // A RETURN_SPARE log is only written after its refund CAS succeeded, so
+          // its existence proves a previous attempt (crash/retry) already refunded
+          // this set — skip the refund instead of double-adding stock.
+          const existingReturn = findSpareReturnLog(liveLogs, req, targetSetId)
+          if (existingReturn) continue
+
           let setRecord = undefined
           try { setRecord = await NeedleSetAPI.getById(targetSetId) } catch {}
           if (setRecord === undefined) {
@@ -383,8 +425,18 @@ export default function NeedleStock() {
           })
           setRollbacks.push({ id: setTargetId, prev: setRecord, applied: newBal })
 
+          // Deterministic id: a retry can find this row and skip the refund above.
+          let returnLogId = buildSpareReturnLogId(req, targetSetId)
+          if (!returnLogId) {
+            console.warn('SpareNeedleRequest: cannot build a deterministic RETURN_SPARE log id', {
+              id: req.id,
+              setId: targetSetId,
+            })
+            returnLogId = `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+          }
+
           const createdLog = await NeedleHistoryAPI.create({
-            id: `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            id: returnLogId,
             setId: targetSetId,
             actionType: 'RETURN_SPARE',
             oldGrade: setRecord.grade,

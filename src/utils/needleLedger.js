@@ -137,6 +137,42 @@ export function doesLedgerLogBelongToSpareRequest(log = {}, req = {}) {
 }
 
 /**
+ * Deterministic ledger id for the stock refund written when a spare-needle
+ * request is deleted. One request can refund several sets, so the set id is
+ * part of the key; a retry after a crash can find the log and skip the refund.
+ */
+export function buildSpareReturnLogId(req = {}, setId = '') {
+  const reqKey = String(req?.id || req?.request_no || '').trim()
+  const setKey = String(setId || '').trim()
+  if (!reqKey || !setKey) return ''
+  return `LOG-RETURN-SPARE-${reqKey}-${setKey}`
+}
+
+/**
+ * Finds the RETURN_SPARE log a previous delete attempt already wrote for this
+ * request+set, by its deterministic id first, then by requestId/setId.
+ */
+export function findSpareReturnLog(logs = [], req = {}, setId = '') {
+  const list = Array.isArray(logs) ? logs : []
+  const targetId = buildSpareReturnLogId(req, setId)
+  if (targetId) {
+    const byId = list.find((log) => String(log?.id || log?.logId || '') === targetId)
+    if (byId) return byId
+  }
+
+  const reqKey = String(req?.id || req?.request_no || '').trim()
+  const setKey = String(setId || '').trim()
+  if (!reqKey || !setKey) return null
+  return list.find((log) => {
+    const act = String(log?.actionType || log?.Action_Type || '')
+    if (act !== 'RETURN_SPARE') return false
+    const logReqId = String(log?.requestId || log?.Request_ID || log?.request_id || '').trim()
+    const logSetId = String(log?.setId || log?.Set_ID || log?.set_id || '').trim()
+    return logReqId === reqKey && logSetId === setKey
+  }) || null
+}
+
+/**
  * Parses tracksRequested from either an object or a serialized JSON string.
  */
 export function parseTracksRequestedValue(raw) {
