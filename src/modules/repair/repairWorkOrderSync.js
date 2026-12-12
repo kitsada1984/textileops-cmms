@@ -84,6 +84,32 @@ export function buildRepairWorkOrderPayload({
   return payload
 }
 
+/**
+ * Normalizes a decoded work-order log list into an array.
+ *
+ * `WorkOrderAPI.get()` decodes a plain-text `<!--DAILY_LOGS:…-->` comment into
+ * `DailyLogs` as a JSON **string** (see `decodeWorkOrderFromDb`), while live
+ * rows/adapters may already expose an array. Builders that only accepted
+ * `Array.isArray` silently dropped the decoded string and rebuilt `Comment`
+ * without it, erasing the logs. Anything that is not an array or a JSON array
+ * string yields `null` so each caller can pick its own empty fallback.
+ *
+ * @param {unknown} value Array, JSON array string, or anything else
+ * @returns {Array|null}
+ */
+export function parseLogsArray(value) {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('[')) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 /** Hours between two ISO timestamps, rounded to 2 decimals (min 0.25), or 0 for missing/invalid input. */
 export function durationHoursBetween(startIso, endIso) {
   if (!startIso || !endIso) return 0

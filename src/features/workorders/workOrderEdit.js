@@ -924,7 +924,14 @@ export async function saveEditJob({
       !sameInstant(snapshotEnd, payloadEnd)
     if (isCompleted && (!wasCompleted || datesChanged)) {
       const startValue = resolveWorkOrderStartValue(payload)
-      const endValue = payload.EndTimestamp || payload.DateEnd
+      // Mirror the snapshot comparison: a payload whose EndTimestamp/DateEnd is
+      // absent or unparseable must still be checked via its EndDate/EndTime
+      // inputs instead of silently skipping the guard.
+      const payloadEndRaw = payload.EndTimestamp || payload.DateEnd
+      const payloadEndFromInputs = combineDateTimeInput(payload.EndDate, payload.EndTime)
+      const endValue = Number.isFinite(Date.parse(payloadEndRaw))
+        ? payloadEndRaw
+        : (payloadEndFromInputs || payloadEndRaw)
       if (shouldRejectEndBeforeStart(startValue, endValue)) {
         toast.error('เวลาจบงานไม่ถูกต้อง', 'เวลาจบงานต้องไม่ก่อนเวลาเริ่มงานเกิน 1 นาที กรุณาตรวจสอบอีกครั้ง')
         return

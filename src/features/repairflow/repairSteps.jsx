@@ -20,6 +20,7 @@ import {
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
+  parseLogsArray,
   parseStatusHistory,
 } from '../../modules/repair'
 import {
@@ -1210,10 +1211,18 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           if (liveWo && typeof liveWo.Comment === 'string' && liveWo.Comment.trim().startsWith('{')) {
             try { existingCommentMeta = JSON.parse(liveWo.Comment) || {} } catch {}
           }
+          // `get()` decodes tag-encoded daily logs into a JSON string; accept
+          // both shapes so a legacy repair-linked WO keeps its live logs.
+          const liveDailyLogs = Array.isArray(existingCommentMeta.daily_logs)
+            ? existingCommentMeta.daily_logs
+            : parseLogsArray(liveWo?.DailyLogs ?? liveWo?.daily_logs)
+          const liveInterruptions = Array.isArray(existingCommentMeta.interruption_logs)
+            ? existingCommentMeta.interruption_logs
+            : parseLogsArray(liveWo?.Interruption_Logs ?? liveWo?.interruption_logs)
           const mergedInterruptions =
             closedInterruptions.length > 0
               ? closedInterruptions
-              : (Array.isArray(existingCommentMeta.interruption_logs) ? existingCommentMeta.interruption_logs : [])
+              : (Array.isArray(liveInterruptions) ? liveInterruptions : [])
           return buildRepairWorkOrderPayload({
             woId: liveWo?.WO_ID || matchedWo?.WO_ID || woId,
             record: {
@@ -1230,8 +1239,8 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
             detail: details.trim(),
             woStatus: closingStatus,
             extraComment: {
-              ...(Array.isArray(liveWo?.DailyLogs) ? { daily_logs: liveWo.DailyLogs } : {}),
-              ...(Array.isArray(liveWo?.Interruption_Logs) ? { interruption_logs: liveWo.Interruption_Logs } : {}),
+              ...(Array.isArray(liveDailyLogs) ? { daily_logs: liveDailyLogs } : {}),
+              ...(Array.isArray(liveInterruptions) ? { interruption_logs: liveInterruptions } : {}),
               ...existingCommentMeta,
               gross_duration_hours: grossHours,
               sunday_duration_hours: submitDuration.sundayHoursDecimal,

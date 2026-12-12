@@ -170,6 +170,7 @@ export async function deleteTech({
     const isEmptyRegistryWrite = /ทะเบียนช่างว่างเปล่า/.test(String(e?.message || ''))
     if (isEmptyRegistryWrite) {
       toast.error('ต้องเก็บช่างอย่างน้อย 1 คน', 'เฉพาะ Admin เท่านั้นที่ล้างทะเบียนช่างทั้งหมดได้')
+      await reloadFn?.()
       return
     }
     toast.error('ไม่สามารถลบข้อมูลช่างได้', e.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')

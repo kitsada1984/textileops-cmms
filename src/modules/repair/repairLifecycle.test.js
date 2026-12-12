@@ -657,6 +657,49 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(api.update).not.toHaveBeenCalled()
     })
 
+    it('keeps decoded DailyLogs JSON strings and live interruption logs on a legacy WO', async () => {
+      const existingWo = {
+        id: 'wo-legacy',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: 'งานซ่อมเดิม',
+      }
+      // `get()` decodes a tag-encoded daily log into a JSON string and returns
+      // interruption logs as an array; the JSON comment meta has no keys.
+      const liveWo = {
+        ...existingWo,
+        updated_at: 'U2',
+        DailyLogs: JSON.stringify([{ id: 'D-LEGACY' }]),
+        Interruption_Logs: [{ id: 'I-LEGACY' }],
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue(liveWo),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      const meta = JSON.parse(api.updateCas.mock.calls[0][1].Comment)
+      expect(meta.daily_logs).toEqual([{ id: 'D-LEGACY' }])
+      expect(meta.interruption_logs).toEqual([{ id: 'I-LEGACY' }])
+    })
+
     it('syncRepairWorkOrderRecord retries once from a fresh live row on a sync conflict', async () => {
       const existingWo = {
         id: 'wo-501',
@@ -999,7 +1042,10 @@ describe('updateRepairRequest optimistic concurrency (expectedUpdatedAt)', () =>
 
     await expect(
       updateRepairRequest(802, { status: 'IN_PROGRESS' }, { expectedStatus: 'APPROVED' })
-    ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
+    ).rejects.toMatchObject({
+      code: 'RECORD_CONFLICT',
+      message: 'ใบแจ้งซ่อมนี้ถูกแก้ไขหรือลบโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง',
+    })
     expect(mockStatusEq).toHaveBeenCalledWith('status', 'APPROVED')
   })
 

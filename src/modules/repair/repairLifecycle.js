@@ -11,7 +11,7 @@ import { db } from '../../api/dbClient'
 import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { normalizeRepairRecord, encodeRepairProblemDescription } from './repairNormalizer'
-import { buildRepairWorkOrderPayload, durationHoursBetween, writeSyncedWorkOrder } from './repairWorkOrderSync'
+import { buildRepairWorkOrderPayload, durationHoursBetween, parseLogsArray, writeSyncedWorkOrder } from './repairWorkOrderSync'
 import { isFinishedStatusValue, parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
 import { isMissingRowError } from '../../utils/inventory'
 import {
@@ -565,12 +565,10 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const mergedHistory = repairHistory.length >= woHistory.length ? repairHistory : woHistory
   const liveDailyLogs = Array.isArray(existingMeta?.daily_logs)
     ? existingMeta.daily_logs
-    : (Array.isArray(existingWo?.DailyLogs)
-        ? existingWo.DailyLogs
-        : (Array.isArray(existingWo?.daily_logs) ? existingWo.daily_logs : null))
+    : parseLogsArray(existingWo?.DailyLogs ?? existingWo?.daily_logs)
   const liveInterruptions = Array.isArray(existingMeta?.interruption_logs)
     ? existingMeta.interruption_logs
-    : (Array.isArray(existingWo?.Interruption_Logs) ? existingWo.Interruption_Logs : null)
+    : parseLogsArray(existingWo?.Interruption_Logs ?? existingWo?.interruption_logs)
   const clonedExistingMeta = existingMeta && typeof existingMeta === 'object' ? { ...existingMeta } : {}
   if (!isClosed) {
     delete clonedExistingMeta.net_working_hours

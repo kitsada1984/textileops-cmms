@@ -162,6 +162,7 @@ describe('workOrderTechHandlers behavior', () => {
     const body = t.error.mock.calls[0][1]
     expect(body).not.toContain('ทะเบียนช่างว่างเปล่า')
     expect(d.setTechnicians).not.toHaveBeenCalled()
+    expect(d.reloadFn).toHaveBeenCalledTimes(1)
   })
 
   it('saveTech/deleteTech: warn (without failing the save) when the notification roster mirror is rejected', async () => {

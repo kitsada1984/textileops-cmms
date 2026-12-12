@@ -18,6 +18,7 @@ export {
 export {
   buildRepairWorkOrderPayload,
   durationHoursBetween,
+  parseLogsArray,
   writeSyncedWorkOrder,
   WORKORDER_COLUMNS,
 } from './repairWorkOrderSync'

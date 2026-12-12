@@ -331,4 +331,54 @@ describe('StepComplete characterization', () => {
     expect(WorkOrderAPI.update).not.toHaveBeenCalled()
     expect(onUpdated).toHaveBeenCalled()
   })
+
+  it('preserves decoded daily/interruption logs on a legacy work order without JSON comment meta', async () => {
+    const listRow = {
+      id: 'wo-legacy',
+      WO_ID: 'WO-RR-LEGACY',
+      JobType: 'REPAIR',
+      updated_at: 'U1',
+      Comment: 'งานซ่อมเดิม',
+    }
+    // `get()` decodes the tag-encoded daily log into a JSON string and returns
+    // interruption logs as an array; the comment itself carries no JSON meta.
+    const liveRow = {
+      ...listRow,
+      updated_at: 'U2',
+      DailyLogs: JSON.stringify([{ id: 'D-LEGACY' }]),
+      Interruption_Logs: [{ id: 'I-LEGACY' }],
+    }
+    WorkOrderAPI.list.mockResolvedValue([listRow])
+    WorkOrderAPI.get.mockResolvedValue(liveRow)
+    WorkOrderAPI.update.mockClear()
+    WorkOrderAPI.updateCas.mockClear()
+    WorkOrderAPI.updateCas.mockResolvedValue({ ...liveRow, updated_at: 'U3' })
+    const onUpdated = vi.fn()
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-legacy',
+          request_no: 'RR-LEGACY',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+        }}
+        onUpdated={onUpdated}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'เปลี่ยนสายพานสำเร็จ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(WorkOrderAPI.updateCas).toHaveBeenCalledWith('wo-legacy', expect.any(Object), { expectedUpdatedAt: 'U2' })
+    })
+    const patch = WorkOrderAPI.updateCas.mock.calls[0][1]
+    const meta = JSON.parse(patch.Comment)
+    expect(meta.daily_logs).toEqual([{ id: 'D-LEGACY' }])
+    expect(meta.interruption_logs).toEqual([{ id: 'I-LEGACY' }])
+    expect(onUpdated).toHaveBeenCalled()
+  })
 })

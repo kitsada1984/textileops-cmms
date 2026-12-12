@@ -100,5 +100,5 @@ export function computeCompleteDuration(compJob, compEndDate, compEndTime) {
 // end-before-start completion guard.
 export function resolveWorkOrderStartValue(job) {
   if (!job) return null
-  return job.StartTimestamp || job.DateStart || (job.StartDate && job.StartTime ? (job.StartTime.includes('T') ? job.StartTime : `${job.StartDate}T${job.StartTime}`) : null) || job.created_at
+  return job.StartTimestamp || job.DateStart || (job.StartDate && job.StartTime ? (String(job.StartTime).includes('T') ? job.StartTime : `${job.StartDate}T${job.StartTime}`) : null) || job.created_at
 }
