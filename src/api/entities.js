@@ -224,6 +224,7 @@ const WORK_ORDER_UI_ONLY_FIELDS = new Set([
   '_rawRepairCommentMeta',
   '_originalComment',
   '_prevStatus',
+  'statusTouched',
   '_appliedItemsMeta',
 ])
 

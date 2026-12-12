@@ -806,8 +806,11 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
  *
  * `statusTouched` (UI-only, set by the status dropdown) is authoritative when
  * present: the auto IN_PROGRESS <-> WAITING_TECH flip from editing technicians
- * must not count as a deliberate status change. Legacy snapshots without the
- * flag keep the old `payload.Status !== _prevStatus` heuristic.
+ * must not count as a deliberate status change. On such an auto flip the live
+ * status timeline is adopted verbatim (the synthesized open segment is dropped),
+ * while a normal non-status edit still merges in segments the live row lost.
+ * Legacy snapshots without the flag keep the old
+ * `payload.Status !== _prevStatus` heuristic.
  * Completion keys are copied only when the payload
  * still carries the snapshot value, so a user-edited value always wins.
  * `Technicians` and the comment text are never taken from the live row. A live
@@ -824,11 +827,23 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
     : (snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus)
   if (statusEdited) return payload
 
+  // Auto technician flip: `statusTouched` is explicitly false but the derived
+  // status moved (IN_PROGRESS <-> WAITING_TECH). The user never edited the
+  // status, so the live timeline is authoritative and the payload's synthesized
+  // current-status segment must not be appended — an open segment after a
+  // concurrent COMPLETED (or a paused live row) would skew the duration buckets.
+  const autoTechFlip =
+    hasStatusTouched &&
+    snapshotJob.statusTouched === false &&
+    payload.Status !== snapshotJob._prevStatus
+
   const merged = { ...payload }
   if (liveJob.Status !== undefined) merged.Status = liveJob.Status
   // `parseStatusHistory(liveJob)` also covers a repair-linked row whose history
   // only exists inside the JSON Comment (or a raw JSON-string StatusHistory).
-  merged.StatusHistory = mergeStatusHistory(parseStatusHistory(liveJob), payload.StatusHistory)
+  merged.StatusHistory = autoTechFlip
+    ? parseStatusHistory(liveJob).map((entry) => ({ ...entry }))
+    : mergeStatusHistory(parseStatusHistory(liveJob), payload.StatusHistory)
 
   for (const key of COMPLETION_SNAPSHOT_KEYS) {
     // `undefined !== ''`: a field the snapshot did not have is not overridden,

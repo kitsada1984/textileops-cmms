@@ -1365,6 +1365,31 @@ describe('workOrderEdit CAS save paths', () => {
     const autoFlip = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: false }, live)
     expect(autoFlip.Status).toBe('COMPLETED')
     expect(autoFlip.CompletedBy).toBe('admin')
+    // The live timeline survives verbatim: the synthesized open WAITING_TECH
+    // segment must not be appended to a finished row.
+    expect(autoFlip.StatusHistory).toEqual(live.StatusHistory)
+
+    // Symmetric case: adding technicians on a WAITING_TECH snapshot auto-flips
+    // to IN_PROGRESS; the live WAITING_TECH timeline still survives verbatim.
+    const waitPayload = {
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      StatusHistory: [
+        { status: 'WAITING_TECH', start_at: 'T1', end_at: null },
+        { status: 'IN_PROGRESS', start_at: 'T2', end_at: null },
+      ],
+    }
+    const waitLive = {
+      Status: 'WAITING_TECH',
+      StatusHistory: [{ status: 'WAITING_TECH', start_at: 'T1', end_at: null }],
+    }
+    const symmetric = mergeLiveStatusFields(
+      waitPayload,
+      { _prevStatus: 'WAITING_TECH', statusTouched: false },
+      waitLive
+    )
+    expect(symmetric.Status).toBe('WAITING_TECH')
+    expect(symmetric.StatusHistory).toEqual(waitLive.StatusHistory)
 
     // The user picked WAITING_TECH explicitly: the payload wins as today.
     const explicit = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: true }, live)
@@ -1420,6 +1445,11 @@ describe('workOrderEdit CAS save paths', () => {
       // The technician edit still wins over the live row.
       Technicians: '',
     })
+    // The live timeline survives verbatim: no synthesized WAITING_TECH segment
+    // is appended after the concurrent COMPLETED.
+    expect(saved.StatusHistory).toEqual(liveJob.StatusHistory)
+    // `statusTouched` is UI-only and must never reach the saved payload.
+    expect(saved.statusTouched).toBeUndefined()
     expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
   })
 })
