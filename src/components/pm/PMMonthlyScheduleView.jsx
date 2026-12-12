@@ -72,7 +72,7 @@ import {
   dispatchScheduleUpdated,
   scheduleSyncQueue,
   saveScheduleItems,
-  createScheduleConflictError,
+  createScheduleReadFailedError,
   mergeExplicitScheduleSave,
 } from './monthlyScheduleSync'
 import {
@@ -343,7 +343,6 @@ export function syncWorkOrdersToMonthlyPlan(
 
 async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems }) {
   if (!targets || targets.length === 0) return null
-  const allWos = await loadWos()
   let firstUpdated = null
   for (const { targetYear, targetMonth, configKey } of targets) {
     const updatedItems = await scheduleSyncQueue(configKey, async () => {
@@ -351,13 +350,20 @@ async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems
       // base, so re-load and re-apply this work order's progress on top of it
       // instead of overwriting what they just completed.
       for (let attempt = 0; attempt < 2; attempt += 1) {
+        // Load the WO list inside the attempt loop: a conflict retry must
+        // recompute from current work-order statuses, otherwise a completion
+        // another device just wrote would be downgraded by the retried payload.
+        const allWos = await loadWos()
         const { items: currentItems, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
+        // A snapshot whose version could not be read cannot produce a guarded
+        // write. Re-load once; a second failure is a read/connectivity failure,
+        // not a conflict with another user's edit.
+        if (readFailed) {
+          if (attempt === 0) continue
+          throw createScheduleReadFailedError()
+        }
         const computed = computeUpdatedItems(currentItems, allWos, targetYear, targetMonth)
         try {
-          // A snapshot whose version could not be read cannot produce a
-          // guarded write; conflict now so the retry below re-loads instead
-          // of letting persist skip the compare-and-set blind.
-          if (readFailed) throw createScheduleConflictError()
           await persistScheduleItems(configKey, computed, { expectedUpdatedAt: updatedAt })
           dispatchScheduleUpdated(configKey, targetYear, targetMonth, computed)
           return computed

@@ -243,6 +243,75 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     expect(retriedPayload.find((i) => i.mc === 'DA-306M').status).toBe('COMPLETED')
   })
 
+  it('refetches work orders on the conflict retry so a concurrent completion is not downgraded', async () => {
+    const machines = [{ NewMC: 'DA-306M', Serial_OLD: '66936', Location: 'GK3', Type: 'D' }]
+    const woA = {
+      Job_ID: 'WO-A', JobType: 'PM', MC: 'DA-306M', KI: '66936',
+      StartDate: '2026-11-02', EndDate: '2026-11-02', Status: 'COMPLETED',
+    }
+    const woBInProgress = {
+      Job_ID: 'WO-B', JobType: 'PM', MC: 'OTHER-1', KI: '11111',
+      StartDate: '2026-11-05', EndDate: '2026-11-06', Status: 'IN_PROGRESS',
+    }
+    const woBCompleted = { ...woBInProgress, Status: 'COMPLETED' }
+    // This device's month already links the other machine's block to WO-B.
+    const seededItems = [{
+      id: 'nov-b', mc: 'OTHER-1', ki: '11111',
+      plannedStartDate: '2026-11-05', plannedEndDate: '2026-11-06',
+      status: 'SCHEDULED', workOrderId: 'WO-B',
+    }]
+    localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify(seededItems))
+
+    let woListCalls = 0
+    const woListSpy = vi.spyOn(WorkOrderAPI, 'list').mockImplementation(async () => {
+      woListCalls += 1
+      // The other device completes WO-B after this device's first read.
+      return woListCalls === 1 ? [woA, woBInProgress] : [woA, woBCompleted]
+    })
+
+    vi.spyOn(AppConfigAPI, 'list').mockImplementation(async () => {
+      return [{
+        id: 'cfg-1',
+        key: 'pm_monthly_schedule_2026-11',
+        value: JSON.stringify(seededItems),
+        updated_at: 'U1',
+      }]
+    })
+    const casSpy = vi
+      .spyOn(AppConfigAPI, 'updateCas')
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' }))
+      .mockResolvedValue({})
+
+    await syncPMWorkOrderToMonthlySchedule(woA, machines)
+
+    expect(woListSpy).toHaveBeenCalledTimes(2)
+    expect(casSpy).toHaveBeenCalledTimes(2)
+    const firstPayload = JSON.parse(casSpy.mock.calls[0][1].value)
+    const retriedPayload = JSON.parse(casSpy.mock.calls[1][1].value)
+    expect(firstPayload.find((i) => i.workOrderId === 'WO-B').status).toBe('IN_PROGRESS')
+    // The retry must reflect WO-B's current status instead of the stale read.
+    expect(retriedPayload.find((i) => i.workOrderId === 'WO-B').status).toBe('COMPLETED')
+  })
+
+  it('reports an unreadable month snapshot as a read failure, not a cross-device conflict', async () => {
+    const configKey = 'pm_monthly_schedule_2026-11'
+    localStorage.setItem(configKey, JSON.stringify([{ id: 'old' }]))
+    vi.spyOn(AppConfigAPI, 'list').mockRejectedValue(new Error('network down'))
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas')
+
+    const savePromise = saveScheduleItems({
+      configKey,
+      mutate: (items) => [...items, { id: 'local-1' }],
+    })
+
+    await expect(savePromise).rejects.toMatchObject({ code: 'PM_SCHEDULE_READ_FAILED' })
+    const err = await savePromise.catch((e) => e)
+    expect(err.message).toContain('อ่าน')
+    expect(err.message).not.toContain('ถูกแก้ไขโดยผู้ใช้อื่น')
+    expect(casSpy).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem(configKey))).toEqual([{ id: 'old' }])
+  })
+
   it('reports a failed snapshot read instead of pretending the month had no version', async () => {
     vi.spyOn(AppConfigAPI, 'list').mockRejectedValueOnce(new Error('network down'))
     localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify([{ id: 'nov-a' }]))
@@ -360,9 +429,14 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     vi.spyOn(AppConfigAPI, 'list').mockRejectedValue(new Error('network down'))
     const casSpy = vi.spyOn(AppConfigAPI, 'updateCas')
 
-    await expect(
-      saveScheduleItems({ configKey: key, mutate: (items) => [...items, { id: 'local-1' }] })
-    ).rejects.toMatchObject({ code: 'PM_SCHEDULE_CONFLICT' })
+    const savePromise = saveScheduleItems({ configKey: key, mutate: (items) => [...items, { id: 'local-1' }] })
+
+    // An unreadable month is a read/connectivity failure, not "another user
+    // edited the month".
+    await expect(savePromise).rejects.toMatchObject({ code: 'PM_SCHEDULE_READ_FAILED' })
+    const err = await savePromise.catch((e) => e)
+    expect(err.message).toContain('อ่าน')
+    expect(err.message).not.toContain('ถูกแก้ไขโดยผู้ใช้อื่น')
 
     expect(casSpy).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem(key))).toEqual([{ id: 'old' }])

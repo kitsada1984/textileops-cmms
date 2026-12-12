@@ -74,6 +74,13 @@ export function createScheduleConflictError() {
   )
 }
 
+export function createScheduleReadFailedError() {
+  return Object.assign(
+    new Error('อ่านข้อมูลแผน PM จากเซิร์ฟเวอร์ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่'),
+    { code: 'PM_SCHEDULE_READ_FAILED' }
+  )
+}
+
 /**
  * An explicit "Save Plan" writes the rows the user is looking at, but the month
  * may have gained items from another device since this page loaded. Rebuild the
@@ -265,9 +272,10 @@ export async function saveScheduleItems({ configKey, mutate, attempts = 2 }) {
       }
       if (readFailed) {
         // Without a readable version there is no guarded write to attempt;
-        // re-load once instead of skipping the compare-and-set blind.
+        // re-load once instead of skipping the compare-and-set blind. A second
+        // failure is a read/connectivity failure, not "another user edited".
         if (attempt < attempts - 1) continue
-        throw createScheduleConflictError()
+        throw createScheduleReadFailedError()
       }
       try {
         await persistScheduleItems(configKey, nextItems, { expectedUpdatedAt: updatedAt })
