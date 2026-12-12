@@ -8,6 +8,7 @@ import {
   syncEditStatusOnTechToggle,
   buildSourceWorkOrderReleasePayload,
   mergeLiveAppendOnlyCollections,
+  mergeLiveStatusFields,
   releaseSourceRepair,
   toTimeInputValue,
 } from './workOrderEdit'
@@ -1038,6 +1039,162 @@ describe('workOrderEdit CAS save paths', () => {
     expect(rollbackCall[2]).toMatchObject({ skipNotification: true, expectedUpdatedAt: 'R1' })
     expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
     warnSpy.mockRestore()
+  })
+
+  // B3: the modal payload is a full-row snapshot. When the user only touched a
+  // non-status field, a concurrent completion must survive the save.
+  it('saveEditJob: keeps the live completed status and completion meta when the user did not edit status', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-status', Job_ID: 'JOB-EDIT-STATUS', Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์', Technicians: 'ช่างA', updated_at: 'STALE',
+    }
+    // Another device completed the job while this modal stayed open.
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 12,
+      GrossDurationHours: 13,
+      LostDurationHours: 1,
+      EndDate: '2026-12-11',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-11T10:00:00.000Z',
+      DateEnd: '2026-12-11T10:00:00.000Z',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved).toMatchObject({
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 12,
+      LostDurationHours: 1,
+      EndTimestamp: '2026-12-11T10:00:00.000Z',
+      EndDate: '2026-12-11',
+      // The user's own text edit still wins over the live row.
+      Comment: 'ซ่อมมอเตอร์',
+    })
+    expect(saved.StatusHistory[saved.StatusHistory.length - 1].status).toBe('COMPLETED')
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saveEditJob: a user status change still wins over the live status', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-status', Job_ID: 'JOB-EDIT-STATUS', Status: 'WAITING_PARTS', _prevStatus: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์', Technicians: 'ช่างA', updated_at: 'STALE',
+    }
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 12,
+      LostDurationHours: 1,
+      EndDate: '2026-12-11',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-11T10:00:00.000Z',
+      DateEnd: '2026-12-11T10:00:00.000Z',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('WAITING_PARTS')
+    expect(saved.StatusHistory[saved.StatusHistory.length - 1].status).toBe('WAITING_PARTS')
+  })
+
+  it('saveEditJob: a JSON-meta repair comment carries the live status history after a non-status edit', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-status-meta', Job_ID: 'JOB-EDIT-STATUS-META', Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS',
+      Comment: 'รายละเอียดเดิม', Technicians: 'ช่างA', updated_at: 'STALE',
+      _rawRepairCommentMeta: {
+        request_no: 'RR-1',
+        status_history: [{ status: 'IN_PROGRESS', start_at: 'S1', end_at: null }],
+      },
+    }
+    const liveJob = {
+      ...editJob,
+      updated_at: 'U1',
+      Status: 'COMPLETED',
+      Comment: JSON.stringify({
+        request_no: 'RR-1',
+        status_history: [
+          { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+          { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+        ],
+        _wo_meta: { completed_by: 'admin' },
+      }),
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    const parsed = JSON.parse(saved.Comment)
+    expect(parsed.status_history[parsed.status_history.length - 1].status).toBe('COMPLETED')
+    expect(saved.Status).toBe('COMPLETED')
+  })
+
+  it('mergeLiveStatusFields: is a no-op when the status was edited or the snapshot has no _prevStatus', () => {
+    const live = {
+      Status: 'COMPLETED',
+      CompletedBy: 'admin',
+      StatusHistory: [{ status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' }],
+    }
+    const payload = {
+      Status: 'IN_PROGRESS',
+      CompletedBy: '',
+      StatusHistory: [{ status: 'IN_PROGRESS', start_at: 'S1', end_at: null }],
+    }
+
+    // No `_prevStatus` on the snapshot: the legacy absolute path is untouched.
+    const noPrev = mergeLiveStatusFields(payload, {}, live)
+    expect(noPrev.Status).toBe('IN_PROGRESS')
+    expect(noPrev.StatusHistory).toEqual(payload.StatusHistory)
+    expect(noPrev.CompletedBy).toBe('')
+
+    // The user changed the status: the payload wins over the live row.
+    const edited = mergeLiveStatusFields(payload, { _prevStatus: 'WAITING_PARTS' }, live)
+    expect(edited.Status).toBe('IN_PROGRESS')
+    expect(edited.StatusHistory).toEqual(payload.StatusHistory)
+    expect(edited.CompletedBy).toBe('')
   })
 })
 

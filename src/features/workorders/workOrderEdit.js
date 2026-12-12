@@ -742,6 +742,112 @@ export function mergeLiveAppendOnlyCollections(payload, snapshotJob, liveJob) {
   return merged
 }
 
+// Completion output written to the row (and mirrored into `_wo_meta` by
+// encodeWorkOrderForDb). Copied back from the live row only when the modal did
+// not change them, so a concurrent completion is not silently undone.
+const COMPLETION_SNAPSHOT_KEYS = [
+  'CompletedBy',
+  'WorkingDurationText',
+  'WorkingHoursDecimal',
+  'Duration',
+  'GrossDurationHours',
+  'GrossDurationText',
+  'OffShiftDurationHours',
+  'OffShiftDurationText',
+  'SundayDurationHours',
+  'SundayDurationText',
+  'LostDurationHours',
+  'LostDurationText',
+  'EndDate',
+  'EndTime',
+  'EndTimestamp',
+  'DateEnd',
+  'CancellationReason',
+]
+
+// Identity of one timeline segment: the stable entry id when the row carries
+// one, else the canonical status plus the segment start.
+function statusHistorySignature(entry) {
+  const record = entry || {}
+  if (record.id !== undefined && record.id !== null && String(record.id).trim() !== '') {
+    return `id:${String(record.id).trim()}`
+  }
+  return `${canonicalizeTimelineStatus(record.status)}|${String(record.start_at ?? '')}`
+}
+
+// The live row is authoritative for the timeline when the user did not edit the
+// status. Start from the live history and only add snapshot segments the live
+// row lost entirely: a segment already present (or a status the live row
+// already carries) is never re-appended, because appending the payload's own
+// current-status segment after a concurrent COMPLETED would reopen a finished
+// timeline.
+function mergeStatusHistory(liveHistory, payloadHistory) {
+  const merged = parseStatusHistory(liveHistory).map((entry) => ({ ...entry }))
+  const seenSignatures = new Set(merged.map(statusHistorySignature))
+  const seenStatuses = new Set(merged.map((entry) => canonicalizeTimelineStatus(entry?.status)))
+  for (const entry of parseStatusHistory(payloadHistory)) {
+    const signature = statusHistorySignature(entry)
+    if (seenSignatures.has(signature)) continue
+    const canonical = canonicalizeTimelineStatus(entry?.status)
+    if (seenStatuses.has(canonical)) continue
+    seenSignatures.add(signature)
+    seenStatuses.add(canonical)
+    merged.push({ ...entry })
+  }
+  return merged
+}
+
+/**
+ * Keeps a concurrent completion (or cancellation) made while the edit modal was
+ * open from being reverted by a non-status edit. The payload is a full-row
+ * spread of the modal-open snapshot, so saving it as-is would restore the stale
+ * Status/StatusHistory/completion stamps and drop the live `_wo_meta`.
+ *
+ * The merge only runs when the user left the status selector alone
+ * (`payload.Status` still equals the snapshot's `_prevStatus`, which also covers
+ * the auto IN_PROGRESS <-> WAITING_TECH flip: that changes `payload.Status`, so
+ * the deliberate change wins). Completion keys are copied only when the payload
+ * still carries the snapshot value, so a user-edited value always wins.
+ * `Technicians` and the comment text are never taken from the live row.
+ */
+export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
+  if (!payload || !liveJob) return payload
+  // No live row was read: the payload already came from the only row we have.
+  if (liveJob === snapshotJob) return payload
+  const statusEdited =
+    snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus
+  if (statusEdited) return payload
+
+  const merged = { ...payload }
+  if (liveJob.Status !== undefined) merged.Status = liveJob.Status
+  // `parseStatusHistory(liveJob)` also covers a repair-linked row whose history
+  // only exists inside the JSON Comment (or a raw JSON-string StatusHistory).
+  merged.StatusHistory = mergeStatusHistory(parseStatusHistory(liveJob), payload.StatusHistory)
+
+  for (const key of COMPLETION_SNAPSHOT_KEYS) {
+    // `undefined !== ''`: a field the snapshot did not have is not overridden,
+    // which keeps the existing reopen path (REOPEN_CLEAR_FIELDS) intact.
+    if (payload[key] === snapshotJob?.[key] && liveJob[key] !== undefined) {
+      merged[key] = liveJob[key]
+    }
+  }
+
+  // Repair-linked rows keep their history inside the JSON Comment; rewrite only
+  // that key so the concurrent completion survives the decode/encode round trip.
+  if (typeof merged.Comment === 'string' && merged.Comment.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(merged.Comment.trim())
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.status_history !== undefined) {
+        merged.Comment = JSON.stringify({ ...parsed, status_history: merged.StatusHistory })
+      }
+    } catch {
+      // Preserve a malformed comment string untouched
+    }
+  }
+
+  return merged
+}
+
 // Was `const handleEditJob = async () => {...}` in the WorkOrders component.
 // Stateful submit moved verbatim; every closure variable is a deps field.
 export async function saveEditJob({
@@ -856,6 +962,12 @@ export async function saveEditJob({
         }
       }
     }
+    // Applied last: when the user left the status selector untouched, the live
+    // row's status/history/completion meta (and `_wo_meta`) win over the stale
+    // modal-open snapshot, so a concurrent completion is not reverted. A
+    // deliberate status change — including the auto IN_PROGRESS <-> WAITING_TECH
+    // flip from editing technicians — keeps the payload exactly as today.
+    payload = mergeLiveStatusFields(payload, editJob, liveJob)
     try {
       await saveJob(payload, { expectedUpdatedAt: liveVersion })
     } catch (err) {
