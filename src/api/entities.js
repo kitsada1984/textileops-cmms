@@ -1572,12 +1572,16 @@ export const NeedleSetAPI = {
       rethrowUnlessSchemaFallback(e, true)
     }
 
-    const list = await NeedleSetAPI.list()
-    const updated = [norm, ...list.filter((s) => s.id !== norm.id)]
-    await saveSystemConfig('needle_sets', updated, {
-      legacyWorkOrderId: 'SYS_NEEDLE_SETS',
-      localCacheKey: 'textileops_tbl_needle_sets',
-    })
+    try {
+      const list = await NeedleSetAPI.list()
+      const updated = [norm, ...list.filter((s) => s.id !== norm.id)]
+      await saveSystemConfig('needle_sets', updated, {
+        legacyWorkOrderId: 'SYS_NEEDLE_SETS',
+        localCacheKey: 'textileops_tbl_needle_sets',
+      })
+    } catch (mirrorErr) {
+      console.warn('[NeedleSetAPI] Legacy needle-set mirror failed; the table row is authoritative:', mirrorErr?.message || mirrorErr)
+    }
     return norm
   },
   update: async (id, item) => {
