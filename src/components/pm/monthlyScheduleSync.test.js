@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems, saveScheduleItems } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -302,6 +302,70 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     expect(casSpy).toHaveBeenCalledTimes(1)
     const written = JSON.parse(casSpy.mock.calls[0][1].value)
     expect(written.map((i) => i.id)).toContain('nov-b')
+  })
+
+  it('retries a UI schedule save once against the freshly loaded month', async () => {
+    const key = 'pm_monthly_schedule_2026-11'
+    const otherDeviceItems = [{ id: 'other-1', mc: 'OTHER-1', status: 'SCHEDULED' }]
+    let listCalls = 0
+    vi.spyOn(AppConfigAPI, 'list').mockImplementation(async () => {
+      listCalls += 1
+      // First snapshot: the version this device loaded. Everything after the
+      // other device's write must carry their items and their version.
+      const value = listCalls === 1 ? [] : otherDeviceItems
+      return [{
+        id: 'cfg-1',
+        key,
+        value: JSON.stringify(value),
+        updated_at: listCalls === 1 ? 'U1' : 'U2',
+      }]
+    })
+    const casSpy = vi
+      .spyOn(AppConfigAPI, 'updateCas')
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' }))
+      .mockResolvedValue({})
+
+    const saved = await saveScheduleItems({
+      configKey: key,
+      mutate: (items) => [...items, { id: 'local-1' }],
+    })
+
+    expect(casSpy).toHaveBeenCalledTimes(2)
+    expect(casSpy.mock.calls[0][2]).toEqual(expect.objectContaining({ expectedUpdatedAt: 'U1' }))
+    expect(casSpy.mock.calls[1][2]).toEqual(expect.objectContaining({ expectedUpdatedAt: 'U2' }))
+    const retriedPayload = JSON.parse(casSpy.mock.calls[1][1].value)
+    expect(retriedPayload.map((i) => i.id)).toContain('other-1')
+    expect(retriedPayload.map((i) => i.id)).toContain('local-1')
+    expect(saved.map((i) => i.id)).toEqual(['other-1', 'local-1'])
+  })
+
+  it('does not report success or touch localStorage when the cloud save fails', async () => {
+    const key = 'pm_monthly_schedule_2026-11'
+    localStorage.setItem(key, JSON.stringify([{ id: 'old' }]))
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
+      { id: 'cfg-1', key, value: JSON.stringify([{ id: 'old' }]), updated_at: 'U1' },
+    ])
+    vi.spyOn(AppConfigAPI, 'updateCas').mockRejectedValue(new Error('network down'))
+
+    await expect(
+      saveScheduleItems({ configKey: key, mutate: (items) => [...items, { id: 'local-1' }] })
+    ).rejects.toThrow('network down')
+
+    expect(JSON.parse(localStorage.getItem(key))).toEqual([{ id: 'old' }])
+  })
+
+  it('fails closed when the month version cannot be read', async () => {
+    const key = 'pm_monthly_schedule_2026-11'
+    localStorage.setItem(key, JSON.stringify([{ id: 'old' }]))
+    vi.spyOn(AppConfigAPI, 'list').mockRejectedValue(new Error('network down'))
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas')
+
+    await expect(
+      saveScheduleItems({ configKey: key, mutate: (items) => [...items, { id: 'local-1' }] })
+    ).rejects.toMatchObject({ code: 'PM_SCHEDULE_CONFLICT' })
+
+    expect(casSpy).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem(key))).toEqual([{ id: 'old' }])
   })
 
   it('rejects instead of reporting success when the cloud write fails for a non-conflict reason', async () => {

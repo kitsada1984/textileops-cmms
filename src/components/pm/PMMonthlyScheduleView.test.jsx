@@ -23,6 +23,7 @@ import PMMonthlyScheduleView, {
   THAI_MONTHS,
   SHORT_THAI_MONTHS,
 } from './PMMonthlyScheduleView'
+import { AppConfigAPI } from '../../api/entities'
 
 // Mock AppConfigAPI & WorkOrderAPI
 vi.mock('../../api/entities', () => ({
@@ -30,6 +31,7 @@ vi.mock('../../api/entities', () => ({
     list: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({ ok: true }),
     update: vi.fn().mockResolvedValue({ ok: true }),
+    updateCas: vi.fn().mockResolvedValue({ ok: true }),
   },
   WorkOrderAPI: {
     list: vi.fn().mockResolvedValue([]),
@@ -60,12 +62,18 @@ vi.mock('../../api/entities', () => ({
   isSystemWorkOrder: vi.fn().mockReturnValue(false),
 }))
 
-// Mock useToast
+// Mock useToast (hoisted spies so save-failure assertions can inspect them)
+const toastSpies = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+}))
+
 vi.mock('../ui/Toast', () => ({
   useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
+    success: toastSpies.success,
+    error: toastSpies.error,
+    info: toastSpies.info,
   }),
 }))
 
@@ -1477,5 +1485,69 @@ describe('PM Work Order Deletion Sync (removePMWorkOrderFromMonthlyPlan & remove
     // Clicking again collapses it
     fireEvent.click(toggleBtn)
     expect(screen.queryByTestId('pm-monthly-filter-box-content')).not.toBeInTheDocument()
+  })
+})
+
+describe('PM monthly schedule save failure — honest failure (versioned UI save)', () => {
+  const testMachines = [
+    { mc: 'DA-306M', ki: '66936', location: 'GK3', type: 'D' },
+    { mc: 'SC-368M', ki: '62407', location: 'GK1', type: 'S' },
+  ]
+
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const monthConfigKey = `pm_monthly_schedule_${year}-${month}`
+  const existingSchedule = [
+    {
+      id: 'PMSCH-01',
+      mc: 'DA-306M',
+      location: 'GK3',
+      plannedStartDate: `${year}-${month}-01`,
+      plannedEndDate: `${year}-${month}-03`,
+      status: 'SCHEDULED',
+    },
+  ]
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+    window.confirm = vi.fn().mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    // Restore the module-mock defaults so the rejected implementations cannot
+    // leak into the other describes in this file.
+    AppConfigAPI.list.mockReset().mockResolvedValue([])
+    AppConfigAPI.create.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.update.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.updateCas.mockReset().mockResolvedValue({ ok: true })
+  })
+
+  it('shows no success toast when the schedule save is rejected', async () => {
+    localStorage.setItem(monthConfigKey, JSON.stringify(existingSchedule))
+    AppConfigAPI.list.mockResolvedValue([
+      { id: 'cfg-1', key: monthConfigKey, value: JSON.stringify(existingSchedule), updated_at: 'U1' },
+    ])
+    AppConfigAPI.updateCas.mockRejectedValue(new Error('network down'))
+    AppConfigAPI.create.mockRejectedValue(new Error('network down'))
+
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /เพิ่มเครื่องในแผน/ }))
+    const mcInput = await screen.findByPlaceholderText('เช่น MC-01')
+    fireEvent.change(mcInput, { target: { value: 'SC-368M' } })
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/ }))
+
+    await waitFor(() => {
+      expect(toastSpies.error).toHaveBeenCalledWith('บันทึกไม่สำเร็จ', expect.any(String))
+    })
+    expect(toastSpies.success).not.toHaveBeenCalled()
+    expect(screen.queryByText(/บันทึก.*สำเร็จ|เพิ่ม.*สำเร็จ/)).not.toBeInTheDocument()
+
+    const saved = JSON.parse(localStorage.getItem(monthConfigKey) || '[]')
+    expect(saved.map((item) => item.mc)).toEqual(['DA-306M'])
   })
 })

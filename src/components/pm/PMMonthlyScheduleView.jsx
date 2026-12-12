@@ -70,7 +70,8 @@ import {
   loadRemainingWorkOrders,
   persistScheduleItems,
   dispatchScheduleUpdated,
-  createKeyedTaskQueue,
+  scheduleSyncQueue,
+  saveScheduleItems,
   createScheduleConflictError,
 } from './monthlyScheduleSync'
 import {
@@ -336,7 +337,8 @@ export function syncWorkOrdersToMonthlyPlan(
 // Serializes read-modify-write cycles per month config key. Two fire-and-forget
 // syncs (e.g. start then complete) used to load the same array and the slower
 // writer could overwrite the newer progress.
-const scheduleSyncQueue = createKeyedTaskQueue()
+// The queue is shared with every UI save (saveScheduleItems) so an explicit
+// save cannot interleave with a background sync on the same month.
 
 async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems }) {
   if (!targets || targets.length === 0) return null
@@ -811,42 +813,38 @@ export default function PMMonthlyScheduleView({
   const currentItemsRef = React.useRef(currentItems)
   currentItemsRef.current = currentItems
 
-  // Save schedule to remote and local storage
-  const saveSchedule = useCallback(async (itemsToSave, targetConfigKey = configKey, customSuccessMsg = null, silent = false, { allowDelete = false } = {}) => {
-    if (allowDelete ? !canDelete : (!canEdit && !canAdd)) return
+  // Save schedule to remote and local storage.
+  // `mutate` is either an items array (a deliberate whole-month replacement:
+  // explicit save / auto-generate) or a function applied to the freshly loaded
+  // month inside the shared per-key queue, so a concurrent device's items are
+  // never silently overwritten. Nothing local is written and no success toast is
+  // shown until the versioned cloud write succeeded.
+  const saveSchedule = useCallback(async (mutate, targetConfigKey = configKey, customSuccessMsg = null, silent = false, { allowDelete = false } = {}) => {
+    if (allowDelete ? !canDelete : (!canEdit && !canAdd)) return false
     setSavingSchedule(true)
     try {
-      const jsonStr = JSON.stringify(itemsToSave)
+      const savedItems = await saveScheduleItems({ configKey: targetConfigKey, mutate })
 
-      // 1. Save to AppConfigAPI
-      try {
-        const list = await AppConfigAPI.list()
-        const existing = list.find(c => c.key === targetConfigKey)
-        if (existing) {
-          await AppConfigAPI.update(existing.id || existing._id, { value: jsonStr })
-        } else {
-          await AppConfigAPI.create({ key: targetConfigKey, value: jsonStr })
-        }
-      } catch (e) {
-        console.warn('Could not save to remote AppConfigAPI, using localStorage fallback:', e)
-      }
-
-      // 2. LocalStorage backup
-      localStorage.setItem(targetConfigKey, jsonStr)
-
-      // 3. Update memory state
-      setAllSchedules(prev => ({ ...prev, [targetConfigKey]: itemsToSave }))
+      setAllSchedules(prev => ({ ...prev, [targetConfigKey]: savedItems }))
       if (customSuccessMsg) {
         toast.success(customSuccessMsg.title, customSuccessMsg.desc)
       } else if (!silent) {
         toast.success('บันทึกสำเร็จ', 'อัปเดตข้อมูลแผน PM เรียบร้อย')
       }
+      return true
     } catch (err) {
-      if (!silent) toast.error('บันทึกไม่สำเร็จ', err.message)
+      const isConflict = err?.code === 'PM_SCHEDULE_CONFLICT'
+      if (!silent) {
+        toast.error('บันทึกไม่สำเร็จ', isConflict ? err.message : (err?.message || 'ไม่สามารถบันทึกแผน PM ได้'))
+      }
+      // A conflict means the month moved under us: re-load so the user sees the
+      // current server state instead of the values they just tried to save.
+      if (isConflict) loadMonthSchedule(targetConfigKey)
+      return false
     } finally {
       setSavingSchedule(false)
     }
-  }, [configKey, canEdit, canAdd, canDelete])
+  }, [configKey, canEdit, canAdd, canDelete, loadMonthSchedule])
 
   // Auto-sync Work Orders (PM job type) into Monthly Schedule
   const syncWithWorkOrders = useCallback(async (baseItems = currentItemsRef.current, showToast = false) => {
@@ -868,8 +866,15 @@ export default function PMMonthlyScheduleView({
       const synced = syncWorkOrdersToMonthlyPlan(baseItems, wos, effectiveMachines, selectedYear, selectedMonth)
       const hasChanges = JSON.stringify(synced) !== JSON.stringify(baseItems)
       if (hasChanges && (canEdit || canAdd)) {
-        await saveSchedule(synced, configKey, null, !showToast)
-        if (showToast) {
+        // Re-apply the sync to the live month inside the queue: a device that
+        // saved while this sync was loading must not lose its items.
+        const ok = await saveSchedule(
+          (live) => syncWorkOrdersToMonthlyPlan(live, wos, effectiveMachines, selectedYear, selectedMonth),
+          configKey,
+          null,
+          !showToast
+        )
+        if (ok && showToast) {
           toast.success('ซิงค์ใบสั่งงาน PM สำเร็จ', `อัปเดตข้อมูลผลงานจริง ${synced.length} รายการ`)
         }
       } else if (hasChanges) {
@@ -930,15 +935,15 @@ export default function PMMonthlyScheduleView({
       return resolved && (raw.mc !== resolved.mc || raw.ki !== resolved.ki || raw.location !== resolved.location)
     })
     if (needsHeal) {
-      const jsonStr = JSON.stringify(currentItems)
-      localStorage.setItem(configKey, jsonStr)
-      AppConfigAPI.list().then(list => {
-        const existing = list.find(c => c.key === configKey)
-        if (existing) {
-          AppConfigAPI.update(existing.id || existing._id, { value: jsonStr }).catch(() => {})
-        } else {
-          AppConfigAPI.create({ key: configKey, value: jsonStr }).catch(() => {})
-        }
+      // Background heal must respect the current version: an absolute write
+      // here used to clobber whatever another device just saved.
+      scheduleSyncQueue(configKey, async () => {
+        const { items, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
+        if (readFailed) return
+        const healed = items.map(item => resolveItemMachine(item, effectiveMachines))
+        if (JSON.stringify(healed) === JSON.stringify(items)) return
+        await persistScheduleItems(configKey, healed, { expectedUpdatedAt: updatedAt })
+        setAllSchedules(prev => ({ ...prev, [configKey]: healed }))
       }).catch(() => {})
     }
   }, [rawCurrentItems, currentItems, effectiveMachines, configKey, canEdit, canAdd])
@@ -955,11 +960,11 @@ export default function PMMonthlyScheduleView({
   // Confirm delete entire month schedule handler
   const handleConfirmDeleteMonthSchedule = async () => {
     if (!canDelete) return
-    await saveSchedule([], configKey, {
+    const ok = await saveSchedule(() => [], configKey, {
       title: 'ลบแผนงานสำเร็จ 🗑️',
       desc: `ลบแผนงานประจำเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} เรียบร้อยแล้ว`,
     }, false, { allowDelete: true })
-    setDeleteMonthModalOpen(false)
+    if (ok) setDeleteMonthModalOpen(false)
   }
 
   // Handle Auto-generate schedule (opens location select modal)
@@ -971,7 +976,7 @@ export default function PMMonthlyScheduleView({
   }
 
   // Confirm generate with selected locations, days per machine and countdown priority
-  const handleConfirmGenerate = () => {
+  const handleConfirmGenerate = async () => {
     if (!canAdd) return
     const candidateMachines = effectiveMachines.filter(m => matchesLocation(m.location, selectedGenLocations))
     const machinesToUse = candidateMachines.length > 0 ? candidateMachines : effectiveMachines
@@ -987,9 +992,12 @@ export default function PMMonthlyScheduleView({
     try {
       localStorage.setItem('pm_monthly_days_per_machine', String(genDaysPerMachine))
     } catch {}
-    saveSchedule(newSchedule)
-    setGenerateModalOpen(false)
-    toast.success('สร้างแผน PM สำเร็จ', `จัดตาราง ${newSchedule.length} เครื่อง (${genDaysPerMachine} วัน/เครื่อง) เรียบร้อย`)
+    // Generating is a deliberate whole-month replacement (last writer wins).
+    const ok = await saveSchedule(() => newSchedule)
+    if (ok) {
+      toast.success('สร้างแผน PM สำเร็จ', `จัดตาราง ${newSchedule.length} เครื่อง (${genDaysPerMachine} วัน/เครื่อง) เรียบร้อย`)
+      setGenerateModalOpen(false)
+    }
   }
 
   // Handle open actual execution update modal
@@ -1023,7 +1031,7 @@ export default function PMMonthlyScheduleView({
   }
 
   // Handle Save Actual Execution
-  const handleSaveActual = (e) => {
+  const handleSaveActual = async (e) => {
     e?.preventDefault?.()
     if (!canEdit || !selectedItem) return
 
@@ -1058,26 +1066,25 @@ export default function PMMonthlyScheduleView({
       isOnTime = !isAfter(actualEnd, plannedEnd)
     }
 
-    const updatedItems = currentItems.map(item => {
-      if (item.id === selectedItem.id) {
-        return {
-          ...item,
-          actualStartDate: actualForm.actualStartDate,
-          actualEndDate: effectiveActualEnd,
-          actualTech: actualForm.actualTech,
-          status: actualForm.status,
-          notes: actualForm.notes,
-          manualOverrideEndDate,
-          isOnTime,
-          updatedAt: new Date().toISOString(),
-        }
-      }
-      return item
-    })
+    const updatedItem = {
+      actualStartDate: actualForm.actualStartDate,
+      actualEndDate: effectiveActualEnd,
+      actualTech: actualForm.actualTech,
+      status: actualForm.status,
+      notes: actualForm.notes,
+      manualOverrideEndDate,
+      isOnTime,
+      updatedAt: new Date().toISOString(),
+    }
 
-    saveSchedule(updatedItems)
-    setUpdateModalOpen(false)
-    setSelectedItem(null)
+    // Apply to the live month so a concurrent device's other items survive.
+    const ok = await saveSchedule((live) => live.map(item => (
+      item.id === selectedItem.id ? { ...item, ...updatedItem } : item
+    )))
+    if (ok) {
+      setUpdateModalOpen(false)
+      setSelectedItem(null)
+    }
   }
 
   // Handle Add/Edit scheduled machine manually
@@ -1135,7 +1142,7 @@ export default function PMMonthlyScheduleView({
     }
   }
 
-  const handleSaveItem = (e) => {
+  const handleSaveItem = async (e) => {
     e?.preventDefault?.()
     if (editItemForm.id ? !canEdit : !canAdd) return
     if (!editItemForm.mc || !editItemForm.plannedStartDate || !editItemForm.plannedEndDate) {
@@ -1143,31 +1150,30 @@ export default function PMMonthlyScheduleView({
       return
     }
 
-    let updatedItems
+    let ok
     if (editItemForm.id) {
-      updatedItems = currentItems.map(item => {
-        if (item.id === editItemForm.id) {
-          const nextIsOnTime =
-            editItemForm.status === 'COMPLETED' && item.actualEndDate && editItemForm.plannedEndDate
-              ? item.actualEndDate <= editItemForm.plannedEndDate
-              : (editItemForm.status === 'COMPLETED' ? item.isOnTime : null)
-          return {
-            ...item,
-            mc: editItemForm.mc,
-            ki: editItemForm.ki,
-            location: editItemForm.location,
-            type: editItemForm.type,
-            plannedStartDate: editItemForm.plannedStartDate,
-            plannedEndDate: editItemForm.plannedEndDate,
-            assignedTech: editItemForm.assignedTech,
-            workingDays: editItemForm.workingDays || daysPerMachine,
-            status: editItemForm.status,
-            isOnTime: nextIsOnTime,
-            updatedAt: new Date().toISOString(),
-          }
+      const editingId = editItemForm.id
+      ok = await saveSchedule((live) => live.map(item => {
+        if (item.id !== editingId) return item
+        const nextIsOnTime =
+          editItemForm.status === 'COMPLETED' && item.actualEndDate && editItemForm.plannedEndDate
+            ? item.actualEndDate <= editItemForm.plannedEndDate
+            : (editItemForm.status === 'COMPLETED' ? item.isOnTime : null)
+        return {
+          ...item,
+          mc: editItemForm.mc,
+          ki: editItemForm.ki,
+          location: editItemForm.location,
+          type: editItemForm.type,
+          plannedStartDate: editItemForm.plannedStartDate,
+          plannedEndDate: editItemForm.plannedEndDate,
+          assignedTech: editItemForm.assignedTech,
+          workingDays: editItemForm.workingDays || daysPerMachine,
+          status: editItemForm.status,
+          isOnTime: nextIsOnTime,
+          updatedAt: new Date().toISOString(),
         }
-        return item
-      })
+      }))
     } else {
       const newItem = {
         id: `PMSCH-${monthKey.replace('-', '')}-${Date.now().toString(36)}`,
@@ -1187,20 +1193,18 @@ export default function PMMonthlyScheduleView({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }
-      updatedItems = [...currentItems, newItem]
+      ok = await saveSchedule((live) => [...live, newItem])
     }
 
-    saveSchedule(updatedItems)
-    setAddEditModalOpen(false)
+    if (ok) setAddEditModalOpen(false)
   }
 
-  const handleDeleteItem = (id) => {
+  const handleDeleteItem = async (id) => {
     if (!canDelete) return
     const itemToDelete = currentItems.find(i => i.id === id)
     const mcName = itemToDelete?.mc || 'เครื่องนี้'
     if (!window.confirm(`คุณต้องการลบเครื่อง ${mcName} ออกจากแผนงานใช่หรือไม่?`)) return
-    const updatedItems = currentItems.filter(item => item.id !== id)
-    saveSchedule(updatedItems, configKey, {
+    await saveSchedule((live) => live.filter(item => item.id !== id), configKey, {
       title: 'ลบออกจากแผนสำเร็จ',
       desc: `ลบเครื่อง ${mcName} ออกจากแผนเรียบร้อย`,
     }, false, { allowDelete: true })

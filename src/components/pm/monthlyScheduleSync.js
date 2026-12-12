@@ -155,13 +155,10 @@ export async function loadSyncWorkOrders(workOrder) {
 }
 
 export async function persistScheduleItems(configKey, updatedItems, options = {}) {
-  // 5. Persist to localStorage and AppConfigAPI
+  // 5. Persist to AppConfigAPI (and mirror to localStorage only when the cloud
+  // write actually succeeded — a failed write must not leave a "saved" month
+  // in the local cache that the next mount would render as truth).
   const jsonStr = JSON.stringify(updatedItems)
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(configKey, jsonStr)
-    }
-  } catch {}
 
   try {
     const list = await AppConfigAPI.list().catch(() => [])
@@ -214,7 +211,51 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
     // was never persisted.
     throw e
   }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(configKey, jsonStr)
+    }
+  } catch {}
   return jsonStr
+}
+
+// Shared per-config-key queue for every UI-side schedule write. The background
+// WO sync uses the same queue so an explicit save can never interleave with a
+// sync read-modify-write on the same month.
+export const scheduleSyncQueue = createKeyedTaskQueue()
+
+/**
+ * Applies a caller mutation to the live month snapshot and persists it with the
+ * snapshot's `updated_at`. One conflict retry re-applies the mutation to a
+ * freshly loaded month, so the other device's items survive underneath it.
+ * A non-array mutation result is rejected before anything is written.
+ */
+export async function saveScheduleItems({ configKey, mutate, attempts = 2 }) {
+  const apply = typeof mutate === 'function' ? mutate : () => mutate
+  return scheduleSyncQueue(configKey, async () => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const { items, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
+      const nextItems = apply(items, { attempt })
+      if (!Array.isArray(nextItems)) {
+        throw new Error('PM schedule mutation must return an array of items')
+      }
+      if (readFailed) {
+        // Without a readable version there is no guarded write to attempt;
+        // re-load once instead of skipping the compare-and-set blind.
+        if (attempt < attempts - 1) continue
+        throw createScheduleConflictError()
+      }
+      try {
+        await persistScheduleItems(configKey, nextItems, { expectedUpdatedAt: updatedAt })
+        dispatchScheduleUpdated(configKey, null, null, nextItems)
+        return nextItems
+      } catch (err) {
+        if (err?.code !== 'PM_SCHEDULE_CONFLICT' || attempt === attempts - 1) throw err
+      }
+    }
+    // Defensive: the loop always returns on success or throws on failure.
+    throw createScheduleConflictError()
+  })
 }
 
 export function dispatchScheduleUpdated(configKey, targetYear, targetMonth, updatedItems) {
