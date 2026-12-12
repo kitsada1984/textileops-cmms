@@ -77,23 +77,69 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     expect(meta._wo_meta).toBeUndefined()
 
     let techs = [{ id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'B' }]
-    vi.spyOn(TechnicianAPI, 'list').mockImplementation(async () => [...techs])
-    vi.spyOn(TechnicianAPI, 'saveAll').mockImplementation(async (next) => { techs = next })
-    const created = await TechnicianAPI.create({ Name: 'C' })
-    expect(created.id).toBe('TECH-003')
+    const listSpy = vi.spyOn(TechnicianAPI, 'list')
+    const saveSpy = vi.spyOn(TechnicianAPI, 'saveAll')
+    try {
+      listSpy.mockImplementation(async () => [...techs])
+      saveSpy.mockImplementation(async (next) => { techs = next })
+      const created = await TechnicianAPI.create({ Name: 'C' })
+      expect(created.id).toBe('TECH-003')
+    } finally {
+      listSpy.mockRestore()
+      saveSpy.mockRestore()
+    }
   })
 
   it('3b. Technician mutations abort without saving when the registry read fails', async () => {
-    vi.spyOn(TechnicianAPI, 'list').mockRejectedValue(
-      Object.assign(new Error('ไม่สามารถอ่านทะเบียนช่างได้'), { code: 'TECH_REGISTRY_UNAVAILABLE' })
-    )
+    const listSpy = vi.spyOn(TechnicianAPI, 'list')
     const saveSpy = vi.spyOn(TechnicianAPI, 'saveAll')
-    saveSpy.mockClear()
+    try {
+      listSpy.mockRejectedValue(
+        Object.assign(new Error('ไม่สามารถอ่านทะเบียนช่างได้'), { code: 'TECH_REGISTRY_UNAVAILABLE' })
+      )
+      saveSpy.mockClear()
 
-    await expect(TechnicianAPI.create({ Name: 'X' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
-    await expect(TechnicianAPI.update('TECH-002', { Name: 'Y' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
-    await expect(TechnicianAPI.delete('TECH-002')).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
-    expect(saveSpy).not.toHaveBeenCalled()
+      await expect(TechnicianAPI.create({ Name: 'X' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+      await expect(TechnicianAPI.update('TECH-002', { Name: 'Y' })).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+      await expect(TechnicianAPI.delete('TECH-002')).rejects.toMatchObject({ code: 'TECH_REGISTRY_UNAVAILABLE' })
+      expect(saveSpy).not.toHaveBeenCalled()
+    } finally {
+      listSpy.mockRestore()
+      saveSpy.mockRestore()
+    }
+  })
+
+  it('3c. Technician mutations retry once against a fresh registry version on a CAS conflict', async () => {
+    const listSpy = vi.spyOn(TechnicianAPI, 'list')
+    const saveSpy = vi.spyOn(TechnicianAPI, 'saveAll')
+    try {
+      listSpy
+        .mockResolvedValueOnce({ value: [{ id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'A' }], updatedAt: 'U1' })
+        .mockResolvedValueOnce({
+          value: [
+            { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'A' },
+            { id: 'TECH-005', Technician_ID: 'TECH-005', Name: 'E' },
+          ],
+          updatedAt: 'U2',
+        })
+      saveSpy
+        .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'TECH_REGISTRY_CONFLICT' }))
+        .mockResolvedValueOnce(undefined)
+
+      const created = await TechnicianAPI.create({ Name: 'C' })
+
+      expect(saveSpy).toHaveBeenCalledTimes(2)
+      expect(saveSpy.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+      expect(saveSpy.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U2' })
+      // The first attempt used the stale list; the retry re-derived the next id
+      // from the freshly read snapshot (max TECH-005 -> TECH-006).
+      expect(saveSpy.mock.calls[0][0].map((t) => t.id)).toEqual(['TECH-001', 'TECH-002'])
+      expect(saveSpy.mock.calls[1][0].map((t) => t.id)).toEqual(['TECH-001', 'TECH-005', 'TECH-006'])
+      expect(created.id).toBe('TECH-006')
+    } finally {
+      listSpy.mockRestore()
+      saveSpy.mockRestore()
+    }
   })
 
   it('4. Live Auth Role & Inactive User Contract: resolveLiveAuthUser', async () => {

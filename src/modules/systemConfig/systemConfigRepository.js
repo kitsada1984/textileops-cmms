@@ -294,11 +294,18 @@ export async function saveSystemConfig(configKey, value, options = {}) {
  * @param {string} [options.legacyWorkOrderId]
  * @param {string} [options.localCacheKey]
  * @param {string|null} [options.expectedUpdatedAt] - Version the caller read; null = unversioned row
+ * @param {boolean} [options.allowUnversioned] - Explicit opt-in to write a versioned row
+ *   without a compare-and-set filter. Without it, omitting/null `expectedUpdatedAt`
+ *   against a row that has an `updated_at` fails closed as a conflict.
  * @returns {Promise<*>} the saved value
  */
 export async function saveSystemConfigVersioned(configKey, value, options = {}) {
-  const { legacyWorkOrderId, localCacheKey, expectedUpdatedAt = null } = options
-  const hasExpectedVersion = Object.prototype.hasOwnProperty.call(options, 'expectedUpdatedAt')
+  const {
+    legacyWorkOrderId,
+    localCacheKey,
+    expectedUpdatedAt = null,
+    allowUnversioned = false,
+  } = options
   const serialized = typeof value === 'string' ? value : JSON.stringify(value)
   const updatedAt = new Date().toISOString()
 
@@ -319,9 +326,11 @@ export async function saveSystemConfigVersioned(configKey, value, options = {}) 
 
   // 2. Compare-and-set write.
   if (liveRow) {
-    if (hasExpectedVersion && !expectedUpdatedAt && liveRow.updated_at) {
-      // The caller read this row but could not capture its version. Writing
-      // unguarded now would clobber whatever landed in between: fail closed.
+    // A live versioned row may only be written against the version the caller
+    // read. An explicit null means "the row I read had no version"; omitting the
+    // option means the caller never participated in CAS. Both are unsafe once
+    // the live row has a version, so they fail closed unless the caller opts in.
+    if (liveRow.updated_at && !expectedUpdatedAt && !allowUnversioned) {
       throw conflictError()
     }
 
@@ -348,7 +357,9 @@ export async function saveSystemConfigVersioned(configKey, value, options = {}) 
     } catch (err) {
       // Another device created the row between our read and this insert: the
       // UNIQUE(key) violation must surface as a conflict, not as a lost update.
-      if (/unique|duplicate|constraint/i.test(String(err?.message || err))) throw conflictError()
+      // Other constraint failures (NOT NULL, CHECK, ...) are real errors, not a
+      // race, so they must not masquerade as a retryable conflict.
+      if (/unique|duplicate/i.test(String(err?.message || err))) throw conflictError()
       throw err
     }
   }

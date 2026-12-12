@@ -2,6 +2,37 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned, deleteSystemConfig } from './index'
 import { supabase } from '../../supabase'
 
+// Builds a versioned-write appconfigs mock that records the CAS filters the
+// repository actually applies, so tests can assert the update is really guarded
+// by `id` + `updated_at` (not just that a payload was built).
+function mockVersionedAppConfigs({ row = null, insertError = null, updateResult = [{ id: 'cfg-1' }] } = {}) {
+  const eqCalls = []
+  const chain = {
+    eq: vi.fn((column, value) => {
+      eqCalls.push([column, value])
+      return chain
+    }),
+    select: vi.fn().mockResolvedValue({ data: updateResult, error: null }),
+  }
+  const update = vi.fn(() => chain)
+  const insert = vi.fn().mockResolvedValue({ data: null, error: insertError })
+
+  vi.spyOn(supabase, 'from').mockImplementation((table) => {
+    if (table !== 'appconfigs') return {}
+    return {
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({ data: row, error: null }),
+        }),
+      }),
+      update,
+      insert,
+    }
+  })
+
+  return { eqCalls, update, insert, chain }
+}
+
 describe('System Configuration Repository & Seam', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -282,10 +313,14 @@ describe('System Configuration Repository & Seam', () => {
   it('writes the versioned value, the legacy mirror, and the local cache only on success', async () => {
     const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
     const appUpdateCalls = []
+    const appEqCalls = []
     const legacyUpdateCalls = []
 
     const chain = {
-      eq: vi.fn(() => chain),
+      eq: vi.fn((column, value) => {
+        appEqCalls.push([column, value])
+        return chain
+      }),
       select: vi.fn().mockResolvedValue({ data: [{ id: 'cfg-1' }], error: null }),
     }
     const appUpdate = vi.fn((payload) => {
@@ -336,6 +371,13 @@ describe('System Configuration Repository & Seam', () => {
     expect(appUpdateCalls[0].value).toBe(JSON.stringify(techs))
     expect(typeof appUpdateCalls[0].updated_at).toBe('string')
     expect(appUpdateCalls[0].updated_at).not.toBe('U1')
+    // The core P2 guarantee: the write is filtered on the row id AND the
+    // version the caller read — a payload-only assertion would not catch a
+    // silently unguarded update.
+    expect(appEqCalls).toEqual([
+      ['id', 'cfg-1'],
+      ['updated_at', 'U1'],
+    ])
     expect(legacyUpdateCalls[0].Comment).toBe(JSON.stringify(techs))
     expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(techs))
   })
@@ -373,5 +415,84 @@ describe('System Configuration Repository & Seam', () => {
       })
     ).resolves.toEqual(techs)
     expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(techs))
+  })
+
+  it('fails closed when an explicit null version meets a live versioned row', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const { update } = mockVersionedAppConfigs({
+      row: { id: 'cfg-1', value: JSON.stringify([]), updated_at: 'U1' },
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, {
+        expectedUpdatedAt: null,
+        localCacheKey: 'txops_tbl_technicians',
+      })
+    ).rejects.toMatchObject({ code: 'TECH_REGISTRY_CONFLICT' })
+
+    expect(update).not.toHaveBeenCalled()
+    expect(localStorage.getItem('txops_tbl_technicians')).toBeNull()
+  })
+
+  it('fails closed when expectedUpdatedAt is omitted while the live row has a version', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const { update } = mockVersionedAppConfigs({
+      row: { id: 'cfg-1', value: JSON.stringify([]), updated_at: 'U1' },
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, { localCacheKey: 'txops_tbl_technicians' })
+    ).rejects.toMatchObject({ code: 'TECH_REGISTRY_CONFLICT' })
+
+    expect(update).not.toHaveBeenCalled()
+    expect(localStorage.getItem('txops_tbl_technicians')).toBeNull()
+  })
+
+  it('allows an explicitly unversioned write only with allowUnversioned', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const { eqCalls } = mockVersionedAppConfigs({
+      row: { id: 'cfg-1', value: JSON.stringify([]), updated_at: 'U1' },
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, {
+        localCacheKey: 'txops_tbl_technicians',
+        allowUnversioned: true,
+      })
+    ).resolves.toEqual(techs)
+
+    expect(eqCalls).toEqual([['id', 'cfg-1']])
+    expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(techs))
+  })
+
+  it('still updates a legacy row that has no updated_at', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const { eqCalls } = mockVersionedAppConfigs({
+      row: { id: 'cfg-1', value: JSON.stringify([]), updated_at: null },
+    })
+
+    await expect(
+      saveSystemConfigVersioned('technicians', techs, { localCacheKey: 'txops_tbl_technicians' })
+    ).resolves.toEqual(techs)
+
+    // No version column on the row: the documented unguarded legacy update.
+    expect(eqCalls).toEqual([['id', 'cfg-1']])
+  })
+
+  it('does not treat a non-unique insert failure as a version conflict', async () => {
+    const techs = [{ id: 'TECH-001', Name: 'ช่างA' }]
+    const { insert } = mockVersionedAppConfigs({
+      row: null,
+      insertError: { message: 'NOT NULL constraint failed: appconfigs.value' },
+    })
+
+    const err = await saveSystemConfigVersioned('technicians', techs, {
+      localCacheKey: 'txops_tbl_technicians',
+    }).catch((e) => e)
+
+    expect(insert).toHaveBeenCalledTimes(1)
+    expect(err.code).not.toBe('TECH_REGISTRY_CONFLICT')
+    expect(err.message).toMatch(/NOT NULL/)
+    expect(localStorage.getItem('txops_tbl_technicians')).toBeNull()
   })
 })
