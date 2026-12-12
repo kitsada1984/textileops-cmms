@@ -170,7 +170,27 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
 
     await waitFor(() => {
-      expect(screen.getByText(/ปิดงานไปแล้ว|ตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
+      expect(screen.getByText(/งานต้นทางถูกปิดงานไปแล้ว กรุณาตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source was soft-deleted by another device', async () => {
+    WorkOrderAPI.get.mockResolvedValueOnce({ ...listJob, is_deleted: true, updated_at: 'L9' })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(screen.getByText(/งานต้นทางถูกปิดงานไปแล้ว กรุณาตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
     })
     expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
     expect(WorkOrderAPI.update).not.toHaveBeenCalled()
@@ -190,12 +210,103 @@ describe('StepApprove One-Stop Interruption Flow', () => {
     fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
 
     await waitFor(() => {
-      expect(screen.getByText(/ตรวจสอบข้อมูลล่าสุด/)).toBeInTheDocument()
+      expect(
+        screen.getByText(/ช่างคนนี้ถูกย้ายออกจากงานต้นทางแล้ว กรุณาตรวจสอบข้อมูลล่าสุด/)
+      ).toBeInTheDocument()
     })
     expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
     expect(WorkOrderAPI.update).not.toHaveBeenCalled()
     expect(WorkOrderAPI.save).not.toHaveBeenCalled()
     expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source read throws', async () => {
+    WorkOrderAPI.get.mockRejectedValueOnce(new Error('network down'))
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source row is missing', async () => {
+    WorkOrderAPI.get.mockResolvedValueOnce(null)
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source carries no version to compare', async () => {
+    WorkOrderAPI.get.mockResolvedValueOnce({ ...listJob })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('aborts the interruption when the live source was edited between the read and the release', async () => {
+    WorkOrderAPI.updateCas.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก'), { code: 'RECORD_CONFLICT' })
+    )
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    const selectCardBtn = await screen.findByText(/เลือกแทรกงาน/)
+    fireEvent.click(selectCardBtn)
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/งานต้นทางถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    expect(WorkOrderAPI.updateCas).toHaveBeenCalledTimes(1)
+    expect(WorkOrderAPI.update).not.toHaveBeenCalled()
+    expect(WorkOrderAPI.save).not.toHaveBeenCalled()
+    // The conflict aborts before approving and before any rollback over an untouched row.
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
     expect(onUpdated).not.toHaveBeenCalled()
   })
 
@@ -270,6 +381,36 @@ describe('StepApprove One-Stop Interruption Flow', () => {
       expect(WorkOrderAPI.updateCas.mock.calls[1][2]).toEqual({ expectedUpdatedAt: 'L2' })
       expect(screen.getByText(/DB write error/)).toBeInTheDocument()
     })
+  })
+
+  it('aborts the busy-repair interruption when the source repair request has no version', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([
+      {
+        id: 'rr-source-noversion',
+        request_no: 'RR202611-0011',
+        machine_mc: 'MC-SOURCE',
+        repair_type: 'COMPLEX',
+        status: 'APPROVED',
+        technician_name: 'ช่างสมชาย',
+        created_at: new Date().toISOString(),
+      },
+    ])
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่/)
+      ).toBeInTheDocument()
+    })
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(notifyLineInterruptionAssigned).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
   })
 
   it('H5: sets source APPROVED Complex repair with single tech to WAITING_TECH when that tech is pulled via StepApprove interruption', async () => {

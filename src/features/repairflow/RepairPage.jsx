@@ -396,10 +396,10 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         const tag = `[งานแทรก] ดึงช่าง ${tech.trim()} จากเครื่อง ${oldMc}`
         autoNotes = autoNotes ? `${autoNotes} (${tag})` : tag
 
+        const cannotVerifyMsg = 'ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่'
         let interruptionLineSent = false
         if (busyJob) {
           const targetBusyId = busyJob.id || busyJob._id || busyJob.Job_ID
-          const cannotVerifyMsg = 'ไม่สามารถตรวจสอบสถานะล่าสุดของใบสั่งงานต้นทางได้ กรุณาลองใหม่'
 
           // Re-read the source immediately before building the interruption: the
           // list snapshot may be stale, and another device may have closed the
@@ -527,6 +527,12 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             console.warn('[StepApprove] notifyLineInterruptionAssigned error:', lineErr)
           }
         } else if (busyRepair) {
+          if (!busyRepair.updated_at) {
+            // Without the source repair's version the patch would degrade into an
+            // unguarded overwrite of a row another device may have changed.
+            setError(cannotVerifyMsg)
+            return
+          }
           // Source job is an active RepairRequest without a WorkOrder yet:
           // deduct only the pulled technician so any co-assigned technicians remain on busyRepair.
           const pullIso = new Date().toISOString()
