@@ -350,6 +350,10 @@ export async function updateRepairRequest(id, updatePayload, options = {}) {
   const { skipNotification = false, expectedStatus = updatePayload?.__expectedStatus || null, expectedUpdatedAt = null } = options
   const cleanPayload = sanitizeRepairRequestPayload(updatePayload)
   delete cleanPayload.id
+  // The writer owns the version: drop any caller snapshot (the modal spreads
+  // the whole row) and stamp a fresh timestamp so CAS readers see this write.
+  delete cleanPayload.updated_at
+  cleanPayload.updated_at = new Date().toISOString()
 
   const isReqNo = typeof id === 'string' && /^RR\d|^REQ-/i.test(id)
   const idField = isReqNo ? 'request_no' : 'id'

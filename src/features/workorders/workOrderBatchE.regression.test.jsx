@@ -98,7 +98,8 @@ describe('Batch E — Post-27-Fix WorkOrders Regression Guards', () => {
     await waitFor(() => {
       expect(updateRepairRequest).toHaveBeenCalledWith(
         10,
-        expect.objectContaining({ status: 'IN_PROGRESS' })
+        expect.objectContaining({ status: 'IN_PROGRESS' }),
+        { expectedStatus: 'WAITING_PARTS' }
       )
     })
   })

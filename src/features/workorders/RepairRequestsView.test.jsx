@@ -20,8 +20,12 @@ vi.mock('../../contexts/LanguageContext', () => ({
   useT: () => ({ t: (k) => k }),
 }))
 
+const { toastSpies } = vi.hoisted(() => ({
+  toastSpies: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
 vi.mock('../../components/ui/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
+  useToast: () => toastSpies,
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
@@ -85,44 +89,59 @@ describe('RepairRequests characterization', () => {
     fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
 
     await waitFor(() => {
-      expect(updateRepairRequest).toHaveBeenCalledWith('r1', { status: 'WAITING_TECH' })
+      expect(updateRepairRequest).toHaveBeenCalledWith('r1', { status: 'WAITING_TECH' }, { expectedStatus: 'PENDING' })
     })
   })
 
   it('keeps IN_PROGRESS in drawer quick dropdown when a technician is assigned and preserves explicit WAITING_TECH', async () => {
-    render(
+    const seedAssigned = {
+      id: 'r-assigned',
+      request_no: 'REQ-ASSIGNED',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      cylinder_serial: 'CYL-A1',
+      machine_mc: 'MC-05',
+      technician_name: 'ช่างทดสอบ',
+      updated_at: 'U1',
+      created_at: '2026-06-01T10:00:00Z',
+    }
+    const renderTree = (records) => (
       <RepairRequests
-        passedRepairRequests={[
-          {
-            id: 'r-assigned',
-            request_no: 'REQ-ASSIGNED',
-            status: 'PENDING',
-            repair_type: 'COMPLEX',
-            cylinder_serial: 'CYL-A1',
-            machine_mc: 'MC-05',
-            technician_name: 'ช่างทดสอบ',
-            created_at: '2026-06-01T10:00:00Z',
-          },
-        ]}
+        passedRepairRequests={records}
         passedRepairsLoading={false}
         passedReloadRepairs={vi.fn()}
         passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
         passedJobs={[]}
       />
     )
+    const { rerender } = render(renderTree([seedAssigned]))
 
     fireEvent.click((await screen.findAllByText('REQ-ASSIGNED'))[0])
     const quickSelect = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
 
     fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
     await waitFor(() => {
-      expect(updateRepairRequest).toHaveBeenCalledWith('r-assigned', { status: 'IN_PROGRESS' })
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-assigned',
+        { status: 'IN_PROGRESS' },
+        { expectedStatus: 'APPROVED' }
+      )
     })
 
+    // The successful save reloads the list; the drawer now shows IN_PROGRESS
+    // and the next quick status must CAS on that displayed status.
     updateRepairRequest.mockClear()
-    fireEvent.change(quickSelect, { target: { value: 'WAITING_TECH' } })
+    rerender(renderTree([{ ...seedAssigned, status: 'IN_PROGRESS' }]))
     await waitFor(() => {
-      expect(updateRepairRequest).toHaveBeenCalledWith('r-assigned', { status: 'WAITING_TECH' })
+      expect(screen.getByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')).toHaveValue('IN_PROGRESS')
+    })
+    fireEvent.change(screen.getByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน'), { target: { value: 'WAITING_TECH' } })
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-assigned',
+        { status: 'WAITING_TECH' },
+        { expectedStatus: 'IN_PROGRESS' }
+      )
     })
   })
 
@@ -363,9 +382,126 @@ describe('RepairRequests characterization', () => {
     await waitFor(() => {
       expect(updateRepairRequest).toHaveBeenCalledWith(
         'r-done-1',
-        expect.objectContaining({ status: 'IN_PROGRESS', completed_by: null, completed_at: null })
+        expect.objectContaining({ status: 'IN_PROGRESS', completed_by: null, completed_at: null }),
+        { expectedStatus: 'COMPLETED' }
       )
     })
+  })
+
+  it('save: sends the modal-open updated_at as the CAS guard', async () => {
+    const mockReload = vi.fn()
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cas',
+            request_no: 'REQ-CAS',
+            status: 'APPROVED',
+            cylinder_serial: 'CYL-CAS',
+            technician_name: 'ช่างทดสอบ',
+            updated_at: 'U1',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={mockReload}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-cas',
+        expect.objectContaining({ status: 'IN_PROGRESS' }),
+        { expectedUpdatedAt: 'U1' }
+      )
+    })
+  })
+
+  it('save: reports a stale repair edit as a conflict, reloads, and closes the stale form', async () => {
+    const mockReload = vi.fn()
+    updateRepairRequest.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cas',
+            request_no: 'REQ-CAS',
+            status: 'APPROVED',
+            cylinder_serial: 'CYL-CAS',
+            technician_name: 'ช่างทดสอบ',
+            updated_at: 'U1',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={mockReload}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(toastSpies.error).toHaveBeenCalledWith(
+        'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น',
+        'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง'
+      )
+    })
+    expect(mockReload).toHaveBeenCalled()
+    expect(toastSpies.success).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByText('save')).toBeNull())
+  })
+
+  it('quick status: a stale status shows a conflict, reloads, and reports no success', async () => {
+    const mockReload = vi.fn()
+    updateRepairRequest.mockRejectedValueOnce({
+      code: 'RECORD_CONFLICT',
+      message: 'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น',
+    })
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-stale',
+            request_no: 'REQ-STALE',
+            status: 'APPROVED',
+            cylinder_serial: 'CYL-S',
+            technician_name: 'ช่างทดสอบ',
+            updated_at: 'U1',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={mockReload}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByText('REQ-STALE'))[0])
+    const quickSelect = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+    fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-stale',
+        { status: 'IN_PROGRESS' },
+        { expectedStatus: 'APPROVED' }
+      )
+    })
+    await waitFor(() => {
+      expect(toastSpies.error).toHaveBeenCalledWith(
+        'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น',
+        'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง'
+      )
+    })
+    expect(mockReload).toHaveBeenCalled()
+    expect(toastSpies.success).not.toHaveBeenCalled()
   })
 
   it('keeps multi-tech self options enabled when editing own COMPLEX repair and blocks saving busy tech toggled from EASY to COMPLEX', async () => {
@@ -491,7 +627,8 @@ describe('RepairRequests characterization', () => {
           sunday_duration_hours: null,
           lost_duration_hours: null,
           net_working_hours: null,
-        })
+        }),
+        { expectedStatus: 'COMPLETED' }
       )
     })
   })

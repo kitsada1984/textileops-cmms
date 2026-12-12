@@ -800,6 +800,25 @@ describe('updateRepairRequest optimistic concurrency (expectedUpdatedAt)', () =>
     expect(mockUpdatedAtEq).toHaveBeenCalledWith('updated_at', 'V1')
   })
 
+  it('stamps a fresh updated_at and discards the caller snapshot version', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({
+      data: { id: 802, status: 'APPROVED', updated_at: 'NEW' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    const before = Date.now()
+    await updateRepairRequest(802, { status: 'APPROVED', updated_at: 'OLD-SNAPSHOT' })
+
+    const payload = mockUpdate.mock.calls[0][0]
+    expect(payload.updated_at).not.toBe('OLD-SNAPSHOT')
+    expect(Number.isFinite(Date.parse(payload.updated_at))).toBe(true)
+    expect(Date.parse(payload.updated_at)).toBeGreaterThanOrEqual(before - 1000)
+  })
+
   it('throws a RECORD_CONFLICT error when expectedUpdatedAt is supplied and 0 rows match', async () => {
     const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })

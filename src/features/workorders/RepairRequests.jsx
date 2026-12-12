@@ -171,6 +171,7 @@ export default function RepairRequests({
   const lastAutoRef = useRef({ mc: '', design: '', serial: '' })
   const submitLockRef = useRef(false)
   const modalSessionRef = useRef(0)
+  const editSnapshotVersionRef = useRef(null)
 
   // Availability & Unified Tech Pool synchronization
   const [internalTechs, setInternalTechs] = useState(passedTechnicians || [])
@@ -361,6 +362,7 @@ export default function RepairRequests({
   const openAdd = () => {
     const userName = user?.full_name || user?.username || ''
     lastAutoRef.current = { mc: '', design: '', serial: '' }
+    editSnapshotVersionRef.current = null
     setPendingKiConfirm(false)
     setForm({
       ...EMPTY,
@@ -373,6 +375,7 @@ export default function RepairRequests({
 
   const openEdit = (r) => {
     lastAutoRef.current = { mc: '', design: '', serial: '' }
+    editSnapshotVersionRef.current = r?.updated_at ?? null
     setPendingKiConfirm(false)
     setForm({
       ...EMPTY,
@@ -415,6 +418,7 @@ export default function RepairRequests({
   const submit = async ({ bypassKiConfirm = false } = {}) => {
     if (saving || submitLockRef.current) return
     const mySession = modalSessionRef.current
+    const snapshotVersion = editSnapshotVersionRef.current
     const isEdit = !!(form._id || form.id)
     const existing = isEdit
       ? data.find((r) => (r._id || r.id) === (form._id || form.id))
@@ -551,7 +555,9 @@ export default function RepairRequests({
       let savedRecord = null
       const editTargetId = payload.id || form._id || form.id
       if (isEdit && editTargetId) {
-        const res = await updateRepairRequest(editTargetId, payload)
+        const res = snapshotVersion
+          ? await updateRepairRequest(editTargetId, payload, { expectedUpdatedAt: snapshotVersion })
+          : await updateRepairRequest(editTargetId, payload)
         savedRecord = res.data
         await load()
         if (isApprovingFromPending && savedRecord?.technician_name) {
@@ -573,7 +579,17 @@ export default function RepairRequests({
       if (mySession === modalSessionRef.current) {
         setModal(false)
       }
-    } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
+    } catch (e) {
+      if (e?.code === 'RECORD_CONFLICT') {
+        toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
+        await load()
+        if (mySession === modalSessionRef.current) {
+          setModal(false)
+        }
+        return
+      }
+      toast.error('เกิดข้อผิดพลาด', e.message)
+    }
     finally {
       submitLockRef.current = false
       setSaving(false)
@@ -704,7 +720,7 @@ export default function RepairRequests({
           status_history: nextHist,
         })
       }
-      const { data: saved } = await updateRepairRequest(id, updateData)
+      const { data: saved } = await updateRepairRequest(id, updateData, { expectedStatus: rec.status })
       const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
       if (
         rec.status === 'PENDING' &&
@@ -720,7 +736,14 @@ export default function RepairRequests({
       await load()
       onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
       toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[effectiveStatus] || effectiveStatus)
-    } catch (e) { toast.error('เกิดข้อผิดพลาด', e.message) }
+    } catch (e) {
+      if (e?.code === 'RECORD_CONFLICT') {
+        toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
+        await load()
+        return
+      }
+      toast.error('เกิดข้อผิดพลาด', e.message)
+    }
     finally { setStatusSaving(false) }
   }
 
