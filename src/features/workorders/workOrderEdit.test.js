@@ -12,7 +12,9 @@ import {
   releaseSourceRepair,
   toTimeInputValue,
 } from './workOrderEdit'
-import { computeCompleteDuration } from './workOrderInterruptions'
+import { computeCompleteDuration, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions'
+import { encodeWorkOrderForDb } from '../../api/entities'
+import { parseWoMeta } from '../../modules/repair'
 
 // Characterization: lock edit-job shaping before extracting it out of
 // the submit handler (behavior-preserving restructure, grill-approved).
@@ -1141,6 +1143,7 @@ describe('workOrderEdit CAS save paths', () => {
       Comment: 'รายละเอียดเดิม', Technicians: 'ช่างA', updated_at: 'STALE',
       _rawRepairCommentMeta: {
         request_no: 'RR-1',
+        _wo_meta: { roll_no: 'R-9' },
         status_history: [{ status: 'IN_PROGRESS', start_at: 'S1', end_at: null }],
       },
     }
@@ -1150,6 +1153,8 @@ describe('workOrderEdit CAS save paths', () => {
       Status: 'COMPLETED',
       Comment: JSON.stringify({
         request_no: 'RR-1',
+        // The live row's own text must never win over the user's edit.
+        solution: 'ข้อความจากเครื่องอื่น',
         status_history: [
           { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
           { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
@@ -1170,6 +1175,68 @@ describe('workOrderEdit CAS save paths', () => {
     const parsed = JSON.parse(saved.Comment)
     expect(parsed.status_history[parsed.status_history.length - 1].status).toBe('COMPLETED')
     expect(saved.Status).toBe('COMPLETED')
+    // Only `status_history` is rewritten: the repair link and the sibling meta
+    // survive, and the user's text still beats the live text.
+    expect(parsed.request_no).toBe('RR-1')
+    expect(parsed._wo_meta).toEqual({ roll_no: 'R-9' })
+    expect(parsed.solution).toBe('รายละเอียดเดิม')
+    expect(parsed.detail).toBe('รายละเอียดเดิม')
+  })
+
+  it('saveEditJob: clears the completion meta when the live row was reopened after the modal opened', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-reopened', Job_ID: 'JOB-EDIT-REOPENED', Status: 'COMPLETED', _prevStatus: 'COMPLETED',
+      Comment: 'ปิดงานเดิม', Technicians: 'ช่างA', updated_at: 'STALE',
+      CompletedBy: 'ช่างเก่า', WorkingDurationText: '3 วัน', WorkingHoursDecimal: 24,
+      Duration: 24, GrossDurationHours: 26, GrossDurationText: '3 วัน 2 ชม.',
+      OffShiftDurationHours: 1, OffShiftDurationText: '1 ชม.',
+      SundayDurationHours: 2, SundayDurationText: '2 ชม.',
+      LostDurationHours: 3, LostDurationText: '3 ชม.',
+      EndDate: '2026-12-10', EndTime: '17:00', EndTimestamp: '2026-12-10T10:00:00.000Z',
+      DateEnd: '2026-12-10T10:00:00.000Z',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+      ],
+    }
+    // Another device reopened it. `decodeWorkOrderFromDb` re-hydrates the
+    // meta-only completion fields only when truthy, so after the reopen they are
+    // absent (not '') — only the plain columns come back as ''.
+    const liveJob = {
+      id: 'wo-edit-reopened', Job_ID: 'JOB-EDIT-REOPENED', Status: 'IN_PROGRESS',
+      Comment: 'ปิดงานเดิม', Technicians: 'ช่างA', updated_at: 'U2',
+      EndDate: '', EndTime: '', EndTimestamp: '', DateEnd: '',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+        { status: 'IN_PROGRESS', start_at: 'S3', end_at: null },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างA'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('IN_PROGRESS')
+    // The stale completion meta must not survive onto the reopened (active) row.
+    for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
+      expect(saved[key]).toEqual(cleared)
+    }
+    // ...and the encode step must not re-write it into `_wo_meta` either.
+    const meta = parseWoMeta(encodeWorkOrderForDb(saved)) || {}
+    expect(meta.completed_by).toBeUndefined()
+    expect(meta.working_duration_text).toBeUndefined()
+    expect(meta.working_hours_decimal).toBeUndefined()
+    expect(meta.lost_hours).toBeUndefined()
+    expect(saved.Comment).toBe('ปิดงานเดิม')
+    expect(toast.success).toHaveBeenCalled()
   })
 
   it('mergeLiveStatusFields: is a no-op when the status was edited or the snapshot has no _prevStatus', () => {

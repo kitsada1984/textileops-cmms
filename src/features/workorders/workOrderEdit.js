@@ -808,7 +808,9 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
  * the auto IN_PROGRESS <-> WAITING_TECH flip: that changes `payload.Status`, so
  * the deliberate change wins). Completion keys are copied only when the payload
  * still carries the snapshot value, so a user-edited value always wins.
- * `Technicians` and the comment text are never taken from the live row.
+ * `Technicians` and the comment text are never taken from the live row. A live
+ * reopen (finished snapshot → active live status) clears the completion output
+ * via `REOPEN_CLEAR_FIELDS` instead of leaving stale meta on the active row.
  */
 export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   if (!payload || !liveJob) return payload
@@ -830,6 +832,18 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
     if (payload[key] === snapshotJob?.[key] && liveJob[key] !== undefined) {
       merged[key] = liveJob[key]
     }
+  }
+
+  // Reverse race: the live row was reopened (or is being worked on) while the
+  // modal was open on a finished snapshot. `decodeWorkOrderFromDb` only
+  // re-hydrates the meta-only completion fields when they are truthy, so the
+  // cleared values arrive as absent (not ''), the copy above cannot see them,
+  // and `buildWoMetaFromItem` would write `completed_by`/durations back onto an
+  // active row (AGENTS.md §2.6). Clear the completion output explicitly.
+  const snapshotFinished = isFinishedStatusValue(snapshotJob?.Status || snapshotJob?.status)
+  const liveFinished = isFinishedStatusValue(liveJob.Status || liveJob.status)
+  if (snapshotFinished && !liveFinished) {
+    Object.assign(merged, REOPEN_CLEAR_FIELDS)
   }
 
   // Repair-linked rows keep their history inside the JSON Comment; rewrite only
