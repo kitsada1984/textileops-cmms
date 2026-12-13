@@ -273,11 +273,19 @@ export default function SettingsPage() {
     try {
       await saveTelegramSettingsDB(tg)
       dirtySectionsRef.current.tg = false
-      const syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
-      if (syncResult.createdCount > 0) {
+      // The settings are already saved; a registry-mirror failure is a warning,
+      // not a failed save.
+      let syncResult = null
+      try {
+        syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
+      } catch (syncErr) {
+        console.warn('Technician registry sync warning (Telegram):', syncErr)
+        toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
+      }
+      if (syncResult?.createdCount > 0) {
         setTgMsg(`บันทึกแล้ว ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
         toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
-      } else if (syncResult.updatedCount > 0) {
+      } else if (syncResult?.updatedCount > 0) {
         setTgMsg('บันทึกแล้ว ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
       } else {
         setTgMsg('บันทึกแล้ว ✓')
@@ -313,12 +321,20 @@ export default function SettingsPage() {
     try {
       await saveLineSettingsDB(line)
       dirtySectionsRef.current.line = false
-      const syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
       setLineIsOk(true)
-      if (syncResult.createdCount > 0) {
+      // The settings are already saved; a registry-mirror failure is a warning,
+      // not a failed save.
+      let syncResult = null
+      try {
+        syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
+      } catch (syncErr) {
+        console.warn('Technician registry sync warning (LINE):', syncErr)
+        toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
+      }
+      if (syncResult?.createdCount > 0) {
         setLineMsg(`บันทึกการตั้งค่า LINE สำเร็จ ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
         toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
-      } else if (syncResult.updatedCount > 0) {
+      } else if (syncResult?.updatedCount > 0) {
         setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
       } else {
         setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓')

@@ -149,6 +149,17 @@ describe('SettingsPage - Technician Sync Integration', () => {
     })
   })
 
+  it('keeps the LINE save successful when the registry sync fails', async () => {
+    technicianSync.syncNotificationTechsToRegistry.mockRejectedValueOnce(new Error('registry conflict'))
+
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('ช่างบอย')
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    expect(await screen.findByText(/บันทึกการตั้งค่า LINE สำเร็จ/)).toBeInTheDocument()
+    expect(screen.queryByText(/ผิดพลาด: registry conflict/)).not.toBeInTheDocument()
+  })
+
   it('calls syncNotificationTechsToRegistry when saving Telegram settings', async () => {
     render(<SettingsPage />)
 
