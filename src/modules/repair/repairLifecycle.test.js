@@ -1131,13 +1131,82 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       const mockErrSingle = vi.fn().mockResolvedValue({ data: null, error: { message: 'DB failure' } })
       supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ single: mockErrSingle }) }) }) })
       const onRepairChanged = vi.fn()
+      const fallbackUpdate = vi.fn().mockRejectedValue(new Error('DB failure'))
       const resFail = await syncWorkOrderToRepairRequest(
         { WO_ID: 'WO-RR202611-0071', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ' },
-        { repairRequests: [completedRepair], repairRequestApi: { update: vi.fn().mockRejectedValue(new Error('DB failure')) }, onRepairChanged }
+        { repairRequests: [completedRepair], repairRequestApi: { update: fallbackUpdate }, onRepairChanged }
       )
       expect(resFail.action).toBe('failed')
       expect(resFail.record).toBeNull()
+      // No absolute fallback write: the stale snapshot may not overwrite the row.
+      expect(fallbackUpdate).not.toHaveBeenCalled()
       expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync_error' }))
+    })
+
+    it('does not resurrect a repair cancelled on another device', async () => {
+      const updateSpy = vi.fn()
+      supabase.from.mockReturnValue({ update: updateSpy })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue({
+          id: 903,
+          request_no: 'RR202612-0903',
+          status: 'CANCELLED',
+          updated_at: 'R2',
+        }),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        { WO_ID: 'WO-RR202612-0903', Status: 'COMPLETED', Technicians: 'ช่างเอ', WorkingHoursDecimal: 2 },
+        {
+          // The caller's list still says IN_PROGRESS: a stale snapshot.
+          repairRequests: [{ id: 903, request_no: 'RR202612-0903', status: 'IN_PROGRESS', updated_at: 'R1' }],
+          repairRequestApi,
+        }
+      )
+
+      expect(res.action).toBe('noop')
+      expect(repairRequestApi.get).toHaveBeenCalledWith(903)
+      expect(repairRequestApi.update).not.toHaveBeenCalled()
+      expect(updateSpy).not.toHaveBeenCalled()
+    })
+
+    it('CASes the reverse sync on the live repair version and retries once from a fresh row', async () => {
+      const filters = []
+      const mockMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      const mockEq = vi.fn((column, value) => {
+        filters.push([column, value])
+        return { eq: mockEq, select: mockSelect }
+      })
+      const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: updateSpy })
+
+      const repairRequestApi = {
+        get: vi.fn()
+          .mockResolvedValueOnce({ id: 904, request_no: 'RR202612-0904', status: 'IN_PROGRESS', updated_at: 'R1' })
+          // The retry sees a supervisor reset the approval gate.
+          .mockResolvedValueOnce({ id: 904, request_no: 'RR202612-0904', status: 'PENDING', updated_at: 'R2' }),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        { WO_ID: 'WO-RR202612-0904', Status: 'COMPLETED', Technicians: 'ช่างเอ', WorkingHoursDecimal: 2 },
+        {
+          repairRequests: [{ id: 904, request_no: 'RR202612-0904', status: 'IN_PROGRESS', updated_at: 'R1' }],
+          repairRequestApi,
+        }
+      )
+
+      expect(repairRequestApi.get).toHaveBeenCalledTimes(2)
+      // The first write is guarded by the live version.
+      expect(filters).toContainEqual(['updated_at', 'R1'])
+      expect(updateSpy).toHaveBeenCalledTimes(1)
+      // The retry rebuilds from the fresh row and stops at the PENDING gate.
+      expect(res.action).toBe('noop')
+      expect(repairRequestApi.update).not.toHaveBeenCalled()
     })
 
     it('rejects 0-row DB updates instead of fabricating ok:true responses', async () => {

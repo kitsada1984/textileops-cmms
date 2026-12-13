@@ -830,136 +830,172 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   if (!targetId) return { action: 'none', record: null }
 
   const nextStatus = mapWorkOrderStatusToRepairStatus(workOrder.Status)
-  const currentUpper = String(targetRepair.status || '').trim().toUpperCase()
-  const isGateLocked = currentUpper === 'PENDING' || currentUpper === 'REJECTED'
-  if (isGateLocked) {
-    return { action: 'noop', record: targetRepair }
-  }
 
-  const nextIsFinished = nextStatus ? isFinishedStatusValue(nextStatus) : isFinishedStatusValue(currentUpper)
-  const wasCompleted = currentUpper === 'COMPLETED'
-
-  const rawTech = workOrder.Technicians !== undefined ? workOrder.Technicians : workOrder.Tech
-  const techVal = String(rawTech || '').trim()
-  const cleanedTech = ['-', '—', '--'].includes(techVal) ? '' : techVal
-  const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
-  // Read the durations from the PROD meta too: D1 has no duration columns, so a
-  // completed repair keeps them only in the encoded problem description.
-  const targetNorm = normalizeRepairRecord(targetRepair)
-
-  const patch = {}
-  const durationMetaPatch = {}
-  if (nextStatus && targetRepair.status !== nextStatus) {
-    patch.status = nextStatus
-    const existingHist = parseStatusHistory(targetRepair)
-    const updatedHist = appendStatusHistoryEntry(existingHist, nextStatus, {
-      nowIso: new Date().toISOString(),
-      techNames: cleanedTech || targetRepair.technician_name || '',
-    })
-    patch.problem_description = encodeRepairProblemDescription(
-      targetNorm.problem_description || targetRepair.problem_description || '',
-      {
-        Design: targetNorm.Design,
-        KI: targetNorm.KI,
-        roll_no: targetNorm.roll_no,
-        priority: targetNorm.priority,
-        repair_type: targetNorm.repair_type,
-        problem_cause: causeVal || targetNorm.problem_cause,
-        status_history: updatedHist,
-        interruption_logs: targetNorm.interruption_logs,
-        gross_duration_hours: targetNorm.gross_duration_hours,
-        sunday_duration_hours: targetNorm.sunday_duration_hours,
-        lost_duration_hours: targetNorm.lost_duration_hours,
-        net_working_hours: targetNorm.net_working_hours,
+  // The caller's list entry can be minutes old. Build the patch from the live
+  // row and CAS on its version: a repair cancelled/finished on another device
+  // must not be resurrected by a stale work-order save, and concurrent timeline
+  // or metadata writes must not be clobbered.
+  let liveRepair = targetRepair
+  if (repairRequestApi && typeof repairRequestApi.get === 'function') {
+    try {
+      const fetched = await repairRequestApi.get(targetId)
+      if (fetched) liveRepair = fetched
+    } catch (err) {
+      if (isMissingRowError(err)) {
+        return { action: 'none', record: null }
       }
-    )
-  }
-  if (rawTech !== undefined && !['-', '—', '--'].includes(techVal) && (targetRepair.technician_name || '') !== cleanedTech) {
-    if (cleanedTech || nextStatus === 'WAITING_TECH') {
-      patch.technician_name = cleanedTech
+      // Transient read failure: keep the list snapshot (previous behavior); a
+      // stale version still fails the CAS instead of overwriting silently.
     }
   }
-  if (causeVal && targetRepair.problem_cause !== causeVal) {
-    patch.problem_cause = causeVal
-  }
-  if (nextStatus === 'COMPLETED') {
-    const endIso = workOrder.EndTimestamp || workOrder.DateEnd || new Date().toISOString()
-    if (!targetRepair.completed_at) patch.completed_at = endIso
-    const compBy = workOrder.CompletedBy || workOrder.UpdatedBy || 'ช่างประจำกะ'
-    if (!targetRepair.completed_by) patch.completed_by = compBy
-    if (workOrder.WorkingHoursDecimal != null) {
-      const nextHours = parseFloat(workOrder.WorkingHoursDecimal) || 0
-      if (targetNorm.net_working_hours !== nextHours) {
-        durationMetaPatch.net_working_hours = nextHours
+
+  const buildPatch = (current) => {
+    const currentUpper = String(current.status || '').trim().toUpperCase()
+    // CANCELLED is terminal: a stale work-order save must not resurrect it.
+    if (currentUpper === 'PENDING' || currentUpper === 'REJECTED' || currentUpper === 'CANCELLED') {
+      return null
+    }
+    const nextIsFinished = nextStatus ? isFinishedStatusValue(nextStatus) : isFinishedStatusValue(currentUpper)
+    const wasCompleted = currentUpper === 'COMPLETED'
+    const rawTech = workOrder.Technicians !== undefined ? workOrder.Technicians : workOrder.Tech
+    const techVal = String(rawTech || '').trim()
+    const cleanedTech = ['-', '—', '--'].includes(techVal) ? '' : techVal
+    const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
+    // Read the durations from the PROD meta too: D1 has no duration columns, so
+    // a completed repair keeps them only in the encoded problem description.
+    const currentNorm = normalizeRepairRecord(current)
+
+    const nextPatch = {}
+    const durationMetaPatch = {}
+    if (nextStatus && current.status !== nextStatus) {
+      nextPatch.status = nextStatus
+      const existingHist = parseStatusHistory(current)
+      const updatedHist = appendStatusHistoryEntry(existingHist, nextStatus, {
+        nowIso: new Date().toISOString(),
+        techNames: cleanedTech || current.technician_name || '',
+      })
+      nextPatch.problem_description = encodeRepairProblemDescription(
+        currentNorm.problem_description || current.problem_description || '',
+        {
+          Design: currentNorm.Design,
+          KI: currentNorm.KI,
+          roll_no: currentNorm.roll_no,
+          priority: currentNorm.priority,
+          repair_type: currentNorm.repair_type,
+          problem_cause: causeVal || currentNorm.problem_cause,
+          status_history: updatedHist,
+          interruption_logs: currentNorm.interruption_logs,
+          gross_duration_hours: currentNorm.gross_duration_hours,
+          sunday_duration_hours: currentNorm.sunday_duration_hours,
+          lost_duration_hours: currentNorm.lost_duration_hours,
+          net_working_hours: currentNorm.net_working_hours,
+        }
+      )
+    }
+    if (rawTech !== undefined && !['-', '—', '--'].includes(techVal) && (current.technician_name || '') !== cleanedTech) {
+      if (cleanedTech || nextStatus === 'WAITING_TECH') {
+        nextPatch.technician_name = cleanedTech
       }
     }
-  } else if (
-    wasCompleted &&
-    nextStatus &&
-    !nextIsFinished &&
-    (targetRepair.completed_at ||
-      targetRepair.completed_by ||
-      targetNorm.gross_duration_hours != null ||
-      targetNorm.net_working_hours != null)
-  ) {
-    patch.completed_at = null
-    patch.completed_by = null
-    durationMetaPatch.gross_duration_hours = null
-    durationMetaPatch.sunday_duration_hours = null
-    durationMetaPatch.lost_duration_hours = null
-    durationMetaPatch.net_working_hours = null
+    if (causeVal && current.problem_cause !== causeVal) {
+      nextPatch.problem_cause = causeVal
+    }
+    if (nextStatus === 'COMPLETED') {
+      const endIso = workOrder.EndTimestamp || workOrder.DateEnd || new Date().toISOString()
+      if (!current.completed_at) nextPatch.completed_at = endIso
+      const compBy = workOrder.CompletedBy || workOrder.UpdatedBy || 'ช่างประจำกะ'
+      if (!current.completed_by) nextPatch.completed_by = compBy
+      if (workOrder.WorkingHoursDecimal != null) {
+        const nextHours = parseFloat(workOrder.WorkingHoursDecimal) || 0
+        if (currentNorm.net_working_hours !== nextHours) {
+          durationMetaPatch.net_working_hours = nextHours
+        }
+      }
+    } else if (
+      wasCompleted &&
+      nextStatus &&
+      !nextIsFinished &&
+      (current.completed_at ||
+        current.completed_by ||
+        currentNorm.gross_duration_hours != null ||
+        currentNorm.net_working_hours != null)
+    ) {
+      nextPatch.completed_at = null
+      nextPatch.completed_by = null
+      durationMetaPatch.gross_duration_hours = null
+      durationMetaPatch.sunday_duration_hours = null
+      durationMetaPatch.lost_duration_hours = null
+      durationMetaPatch.net_working_hours = null
+    }
+
+    if (Object.keys(durationMetaPatch).length > 0) {
+      const sourceDesc = nextPatch.problem_description || currentNorm.problem_description || current.problem_description || ''
+      const sourceHistory = parseStatusHistory(
+        nextPatch.problem_description ? { problem_description: nextPatch.problem_description } : current
+      )
+      nextPatch.problem_description = encodeRepairProblemDescription(sourceDesc, {
+        Design: currentNorm.Design,
+        KI: currentNorm.KI,
+        roll_no: currentNorm.roll_no,
+        priority: currentNorm.priority,
+        repair_type: currentNorm.repair_type,
+        problem_cause: nextPatch.problem_cause || currentNorm.problem_cause,
+        status_history: sourceHistory,
+        interruption_logs: currentNorm.interruption_logs,
+        gross_duration_hours: currentNorm.gross_duration_hours,
+        sunday_duration_hours: currentNorm.sunday_duration_hours,
+        lost_duration_hours: currentNorm.lost_duration_hours,
+        net_working_hours: currentNorm.net_working_hours,
+        ...durationMetaPatch,
+      })
+    }
+    return nextPatch
   }
 
-  if (Object.keys(durationMetaPatch).length > 0) {
-    const sourceDesc = patch.problem_description || targetNorm.problem_description || targetRepair.problem_description || ''
-    const sourceHistory = parseStatusHistory(
-      patch.problem_description ? { problem_description: patch.problem_description } : targetRepair
-    )
-    patch.problem_description = encodeRepairProblemDescription(sourceDesc, {
-      Design: targetNorm.Design,
-      KI: targetNorm.KI,
-      roll_no: targetNorm.roll_no,
-      priority: targetNorm.priority,
-      repair_type: targetNorm.repair_type,
-      problem_cause: patch.problem_cause || targetNorm.problem_cause,
-      status_history: sourceHistory,
-      interruption_logs: targetNorm.interruption_logs,
-      gross_duration_hours: targetNorm.gross_duration_hours,
-      sunday_duration_hours: targetNorm.sunday_duration_hours,
-      lost_duration_hours: targetNorm.lost_duration_hours,
-      net_working_hours: targetNorm.net_working_hours,
-      ...durationMetaPatch,
-    })
-  }
-
-  // Loop guard: exit early if no effective field changed
+  let patch = buildPatch(liveRepair)
+  if (patch === null) return { action: 'noop', record: liveRepair }
   if (Object.keys(patch).length === 0) {
-    return { action: 'noop', record: targetRepair }
+    return { action: 'noop', record: liveRepair }
   }
-
-  patch.updated_at = new Date().toISOString()
 
   let updated = null
-  try {
-    const res = await updateRepairRequest(targetId, patch)
-    updated = res?.data || null
-  } catch (err) {
-    console.warn('[syncWorkOrderToRepairRequest] updateRepairRequest warning:', err)
-    if (repairRequestApi && typeof repairRequestApi.update === 'function') {
-      try {
-        updated = await repairRequestApi.update(targetId, patch)
-      } catch (fallbackErr) {
-        onRepairChanged?.({ type: 'sync_error', error: fallbackErr, workOrder, targetRepair })
-        return { action: 'failed', record: null, error: fallbackErr }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    patch.updated_at = new Date().toISOString()
+    const expectedUpdatedAt = liveRepair.updated_at ?? null
+    try {
+      const res = await updateRepairRequest(
+        targetId,
+        patch,
+        expectedUpdatedAt ? { expectedUpdatedAt } : undefined
+      )
+      updated = res?.data || null
+      break
+    } catch (err) {
+      const canRetry =
+        attempt === 0 &&
+        err?.code === 'RECORD_CONFLICT' &&
+        Boolean(expectedUpdatedAt) &&
+        repairRequestApi &&
+        typeof repairRequestApi.get === 'function'
+      if (canRetry) {
+        const fresh = await repairRequestApi.get(targetId).catch(() => null)
+        if (fresh) {
+          liveRepair = fresh
+          const nextPatch = buildPatch(fresh)
+          if (nextPatch === null) return { action: 'noop', record: fresh }
+          patch = nextPatch
+          if (Object.keys(patch).length === 0) return { action: 'noop', record: fresh }
+          continue
+        }
       }
-    } else {
-      onRepairChanged?.({ type: 'sync_error', error: err, workOrder, targetRepair })
+      console.warn('[syncWorkOrderToRepairRequest] updateRepairRequest warning:', err)
+      onRepairChanged?.({ type: 'sync_error', error: err, workOrder, targetRepair: liveRepair })
       return { action: 'failed', record: null, error: err }
     }
   }
 
   if (!updated) {
-    onRepairChanged?.({ type: 'sync_error', error: new Error('Empty response'), workOrder, targetRepair })
+    onRepairChanged?.({ type: 'sync_error', error: new Error('Empty response'), workOrder, targetRepair: liveRepair })
     return { action: 'failed', record: null }
   }
 
