@@ -142,14 +142,18 @@ function emitRepairTableChange(eventType, payload = {}) {
 export async function createRepairRequest(rawPayload, options = {}) {
   const { cylinder = null, skipNotification = false } = options
   const isEasy = rawPayload.repair_type === 'EASY' || (rawPayload.repair_type !== 'COMPLEX' && rawPayload.status === 'APPROVED')
+  const insertTimestamp = new Date().toISOString()
   const preparedPayload = isEasy
     ? {
         ...rawPayload,
         status: !rawPayload.status || rawPayload.status === 'PENDING' ? 'APPROVED' : rawPayload.status,
         approved_by: rawPayload.approved_by || 'ผู้แจ้งซ่อม (งานง่าย)',
-        approved_at: rawPayload.approved_at || new Date().toISOString(),
+        approved_at: rawPayload.approved_at || insertTimestamp,
+        // The reverse sync CASes on this version; stamp it on every insert so a
+        // schema without a default still produces a usable token.
+        updated_at: rawPayload.updated_at || insertTimestamp,
       }
-    : rawPayload
+    : { ...rawPayload, updated_at: rawPayload.updated_at || insertTimestamp }
 
   const { data: insertedData, effectivePayload } = await runWithSchemaRetry(preparedPayload, (payload) =>
     db.from('repair_requests').insert(payload).select().single()
@@ -836,10 +840,14 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   // must not be resurrected by a stale work-order save, and concurrent timeline
   // or metadata writes must not be clobbered.
   let liveRepair = targetRepair
+  let liveRead = false
   if (repairRequestApi && typeof repairRequestApi.get === 'function') {
     try {
       const fetched = await repairRequestApi.get(targetId)
-      if (fetched) liveRepair = fetched
+      if (fetched) {
+        liveRepair = fetched
+        liveRead = true
+      }
     } catch (err) {
       if (isMissingRowError(err)) {
         return { action: 'none', record: null }
@@ -847,6 +855,16 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
       // Transient read failure: keep the list snapshot (previous behavior); a
       // stale version still fails the CAS instead of overwriting silently.
     }
+  }
+  // Fail closed when the live row has no version token: an unguarded write
+  // would let a minutes-old snapshot resurrect a cancelled/completed repair.
+  if (liveRead && !liveRepair.updated_at) {
+    const versionErr = Object.assign(
+      new Error('ไม่พบเวอร์ชันของใบแจ้งซ่อมสำหรับตรวจสอบการแก้ไขพร้อมกัน'),
+      { code: 'RECORD_VERSION_MISSING' }
+    )
+    onRepairChanged?.({ type: 'sync_error', error: versionErr, workOrder, targetRepair: liveRepair })
+    return { action: 'failed', record: null, error: versionErr }
   }
 
   const buildPatch = (current) => {

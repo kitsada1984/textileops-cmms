@@ -1,4 +1,41 @@
 import { describe, it, expect, vi } from 'vitest'
+
+// The reverse sync writes through `updateRepairRequest` (the canonical writer);
+// record those patches so the daily-log tests can observe the forwarded status.
+const dbPatches = vi.hoisted(() => [])
+vi.mock('../../api/dbClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  const builder = {
+    update: (payload) => {
+      dbPatches.push(payload)
+      return builder
+    },
+    insert: () => builder,
+    delete: () => builder,
+    select: () => builder,
+    eq: () => builder,
+    order: () => builder,
+    maybeSingle: async () => ({ data: { id: 'rr-55', status: 'WAITING_TECH', technician_name: '' }, error: null }),
+    single: async () => ({ data: { id: 'rr-55', status: 'WAITING_TECH', technician_name: '' }, error: null }),
+  }
+  // Only the repair reverse-sync write is expected here; every other table
+  // keeps the "no row" result so unrelated behaviour locks stay strict.
+  return {
+    ...actual,
+    db: {
+      from: (table) => ({
+        ...builder,
+        maybeSingle: async () => (table === 'repair_requests'
+          ? { data: { id: 'rr-55', status: 'WAITING_TECH', technician_name: '' }, error: null }
+          : { data: null, error: null }),
+        single: async () => (table === 'repair_requests'
+          ? { data: { id: 'rr-55', status: 'WAITING_TECH', technician_name: '' }, error: null }
+          : { data: null, error: null }),
+      }),
+    },
+  }
+})
+
 import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
@@ -392,13 +429,13 @@ describe('workOrderDailyLogHandlers behavior', () => {
     }))
 
     await vi.waitFor(() => {
-      expect(updateMock).toHaveBeenCalledWith(
-        'rr-55',
-        expect.objectContaining({
-          status: 'WAITING_TECH',
-          technician_name: '',
-        })
-      )
+      // The patch goes through the CAS writer; the removed absolute
+      // `repairRequestApi.update` fallback must not be used.
+      expect(dbPatches).toContainEqual(expect.objectContaining({
+        status: 'WAITING_TECH',
+        technician_name: '',
+      }))
+      expect(updateMock).not.toHaveBeenCalled()
     })
   })
 
