@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildRepairWorkOrderPayload,
   durationHoursBetween,
   WORKORDER_COLUMNS,
+  writeSyncedWorkOrder,
 } from './repairWorkOrderSync'
 
 const record = {
@@ -122,5 +123,41 @@ describe('durationHoursBetween', () => {
     expect(durationHoursBetween('2026-09-29T06:00:00Z', '2026-09-29T08:30:00Z')).toBe(2.5)
     expect(durationHoursBetween('2026-09-29T06:00:00Z', '2026-09-29T06:00:00Z')).toBe(0.25)
     expect(durationHoursBetween('2026-09-29T08:00:00Z', '2026-09-29T06:00:00Z')).toBe(0.25)
+  })
+})
+
+describe('writeSyncedWorkOrder', () => {
+  it('writeSyncedWorkOrder tags a failed live read as SYNC_WO_READ_FAILED', async () => {
+    const api = { get: vi.fn().mockRejectedValue(Object.assign(new Error('read failed'), { status: 503 })) }
+
+    await expect(
+      writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
+    ).rejects.toMatchObject({ code: 'SYNC_WO_READ_FAILED' })
+  })
+
+  it('writeSyncedWorkOrder tags a failed read on the conflict retry as SYNC_WO_READ_FAILED', async () => {
+    const api = {
+      get: vi
+        .fn()
+        .mockResolvedValueOnce({ id: 'wo-1', updated_at: 'U1' })
+        .mockRejectedValueOnce(Object.assign(new Error('read failed'), { status: 503 })),
+      updateCas: vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })),
+    }
+
+    await expect(
+      writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
+    ).rejects.toMatchObject({ code: 'SYNC_WO_READ_FAILED' })
+    expect(api.updateCas).toHaveBeenCalledTimes(1)
+  })
+
+  it('writeSyncedWorkOrder still propagates a write failure after a successful read', async () => {
+    const api = {
+      get: vi.fn().mockResolvedValue({ id: 'wo-1', updated_at: 'U1' }),
+      updateCas: vi.fn().mockRejectedValue(Object.assign(new Error('write failed'), { status: 500 })),
+    }
+
+    await expect(
+      writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
+    ).rejects.toThrow('write failed')
   })
 })

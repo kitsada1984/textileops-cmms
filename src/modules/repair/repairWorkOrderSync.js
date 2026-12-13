@@ -6,6 +6,8 @@
  * synced work orders without WO_ID / technician / dates.
  */
 
+import { isMissingRowError } from '../../utils/inventory'
+
 /** Column names that really exist in the workorders table (D1 + Supabase). */
 export const WORKORDER_COLUMNS = new Set([
   'id', 'WO_ID', 'MC', 'KI', 'Problem', 'Priority', 'Status', 'Tech', 'Requester',
@@ -130,17 +132,39 @@ function resolveSyncedWoTargetId(matchedWo) {
 }
 
 /**
+ * Builds a tagged live-read error. `SYNC_WO_MISSING` keeps the existing
+ * fail-closed (never resurrect) contract; `SYNC_WO_READ_FAILED` marks a
+ * transient read failure (5xx/offline) that the caller recovers as a skipped
+ * sync. The original error rides along as `cause` for diagnostics.
+ */
+function createLiveReadError(code, message, cause) {
+  return Object.assign(new Error(message), { code, cause })
+}
+
+/**
  * Reads the live row immediately before the write. Without `get` (legacy/local
  * mocks) the caller's snapshot is the best available source. A falsy read means
  * the row is gone: throw so the caller can warn and skip, never rebuild from
- * the snapshot (that would resurrect a deleted synced work order).
+ * the snapshot (that would resurrect a deleted synced work order). Any other
+ * read rejection (5xx/offline) is tagged `SYNC_WO_READ_FAILED` so the caller
+ * can treat it as a skipped sync instead of failing the whole flow.
  */
 async function readLiveWorkOrder(workOrderApi, woTargetId, matchedWo) {
   if (typeof workOrderApi?.get !== 'function') return matchedWo
-  const liveWo = await workOrderApi.get(woTargetId)
-  if (!liveWo) {
-    throw Object.assign(new Error('ไม่พบใบสั่งงานที่เชื่อมโยง'), { code: 'SYNC_WO_MISSING' })
+  let liveWo
+  try {
+    liveWo = await workOrderApi.get(woTargetId)
+  } catch (err) {
+    if (isMissingRowError(err)) {
+      throw createLiveReadError('SYNC_WO_MISSING', 'ไม่พบใบสั่งงานที่เชื่อมโยง', err)
+    }
+    throw createLiveReadError(
+      'SYNC_WO_READ_FAILED',
+      'อ่านข้อมูลใบสั่งงานที่เชื่อมโยงไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่',
+      err
+    )
   }
+  if (!liveWo) throw createLiveReadError('SYNC_WO_MISSING', 'ไม่พบใบสั่งงานที่เชื่อมโยง')
   return liveWo
 }
 
@@ -180,9 +204,7 @@ export async function writeSyncedWorkOrder({ workOrderApi, matchedWo, buildPaylo
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt >= maxAttempts - 1 || typeof workOrderApi?.get !== 'function') throw err
-        const nextLive = await workOrderApi.get(woTargetId)
-        if (!nextLive) throw err
-        liveWo = nextLive
+        liveWo = await readLiveWorkOrder(workOrderApi, woTargetId, liveWo)
         continue
       }
     }

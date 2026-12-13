@@ -918,6 +918,42 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(api.create).not.toHaveBeenCalled()
     })
 
+    it('syncRepairWorkOrderRecord treats a transient live-row read failure as a skipped sync', async () => {
+      const existingWo = {
+        id: 'wo-601',
+        WO_ID: 'WO-RR202612-0601',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-0601', req_id: 601 }),
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockRejectedValue(Object.assign(new Error('read failed'), { status: 503 })),
+        updateCas: vi.fn(),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 601,
+        request_no: 'RR202612-0601',
+        machine_mc: 'DA-301M',
+        status: 'COMPLETED',
+        approved_at: '2026-12-12T01:00:00.000Z',
+        completed_at: '2026-12-12T05:00:00.000Z',
+        net_working_hours: 4,
+      }
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('none')
+      expect(api.updateCas).not.toHaveBeenCalled()
+      expect(api.update).not.toHaveBeenCalled()
+      expect(api.create).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Live work-order read failed'), expect.anything())
+      warnSpy.mockRestore()
+    })
+
     it('emits triggerLocalTableChange on updateRepairRequest and deleteRepairRequestCascade', async () => {
       const spy = vi.spyOn(realtimeSync, 'triggerLocalTableChange')
       const mockSingle = vi.fn().mockResolvedValue({ data: { id: 'RR-EMIT', status: 'IN_PROGRESS' }, error: null })

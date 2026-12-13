@@ -655,6 +655,15 @@ async function findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId) {
 }
 
 /**
+ * Live-read error codes that mean "this sync cannot proceed right now".
+ * `SYNC_WO_MISSING` = the synced row is gone (never resurrect it);
+ * `SYNC_WO_READ_FAILED` = a transient read failure (5xx/offline). Both are
+ * recovered as a skipped sync: the repair write already succeeded, so the
+ * mirror is left for the next repair edit to heal. Write errors never match.
+ */
+const RECOVERABLE_SYNC_READ_CODES = new Set(['SYNC_WO_MISSING', 'SYNC_WO_READ_FAILED'])
+
+/**
  * Updates an already-synced work order through the shared live-row writer.
  * A failed/missing live read is fail-closed: never rebuild from the list
  * snapshot and never resurrect a deleted synced WO. Other failures (a second
@@ -670,7 +679,7 @@ async function syncExistingWorkOrder({ savedRecord, existingWo, woId, targetStat
       buildPayload: (live) => buildSyncedWoPayload(savedRecord, live, live.WO_ID || woId, targetStatus, fallback),
     })
   } catch (err) {
-    if (err?.code !== 'SYNC_WO_MISSING' && !isMissingRowError(err)) throw err
+    if (!RECOVERABLE_SYNC_READ_CODES.has(err?.code) && !isMissingRowError(err)) throw err
     console.warn('[syncRepairWorkOrderRecord] Live work-order read failed; skipping the sync:', err)
     return { action: 'none', workOrder: null, error: err }
   }
