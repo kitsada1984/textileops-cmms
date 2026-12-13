@@ -1,0 +1,85 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { renderHook, act, waitFor } from '@testing-library/react'
+
+vi.mock('./sparePartCategories', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchSparePartCategories: vi.fn(),
+    saveSparePartCategories: vi.fn(),
+  }
+})
+
+import { useSparePartCategories } from './useSparePartCategories'
+import { fetchSparePartCategories, saveSparePartCategories } from './sparePartCategories'
+
+const STORED = ['อะไหล่', 'สายพาน']
+
+describe('useSparePartCategories persistence failures', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchSparePartCategories.mockResolvedValue([...STORED])
+    saveSparePartCategories.mockResolvedValue([...STORED])
+  })
+
+  const renderLoaded = async () => {
+    const view = renderHook(() => useSparePartCategories([]))
+    await waitFor(() => expect(view.result.current.loading).toBe(false))
+    return view
+  }
+
+  it('addCategory rolls the optimistic list back and reports failure', async () => {
+    const view = await renderLoaded()
+    saveSparePartCategories.mockRejectedValueOnce(new Error('network down'))
+
+    let result
+    await act(async () => {
+      result = await view.result.current.addCategory('ลูกปืน')
+    })
+
+    expect(result).toMatchObject({ success: false })
+    expect(result.error).toContain('network down')
+    expect(view.result.current.storedCategories).toEqual(STORED)
+    expect(view.result.current.categories).not.toContain('ลูกปืน')
+  })
+
+  it('editCategory keeps the old name when the save fails', async () => {
+    const view = await renderLoaded()
+    saveSparePartCategories.mockRejectedValueOnce(new Error('quota exceeded'))
+
+    let result
+    await act(async () => {
+      result = await view.result.current.editCategory('สายพาน', 'สายพานใหม่')
+    })
+
+    expect(result).toMatchObject({ success: false })
+    expect(view.result.current.storedCategories).toEqual(STORED)
+    expect(view.result.current.categories).toContain('สายพาน')
+    expect(view.result.current.categories).not.toContain('สายพานใหม่')
+  })
+
+  it('deleteCategory keeps the category when the save fails', async () => {
+    const view = await renderLoaded()
+    saveSparePartCategories.mockRejectedValueOnce(new Error('forbidden'))
+
+    let result
+    await act(async () => {
+      result = await view.result.current.deleteCategory('สายพาน')
+    })
+
+    expect(result).toMatchObject({ success: false })
+    expect(view.result.current.storedCategories).toEqual(STORED)
+    expect(view.result.current.categories).toContain('สายพาน')
+  })
+
+  it('resetToDefaults rejects and restores the previous list when the save fails', async () => {
+    const view = await renderLoaded()
+    saveSparePartCategories.mockRejectedValueOnce(new Error('offline'))
+
+    await act(async () => {
+      await expect(view.result.current.resetToDefaults()).rejects.toThrow('offline')
+    })
+
+    expect(view.result.current.storedCategories).toEqual(STORED)
+  })
+})

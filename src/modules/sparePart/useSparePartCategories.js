@@ -84,7 +84,14 @@ export function useSparePartCategories(sparePartsData = []) {
         a.localeCompare(b, 'th', { numeric: true, sensitivity: 'base' })
       )
       setStoredCategories(next)
-      await saveSparePartCategories(next)
+      try {
+        await saveSparePartCategories(next)
+      } catch (err) {
+        // The optimistic list must not survive a failed persistence: the UI
+        // would otherwise show a category the saved config does not contain.
+        setStoredCategories(storedCategories)
+        return { success: false, name: clean, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
+      }
 
       return { success: true, name: clean, existed: false }
     },
@@ -108,7 +115,12 @@ export function useSparePartCategories(sparePartsData = []) {
       const currentList = storedCategories || allCategories
       const next = renameCategoryInList(currentList, cleanOld, cleanNew)
       setStoredCategories(next)
-      await saveSparePartCategories(next)
+      try {
+        await saveSparePartCategories(next)
+      } catch (err) {
+        setStoredCategories(storedCategories)
+        return { success: false, oldName: cleanOld, newName: cleanNew, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
+      }
 
       return { success: true, oldName: cleanOld, newName: cleanNew }
     },
@@ -126,7 +138,12 @@ export function useSparePartCategories(sparePartsData = []) {
       const currentList = storedCategories || allCategories
       const next = deleteCategoryFromList(currentList, clean)
       setStoredCategories(next)
-      await saveSparePartCategories(next)
+      try {
+        await saveSparePartCategories(next)
+      } catch (err) {
+        setStoredCategories(storedCategories)
+        return { success: false, name: clean, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
+      }
 
       return { success: true, name: clean }
     },
@@ -136,9 +153,14 @@ export function useSparePartCategories(sparePartsData = []) {
   // 4. Reset to Default Categories
   const resetToDefaults = useCallback(async () => {
     setStoredCategories(DEFAULT_SPARE_PART_CATEGORIES)
-    await saveSparePartCategories(DEFAULT_SPARE_PART_CATEGORIES)
+    try {
+      await saveSparePartCategories(DEFAULT_SPARE_PART_CATEGORIES)
+    } catch (err) {
+      setStoredCategories(storedCategories)
+      throw err
+    }
     return { success: true }
-  }, [])
+  }, [storedCategories])
 
   return {
     categories: allCategories,

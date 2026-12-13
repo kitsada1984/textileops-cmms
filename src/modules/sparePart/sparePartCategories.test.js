@@ -124,5 +124,11 @@ describe('SparePartCategories Domain Module', () => {
         })
       )
     })
+
+    it('propagates a failed save instead of reporting success', async () => {
+      vi.mocked(systemRepo.saveSystemConfig).mockRejectedValueOnce(new Error('quota exceeded'))
+
+      await expect(saveSparePartCategories(['ลูกปืน'])).rejects.toThrow('quota exceeded')
+    })
   })
 })

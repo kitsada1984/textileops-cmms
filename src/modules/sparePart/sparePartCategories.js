@@ -157,7 +157,9 @@ export async function fetchSparePartCategories() {
  * Saves categories to system configuration (appconfigs + localStorage).
  *
  * @param {string[]} categories
- * @returns {Promise<string[]>}
+ * @returns {Promise<string[]>} The cleaned list that was persisted.
+ * @throws When the persistence call fails — callers must roll back their
+ *   optimistic state and surface the failure instead of reporting success.
  */
 export async function saveSparePartCategories(categories = []) {
   const seen = new Set()
@@ -175,14 +177,10 @@ export async function saveSparePartCategories(categories = []) {
 
   cleanList.sort((a, b) => a.localeCompare(b, 'th', { numeric: true, sensitivity: 'base' }))
 
-  try {
-    await saveSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, cleanList, {
-      legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
-      localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
-    })
-  } catch (err) {
-    console.warn('[SparePartCategories] Failed to save categories:', err)
-  }
+  await saveSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, cleanList, {
+    legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
+    localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
+  })
 
   return cleanList
 }
