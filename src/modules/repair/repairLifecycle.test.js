@@ -448,26 +448,51 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(payload.updated_at).toEqual(expect.any(String))
   })
 
-  it('persistEncodedStatusHistory stamps updated_at so CAS readers see the history write', async () => {
-    // The first update returns a row *with* a problem_description so
-    // persistEncodedStatusHistory proceeds to its second (encoded history) write.
-    const mockSingle = vi.fn().mockResolvedValue({
-      data: { id: 903, request_no: 'RR3', status: 'APPROVED', technician_name: 'ช่างA', problem_description: 'เข็มหัก' },
-      error: null,
-    })
+  it('persistEncodedStatusHistory stamps a fresh version and CASes on the first write', async () => {
+    const businessTimestamp = '2026-01-01T00:00:00.000Z'
+    const filters = []
+    // The first update returns a row *with* a problem_description and a version
+    // so persistEncodedStatusHistory proceeds to its second (encoded history) write.
+    const mockSingle = vi.fn()
+      .mockResolvedValueOnce({
+        data: {
+          id: 903,
+          request_no: 'RR3',
+          status: 'APPROVED',
+          technician_name: 'ช่างA',
+          problem_description: 'เข็มหัก',
+          updated_at: 'V1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { id: 903, status: 'APPROVED', updated_at: 'V2' },
+        error: null,
+      })
     const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockSingle, single: mockSingle })
-    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const mockEq = vi.fn((column, value) => {
+      filters.push([column, value])
+      return { eq: mockEq, select: mockSelect }
+    })
     const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
     supabase.from.mockReturnValue({ update: updateSpy })
 
-    const res = await approveRepairRequest('RR3', { status: 'APPROVED', technician_name: 'ช่างA' })
+    const res = await approveRepairRequest('RR3', {
+      status: 'APPROVED',
+      technician_name: 'ช่างA',
+      approved_at: businessTimestamp,
+    })
 
     // Call 0 = approve payload; call 1 = the encoded status-history write.
     expect(updateSpy).toHaveBeenCalledTimes(2)
     const historyPayload = updateSpy.mock.calls[1][0]
     expect(historyPayload.problem_description).toEqual(expect.any(String))
-    expect(historyPayload.updated_at).toEqual(expect.any(String))
+    // The history write must not move the version back to the business time.
+    expect(historyPayload.updated_at).not.toBe(businessTimestamp)
+    expect(filters).toContainEqual(['updated_at', 'V1'])
     expect(res.statusHistoryPersisted).toBe(true)
+    // The returned record carries the version the history write produced.
+    expect(res.data.updated_at).toBe('V2')
   })
 
   it('approveRepairRequest keeps the status change but reports a failed status-history write', async () => {

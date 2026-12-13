@@ -207,9 +207,17 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
     lost_duration_hours: existingNorm.lost_duration_hours,
     net_working_hours: existingNorm.net_working_hours,
   })
+  // The first write already published a fresh `updated_at`. Stamping this
+  // second write with the business timestamp (approved_at/completed_at) moves
+  // the version backwards, so later CAS readers see a false conflict. Stamp a
+  // new value and CAS on the version the first write returned.
+  const historyTimestamp = new Date().toISOString()
+  const versionFilter = updatedData?.updated_at || null
   try {
-    const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: nowIso }, (p) => {
-      const q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id).select()
+    const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: historyTimestamp }, (p) => {
+      let q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id)
+      if (versionFilter) q = q.eq('updated_at', versionFilter)
+      q = q.select()
       return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
     })
     if (!result?.data) {
@@ -221,7 +229,12 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
         }),
       }
     }
-    return { encoded, persisted: true, error: null }
+    return {
+      encoded,
+      persisted: true,
+      error: null,
+      updatedAt: result.data?.updated_at || historyTimestamp,
+    }
   } catch (error) {
     return { encoded: null, persisted: false, error }
   }
@@ -279,6 +292,7 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
   const normalized = normalizeRepairRecord({
     ...updatedData,
     ...payload,
+    ...(historyResult?.updatedAt ? { updated_at: historyResult.updatedAt } : {}),
     ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
 
@@ -390,6 +404,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     ...updatedData,
     ...payload,
     ...completionMeta,
+    ...(historyResult?.updatedAt ? { updated_at: historyResult.updatedAt } : {}),
     ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
 
