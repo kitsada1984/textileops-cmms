@@ -207,8 +207,12 @@ describe('Stock safety & ledger helpers', () => {
   it('rolls back inventory mutations in reverse LIFO order and tolerates individual cleanup errors', async () => {
     const callOrder = []
     const sparePartApi = {
-      update: async (id, prev) => {
-        callOrder.push(`updatePart:${id}:${prev.Stock_Qty}`)
+      get: async (id) => ({ id, Stock_Qty: 12, Min_Qty: 2 }),
+      updateStockCas: async ({ id, expectedStock, nextStock }) => {
+        callOrder.push(`casPart:${id}:${expectedStock}->${nextStock}`)
+      },
+      update: async (id, patch) => {
+        callOrder.push(`updatePart:${id}:${patch.Stock_Qty}`)
       },
       delete: async (id) => {
         callOrder.push(`deletePart:${id}`)
@@ -226,21 +230,85 @@ describe('Stock safety & ledger helpers', () => {
       stockTxnApi,
       operations: [
         { kind: 'createPart', id: 'sp-new' },
-        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 } },
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 }, appliedQty: 12 },
         { kind: 'createTxn', id: 'txn-1' },
       ],
     })
 
-    expect(callOrder).toEqual(['deleteTxn:txn-1', 'updatePart:sp-1:8', 'deletePart:sp-new'])
+    expect(callOrder).toEqual(['deleteTxn:txn-1', 'casPart:sp-1:12->8', 'deletePart:sp-new'])
 
     callOrder.length = 0
     await rollbackSparePartMutation({
       sparePartApi,
       stockTxnApi,
       previousPart: { id: 'sp-2', Stock_Qty: 4 },
+      appliedQty: 9,
       createdTxnId: 'txn-2',
     })
-    expect(callOrder).toEqual(['deleteTxn:txn-2', 'updatePart:sp-2:4'])
+    expect(callOrder).toEqual(['deleteTxn:txn-2', 'casPart:sp-2:12->7'])
+  })
+
+  it('applies the inverse delta to the live stock instead of erasing a concurrent movement', async () => {
+    const casCalls = []
+    const sparePartApi = {
+      // Our operation wrote 12 (previous 8); another actor then added 3.
+      get: async (id) => ({ id, Stock_Qty: 15, Min_Qty: 2 }),
+      updateStockCas: async (options) => {
+        casCalls.push(options)
+      },
+      update: async () => {
+        throw new Error('must not absolute-update the part')
+      },
+    }
+
+    await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 }, appliedQty: 12 },
+      ],
+    })
+
+    expect(casCalls).toHaveLength(1)
+    // 15 - (12 - 8) = 11: the concurrent +3 survives.
+    expect(casCalls[0]).toMatchObject({ id: 'sp-1', expectedStock: 15, nextStock: 11 })
+    // A concurrent movement between the read and the CAS is recomputed, not clobbered.
+    const retry = casCalls[0].recompute({ Stock_Qty: 20, Min_Qty: 2 })
+    expect(retry).toMatchObject({ expectedStock: 20, nextStock: 16 })
+  })
+
+  it('skips the part restore when the applied quantity was not recorded', async () => {
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 12 }),
+      updateStockCas: async () => { throw new Error('must not run') },
+      update: async () => { throw new Error('must not run') },
+    }
+
+    await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 } },
+      ],
+    })
+  })
+
+  it('falls back to a stock-only guarded update when the client has no CAS helper', async () => {
+    const updates = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 12, Min_Qty: 2 }),
+      update: async (id, patch) => { updates.push({ id, patch }) },
+    }
+
+    await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 8 }, appliedQty: 12 },
+      ],
+    })
+
+    expect(updates).toEqual([{ id: 'sp-1', patch: { Stock_Qty: 8, Status: 'IN_STOCK' } }])
   })
 })
 

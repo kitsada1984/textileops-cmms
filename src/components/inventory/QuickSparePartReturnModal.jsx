@@ -104,6 +104,7 @@ export default function QuickSparePartReturnModal({
 
     setSubmitting(true)
     let updatedPartSnapshot = null
+    let appliedStock = null
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
       if (!latestPart) {
@@ -142,6 +143,7 @@ export default function QuickSparePartReturnModal({
         },
       })
       updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
+      appliedStock = cas.nextStock
       const partForTxn = cas.data || latestPart
 
       // 2. Build callback payload; create separately only for non-atomic fallback.
@@ -173,6 +175,7 @@ export default function QuickSparePartReturnModal({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
           previousPart: updatedPartSnapshot,
+          appliedQty: appliedStock,
         })
       }
       toast.error('คืนอะไหล่ไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล')

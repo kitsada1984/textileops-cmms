@@ -200,6 +200,7 @@ export default function QuickSparePartStockModal({
             sparePartApi: SparePartAPI,
             stockTxnApi: StockTxnAPI,
             previousPart: cas.previousPart,
+            appliedQty: cas.nextStock,
           }).catch(() => {})
           throw txnErr
         }

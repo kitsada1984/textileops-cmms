@@ -269,8 +269,51 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
     await stockTxnApi.delete(entry.id)
     return
   }
-  if (entry.kind === 'updatePart' && entry.previousPart && typeof sparePartApi?.update === 'function') {
-    await sparePartApi.update(entry.id, entry.previousPart)
+  if (entry.kind === 'updatePart' && entry.previousPart) {
+    // Never restore a whole pre-write row: another actor may have moved stock
+    // (or edited metadata) between our write and this rollback, and an absolute
+    // write would erase their movement while the ledger keeps it. Apply the
+    // inverse delta against the *live* row instead.
+    const beforeQty = toNumber(entry.previousPart.Stock_Qty)
+    const appliedQty = entry.appliedQty === undefined || entry.appliedQty === null
+      ? NaN
+      : toNumber(entry.appliedQty)
+    if (!Number.isFinite(beforeQty) || !Number.isFinite(appliedQty)) return
+    const delta = appliedQty - beforeQty
+    if (delta === 0) return
+    const readLive = typeof sparePartApi?.get === 'function' ? await sparePartApi.get(entry.id) : null
+    if (!readLive) return
+    const liveQty = toNumber(readLive.Stock_Qty)
+    const restored = liveQty - delta
+    if (!Number.isFinite(restored) || restored < 0) return
+    const casFn = typeof sparePartApi?.updateStockCas === 'function' ? sparePartApi.updateStockCas : null
+    if (casFn) {
+      await casFn.call(sparePartApi, {
+        id: entry.id,
+        part: readLive,
+        expectedStock: liveQty,
+        nextStock: restored,
+        status: getPartStockStatus(restored, readLive.Min_Qty),
+        recompute: (fresh) => {
+          const freshQty = toNumber(fresh?.Stock_Qty)
+          const nextQty = freshQty - delta
+          return {
+            expectedStock: freshQty,
+            nextStock: nextQty,
+            status: getPartStockStatus(nextQty, fresh?.Min_Qty),
+          }
+        },
+      })
+      return
+    }
+    // No CAS helper (older/mocked clients): only write when the live row still
+    // carries exactly the quantity this operation applied, and only the stock
+    // fields — never the full snapshot.
+    if (liveQty !== appliedQty) return
+    await sparePartApi.update(entry.id, {
+      Stock_Qty: restored,
+      Status: getPartStockStatus(restored, readLive.Min_Qty),
+    })
     return
   }
   if (entry.kind === 'createPart' && typeof sparePartApi?.delete === 'function') {
@@ -305,13 +348,14 @@ export async function rollbackSparePartMutation({
   sparePartApi,
   stockTxnApi,
   previousPart = null,
+  appliedQty = null,
   createdPartId = null,
   createdTxnId = null,
 } = {}) {
   const operations = []
   const previousId = previousPart?.id || previousPart?._id || null
   if (previousId) {
-    operations.push({ kind: 'updatePart', id: previousId, previousPart: { ...previousPart } })
+    operations.push({ kind: 'updatePart', id: previousId, previousPart: { ...previousPart }, appliedQty })
   } else if (createdPartId) {
     operations.push({ kind: 'createPart', id: createdPartId })
   }

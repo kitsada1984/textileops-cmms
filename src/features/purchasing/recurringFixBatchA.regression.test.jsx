@@ -132,12 +132,15 @@ vi.mock('../../api/entities', async (importOriginal) => {
       list: vi.fn(async () => mockState.parts),
       get: vi.fn(async (id) => mockState.parts.find((p) => (p.id || p._id) === id) || null),
       update: vi.fn(async (id, payload) => ({ id, ...payload })),
-      updateStockCas: vi.fn(async ({ id, expectedStock, nextStock, status, part }) => ({
-        data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
-        previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
-        expectedStock,
-        nextStock,
-      })),
+      updateStockCas: vi.fn(async ({ id, expectedStock, nextStock, status, part }) => {
+        mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, Stock_Qty: nextStock } : p))
+        return {
+          data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+          previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+          expectedStock,
+          nextStock,
+        }
+      }),
       create: vi.fn(async (payload) => ({ id: 'sp-new', ...payload })),
     },
     StockTxnAPI: {
@@ -596,13 +599,15 @@ describe('Recurring Bug Fixes Batch A (Items #1, #5, #6, #7, #8, #9, #10)', () =
       window.confirm = vi.fn().mockReturnValue(true)
       mockState.orders = [poRecord]
       mockState.parts = [{ ...basePart }]
-      SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => ({
-        data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
-        previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
-        expectedStock,
-        nextStock,
-      }))
-      SparePartAPI.update.mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+      SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => {
+        mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, Stock_Qty: nextStock } : p))
+        return {
+          data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+          previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+          expectedStock,
+          nextStock,
+        }
+      })
       mockRemovePO.mockRejectedValueOnce(new Error('delete po failed'))
 
       render(
@@ -615,10 +620,16 @@ describe('Recurring Bug Fixes Batch A (Items #1, #5, #6, #7, #8, #9, #10)', () =
       await waitFor(() => {
         expect(mockToast.error).toHaveBeenCalled()
       })
-      expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(1)
+      // Forward reversal (15 -> 10), then the failed delete rolls it back
+      // with the inverse delta against the live row (10 -> 15).
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(2)
       expect(SparePartAPI.updateStockCas.mock.calls[0][0].nextStock).toBe(10)
-      expect(SparePartAPI.update).toHaveBeenCalledTimes(1)
-      expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(15)
+      expect(SparePartAPI.updateStockCas.mock.calls[1][0]).toMatchObject({
+        id: 'sp-1',
+        expectedStock: 10,
+        nextStock: 15,
+      })
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
     })
   })
 })

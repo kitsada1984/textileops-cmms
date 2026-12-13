@@ -104,6 +104,7 @@ export default function QuickSparePartIssueModal({
 
     setSubmitting(true)
     let updatedPartSnapshot = null
+    let appliedStock = null
     try {
       const latestPart = await resolveLatestPartRecord(part, SparePartAPI)
       if (!latestPart) {
@@ -148,6 +149,7 @@ export default function QuickSparePartIssueModal({
         },
       })
       updatedPartSnapshot = { ...cas.previousPart, id: targetPartId }
+      appliedStock = cas.nextStock
       const partForTxn = cas.data || latestPart
 
       // 2. Build the callback payload; only create it separately when the
@@ -180,6 +182,7 @@ export default function QuickSparePartIssueModal({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
           previousPart: updatedPartSnapshot,
+          appliedQty: appliedStock,
         })
       }
       toast.error('เบิกอะไหล่ไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล')

@@ -785,12 +785,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         })
         savedPart = cas.data
         if (Array.isArray(operations)) {
-          operations.push({ kind: 'updatePart', id: existingId, previousPart: cas.previousPart || { ...existing } })
+          operations.push({ kind: 'updatePart', id: existingId, previousPart: cas.previousPart || { ...existing }, appliedQty: cas.nextStock })
         }
       } else if (existing) {
         savedPart = await SparePartAPI.update(existingId, partPayload)
         if (Array.isArray(operations)) {
-          operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...existing } })
+          operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...existing }, appliedQty: after })
         }
       } else {
         savedPart = await SparePartAPI.create(partPayload)

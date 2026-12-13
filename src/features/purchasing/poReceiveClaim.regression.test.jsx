@@ -55,7 +55,11 @@ vi.mock('../../api/entities', async (importOriginal) => {
     },
     SparePartAPI: {
       list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
-      update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+      get: vi.fn().mockImplementation((id) => Promise.resolve(mockState.parts.find((p) => (p.id || p._id) === id) || null)),
+      update: vi.fn().mockImplementation((id, payload) => {
+        mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, ...payload } : p))
+        return Promise.resolve({ id, ...payload })
+      }),
       create: vi.fn().mockImplementation((payload) => Promise.resolve({ id: 'sp-new', ...payload })),
     },
     StockTxnAPI: {
@@ -252,6 +256,7 @@ describe('PO receive claim lock', () => {
     )
     SparePartAPI.update.mockImplementation((id, payload) => {
       if (id === 'sp-2') return Promise.reject(staleError)
+      mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, ...payload } : p))
       return Promise.resolve({ id, ...payload })
     })
 
@@ -322,10 +327,12 @@ describe('PO receive claim lock', () => {
       new Error('สต็อกถูกแก้ไขโดยผู้ใช้อื่น (ล่าสุด 10) กรุณาตรวจสอบแล้วลองใหม่'),
       { status: 409, stale: true }
     )
-    SparePartAPI.updateStockCas = vi.fn().mockImplementation(({ id, nextStock }) => {
+    SparePartAPI.updateStockCas = vi.fn().mockImplementation(({ id, expectedStock, nextStock }) => {
       if (id === 'sp-2') return Promise.reject(staleError)
       const part = mockState.parts.find((p) => p.id === id)
-      return Promise.resolve({ data: { ...part, Stock_Qty: nextStock } })
+      const previousPart = { ...part, Stock_Qty: expectedStock }
+      mockState.parts = mockState.parts.map((p) => (p.id === id ? { ...p, Stock_Qty: nextStock } : p))
+      return Promise.resolve({ data: { ...part, Stock_Qty: nextStock }, previousPart, expectedStock, nextStock })
     })
 
     await openQuickReceiveAndConfirm()
@@ -344,7 +351,12 @@ describe('PO receive claim lock', () => {
     expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 14 })
     )
-    expect(SparePartAPI.update).toHaveBeenCalledWith(
+    // The rollback applies the inverse delta against the live row (14 -> 10)
+    // instead of writing the whole pre-write snapshot.
+    expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sp-1', expectedStock: 14, nextStock: 10 })
+    )
+    expect(SparePartAPI.update).not.toHaveBeenCalledWith(
       'sp-1',
       expect.objectContaining({ Stock_Qty: 10 })
     )

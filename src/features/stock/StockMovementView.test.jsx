@@ -65,16 +65,18 @@ vi.mock('../../api/entities', async (importOriginal) => {
       ...(orig.SparePartAPI || {}),
       __kind: 'sparepart',
       list: vi.fn().mockImplementation(() => Promise.resolve(mockState.parts)),
+      get: vi.fn().mockImplementation((id) => Promise.resolve(mockState.parts.find((p) => (p.id || p._id) === id) || null)),
       update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
-      updateStockCas: vi.fn().mockImplementation(({ id, expectedStock, nextStock, status, part }) =>
-        Promise.resolve({
+      updateStockCas: vi.fn().mockImplementation(({ id, expectedStock, nextStock, status, part }) => {
+        mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, Stock_Qty: nextStock } : p))
+        return Promise.resolve({
           data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
           previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
           expectedStock,
           nextStock,
           retried: false,
         })
-      ),
+      }),
       updateStockTxnAtomic: vi.fn().mockImplementation(({ part, txn }) => Promise.resolve({
         data: { id: part.id, Stock_Qty: part.nextStock, Status: part.status },
         previousPart: { id: part.id, Stock_Qty: part.expectedStock },
@@ -500,13 +502,15 @@ describe('StockMovement characterization', () => {
     // Case C: stock reversal succeeds (10 -> 7) then remove(id) rejects -> rollback restores Stock_Qty: 10
     vi.clearAllMocks()
     mockState.parts = [{ ...basePart }]
-    SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => ({
-      data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
-      previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
-      expectedStock,
-      nextStock,
-    }))
-    SparePartAPI.update.mockImplementationOnce(async (id, payload) => ({ id, ...payload }))
+    SparePartAPI.updateStockCas.mockImplementationOnce(async ({ id, expectedStock, nextStock, status, part }) => {
+      mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, Stock_Qty: nextStock } : p))
+      return {
+        data: { ...(part || {}), id, Stock_Qty: nextStock, Status: status },
+        previousPart: { ...(part || {}), id, Stock_Qty: expectedStock },
+        expectedStock,
+        nextStock,
+      }
+    })
     mockState.remove.mockRejectedValueOnce(new Error('delete row failed'))
 
     render(<StockMovement />)
@@ -515,10 +519,16 @@ describe('StockMovement characterization', () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalled()
     })
-    expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(1)
+    // Forward reversal (10 -> 7), then the failed delete rolls it back with
+    // the inverse delta against the live row (7 -> 10).
+    expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(2)
     expect(SparePartAPI.updateStockCas.mock.calls[0][0].nextStock).toBe(7)
-    expect(SparePartAPI.update).toHaveBeenCalledTimes(1)
-    expect(SparePartAPI.update.mock.calls[0][1].Stock_Qty).toBe(10)
+    expect(SparePartAPI.updateStockCas.mock.calls[1][0]).toMatchObject({
+      id: 'sp-1',
+      expectedStock: 7,
+      nextStock: 10,
+    })
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
   })
 
   it('blocks an ambiguous edit on the legacy path instead of applying a guessed delta', async () => {

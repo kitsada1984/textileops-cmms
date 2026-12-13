@@ -142,7 +142,9 @@ describe('QuickSparePartReturnModal', () => {
   })
 
   it('rolls back SparePartAPI stock update when StockTxnAPI.create fails', async () => {
-    SparePartAPI.get = vi.fn().mockResolvedValueOnce({ ...samplePart, Stock_Qty: 10 })
+    SparePartAPI.get = vi.fn()
+      .mockResolvedValueOnce({ ...samplePart, Stock_Qty: 10 })
+      .mockResolvedValue({ ...samplePart, Stock_Qty: 12 })
     StockTxnAPI.create.mockRejectedValueOnce(new Error('TXN create failed'))
 
     render(
@@ -161,10 +163,10 @@ describe('QuickSparePartReturnModal', () => {
       expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'sp-1', expectedStock: 10, nextStock: 12 })
       )
-      expect(SparePartAPI.update).toHaveBeenCalledWith(
-        'sp-1',
-        expect.objectContaining({ Stock_Qty: 10 })
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sp-1', expectedStock: 12, nextStock: 10 })
       )
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
     })
   })
 

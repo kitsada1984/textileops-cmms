@@ -154,6 +154,7 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
       sparePartApi: SparePartAPI,
       stockTxnApi: StockTxnAPI,
       previousPart,
+      appliedQty: nextStock,
     }).catch(() => {})
     throw txnErr
   }

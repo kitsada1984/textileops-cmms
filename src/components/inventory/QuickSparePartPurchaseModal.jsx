@@ -104,7 +104,7 @@ async function applyImmediateReceiptToSparePart({
     })
   }
   if (Array.isArray(operations)) {
-    operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...previousPart, id: targetId } })
+    operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...previousPart, id: targetId }, appliedQty: after })
   }
 
   const createdTxn = await StockTxnAPI.create(

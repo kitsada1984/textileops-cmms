@@ -468,7 +468,7 @@ export default function StockMovement() {
       saved = cas.data
       txnApplied = Boolean(cas.txnApplied)
       if (Array.isArray(operations)) {
-        operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart } })
+        operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart }, appliedQty: cas.nextStock })
       }
     } else {
       saved = await SparePartAPI.create(partPayload)
@@ -549,6 +549,7 @@ export default function StockMovement() {
             kind: 'updatePart',
             id: upd.id,
             previousPart: { ...(res.previousPart || prevPart || upd.payload) },
+            appliedQty: nextStock,
           })
         }
         await loadParts()
@@ -606,7 +607,7 @@ export default function StockMovement() {
         appliedAfter = cas.nextStock
       }
       if (Array.isArray(operations)) {
-        operations.push({ kind: 'updatePart', id: upd.id, previousPart: { ...cas.previousPart } })
+        operations.push({ kind: 'updatePart', id: upd.id, previousPart: { ...cas.previousPart }, appliedQty: cas.nextStock })
       }
     }
 
@@ -686,6 +687,7 @@ export default function StockMovement() {
             kind: 'updatePart',
             id: atomicPart.id || atomicPart._id,
             previousPart: { ...(res.previousPart || atomicPart) },
+            appliedQty: rawNextStock,
           })
         }
         if (stockApplied) await loadParts()
@@ -733,7 +735,7 @@ export default function StockMovement() {
       await SparePartAPI.update(plan.partId, plan.payload)
     }
     if (Array.isArray(operations)) {
-      operations.push({ kind: 'updatePart', id: plan.partId, previousPart })
+      operations.push({ kind: 'updatePart', id: plan.partId, previousPart, appliedQty: nextStock })
     }
     await loadParts()
     return { atomicApplied: false, stockApplied: true }

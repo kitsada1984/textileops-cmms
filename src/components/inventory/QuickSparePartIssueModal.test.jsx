@@ -206,7 +206,9 @@ describe('QuickSparePartIssueModal', () => {
   })
 
   it('rolls back SparePartAPI stock update when StockTxnAPI.create fails', async () => {
-    SparePartAPI.get = vi.fn().mockResolvedValueOnce({ ...mockPart, Stock_Qty: 5 })
+    SparePartAPI.get = vi.fn()
+      .mockResolvedValueOnce({ ...mockPart, Stock_Qty: 5 })
+      .mockResolvedValue({ ...mockPart, Stock_Qty: 4 })
     StockTxnAPI.create.mockRejectedValueOnce(new Error('D1 write error'))
 
     render(
@@ -228,10 +230,12 @@ describe('QuickSparePartIssueModal', () => {
           nextStock: 4,
         })
       )
-      expect(SparePartAPI.update).toHaveBeenCalledWith(
-        'sp-1',
-        expect.objectContaining({ Stock_Qty: 5 })
+      // The rollback applies the inverse delta to the live row (4 -> 5)
+      // instead of restoring the whole pre-write snapshot.
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sp-1', expectedStock: 4, nextStock: 5 })
       )
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
     })
   })
 
