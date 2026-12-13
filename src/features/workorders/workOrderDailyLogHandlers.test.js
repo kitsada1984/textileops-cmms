@@ -10,7 +10,7 @@ function deps(over = {}) {
     dailyLogJob: job,
     allJobs: [job],
     saveJob: vi.fn().mockResolvedValue({}),
-    toast: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+    toast: { warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() },
     user: { username: 'admin' },
     ...over,
   }
@@ -558,7 +558,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
   })
 
   it('keeps a concurrently appended log when deleting a different one', async () => {
-    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }
     const snapshot = { id: 'J1', Status: 'IN_PROGRESS', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
     const live = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U2', DailyLogs: JSON.stringify([{ id: 'L1' }, { id: 'L2' }]) }
     const saveJob = vi.fn().mockResolvedValue({})
@@ -573,6 +573,50 @@ describe('workOrderDailyLogHandlers behavior', () => {
     const saved = JSON.parse(saveJob.mock.calls[0][0].DailyLogs)
     expect(saved.map((l) => l.id)).toEqual(['L2'])
     expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U2' })
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('delete: reports a missing entry from the live row and never saves a no-op', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const live = { id: 'J1', Status: 'IN_PROGRESS', updated_at: 'U2', DailyLogs: JSON.stringify([{ id: 'L2' }]) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+    const setDailyLogJob = vi.fn()
+
+    await deleteDailyLog({
+      dailyLogJob: snapshot, canDelete: true, allJobs: [snapshot], logId: 'L1',
+      saveJob, workOrderApi, setDailyLogJob, toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+    })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('J1')
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith('ไม่พบรายการบันทึกประจำวัน', 'รายการนี้อาจถูกลบไปแล้ว')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(setDailyLogJob).not.toHaveBeenCalled()
+  })
+
+  it('delete: a conflict retry that finds the entry already gone stops with the info toast', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const snapshot = { id: 'J1', Status: 'IN_PROGRESS', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const live1 = { ...snapshot, updated_at: 'U1', DailyLogs: JSON.stringify([{ id: 'L1' }]) }
+    const live2 = { ...snapshot, updated_at: 'U2', DailyLogs: '[]' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = { get: vi.fn().mockResolvedValueOnce(live1).mockResolvedValueOnce(live2) }
+    const setDailyLogJob = vi.fn()
+
+    await deleteDailyLog({
+      dailyLogJob: snapshot, canDelete: true, allJobs: [snapshot], logId: 'L1',
+      saveJob, workOrderApi, setDailyLogJob, toast, user: { role: 'admin', username: 'a' }, cylinders: [],
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(toast.info).toHaveBeenCalledWith('ไม่พบรายการบันทึกประจำวัน', 'รายการนี้อาจถูกลบไปแล้ว')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(setDailyLogJob).not.toHaveBeenCalled()
   })
 
   it('delete: warns and stops after a second conflict', async () => {

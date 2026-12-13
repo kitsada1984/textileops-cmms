@@ -439,7 +439,7 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
     UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     updated_at: nowIso,
   }
-  return { payload, finalStatusPatch }
+  return { payload, finalStatusPatch, deletedEntry }
 }
 
 // Was `const handleDeleteDailyLog = async (logId) => {...}`.
@@ -468,7 +468,11 @@ export async function deleteDailyLog({
       liveVersion = liveRead.liveVersion
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const { payload, finalStatusPatch } = buildDailyLogDeletePayload(liveJob, { logId, user })
+      const { payload, finalStatusPatch, deletedEntry } = buildDailyLogDeletePayload(liveJob, { logId, user })
+      if (!deletedEntry) {
+        toast.info('ไม่พบรายการบันทึกประจำวัน', 'รายการนี้อาจถูกลบไปแล้ว')
+        return
+      }
       try {
         await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
