@@ -1456,10 +1456,14 @@ async function mergeLegacyNeedleSets(tableRows) {
   let migrated = true
   if (blobOnly.length > 0) {
     try {
-      await db.from('needle_sets').upsert(
+      // d1Client (and supabase-js) resolve `{ error }` instead of rejecting, so
+      // the result must be inspected: a failed upsert may not write the marker,
+      // or the blob rows would never be migrated again.
+      const { error } = await db.from('needle_sets').upsert(
         blobOnly.map((row) => buildNeedleSetRow(normalizeNeedleSet(row))),
         { onConflict: 'id' }
       )
+      if (error) throw error
     } catch (err) {
       migrated = false
       console.warn('[NeedleSetAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
@@ -1996,10 +2000,13 @@ export const NeedleHistoryAPI = {
         let migrated = true
         if (blobOnlyLogs.length > 0) {
           try {
-            await db.from('needle_history_logs').upsert(
+            // Same contract as the needle-set migration: a resolved `{ error }`
+            // is a failed upsert and must not write the done marker.
+            const { error } = await db.from('needle_history_logs').upsert(
               blobOnlyLogs.map((log) => buildNeedleHistoryCoreRow(normalizeNeedleLog(log))),
               { onConflict: 'id' }
             )
+            if (error) throw error
           } catch (err) {
             migrated = false
             console.warn('[NeedleHistoryAPI] Legacy blob migration failed; keeping merged rows:', err?.message || err)
