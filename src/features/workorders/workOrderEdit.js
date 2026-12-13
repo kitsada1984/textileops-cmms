@@ -840,8 +840,10 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
  * `statusTouched` (UI-only, set by the status dropdown) is authoritative when
  * present: the auto IN_PROGRESS <-> WAITING_TECH flip from editing technicians
  * must not count as a deliberate status change. On such an auto flip the live
- * status timeline is adopted verbatim (the synthesized open segment is dropped),
- * while a normal non-status edit still merges in segments the live row lost.
+ * status timeline is adopted verbatim *when the live status actually changed*
+ * (the synthesized open segment is dropped); if the live row is unchanged the
+ * derived flip is saved as-is. A normal non-status edit still merges in
+ * segments the live row lost.
  * Legacy snapshots without the flag keep the old
  * `payload.Status !== _prevStatus` heuristic.
  * Completion keys are copied only when the payload
@@ -871,11 +873,27 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
     payload.Status !== snapshotJob._prevStatus
 
   const merged = { ...payload }
-  if (liveJob.Status !== undefined) merged.Status = liveJob.Status
+  // Compare the live row against the status the modal *opened* on, not the
+  // current editJob.Status: the technician toggle rewrites editJob.Status to the
+  // derived flip (WorkOrders `toggleEditTechSelection`), so comparing against it
+  // would misread an unchanged live row as a concurrent transition and drop the
+  // flip. `_prevStatus` is the modal-open baseline.
+  const snapshotStatus = snapshotJob?._prevStatus || snapshotJob?.Status
+  // Only a live status that differs from the modal-open status is a real
+  // concurrent transition (completion, cancel, reopen). When the live row still
+  // carries the snapshot status, the technician-driven derived status must be
+  // saved as is: adopting the live status would drop the flip and leave
+  // `WAITING_TECH` with a technician, which the availability map reports as free.
+  const liveStatusChanged =
+    liveJob.Status !== undefined &&
+    (snapshotStatus === undefined || liveJob.Status !== snapshotStatus)
+  if (liveStatusChanged) merged.Status = liveJob.Status
   // `parseStatusHistory(liveJob)` also covers a repair-linked row whose history
   // only exists inside the JSON Comment (or a raw JSON-string StatusHistory).
   merged.StatusHistory = autoTechFlip
-    ? parseStatusHistory(liveJob).map((entry) => ({ ...entry }))
+    ? (liveStatusChanged
+        ? parseStatusHistory(liveJob).map((entry) => ({ ...entry }))
+        : parseStatusHistory(payload.StatusHistory).map((entry) => ({ ...entry })))
     : mergeStatusHistory(parseStatusHistory(liveJob), payload.StatusHistory)
 
   for (const key of COMPLETION_SNAPSHOT_KEYS) {
@@ -892,7 +910,7 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   // cleared values arrive as absent (not ''), the copy above cannot see them,
   // and `buildWoMetaFromItem` would write `completed_by`/durations back onto an
   // active row (AGENTS.md §2.6). Clear the completion output explicitly.
-  const snapshotFinished = isFinishedStatusValue(snapshotJob?.Status || snapshotJob?.status)
+  const snapshotFinished = isFinishedStatusValue(snapshotStatus || snapshotJob?.status)
   const liveFinished = isFinishedStatusValue(liveJob.Status || liveJob.status)
   if (snapshotFinished && !liveFinished) {
     Object.assign(merged, REOPEN_CLEAR_FIELDS)

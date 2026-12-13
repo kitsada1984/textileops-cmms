@@ -1491,7 +1491,11 @@ describe('workOrderEdit CAS save paths', () => {
 
     // The flip came from clearing technicians, not from the status dropdown:
     // the concurrent completion survives.
-    const autoFlip = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: false }, live)
+    const autoFlip = mergeLiveStatusFields(
+      payload,
+      { Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS', statusTouched: false },
+      live
+    )
     expect(autoFlip.Status).toBe('COMPLETED')
     expect(autoFlip.CompletedBy).toBe('admin')
     // The live timeline survives verbatim: the synthesized open WAITING_TECH
@@ -1499,7 +1503,9 @@ describe('workOrderEdit CAS save paths', () => {
     expect(autoFlip.StatusHistory).toEqual(live.StatusHistory)
 
     // Symmetric case: adding technicians on a WAITING_TECH snapshot auto-flips
-    // to IN_PROGRESS; the live WAITING_TECH timeline still survives verbatim.
+    // to IN_PROGRESS. The live row did not change, so the derived flip must be
+    // saved — keeping WAITING_TECH with an assigned technician makes the
+    // availability map report the technician as free.
     const waitPayload = {
       Status: 'IN_PROGRESS',
       Technicians: 'ช่างA',
@@ -1514,11 +1520,11 @@ describe('workOrderEdit CAS save paths', () => {
     }
     const symmetric = mergeLiveStatusFields(
       waitPayload,
-      { _prevStatus: 'WAITING_TECH', statusTouched: false },
+      { Status: 'WAITING_TECH', _prevStatus: 'WAITING_TECH', statusTouched: false },
       waitLive
     )
-    expect(symmetric.Status).toBe('WAITING_TECH')
-    expect(symmetric.StatusHistory).toEqual(waitLive.StatusHistory)
+    expect(symmetric.Status).toBe('IN_PROGRESS')
+    expect(symmetric.StatusHistory).toEqual(waitPayload.StatusHistory)
 
     // The user picked WAITING_TECH explicitly: the payload wins as today.
     const explicit = mergeLiveStatusFields(payload, { _prevStatus: 'IN_PROGRESS', statusTouched: true }, live)
@@ -1579,6 +1585,65 @@ describe('workOrderEdit CAS save paths', () => {
     expect(saved.StatusHistory).toEqual(liveJob.StatusHistory)
     // `statusTouched` is UI-only and must never reach the saved payload.
     expect(saved.statusTouched).toBeUndefined()
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+  })
+
+  // A1: when the live row did not change, the technician-only edit must persist
+  // the derived IN_PROGRESS <-> WAITING_TECH flip. Dropping it leaves
+  // WAITING_TECH with a technician, which the availability map treats as free.
+  // The modal rewrites `editJob.Status` to the derived status on every toggle
+  // (`toggleEditTechSelection`), so the tests reproduce that real shape:
+  // Status = derived, `_prevStatus` = the status the modal opened on.
+  it('saveEditJob: persists the derived technician flip when the live row is unchanged', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const openedJob = {
+      id: 'wo-flip', Job_ID: 'JOB-FLIP', Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS',
+      statusTouched: false, Technicians: 'ช่างA', updated_at: 'U0',
+    }
+    // Same UI path as `toggleEditTechSelection`: clearing the technician flips
+    // the edit state to WAITING_TECH without touching `statusTouched`.
+    const editJob = { ...openedJob, Status: syncEditStatusOnTechToggle(openedJob.Status, []) }
+    // The live row is still the row the modal opened on (only re-read).
+    const liveJob = { ...openedJob, updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: [], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('WAITING_TECH')
+    expect(saved.Technicians).toBe('')
+    expect(saved.StatusHistory.at(-1)).toMatchObject({ status: 'WAITING_TECH' })
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saveEditJob: persists the derived IN_PROGRESS flip when a technician is added', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const openedJob = {
+      id: 'wo-flip2', Job_ID: 'JOB-FLIP2', Status: 'WAITING_TECH', _prevStatus: 'WAITING_TECH',
+      statusTouched: false, Technicians: '', updated_at: 'U0',
+    }
+    const editJob = { ...openedJob, Status: syncEditStatusOnTechToggle(openedJob.Status, ['ช่างB']) }
+    const liveJob = { ...openedJob, updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างB'], user, saveJob, ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('IN_PROGRESS')
+    expect(saved.Technicians).toBe('ช่างB')
     expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
   })
 })
