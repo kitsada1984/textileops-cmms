@@ -436,9 +436,9 @@ export function removePMWorkOrderFromMonthlyPlan(
   const { effectiveMC, effectiveKI } = resolveEffectiveKeys(matchedMachine, delMC, delKI)
 
   // Exactly one block is affected: the block linked to the WO, else the block
-  // whose planned window contains the WO start date, else the only machine
-  // match. A machine can legitimately have several blocks in a month, so an
-  // ambiguous match changes nothing rather than resetting another block.
+  // whose planned window contains the WO start date, else the only unlinked
+  // machine match. A machine can legitimately have several blocks in a month,
+  // so an ambiguous match changes nothing rather than resetting another block.
   const matchIndex = selectRemovalPlanItemIndex(monthlyItems, {
     delWoId,
     effectiveMC,

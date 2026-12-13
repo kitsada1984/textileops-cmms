@@ -219,4 +219,37 @@ describe('removePMWorkOrderFromMonthlyPlan duplicate blocks (B20)', () => {
 
     warnSpy.mockRestore()
   })
+
+  it('removal: changes nothing when the only block of the machine is linked to another work order', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        actualTech: 'A',
+        workOrderId: 'WO-OTHER',
+        isUnplanned: false,
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-X', MC: 'M1', KI: 'K1', StartDate: '2026-11-02' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(1)
+    expect(result[0]).toEqual(original[0])
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    warnSpy.mockRestore()
+  })
 })

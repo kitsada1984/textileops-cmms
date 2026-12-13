@@ -605,6 +605,8 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
       },
     ]
 
+    const original = items.map((item) => ({ ...item }))
+
     const wo = {
       Job_ID: 'WO-B20',
       JobType: 'PM',
@@ -617,9 +619,7 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
     const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
 
     expect(synced).toHaveLength(2)
-    expect(synced[0].status).toBe('IN_PROGRESS')
-    expect(synced[0].workOrderId).toBe('WO-OTHER')
-    expect(synced[0].actualTech).toBe('A')
+    expect(synced[0]).toEqual(original[0])
     expect(synced[1].status).toBe('COMPLETED')
     expect(synced[1].workOrderId).toBe('WO-B20')
   })
@@ -645,6 +645,7 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
         status: 'SCHEDULED',
       },
     ]
+    const original = items.map((item) => ({ ...item }))
 
     const wo = {
       Job_ID: 'WO-B20',
@@ -658,9 +659,7 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
     const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
 
     expect(synced).toHaveLength(2)
-    expect(synced[0].status).toBe('IN_PROGRESS')
-    expect(synced[0].workOrderId).toBe('WO-OTHER')
-    expect(synced[0].actualTech).toBe('A')
+    expect(synced[0]).toEqual(original[0])
     expect(synced[1].status).toBe('COMPLETED')
     expect(synced[1].workOrderId).toBe('WO-B20')
   })
@@ -708,15 +707,85 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
     const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
 
     expect(synced).toHaveLength(4)
-    expect(synced[0].status).toBe(original[0].status)
-    expect(synced[0].workOrderId).toBe(original[0].workOrderId)
-    expect(synced[0].actualTech).toBe(original[0].actualTech)
-    expect(synced[1].status).toBe(original[1].status)
-    expect(synced[1].workOrderId).toBeUndefined()
-    expect(synced[2].status).toBe(original[2].status)
-    expect(synced[2].workOrderId).toBeUndefined()
+    expect(synced[0]).toEqual(original[0])
+    expect(synced[1]).toEqual(original[1])
+    expect(synced[2]).toEqual(original[2])
     expect(synced[3].isUnplanned).toBe(true)
     expect(synced[3].workOrderId).toBe('WO-B20')
+    expect(synced[3].id.endsWith('-UNPLANNED-WO-B20')).toBe(true)
+  })
+
+  it('sync: keeps a block linked to the same work order when a free window match also exists', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-05',
+        status: 'IN_PROGRESS',
+        workOrderId: 'WO-B20',
+        actualTech: 'A',
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'SCHEDULED',
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0].status).toBe('COMPLETED')
+    expect(synced[0].workOrderId).toBe('WO-B20')
+    expect(synced[1]).toEqual(original[1])
+  })
+
+  it('sync: appends an unplanned item when the only block of the machine is linked to another work order', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        workOrderId: 'WO-OTHER',
+        actualTech: 'A',
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0]).toEqual(original[0])
+    expect(synced[1].isUnplanned).toBe(true)
+    expect(synced[1].workOrderId).toBe('WO-B20')
+    expect(synced[1].id.endsWith('-UNPLANNED-WO-B20')).toBe(true)
   })
 })
 
