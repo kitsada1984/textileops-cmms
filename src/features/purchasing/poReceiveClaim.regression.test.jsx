@@ -180,8 +180,7 @@ describe('PO receive claim lock', () => {
         expect.objectContaining({ Stock_Qty: 14 })
       )
       expect(mockState.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' }),
-        expect.anything()
+        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' })
       )
       expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
     })

@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./dbClient', () => ({
+  getActiveDbProvider: () => 'supabase',
   db: {
     from: (table) => {
       if (table === 'needle_sets') {

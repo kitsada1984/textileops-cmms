@@ -538,7 +538,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     while (true) {
       try {
-        const saved = await save(nextPayload, options)
+        const saved = Object.keys(options).length > 0
+          ? await save(nextPayload, options)
+          : await save(nextPayload)
         return { removedColumns, saved }
       } catch (error) {
         const missingColumn = getMissingPurchaseOrderColumn(error)
