@@ -339,8 +339,10 @@ export function generateCylinderPdfProps(cyl, context = {}) {
   const displayManufacturer = cyl.Manufacturer || matchedMc?.Manufacturer || 'Mayer'
 
   // 4. Last Check Date (วันที่ตรวจเช็คล่าสุด)
-  const rawLastCheckDate = cyl.Last_Check_Date || cyl.LastCheckDate || cyl.last_check_date || cyl.LastPMDate || matchedCheck?.doc_date || matchedNeedleCond?.doc_date || cyl.updated_at || cyl.created_at
-  const displayLastCheckDate = safeFormatDate(rawLastCheckDate, 'dd/MM/yyyy')
+  // Row timestamps are not inspections: a never-checked cylinder must print
+  // "—" rather than the day its record was edited/created.
+  const rawLastCheckDate = cyl.Last_Check_Date || cyl.LastCheckDate || cyl.last_check_date || cyl.LastPMDate || matchedCheck?.doc_date || matchedNeedleCond?.doc_date
+  const displayLastCheckDate = rawLastCheckDate ? safeFormatDate(rawLastCheckDate, 'dd/MM/yyyy') : '—'
 
   return {
     docType: 'cylinder',

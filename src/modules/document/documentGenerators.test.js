@@ -123,6 +123,22 @@ describe('Document Generation Deep Module', () => {
       expect(lastInspectionField.value).toBe('10/04/2026')
     })
 
+    it('generateCylinderPdfProps does not print row timestamps as a last-check date', () => {
+      const result = generateCylinderPdfProps(
+        {
+          id: 'cyl-never-checked',
+          Serial_NOW: 'CYL-NEW-01',
+          created_at: '2026-12-01T08:00:00.000Z',
+          updated_at: '2026-12-05T09:00:00.000Z',
+        },
+        { machines: [] }
+      )
+
+      const spec = result.sections.find((s) => s.title.includes('Specifications & Needles'))
+      const field = spec.fields.find((f) => f.label.includes('วันที่ตรวจเช็คล่าสุด'))
+      expect(field.value).toBe('—')
+    })
+
     it('generateCylinderPdfProps resolves machine specs and needle type with pure context', () => {
       const mockCylinder = {
         id: 'cyl-10',
