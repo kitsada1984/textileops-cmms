@@ -51,11 +51,9 @@ export const REPAIR_REQUEST_COLUMNS = new Set([
   'problem_cause',
   'created_at',
   'updated_at',
-  'interruption_logs',
-  'gross_duration_hours',
-  'sunday_duration_hours',
-  'lost_duration_hours',
-  'net_working_hours',
+  // Completion durations/interruptions are encoded in the PROD meta inside
+  // `problem_description`: D1 has no columns for them, and sending them as
+  // columns burned one 500 per field before the schema retry dropped them.
   // Optional schema columns that might exist in future/custom DB schemas:
   'repair_type',
   'Design',
@@ -199,6 +197,11 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
     repair_type: existingNorm.repair_type,
     problem_cause: existingNorm.problem_cause,
     status_history: nextHist,
+    interruption_logs: existingNorm.interruption_logs,
+    gross_duration_hours: existingNorm.gross_duration_hours,
+    sunday_duration_hours: existingNorm.sunday_duration_hours,
+    lost_duration_hours: existingNorm.lost_duration_hours,
+    net_working_hours: existingNorm.net_working_hours,
   })
   try {
     const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: nowIso }, (p) => {
@@ -300,21 +303,45 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   const isCompleted = targetRepairStatus === 'COMPLETED'
   const nowIso = completionPayload.completed_at || new Date().toISOString()
 
+  // D1's repair_requests has no duration/interruption columns, so sending them
+  // as columns burned one 500 per field and the values were dropped on reload.
+  // They travel in the PROD meta instead (same carrier as Design/KI/history).
+  const completionMeta = {
+    interruption_logs: Array.isArray(completionPayload.interruption_logs)
+      ? completionPayload.interruption_logs
+      : [],
+    gross_duration_hours: isCompleted ? (completionPayload.gross_duration_hours ?? null) : null,
+    sunday_duration_hours: isCompleted ? (completionPayload.sunday_duration_hours ?? null) : null,
+    lost_duration_hours: isCompleted ? (completionPayload.lost_duration_hours ?? null) : null,
+    net_working_hours: isCompleted ? (completionPayload.net_working_hours ?? null) : null,
+  }
+  // Only rebuild the description when the caller supplied one: a caller that
+  // omits it must not overwrite a description another device may have added.
+  let encodedProblem = null
+  if (completionPayload.problem_description) {
+    const baseNorm = normalizeRepairRecord({ problem_description: completionPayload.problem_description })
+    encodedProblem = encodeRepairProblemDescription(baseNorm?.problem_description || '', {
+      Design: baseNorm?.Design,
+      KI: baseNorm?.KI,
+      roll_no: baseNorm?.roll_no,
+      priority: baseNorm?.priority,
+      repair_type: baseNorm?.repair_type,
+      problem_cause: baseNorm?.problem_cause,
+      status_history: baseNorm?.status_history,
+      ...completionMeta,
+    })
+  }
+
   const payload = {
     status: targetRepairStatus,
     repair_details: String(completionPayload.repair_details || '').trim(),
     parts_used: completionPayload.parts_used || '',
     completed_at: isCompleted ? nowIso : null,
     completed_by: isCompleted ? String(completionPayload.completed_by || '').trim() : '',
-    interruption_logs: completionPayload.interruption_logs || [],
-    gross_duration_hours: isCompleted ? (completionPayload.gross_duration_hours ?? null) : null,
-    sunday_duration_hours: isCompleted ? (completionPayload.sunday_duration_hours ?? null) : null,
-    lost_duration_hours: isCompleted ? (completionPayload.lost_duration_hours ?? null) : null,
-    net_working_hours: isCompleted ? (completionPayload.net_working_hours ?? null) : null,
     ...(completionPayload.machine_mc ? { machine_mc: completionPayload.machine_mc } : {}),
     ...(completionPayload.cylinder_serial ? { cylinder_serial: completionPayload.cylinder_serial } : {}),
     ...(completionPayload.technician_name !== undefined ? { technician_name: String(completionPayload.technician_name || '').trim() } : {}),
-    ...(completionPayload.problem_description ? { problem_description: completionPayload.problem_description } : {}),
+    ...(encodedProblem ? { problem_description: encodedProblem } : {}),
     updated_at: new Date().toISOString(),
   }
 
@@ -337,7 +364,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   }
 
   let historyResult = {
-    encoded: completionPayload.problem_description || null,
+    encoded: encodedProblem || null,
     persisted: true,
     error: null,
   }
@@ -358,6 +385,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
   const normalized = normalizeRepairRecord({
     ...updatedData,
     ...payload,
+    ...completionMeta,
     ...(resolvedProblemDesc ? { problem_description: resolvedProblemDesc } : {}),
   })
 
@@ -815,8 +843,12 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
   const techVal = String(rawTech || '').trim()
   const cleanedTech = ['-', '—', '--'].includes(techVal) ? '' : techVal
   const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
+  // Read the durations from the PROD meta too: D1 has no duration columns, so a
+  // completed repair keeps them only in the encoded problem description.
+  const targetNorm = normalizeRepairRecord(targetRepair)
 
   const patch = {}
+  const durationMetaPatch = {}
   if (nextStatus && targetRepair.status !== nextStatus) {
     patch.status = nextStatus
     const existingHist = parseStatusHistory(targetRepair)
@@ -824,17 +856,21 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
       nowIso: new Date().toISOString(),
       techNames: cleanedTech || targetRepair.technician_name || '',
     })
-    const normalizedTarget = normalizeRepairRecord(targetRepair)
     patch.problem_description = encodeRepairProblemDescription(
-      normalizedTarget.problem_description || targetRepair.problem_description || '',
+      targetNorm.problem_description || targetRepair.problem_description || '',
       {
-        Design: normalizedTarget.Design,
-        KI: normalizedTarget.KI,
-        roll_no: normalizedTarget.roll_no,
-        priority: normalizedTarget.priority,
-        repair_type: normalizedTarget.repair_type,
-        problem_cause: causeVal || normalizedTarget.problem_cause,
+        Design: targetNorm.Design,
+        KI: targetNorm.KI,
+        roll_no: targetNorm.roll_no,
+        priority: targetNorm.priority,
+        repair_type: targetNorm.repair_type,
+        problem_cause: causeVal || targetNorm.problem_cause,
         status_history: updatedHist,
+        interruption_logs: targetNorm.interruption_logs,
+        gross_duration_hours: targetNorm.gross_duration_hours,
+        sunday_duration_hours: targetNorm.sunday_duration_hours,
+        lost_duration_hours: targetNorm.lost_duration_hours,
+        net_working_hours: targetNorm.net_working_hours,
       }
     )
   }
@@ -853,8 +889,8 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
     if (!targetRepair.completed_by) patch.completed_by = compBy
     if (workOrder.WorkingHoursDecimal != null) {
       const nextHours = parseFloat(workOrder.WorkingHoursDecimal) || 0
-      if (targetRepair.net_working_hours !== nextHours) {
-        patch.net_working_hours = nextHours
+      if (targetNorm.net_working_hours !== nextHours) {
+        durationMetaPatch.net_working_hours = nextHours
       }
     }
   } else if (
@@ -863,15 +899,37 @@ export async function syncWorkOrderToRepairRequest(workOrder, {
     !nextIsFinished &&
     (targetRepair.completed_at ||
       targetRepair.completed_by ||
-      targetRepair.gross_duration_hours != null ||
-      targetRepair.net_working_hours != null)
+      targetNorm.gross_duration_hours != null ||
+      targetNorm.net_working_hours != null)
   ) {
     patch.completed_at = null
     patch.completed_by = null
-    patch.gross_duration_hours = null
-    patch.sunday_duration_hours = null
-    patch.lost_duration_hours = null
-    patch.net_working_hours = null
+    durationMetaPatch.gross_duration_hours = null
+    durationMetaPatch.sunday_duration_hours = null
+    durationMetaPatch.lost_duration_hours = null
+    durationMetaPatch.net_working_hours = null
+  }
+
+  if (Object.keys(durationMetaPatch).length > 0) {
+    const sourceDesc = patch.problem_description || targetNorm.problem_description || targetRepair.problem_description || ''
+    const sourceHistory = parseStatusHistory(
+      patch.problem_description ? { problem_description: patch.problem_description } : targetRepair
+    )
+    patch.problem_description = encodeRepairProblemDescription(sourceDesc, {
+      Design: targetNorm.Design,
+      KI: targetNorm.KI,
+      roll_no: targetNorm.roll_no,
+      priority: targetNorm.priority,
+      repair_type: targetNorm.repair_type,
+      problem_cause: patch.problem_cause || targetNorm.problem_cause,
+      status_history: sourceHistory,
+      interruption_logs: targetNorm.interruption_logs,
+      gross_duration_hours: targetNorm.gross_duration_hours,
+      sunday_duration_hours: targetNorm.sunday_duration_hours,
+      lost_duration_hours: targetNorm.lost_duration_hours,
+      net_working_hours: targetNorm.net_working_hours,
+      ...durationMetaPatch,
+    })
   }
 
   // Loop guard: exit early if no effective field changed

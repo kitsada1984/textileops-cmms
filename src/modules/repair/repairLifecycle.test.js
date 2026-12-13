@@ -73,8 +73,31 @@ describe('Repair Normalizer', () => {
     expect(res.problem_description).toBe('เส้นด้ายขาด')
   })
 
-  it('extracts metadata from text banner fallback', () => {
-    const raw = {
+  it('round-trips completion durations and interruptions through the PROD meta', () => {
+    const encoded = encodeRepairProblemDescription('เข็มหัก', {
+      Design: 'D1',
+      KI: 'K1',
+      roll_no: '7',
+      repair_type: 'COMPLEX',
+      interruption_logs: [{ id: 'I1', duration_hours: 0.5 }],
+      gross_duration_hours: 3.5,
+      sunday_duration_hours: 0,
+      lost_duration_hours: 0.5,
+      net_working_hours: 3,
+    })
+
+    const res = normalizeRepairRecord({ id: 104, problem_description: encoded })
+
+    expect(res.problem_description).toBe('เข็มหัก')
+    expect(res.net_working_hours).toBe(3)
+    expect(res.gross_duration_hours).toBe(3.5)
+    // Zero is a real value (same-day work), not "absent".
+    expect(res.sunday_duration_hours).toBe(0)
+    expect(res.lost_duration_hours).toBe(0.5)
+    expect(res.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+  })
+
+  it('extracts metadata from text banner fallback', () => {    const raw = {
       id: 103,
       problem_description: '[ข้อมูลผลิต | Design: MESH-01 | KI: KI-123 | เลขม้วน: 88]\n\nเสียงดังผิดปกติ',
     }
@@ -245,6 +268,51 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(telegramUtils.notifyCompleted).toHaveBeenCalled()
     expect(lineUtils.notifyLineCompleted).toHaveBeenCalled()
   })
+  it('persists completion durations in the PROD meta instead of unsupported columns', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({
+      data: { id: 402, status: 'COMPLETED', problem_description: '' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle })
+    const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+    const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
+    supabase.from.mockReturnValue({ update: updateSpy })
+
+    const res = await completeRepairRequest(402, {
+      repair_details: 'เปลี่ยนเข็ม',
+      completed_by: 'ช่างหนึ่ง',
+      problem_description: encodeRepairProblemDescription('เข็มหัก', {
+        Design: 'D1',
+        KI: 'K1',
+        roll_no: '1',
+        repair_type: 'COMPLEX',
+      }),
+      interruption_logs: [{ id: 'I1', duration_hours: 0.5 }],
+      gross_duration_hours: 2,
+      sunday_duration_hours: 0,
+      lost_duration_hours: 0.5,
+      net_working_hours: 1.5,
+    })
+
+    const payload = updateSpy.mock.calls[0][0]
+    // D1 has no columns for these: sending them burned one 500 per field.
+    expect(payload).not.toHaveProperty('interruption_logs')
+    expect(payload).not.toHaveProperty('gross_duration_hours')
+    expect(payload).not.toHaveProperty('sunday_duration_hours')
+    expect(payload).not.toHaveProperty('lost_duration_hours')
+    expect(payload).not.toHaveProperty('net_working_hours')
+
+    const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.net_working_hours).toBe(1.5)
+    expect(meta.gross_duration_hours).toBe(2)
+    expect(meta.sunday_duration_hours).toBe(0)
+    expect(meta.lost_duration_hours).toBe(0.5)
+    expect(meta.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+    // The in-session record keeps the values too, so the drawer does not need a reload.
+    expect(res.data.net_working_hours).toBe(1.5)
+    expect(res.data.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+  })
+
   it('completeRepairRequest refuses to overwrite a repair whose status changed', async () => {
     const mockSingle = vi.fn().mockResolvedValue({ data: null, error: null })
     const statusEq = vi.fn().mockReturnValue({
@@ -1126,12 +1194,47 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
         { repairRequests: [{ id: 802, request_no: 'RR202612-0802', status: 'COMPLETED', completed_at: '2026-12-02T08:00:00Z', completed_by: 'ช่างเอ', net_working_hours: 2.5 }] }
       )
       expect(res.action).toBe('updated')
-      expect(mockUpdate.mock.calls[1][0]).toMatchObject({
+      const reopenPatch = mockUpdate.mock.calls[1][0]
+      expect(reopenPatch).toMatchObject({
         completed_at: null,
         completed_by: null,
-        gross_duration_hours: null,
-        net_working_hours: null,
       })
+      // Durations live in the PROD meta, so clearing them must rewrite it.
+      expect(reopenPatch).not.toHaveProperty('net_working_hours')
+      expect(reopenPatch).not.toHaveProperty('gross_duration_hours')
+      const reopenMeta = JSON.parse(reopenPatch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(reopenMeta.net_working_hours).toBeUndefined()
+      expect(reopenMeta.gross_duration_hours).toBeUndefined()
+      expect(reopenMeta.sunday_duration_hours).toBeUndefined()
+      expect(reopenMeta.lost_duration_hours).toBeUndefined()
+    })
+
+    it('syncWorkOrderToRepairRequest stores the completed net hours in the PROD meta', async () => {
+      const mockSingle = vi.fn().mockResolvedValue({
+        data: { id: 803, request_no: 'RR202612-0803', status: 'COMPLETED' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ single: mockSingle, maybeSingle: mockSingle })
+      const mockEq = vi.fn().mockReturnValue({ select: mockSelect })
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-0803',
+          Status: 'COMPLETED',
+          Technicians: 'ช่างเอ',
+          WorkingHoursDecimal: 4.5,
+          CompletedBy: 'ช่างเอ',
+        },
+        { repairRequests: [{ id: 803, request_no: 'RR202612-0803', status: 'IN_PROGRESS', problem_description: 'เข็มหัก' }] }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch).not.toHaveProperty('net_working_hours')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.net_working_hours).toBe(4.5)
     })
   })
 });

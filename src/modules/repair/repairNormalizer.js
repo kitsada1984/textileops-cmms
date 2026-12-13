@@ -26,6 +26,16 @@ export function normalizeRepairRecord(row) {
   let repair_type = row.repair_type || ''
   let cause = row.problem_cause || row.ProblemCause || ''
   let statusHistory = Array.isArray(row.status_history) ? row.status_history : []
+  // Completion durations/interruptions have no dedicated columns on D1; they
+  // travel in the PROD meta so they survive a reload. Column values win when a
+  // custom schema provides them.
+  let interruptionLogs = Array.isArray(row.interruption_logs)
+    ? row.interruption_logs
+    : (Array.isArray(row.Interruption_Logs) ? row.Interruption_Logs : null)
+  let grossDuration = row.gross_duration_hours
+  let sundayDuration = row.sunday_duration_hours
+  let lostDuration = row.lost_duration_hours
+  let netDuration = row.net_working_hours
   let rawProb = String(row.problem_description || '')
   let cleanProb = rawProb
   const preservedRawProb = rawProb.includes('<!--PROD:')
@@ -46,6 +56,11 @@ export function normalizeRepairRecord(row) {
       if (!repair_type && parsed.repair_type) repair_type = parsed.repair_type
       if (!cause && parsed.problem_cause) cause = parsed.problem_cause
       if (statusHistory.length === 0 && Array.isArray(parsed.status_history)) statusHistory = parsed.status_history
+      if (interruptionLogs === null && Array.isArray(parsed.interruption_logs)) interruptionLogs = parsed.interruption_logs
+      if (grossDuration === undefined || grossDuration === null) grossDuration = parsed.gross_duration_hours
+      if (sundayDuration === undefined || sundayDuration === null) sundayDuration = parsed.sunday_duration_hours
+      if (lostDuration === undefined || lostDuration === null) lostDuration = parsed.lost_duration_hours
+      if (netDuration === undefined || netDuration === null) netDuration = parsed.net_working_hours
     } catch {}
     cleanProb = cleanProb.replace(/<!--PROD:\{.*?\}-->\n?/, '').trim()
   }
@@ -72,6 +87,11 @@ export function normalizeRepairRecord(row) {
     problem_cause: cause,
     ProblemCause: cause,
     ...(statusHistory.length > 0 ? { status_history: statusHistory } : {}),
+    ...(interruptionLogs ? { interruption_logs: interruptionLogs } : {}),
+    ...(grossDuration !== undefined && grossDuration !== null ? { gross_duration_hours: grossDuration } : {}),
+    ...(sundayDuration !== undefined && sundayDuration !== null ? { sunday_duration_hours: sundayDuration } : {}),
+    ...(lostDuration !== undefined && lostDuration !== null ? { lost_duration_hours: lostDuration } : {}),
+    ...(netDuration !== undefined && netDuration !== null ? { net_working_hours: netDuration } : {}),
     problem_description: cleanProb || (rawProb.includes('<!--PROD:') ? '' : rawProb),
     raw_problem_description: preservedRawProb,
   }
@@ -81,7 +101,7 @@ export function normalizeRepairRecord(row) {
  * Builds the problem description with embedded metadata so that even if
  * Supabase lacks Design/KI/roll_no columns, the data is permanently preserved.
  */
-export function encodeRepairProblemDescription(problemText, { Design, KI, roll_no, priority, repair_type, problem_cause, status_history } = {}) {
+export function encodeRepairProblemDescription(problemText, { Design, KI, roll_no, priority, repair_type, problem_cause, status_history, interruption_logs, gross_duration_hours, sunday_duration_hours, lost_duration_hours, net_working_hours } = {}) {
   const cleanText = String(problemText || '')
     .replace(/<!--PROD:\{.*?\}-->\n?/, '')
     .replace(/\[ข้อมูลผลิต\s*\|\s*Design:[^\r\n]*?\](?=\r?\n|$)\r?\n?/, '')
@@ -99,6 +119,19 @@ export function encodeRepairProblemDescription(problemText, { Design, KI, roll_n
   }
   if (Array.isArray(status_history) && status_history.length > 0) {
     metaObj.status_history = status_history
+  }
+  if (Array.isArray(interruption_logs) && interruption_logs.length > 0) {
+    metaObj.interruption_logs = interruption_logs
+  }
+  // `null` means "clear" (the key is simply not written); numbers persist so
+  // completion durations survive on schemas without dedicated columns.
+  for (const [key, value] of Object.entries({
+    gross_duration_hours,
+    sunday_duration_hours,
+    lost_duration_hours,
+    net_working_hours,
+  })) {
+    if (typeof value === 'number' && Number.isFinite(value)) metaObj[key] = value
   }
 
   const jsonTag = `<!--PROD:${JSON.stringify(metaObj)}-->`
