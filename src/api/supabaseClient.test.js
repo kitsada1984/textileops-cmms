@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 const dbMocks = vi.hoisted(() => ({ payloads: [] }))
 vi.mock('./dbClient', () => ({
+  getActiveDbProvider: () => 'supabase',
   db: {
     from: () => ({
       insert: (payload) => {

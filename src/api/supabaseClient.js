@@ -1,5 +1,5 @@
 import { supabase } from '../supabase'
-import { db } from './dbClient'
+import { db, getActiveDbProvider } from './dbClient'
 import { triggerLocalTableChange } from './realtimeSync'
 import { formatLocalDateYMD } from '../utils/needleLedger'
 
@@ -204,7 +204,7 @@ function notifyTableMutation(tableName, eventType, payload) {
   }
 }
 
-export function createEntityClient(tableName) {
+export function createEntityClient(tableName, { omitUpdatedAtOnUpdate = false } = {}) {
   return {
     tableName,
     realtimeTables: [tableName],
@@ -296,7 +296,10 @@ export function createEntityClient(tableName) {
 
     update: async (id, item) => {
       const { _id, ...clean } = item
-      const payload = sanitizeForSupabase({ ...clean, updated_at: new Date().toISOString() })
+      const stampUpdatedAt = !omitUpdatedAtOnUpdate || getActiveDbProvider() !== 'd1'
+      const payload = sanitizeForSupabase(
+        stampUpdatedAt ? { ...clean, updated_at: new Date().toISOString() } : { ...clean }
+      )
       try {
         const { data, error } = await runWithMissingColumnRetry(payload, (nextPayload) =>
           db

@@ -1226,17 +1226,22 @@ export const PurchaseOrderAPI   = {
  * `Machine_MC` columns. The movement builders still emit them for Supabase, so
  * strip them at the client boundary to avoid a 500 (`no such column`) on every
  * insert, while keeping Supabase payloads and the public API shape unchanged. */
-const stockTxnClient = createEntityClient('stocktransactions')
+// `stocktransactions` has no `updated_at` column on D1 either, so the generic
+// update must not stamp one (it would cost a 500 + retry on every edit).
+const stockTxnClient = createEntityClient('stocktransactions', { omitUpdatedAtOnUpdate: true })
 const D1_UNSUPPORTED_STOCK_TXN_FIELDS = ['created_date', 'Date', 'MC', 'Machine_MC']
+
+function stripD1UnsupportedStockTxnFields(item) {
+  if (getActiveDbProvider() !== 'd1' || !item) return item
+  const clean = { ...item }
+  for (const key of D1_UNSUPPORTED_STOCK_TXN_FIELDS) delete clean[key]
+  return clean
+}
 
 export const StockTxnAPI = {
   ...stockTxnClient,
-  create: (item) => {
-    if (getActiveDbProvider() !== 'd1' || !item) return stockTxnClient.create(item)
-    const clean = { ...item }
-    for (const key of D1_UNSUPPORTED_STOCK_TXN_FIELDS) delete clean[key]
-    return stockTxnClient.create(clean)
-  },
+  create: (item) => stockTxnClient.create(stripD1UnsupportedStockTxnFields(item)),
+  update: (id, item) => stockTxnClient.update(id, stripD1UnsupportedStockTxnFields(item)),
 }
 export const AppConfigAPI       = createEntityClient('appconfigs')
 export const UserAPI            = createEntityClient('users')
@@ -2072,9 +2077,14 @@ export const NeedleHistoryAPI = {
       Tracks_Requested: norm.tracksRequested,
     }
 
+    // D1's needle_history_logs has no Movement_Type / Request_* / Shift /
+    // Issuer / Tracks columns; the extra fields live in the blob mirror. Send
+    // the core row directly instead of burning one 500 per unsupported column.
+    const insertPayload = getActiveDbProvider() === 'd1' ? buildNeedleHistoryCoreRow(norm) : payload
+
     let insertedToTable = false
     try {
-      const res = await db.from('needle_history_logs').insert([payload])
+      const res = await db.from('needle_history_logs').insert([insertPayload])
       insertedToTable = assertCloudMutationResult(res, { allowSchemaFallback: false }) === true
     } catch (e) {
       if (isMissingSchemaOrTableError(e)) {
