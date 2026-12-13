@@ -690,6 +690,70 @@ describe('RepairRequests characterization', () => {
     expect(reopenMeta.interruption_logs).toBeUndefined()
   })
 
+  it('edit-modal save preserves completion meta, and an edit-modal reopen clears it', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-edit',
+            request_no: 'REQ-EDIT',
+            status: 'COMPLETED',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-E1',
+            machine_mc: 'MC-05',
+            technician_name: 'ช่างว่าง',
+            completed_at: '2026-06-02T12:00:00Z',
+            completed_by: 'ช่างว่าง',
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D1',
+              interruption_logs: [{ id: 'I1', duration_hours: 0.5 }],
+              gross_duration_hours: 3,
+              sunday_duration_hours: 0,
+              lost_duration_hours: 0.5,
+              net_working_hours: 2.5,
+            }),
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+      />
+    )
+
+    const readMeta = (callIndex) => {
+      const payload = updateRepairRequest.mock.calls[callIndex][1]
+      return JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    }
+
+    // Completed rows are hidden by the default filter.
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+
+    // 1. A typo-style save keeps the completion meta.
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.click(await screen.findByText('save'))
+    await waitFor(() => expect(updateRepairRequest).toHaveBeenCalledTimes(1))
+    const preserved = readMeta(0)
+    expect(preserved.net_working_hours).toBe(2.5)
+    expect(preserved.gross_duration_hours).toBe(3)
+    expect(preserved.sunday_duration_hours).toBe(0)
+    expect(preserved.lost_duration_hours).toBe(0.5)
+    expect(preserved.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+
+    // 2. Reopening the same repair clears them.
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.change(await screen.findByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+    await waitFor(() => expect(updateRepairRequest).toHaveBeenCalledTimes(2))
+    const cleared = readMeta(1)
+    expect(cleared.net_working_hours).toBeUndefined()
+    expect(cleared.gross_duration_hours).toBeUndefined()
+    expect(cleared.sunday_duration_hours).toBeUndefined()
+    expect(cleared.lost_duration_hours).toBeUndefined()
+    expect(cleared.interruption_logs).toBeUndefined()
+  })
+
   it('keeps completion meta on a quick-status transition that does not reopen', async () => {
     render(
       <RepairRequests
