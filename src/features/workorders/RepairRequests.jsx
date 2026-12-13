@@ -535,16 +535,19 @@ export default function RepairRequests({
         ...(resolvedApprovedAt !== undefined ? { approved_at: resolvedApprovedAt } : {}),
         ...(completedAt !== undefined ? { completed_at: completedAt } : {}),
         ...(completedBy !== undefined ? { completed_by: completedBy } : {}),
-        ...(isReopeningFromCompleted
-          ? {
-              gross_duration_hours: null,
-              sunday_duration_hours: null,
-              lost_duration_hours: null,
-              net_working_hours: null,
-            }
-          : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
           ...buildRepairProblemDescriptionMeta(form),
+          // Reopening clears the completion meta (the old column nulls were
+          // stripped by the sanitizer and no longer had any effect).
+          ...(isReopeningFromCompleted
+            ? {
+                interruption_logs: [],
+                gross_duration_hours: null,
+                sunday_duration_hours: null,
+                lost_duration_hours: null,
+                net_working_hours: null,
+              }
+            : {}),
           Design: form.Design,
           KI: form.KI,
           roll_no: form.roll_no ?? form.RollNo,

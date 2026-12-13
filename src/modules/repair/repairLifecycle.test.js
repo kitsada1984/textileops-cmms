@@ -131,6 +131,36 @@ describe('Repair Normalizer', () => {
     expect(again.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
   })
 
+  it('clears completion meta when a reopen re-encodes with explicit nulls', () => {
+    const completed = normalizeRepairRecord({
+      id: 106,
+      problem_description: encodeRepairProblemDescription('เข็มหัก', {
+        Design: 'D1',
+        interruption_logs: [{ id: 'I1' }],
+        gross_duration_hours: 3,
+        sunday_duration_hours: 1,
+        lost_duration_hours: 0.5,
+        net_working_hours: 2,
+      }),
+    })
+
+    const reopened = encodeRepairProblemDescription(completed.problem_description, {
+      ...buildRepairProblemDescriptionMeta(completed),
+      interruption_logs: [],
+      gross_duration_hours: null,
+      sunday_duration_hours: null,
+      lost_duration_hours: null,
+      net_working_hours: null,
+    })
+    const again = normalizeRepairRecord({ problem_description: reopened })
+
+    expect(again.net_working_hours).toBeUndefined()
+    expect(again.gross_duration_hours).toBeUndefined()
+    expect(again.sunday_duration_hours).toBeUndefined()
+    expect(again.lost_duration_hours).toBeUndefined()
+    expect(again.interruption_logs).toBeUndefined()
+  })
+
   it('extracts metadata from text banner fallback', () => {    const raw = {
       id: 103,
       problem_description: '[ข้อมูลผลิต | Design: MESH-01 | KI: KI-123 | เลขม้วน: 88]\n\nเสียงดังผิดปกติ',
