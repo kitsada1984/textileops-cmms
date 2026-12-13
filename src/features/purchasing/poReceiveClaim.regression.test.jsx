@@ -248,6 +248,91 @@ describe('PO receive claim lock', () => {
     })
   })
 
+  it('does not treat a legacy RECEIVED row without applied meta as a neutral edit', async () => {
+    mockState.orders = [{
+      ...seedOrders[0],
+      Status: 'RECEIVED',
+      updated_at: 'V1',
+      Note: '',
+    }]
+    mockState.claimReceive.mockRejectedValueOnce(
+      Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
+    )
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('กำลังถูกบันทึกโดยผู้ใช้อื่น')
+      )
+    })
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('does not treat a warehouse change on a received line as a neutral edit', async () => {
+    mockState.orders = [{
+      ...seedOrders[0],
+      Status: 'RECEIVED',
+      updated_at: 'V1',
+      Note: 'InventoryAppliedQty: 4\nInventoryAppliedPartCode: SP-001\nInventoryAppliedItems: {"SP-001":4}',
+    }]
+    mockState.claimReceive.mockRejectedValueOnce(
+      Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
+    )
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    const locationInput = (await screen.findAllByLabelText('คลังปลายทาง'))[0]
+    fireEvent.change(locationInput, { target: { value: 'GMK1' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('กำลังถูกบันทึกโดยผู้ใช้อื่น')
+      )
+    })
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('uses the claim-conflict read as the save base instead of reading twice', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    mockState.claimReceive.mockRejectedValueOnce(
+      Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
+    )
+    PurchaseOrderAPI.get.mockClear()
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim' }),
+        { expectedUpdatedAt: 'V1' }
+      )
+    })
+    expect(PurchaseOrderAPI.get).toHaveBeenCalledTimes(1)
+  })
+
   it('still blocks a stock-changing edit when the claim is held', async () => {
     mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
     mockState.claimReceive.mockRejectedValueOnce(

@@ -1116,13 +1116,23 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   // so a stale receive claim must not block it; the save is CAS-guarded below.
   const isStockNeutralPOEdit = (nextForm, liveRecord) => {
     if (!liveRecord) return false
-    if (String(nextForm?.Status || '') !== String(liveRecord?.Status || '')) return false
+    const nextStatus = String(nextForm?.Status || '')
+    const liveStatus = String(liveRecord?.Status || '')
+    if (nextStatus !== liveStatus) return false
+    // A legacy RECEIVED row without applied meta would be re-applied in full by
+    // the receive branch (delta = Qty), so it is never a neutral edit.
+    if (liveStatus.toUpperCase() === 'RECEIVED') {
+      const applied = getPOAppliedItems(liveRecord)
+      if (!applied || Object.keys(applied).length === 0) return false
+    }
     const nextItems = parsePOItems(nextForm)
     const liveItems = parsePOItems(liveRecord)
     if (nextItems.length !== liveItems.length) return false
     return nextItems.every((item, idx) => {
       const live = liveItems[idx] || {}
-      return String(item?.Part_Code || '') === String(live?.Part_Code || '') &&
+      // The warehouse is part of the apply key: moving a line to another store
+      // applies stock at the new location.
+      return getPOItemApplyKey(item, nextForm) === getPOItemApplyKey(live, liveRecord) &&
         toNumber(item?.Qty) === toNumber(live?.Qty)
     })
   }
@@ -1158,6 +1168,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     setSaving(true)
     const rollbackOps = []
     let claimHeld = false
+    // When a stale claim forces the metadata-only path, the row read for that
+    // decision is the one the save must use: re-reading would allow the status
+    // to flip to RECEIVED between the check and the save.
+    let claimConflictLive = null
     try {
       // Claim before reading: the live row is only trustworthy once no other
       // tab/device can mutate this PO. A stale claim (a crashed receive holds it
@@ -1167,13 +1181,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           claimHeld = await claimPOForWrite(editId)
         } catch (claimErr) {
           if (!claimErr?.claimConflict) throw claimErr
-          const liveForClaimCheck = await resolveLivePO(editId, null)
-          if (!liveForClaimCheck || !isStockNeutralPOEdit(form, liveForClaimCheck)) throw claimErr
+          claimConflictLive = await resolveLivePO(editId, null)
+          if (!claimConflictLive || !isStockNeutralPOEdit(form, claimConflictLive)) throw claimErr
           claimHeld = false
         }
       }
       const currentRecord = isEdit
-        ? await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId))
+        ? (claimConflictLive || await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId)))
         : null
       if (isEdit && !currentRecord) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
