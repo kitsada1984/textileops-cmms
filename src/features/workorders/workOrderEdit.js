@@ -401,6 +401,7 @@ export async function releaseSourceRepair({
   onRepairChanged,
   updateRepairFn,
   syncRepairWoFn,
+  onReleaseSkipped = null,
 }) {
   const targetId = sourceRepair.id ?? sourceRepair._id ?? sourceRepair.request_no
   if (!targetId) return null
@@ -479,6 +480,9 @@ export async function releaseSourceRepair({
     // Best-effort: losing the race skips this source release instead of
     // clobbering a concurrent edit with an absolute write.
     console.warn('[WorkOrders] Released source repair skipped (edited elsewhere):', updateError)
+    // Let the caller surface an aggregated warning: the technician may still be
+    // on both the source repair and the edit target.
+    onReleaseSkipped?.({ source: sourceRepair, reason: 'RECORD_CONFLICT', error: updateError })
     return null
   }
 
@@ -663,6 +667,7 @@ async function releaseTransferredSources({
   syncRepairWoFn,
   succeededWoTransfers = [],
   succeededRepairTransfers = [],
+  skippedTransfers = [],
 }) {
   await settleTransferReleases(
     workOrderTransfers.map(async (tr) => {
@@ -680,6 +685,10 @@ async function releaseTransferredSources({
         // (warn and continue) instead of failing the whole edit save.
         if (err?.code !== 'RECORD_CONFLICT') throw err
         console.warn('[WorkOrders] Released source work order skipped (edited elsewhere):', err)
+        skippedTransfers.push({
+          sourceType: 'WORK_ORDER',
+          label: sourceJob.Job_ID || sourceJob['Job ID'] || sourceJob.WO_ID || sourceJob.id || '',
+        })
         return
       }
       // Stash the version our own release save produced so a later rollback
@@ -722,6 +731,10 @@ async function releaseTransferredSources({
         onRepairChanged,
         updateRepairFn,
         syncRepairWoFn,
+        onReleaseSkipped: ({ source }) => skippedTransfers.push({
+          sourceType: 'REPAIR_REQUEST',
+          label: source.request_no || String(source.id ?? source._id ?? ''),
+        }),
       })
       // `null` means the release lost the race and was skipped (not released);
       // a skipped release must not be rolled back afterwards.
@@ -731,6 +744,16 @@ async function releaseTransferredSources({
       succeededRepairTransfers.push(tr)
     })
   )
+}
+
+// One aggregated body for every source whose release lost the CAS race, so the
+// user knows the technician may still be assigned to the skipped source(s).
+function formatSkippedTransferWarning(skippedTransfers = []) {
+  const labels = skippedTransfers.map(({ sourceType, label }) => {
+    const name = String(label || '').trim() || 'ไม่ทราบรหัส'
+    return sourceType === 'REPAIR_REQUEST' ? `ใบแจ้งซ่อม ${name}` : name
+  })
+  return `${labels.join(', ')} ถูกแก้ไขโดยผู้ใช้อื่น ช่างอาจยังอยู่ทั้งสองงาน กรุณาตรวจสอบ`
 }
 
 // Collection keys that only ever accumulate (never edited by the modal).
@@ -906,6 +929,7 @@ export async function saveEditJob({
   let transfersReleased = false
   let releasedWoTransfers = []
   let releasedRepairTransfers = []
+  let skippedTransfers = []
   try {
     let payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
@@ -993,6 +1017,7 @@ export async function saveEditJob({
         syncRepairWoFn,
         succeededWoTransfers: releasedWoTransfers,
         succeededRepairTransfers: releasedRepairTransfers,
+        skippedTransfers,
       })
       transfersReleased = true
     }
@@ -1056,6 +1081,12 @@ export async function saveEditJob({
       throw err
     }
     toast.success('แก้ไขข้อมูลใบสั่งงานสำเร็จ', editJob.Job_ID || editJob['Job ID'])
+
+    // The edit succeeded, but a source release lost its CAS race and stayed
+    // assigned. Warn once, naming every skipped source; never roll it back.
+    if (skippedTransfers.length > 0) {
+      toast.warning('คืนช่างจากงานต้นทางไม่สำเร็จ', formatSkippedTransferWarning(skippedTransfers))
+    }
 
     // Auto-sync edited PM work order to Monthly PM Schedule
     if (String(payload.JobType || editJob?.JobType || '').toUpperCase() === 'PM') {

@@ -714,7 +714,7 @@ describe('workOrderEdit CAS save paths', () => {
   })
 
   it('saveEditJob: releases transferred source work orders from the live row with their version', async () => {
-    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
     const sourceWo = { id: 'wo-src', Job_ID: 'JOB-SRC', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const targetWo = { id: 'wo-dst', Job_ID: 'JOB-DST', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
     // Live source gained another technician while the modal was open.
@@ -747,11 +747,13 @@ describe('workOrderEdit CAS save paths', () => {
     expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'wo-dst', Status: 'IN_PROGRESS', Technicians: 'ช่างA' })
     expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
     expect(toast.success).toHaveBeenCalled()
+    // No skipped release -> no source-skip warning.
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('saveEditJob: a source-release conflict warns and continues instead of failing the edit', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
     const sourceWo = { id: 'wo-src2', Job_ID: 'JOB-SRC2', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const targetWo = { id: 'wo-dst2', Job_ID: 'JOB-DST2', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
     const saveJob = vi.fn().mockImplementation(async (payload) => {
@@ -786,6 +788,69 @@ describe('workOrderEdit CAS save paths', () => {
     expect(warnSpy).toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+    // One aggregated warning after the success toast names the skipped source;
+    // the skipped source is never rolled back (still exactly two writes).
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานต้นทางไม่สำเร็จ',
+      expect.stringContaining('JOB-SRC2')
+    )
+    expect(toast.success.mock.invocationCallOrder[0]).toBeLessThan(
+      toast.warning.mock.invocationCallOrder[0]
+    )
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    warnSpy.mockRestore()
+  })
+
+  it('saveEditJob: a source-repair release conflict warns with the request number and still saves the edit', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', status: 'IN_PROGRESS', technician_name: 'ช่างB' }
+    const targetWo = { id: 'wo-dst-rr', Job_ID: 'JOB-DST-RR', Status: 'IN_PROGRESS', Technicians: '' }
+
+    const saveJob = vi.fn().mockResolvedValue({})
+    const updateRepairFn = vi.fn().mockRejectedValue(conflict())
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValue({ ...sourceRepair, updated_at: 'R1' }),
+      update: vi.fn(),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['ช่างB'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        ช่างB: { isBusy: true, machineMc: 'SA-303', source: 'REPAIR', jobId: 88, jobRecord: sourceRepair },
+      },
+      allJobs: [targetWo],
+      repairRequests: [sourceRepair],
+      repairRequestApi,
+      updateRepairFn,
+    })
+
+    // The edit still saves the target; the skipped repair release is never
+    // retried absolutely and is not rolled back.
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'wo-dst-rr', Technicians: 'ช่างB' })
+    expect(updateRepairFn).toHaveBeenCalledWith(
+      88,
+      expect.objectContaining({ status: 'WAITING_TECH' }),
+      { expectedUpdatedAt: 'R1' }
+    )
+    expect(repairRequestApi.update).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานต้นทางไม่สำเร็จ',
+      expect.stringContaining('RR202611-088')
+    )
+    expect(toast.success.mock.invocationCallOrder[0]).toBeLessThan(
+      toast.warning.mock.invocationCallOrder[0]
+    )
     warnSpy.mockRestore()
   })
 
@@ -1564,6 +1629,7 @@ describe('workOrderEdit repair release (live + CAS)', () => {
       Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
     )
     const onRepairChanged = vi.fn()
+    const onReleaseSkipped = vi.fn()
 
     const result = await releaseSourceRepair({
       sourceRepair,
@@ -1573,6 +1639,7 @@ describe('workOrderEdit repair release (live + CAS)', () => {
       workOrderApi: null,
       onRepairChanged,
       updateRepairFn,
+      onReleaseSkipped,
     })
 
     expect(updateRepairFn).toHaveBeenCalled()
@@ -1581,6 +1648,11 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     expect(onRepairChanged).not.toHaveBeenCalled()
     expect(result).toBeNull()
     expect(warnSpy).toHaveBeenCalled()
+    // The caller learns why the release was skipped so it can warn the user.
+    expect(onReleaseSkipped).toHaveBeenCalledTimes(1)
+    expect(onReleaseSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'RECORD_CONFLICT', source: sourceRepair })
+    )
     warnSpy.mockRestore()
   })
 
@@ -1596,6 +1668,7 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     }
     const updateRepairFn = vi.fn()
     const onRepairChanged = vi.fn()
+    const onReleaseSkipped = vi.fn()
 
     const result = await releaseSourceRepair({
       sourceRepair,
@@ -1605,6 +1678,7 @@ describe('workOrderEdit repair release (live + CAS)', () => {
       workOrderApi: null,
       onRepairChanged,
       updateRepairFn,
+      onReleaseSkipped,
     })
 
     expect(repairRequestApi.get).toHaveBeenCalledWith(90)
@@ -1612,6 +1686,8 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     expect(updateRepairFn).not.toHaveBeenCalled()
     expect(repairRequestApi.update).not.toHaveBeenCalled()
     expect(onRepairChanged).not.toHaveBeenCalled()
+    // A finished live row is an accepted-risk skip (B6), not a conflict warning.
+    expect(onReleaseSkipped).not.toHaveBeenCalled()
     // null tells the caller the release was skipped (same contract as the conflict path).
     expect(result).toBeNull()
   })
