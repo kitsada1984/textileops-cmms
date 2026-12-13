@@ -3,6 +3,48 @@ import { StockTransactionModal } from './StockTransactionModal.jsx'
 import { AddNewNeedleSetModal, UpdateGradeModal, TimelineHistoryModal, ImageGalleryModal } from './needleSetModals.jsx'
 import { formatLocalDateYMD } from '../../utils/needleLedger'
 
+/**
+ * Writes the opening-stock ledger row for a newly created needle set.
+ * The set is already saved; a ledger failure must be surfaced to the operator
+ * (the "รับเข้าสะสม" KPI would otherwise under-count silently).
+ */
+export async function recordOpeningStockLog({ newSet, user, needleHistoryApi, setHistoryLogs, toast }) {
+  const openingQty = parseInt(newSet?.quantity, 10) || 0
+  if (openingQty <= 0) return null
+  const openingLog = {
+    id: `LOG-OPEN-${Date.now()}`,
+    logId: `LOG-OPEN-${Date.now()}`,
+    setId: newSet.setId,
+    actionType: 'รับเข้า (Stock In)',
+    movementType: 'IN',
+    oldGrade: newSet.grade,
+    newGrade: newSet.grade,
+    conditionDetail: newSet.conditionDetail,
+    quantity: openingQty,
+    qtyChange: openingQty,
+    balanceAfter: openingQty,
+    dateAction: formatLocalDateYMD(new Date()),
+    technician: user?.full_name || user?.username || 'ผู้ดูแลสต็อก',
+    remarks: `ตั้งต้นสต็อกชุดเข็มใหม่ ${newSet.setId}`,
+    images: [],
+    createdAt: new Date().toISOString(),
+  }
+  try {
+    await needleHistoryApi.create(openingLog)
+    setHistoryLogs(prev => [openingLog, ...prev])
+    return openingLog
+  } catch (err) {
+    console.warn('Stock opening log warning:', err)
+    try {
+      toast?.warning?.(
+        'บันทึกประวัติรับเข้าตั้งต้นไม่สำเร็จ',
+        'ชุดเข็มถูกสร้างแล้ว แต่รายการ ledger ยังไม่ถูกบันทึก กรุณาตรวจสอบการเชื่อมต่อ'
+      )
+    } catch {}
+    return null
+  }
+}
+
 export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, currentStockSet, needleSets, comboboxStore, learnValues, addModalOpen, setAddModalOpen, updateModalOpen, setUpdateModalOpen, currentUpdateSet, historyModalOpen, setHistoryModalOpen, currentHistorySet, galleryModalOpen, setGalleryModalOpen, galleryImages, openStockModal, activeGalleryIndex, setActiveGalleryIndex, currentGallerySet, galleryTitle, setGalleryTitle, gallerySubtitle, setGallerySubtitle, galleryZoom, setGalleryZoom, setGalleryImages, historyLogs, setHistoryLogs, setNeedleSets, NeedleHistoryAPI, openUpdate, canAdd, user, toast }) {
   return (
     <>
@@ -55,30 +97,13 @@ export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, curre
             } catch {}
 
             // Log the opening stock so the ledger / "รับเข้าสะสม" KPI stay complete
-            const openingQty = parseInt(newSet.quantity, 10) || 0
-            if (openingQty > 0) {
-              const openingLog = {
-                id: `LOG-OPEN-${Date.now()}`,
-                logId: `LOG-OPEN-${Date.now()}`,
-                setId: newSet.setId,
-                actionType: 'รับเข้า (Stock In)',
-                movementType: 'IN',
-                oldGrade: newSet.grade,
-                newGrade: newSet.grade,
-                conditionDetail: newSet.conditionDetail,
-                quantity: openingQty,
-                qtyChange: openingQty,
-                balanceAfter: openingQty,
-                dateAction: formatLocalDateYMD(new Date()),
-                technician: user?.full_name || user?.username || 'ผู้ดูแลสต็อก',
-                remarks: `ตั้งต้นสต็อกชุดเข็มใหม่ ${newSet.setId}`,
-                images: [],
-                createdAt: new Date().toISOString(),
-              }
-              NeedleHistoryAPI.create(openingLog)
-                .then(() => setHistoryLogs(prev => [openingLog, ...prev]))
-                .catch((err) => console.warn('Stock opening log warning:', err))
-            }
+            recordOpeningStockLog({
+              newSet,
+              user,
+              needleHistoryApi: NeedleHistoryAPI,
+              setHistoryLogs,
+              toast,
+            })
           }}
         />
       )}
