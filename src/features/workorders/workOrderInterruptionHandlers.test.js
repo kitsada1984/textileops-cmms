@@ -941,6 +941,180 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(patchArg.approved_at).toBeUndefined()
   })
 
+  it('start: guards the repair auto-approve with expectedStatus PENDING', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset().mockResolvedValue({ action: 'none' })
+    vi.mocked(repairModule.approveRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-pend', request_no: 'RR202612-0011', status: 'APPROVED', technician_name: 'ช่าง1' },
+    })
+    const d = deps({
+      interruptionTaskName: 'ช่วยงาน PENDING RR',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [{ id: 'rr-pend', request_no: 'RR202612-0011', status: 'PENDING', technician_name: '' }],
+      repairRequestApi: {
+        get: vi.fn().mockResolvedValue({
+          id: 'rr-pend',
+          request_no: 'RR202612-0011',
+          status: 'PENDING',
+          technician_name: '',
+          updated_at: 'R1',
+        }),
+      },
+      targetInfo: { reqId: 'rr-pend', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-pend',
+        reqId: 'rr-pend',
+        request_no: 'RR202612-0011',
+        status: 'PENDING',
+        mc: 'MC-22',
+      },
+    })
+
+    await startInterruption(d)
+
+    expect(repairModule.approveRepairRequest).toHaveBeenCalledWith(
+      'rr-pend',
+      expect.objectContaining({ status: 'APPROVED', technician_name: 'ช่าง1' }),
+      { skipNotification: true, expectedStatus: 'PENDING' }
+    )
+  })
+
+  it('start: CASes the approved-repair technician merge with the live version', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-approved', status: 'APPROVED', technician_name: 'ช่างเดิม, ช่าง1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset().mockResolvedValue({ action: 'none' })
+    const liveRow = {
+      id: 'rr-approved',
+      request_no: 'RR202612-0010',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      approved_by: 'หัวหน้ากะเดิม',
+      approved_at: '2026-11-01T07:00:00.000Z',
+      updated_at: 'R1',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-0010',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [liveRow],
+      repairRequestApi: { get: vi.fn().mockResolvedValue(liveRow) },
+      targetInfo: { reqId: 'rr-approved', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-approved',
+        reqId: 'rr-approved',
+        request_no: 'RR202612-0010',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+    })
+
+    await startInterruption(d)
+
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-approved',
+      expect.objectContaining({ technician_name: 'ช่างเดิม, ช่าง1' }),
+      { skipNotification: true, expectedUpdatedAt: 'R1' }
+    )
+  })
+
+  it('start: aborts and rolls the source back when the repair approve conflicts', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockClear()
+    vi.mocked(repairModule.approveRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('ใบแจ้งซ่อมนี้ถูกดำเนินการโดยผู้ใช้อื่นแล้ว'), { code: 'RECORD_CONFLICT' })
+    )
+    const saveJob = vi.fn().mockResolvedValue({})
+    const d = deps({
+      saveJob,
+      interruptionTaskName: 'ช่วยงาน PENDING RR',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [{ id: 'rr-pend', request_no: 'RR202612-0011', status: 'PENDING', technician_name: '' }],
+      repairRequestApi: {
+        get: vi.fn().mockResolvedValue({
+          id: 'rr-pend',
+          request_no: 'RR202612-0011',
+          status: 'PENDING',
+          technician_name: '',
+          updated_at: 'R1',
+        }),
+      },
+      targetInfo: { reqId: 'rr-pend', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-pend',
+        reqId: 'rr-pend',
+        request_no: 'RR202612-0011',
+        status: 'PENDING',
+        mc: 'MC-22',
+      },
+    })
+
+    await startInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', expect.stringContaining('ผู้ใช้อื่น'))
+    expect(repairModule.updateRepairRequest).not.toHaveBeenCalled()
+    expect(repairModule.syncRepairWorkOrderRecord).not.toHaveBeenCalled()
+  })
+
+  it('start: aborts and rolls the source back when the repair technician merge conflicts', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('ใบแจ้งซ่อมนี้ถูกแก้ไขหรือลบโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง'), {
+        code: 'RECORD_CONFLICT',
+      })
+    )
+    const saveJob = vi.fn().mockResolvedValue({})
+    const liveRow = {
+      id: 'rr-approved',
+      request_no: 'RR202612-0010',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      approved_by: 'หัวหน้ากะเดิม',
+      approved_at: '2026-11-01T07:00:00.000Z',
+      updated_at: 'R1',
+    }
+    const d = deps({
+      saveJob,
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-0010',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [liveRow],
+      repairRequestApi: { get: vi.fn().mockResolvedValue(liveRow) },
+      targetInfo: { reqId: 'rr-approved', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-approved',
+        reqId: 'rr-approved',
+        request_no: 'RR202612-0010',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+    })
+
+    await startInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', expect.stringContaining('ผู้ใช้อื่น'))
+    expect(repairModule.approveRepairRequest).not.toHaveBeenCalled()
+    expect(repairModule.syncRepairWorkOrderRecord).not.toHaveBeenCalled()
+  })
+
   it('start: does not reopen a repair request that was completed after the snapshot', async () => {
     vi.mocked(repairModule.approveRepairRequest).mockClear()
     vi.mocked(repairModule.updateRepairRequest).mockClear()

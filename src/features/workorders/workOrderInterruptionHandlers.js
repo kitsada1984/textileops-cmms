@@ -337,6 +337,12 @@ export async function startInterruption({
       const currentReqStatus = matchedReq
         ? String(matchedReq.status || 'PENDING').trim().toUpperCase()
         : (targetJob?.source === 'REPAIR_REQUEST' ? String(targetJob?.status || 'PENDING').trim().toUpperCase() : '')
+      // CAS the technician merge against the version of the row we just read.
+      // Legacy rows without `updated_at` (and fixtures/older deployments) keep
+      // the two-option absolute write, exactly as before.
+      const repairWriteOptions = matchedReq?.updated_at
+        ? { skipNotification: true, expectedUpdatedAt: matchedReq.updated_at }
+        : { skipNotification: true }
       const isOpenReq = isOpenRepairStatus(currentReqStatus)
       const canAutoAssign = !user?.role || isPrivilegedStaff(user)
       if (isOpenReq && canAutoAssign && techList.length > 0) {
@@ -359,7 +365,11 @@ export async function startInterruption({
                     approved_at: matchedReq.approved_at || new Date().toISOString(),
                   }),
             },
-            { skipNotification: true }
+            // Status-guard the approve against the snapshot/live PENDING we
+            // read: another device may have approved/rejected it since. No
+            // `expectedUpdatedAt` here — the PENDING transition itself is the
+            // guard, and the approve writer does not support it.
+            { skipNotification: true, expectedStatus: 'PENDING' }
           )
           const approvedRecord = res?.data || null
           const woSyncRes = approvedRecord
@@ -394,7 +404,7 @@ export async function startInterruption({
               status_history: nextHist,
             })
           }
-          const res = await updateRepairRequest(matchedReq?.id || targetReqId, patch, { skipNotification: true })
+          const res = await updateRepairRequest(matchedReq?.id || targetReqId, patch, repairWriteOptions)
           const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
           const woSyncRes = updatedRecord
             ? await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
