@@ -539,17 +539,18 @@ async function resolveTargetRepairRecord(id, targetRecord, repairRequestApi) {
 }
 
 async function deleteMatchingWorkOrders(workOrderApi, linkCriteria) {
-  if (!workOrderApi || typeof workOrderApi.list !== 'function') return []
+  if (!workOrderApi || typeof workOrderApi.list !== 'function') return { deletedIds: [], failed: [] }
   let allWOs = []
   try {
     allWOs = await workOrderApi.list()
   } catch (err) {
     console.warn('[deleteRepairRequestCascade] Work order list warning:', err)
-    return []
+    return { deletedIds: [], failed: [{ id: null, error: err }] }
   }
   const matching = (Array.isArray(allWOs) ? allWOs : []).filter((wo) => isWorkOrderLinkedToRepair(wo, linkCriteria))
-  if (typeof workOrderApi.delete !== 'function') return []
+  if (typeof workOrderApi.delete !== 'function') return { deletedIds: [], failed: [] }
 
+  const failed = []
   const results = await Promise.all(
     matching.map(async (wo) => {
       const woTargetId = wo.id || wo._id || wo.WO_ID
@@ -559,11 +560,12 @@ async function deleteMatchingWorkOrders(workOrderApi, linkCriteria) {
         return woTargetId
       } catch (err) {
         console.warn('[deleteRepairRequestCascade] Work order deletion warning:', err)
+        failed.push({ id: woTargetId, error: err })
         return null
       }
     })
   )
-  return results.filter(Boolean)
+  return { deletedIds: results.filter(Boolean), failed }
 }
 
 /**
@@ -582,10 +584,19 @@ export async function deleteRepairRequestCascade(id, {
   if (repairRequestApi && typeof repairRequestApi.delete === 'function') {
     await repairRequestApi.delete(id)
   }
-  const deletedWorkOrderIds = await deleteMatchingWorkOrders(workOrderApi, { reqNo, reqId })
+  const cascade = await deleteMatchingWorkOrders(workOrderApi, { reqNo, reqId })
 
   emitRepairTableChange('DELETE', { old: { id } })
-  return { ok: true, deletedRepairId: id, deletedRequestNo: reqNo, deletedWorkOrderIds }
+  // The repair is already deleted; the caller must be able to warn that a
+  // linked work order survived instead of reporting a clean success.
+  return {
+    ok: true,
+    deletedRepairId: id,
+    deletedRequestNo: reqNo,
+    deletedWorkOrderIds: cascade.deletedIds,
+    workOrderCascadeFailed: cascade.failed.length > 0,
+    workOrderCascadeErrors: cascade.failed,
+  }
 }
 
 const REPAIR_TO_WO_STATUS_MAP = {

@@ -751,6 +751,28 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(deletedRepairId).toBe(999)
     })
 
+    it('deleteRepairRequestCascade reports a failed linked work-order delete instead of a clean success', async () => {
+      const mockWorkOrderApi = {
+        list: vi.fn().mockResolvedValue([
+          { id: 'wo-bad', WO_ID: 'WO-RR202611-0060', JobType: 'REPAIR' },
+        ]),
+        delete: vi.fn().mockRejectedValue(new Error('workorder delete failed')),
+      }
+      const mockRepairRequestApi = { delete: vi.fn().mockResolvedValue() }
+
+      const res = await deleteRepairRequestCascade(1000, {
+        targetRecord: { id: 1000, request_no: 'RR202611-0060', status: 'IN_PROGRESS' },
+        workOrderApi: mockWorkOrderApi,
+        repairRequestApi: mockRepairRequestApi,
+      })
+
+      expect(res.ok).toBe(true)
+      expect(res.deletedWorkOrderIds).toEqual([])
+      expect(res.workOrderCascadeFailed).toBe(true)
+      expect(res.workOrderCascadeErrors).toHaveLength(1)
+      expect(res.workOrderCascadeErrors[0]).toMatchObject({ id: 'wo-bad' })
+    })
+
     it('deleteRepairRequestCascade works smoothly when repair request has no synced work orders', async () => {
       const mockWorkOrderApi = {
         list: vi.fn().mockResolvedValue([]),

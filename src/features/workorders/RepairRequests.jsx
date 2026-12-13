@@ -619,7 +619,14 @@ export default function RepairRequests({
       } else {
         onRepairDeleted?.(result)
       }
-      toast.success('ลบข้อมูลสำเร็จ')
+      if (result.workOrderCascadeFailed) {
+        toast.warning(
+          'ลบใบแจ้งซ่อมแล้ว แต่ลบใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+          'กรุณาตรวจสอบและลบใบสั่งงานที่ค้างอยู่ในเมนูใบสั่งงาน'
+        )
+      } else {
+        toast.success('ลบข้อมูลสำเร็จ')
+      }
       return true
     } catch (e) {
       toast.error('เกิดข้อผิดพลาด', e.message)
