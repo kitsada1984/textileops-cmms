@@ -31,9 +31,10 @@
 - **Revisit if:** offline/multi-device edits become a common workflow, or a lost update is reported while online.
 
 ### A4. Local-only `updateCas` falls back to an absolute write
-- **Where:** `src/api/entities.js:352` (`WorkOrderAPI.updateCas`), `:43` (`isMissingSchemaOrTableError`).
-- **What:** on a deployment whose `workorders` table (or `updated_at` column) is absent, the encoded CAS falls back to `WorkOrderAPI.update` (absolute). Cross-device protection is off on such a deployment.
-- **Why accepted:** the deployed D1 schema (`migrations/0001`) and Supabase (`default now()`) both provide `updated_at`; no production trigger. The fallback keeps local-only deployments usable.
+- **Where:** `src/api/entities.js` (`WorkOrderAPI.updateCas`), `isMissingTableOnlyError`.
+- **What:** on a deployment whose `workorders` table is absent, the encoded CAS falls back to `WorkOrderAPI.update` (absolute). Cross-device protection is off on such a deployment.
+- **Why accepted:** the fallback keeps local-only deployments usable; production D1/Supabase both have the table.
+- **History (2026-12-13):** the original premise — "no production trigger" — was false. D1 lacks `UpdatedBy` and lowercase `problem_cause`, and the old predicate treated the resulting `no such column` as a missing deployment, so every work-order CAS save degraded to an absolute write. Batch 6 (`2026-12-13-batch6-high-regressions.md`) strips the D1-unsupported fields, retries a missing column inside `updateCas` with the `updated_at` guard intact, and narrows this fallback to a genuinely missing table.
 - **Revisit if:** a deployment reports a missing `updated_at` column, or a shared-table deployment loses concurrent edits.
 
 ### A5. A finished repair keeps the transferred technician until manually removed

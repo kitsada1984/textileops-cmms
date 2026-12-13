@@ -54,6 +54,17 @@ function isMissingSchemaOrTableError(err) {
   return /no such table|does not exist|relation .* not found|could not find|no such column|has no column|failed to parse url/i.test(msg)
 }
 
+/* Narrower than `isMissingSchemaOrTableError`: only a genuinely absent table
+ * (or an unconfigured local deployment) may downgrade a CAS save to the
+ * absolute local fallback. A missing *column* must be stripped by the CAS
+ * retry, never used as a reason to drop the `updated_at` guard. */
+function isMissingTableOnlyError(err) {
+  if (!err) return false
+  if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
+  const msg = String(err.message || err || '')
+  return /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(msg)
+}
+
 function assertCloudMutationResult(res, { allowSchemaFallback = false } = {}) {
   const err = res?.error
   if (!err) return true
@@ -338,6 +349,22 @@ export function decodeWorkOrderFromDb(row = {}) {
   }
 }
 
+/* D1's `workorders` schema has no `UpdatedBy` column and stores the problem
+ * cause only as `ProblemCause` (migration 0008). The edit/submit payloads also
+ * carry the lowercase `problem_cause` for the legacy Supabase shape. Sending
+ * either key makes D1 answer `no such column`, which the CAS path used to
+ * mistake for a missing deployment and degrade to an absolute overwrite.
+ * Strip the unsupported keys at the D1 boundary; Supabase payloads keep them. */
+const D1_UNSUPPORTED_WORK_ORDER_FIELDS = ['UpdatedBy', 'problem_cause']
+
+function encodeWorkOrderForProvider(item) {
+  const encoded = encodeWorkOrderForDb(item)
+  if (getActiveDbProvider() !== 'd1' || !encoded) return encoded
+  const clean = { ...encoded }
+  for (const key of D1_UNSUPPORTED_WORK_ORDER_FIELDS) delete clean[key]
+  return clean
+}
+
 export const WorkOrderAPI = {
   ...rawWorkOrderClient,
   list: async (filters = {}) => {
@@ -350,21 +377,24 @@ export const WorkOrderAPI = {
     return row ? decodeWorkOrderFromDb(row) : row
   },
   create: async (item) => {
-    const created = await rawWorkOrderClient.create(encodeWorkOrderForDb(item))
+    const created = await rawWorkOrderClient.create(encodeWorkOrderForProvider(item))
     return created ? decodeWorkOrderFromDb(created) : created
   },
   update: async (id, item) => {
-    const updated = await rawWorkOrderClient.update(id, encodeWorkOrderForDb(item))
+    const updated = await rawWorkOrderClient.update(id, encodeWorkOrderForProvider(item))
     return updated ? decodeWorkOrderFromDb(updated) : updated
   },
   updateCas: async (id, item, options = {}) => {
     try {
-      const updated = await rawWorkOrderClient.updateCas(id, encodeWorkOrderForDb(item), options)
+      const updated = await rawWorkOrderClient.updateCas(id, encodeWorkOrderForProvider(item), options)
       return updated ? decodeWorkOrderFromDb(updated) : updated
     } catch (err) {
-      // Local-only deployments have no workorders table/columns in the live DB;
-      // fall back to the absolute update path instead of failing the write.
-      if (isMissingSchemaOrTableError(err)) {
+      // Local-only deployments have no workorders table at all; fall back to
+      // the absolute local path instead of failing the write. A missing
+      // *column* is handled by the CAS retry above and must never reach this
+      // branch — dropping the `updated_at` guard would silently re-enable
+      // lost updates on the main work-order write paths.
+      if (isMissingTableOnlyError(err)) {
         return WorkOrderAPI.update(id, item)
       }
       throw err

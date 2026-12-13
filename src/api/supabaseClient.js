@@ -354,11 +354,33 @@ export function createEntityClient(tableName) {
         throw missingVersionErr
       }
       const { _id, ...clean } = item
-      const payload = sanitizeForSupabase({ ...clean, updated_at: new Date().toISOString() })
-      const base = db.from(tableName).update(payload).eq('id', id)
-      const guarded = expectedUpdatedAt ? base.eq('updated_at', expectedUpdatedAt) : base
-      const { data, error } = await guarded.select()
-      if (error) throw new Error(error.message)
+      let payload = sanitizeForSupabase({ ...clean, updated_at: new Date().toISOString() })
+      const omittedColumns = new Set()
+      let data = null
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const base = db.from(tableName).update(payload).eq('id', id)
+        const guarded = expectedUpdatedAt ? base.eq('updated_at', expectedUpdatedAt) : base
+        const { data: result, error } = await guarded.select()
+        if (!error) {
+          data = result
+          break
+        }
+        // A column the provider does not have must not fail the CAS: strip it
+        // and retry with the same `updated_at` guard. Only missing-column
+        // errors are retried — stripping a field for an invalid value (date,
+        // number) would silently drop data.
+        const missingColumn = getMissingSchemaColumn(error)
+        if (
+          !missingColumn ||
+          !Object.hasOwn(payload, missingColumn) ||
+          omittedColumns.has(missingColumn)
+        ) {
+          throw new Error(error.message)
+        }
+        omittedColumns.add(missingColumn)
+        payload = omitColumn(payload, missingColumn)
+        if (attempt === 49) throw new Error(error.message)
+      }
       const rows = Array.isArray(data) ? data : data ? [data] : []
       if (rows.length === 0) {
         const conflictErr = new Error(
