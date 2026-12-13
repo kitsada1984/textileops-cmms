@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
 } from './repairNormalizer'
 import {
   createRepairRequest,
@@ -97,6 +98,39 @@ describe('Repair Normalizer', () => {
     expect(res.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
   })
 
+  it('preserves completion meta when another writer re-encodes the description', () => {
+    const completed = normalizeRepairRecord({
+      id: 105,
+      problem_description: encodeRepairProblemDescription('เข็มหัก', {
+        Design: 'D1',
+        KI: 'K1',
+        roll_no: '7',
+        repair_type: 'COMPLEX',
+        interruption_logs: [{ id: 'I1', duration_hours: 0.5 }],
+        gross_duration_hours: 3,
+        sunday_duration_hours: 0,
+        lost_duration_hours: 0.5,
+        net_working_hours: 2.5,
+        status_history: [{ status: 'COMPLETED' }],
+      }),
+    })
+
+    // The edit modal / quick-status path rebuilds the tag with the row fields
+    // plus a new history entry; the completion meta must survive the re-encode.
+    const reEncoded = encodeRepairProblemDescription(completed.problem_description, {
+      ...buildRepairProblemDescriptionMeta(completed),
+      status_history: [{ status: 'COMPLETED', note: 'typo fix' }],
+    })
+    const again = normalizeRepairRecord({ problem_description: reEncoded })
+
+    expect(again.problem_description).toBe('เข็มหัก')
+    expect(again.net_working_hours).toBe(2.5)
+    expect(again.gross_duration_hours).toBe(3)
+    expect(again.sunday_duration_hours).toBe(0)
+    expect(again.lost_duration_hours).toBe(0.5)
+    expect(again.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+  })
+
   it('extracts metadata from text banner fallback', () => {    const raw = {
       id: 103,
       problem_description: '[ข้อมูลผลิต | Design: MESH-01 | KI: KI-123 | เลขม้วน: 88]\n\nเสียงดังผิดปกติ',
@@ -164,6 +198,8 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(mockInsert).toHaveBeenLastCalledWith({
       problem_description: 'เข็มหัก',
       repair_type: 'COMPLEX',
+      // Every insert carries a version token for the reverse-sync CAS.
+      updated_at: expect.any(String),
     })
   })
 
@@ -196,6 +232,7 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(mockInsert).toHaveBeenLastCalledWith({
       problem_description: 'ผ้าแตก',
       repair_type: 'COMPLEX',
+      updated_at: expect.any(String),
     })
   })
 
@@ -1207,6 +1244,32 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       // The retry rebuilds from the fresh row and stops at the PENDING gate.
       expect(res.action).toBe('noop')
       expect(repairRequestApi.update).not.toHaveBeenCalled()
+    })
+
+    it('does not write unguarded when the live repair has no version token', async () => {
+      const updateSpy = vi.fn()
+      supabase.from.mockReturnValue({ update: updateSpy })
+      const onRepairChanged = vi.fn()
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue({ id: 905, request_no: 'RR202612-0905', status: 'IN_PROGRESS' }),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        { WO_ID: 'WO-RR202612-0905', Status: 'COMPLETED', Technicians: 'ช่างเอ', WorkingHoursDecimal: 2 },
+        {
+          repairRequests: [{ id: 905, request_no: 'RR202612-0905', status: 'IN_PROGRESS' }],
+          repairRequestApi,
+          onRepairChanged,
+        }
+      )
+
+      expect(res.action).toBe('failed')
+      expect(res.error).toMatchObject({ code: 'RECORD_VERSION_MISSING' })
+      expect(updateSpy).not.toHaveBeenCalled()
+      expect(repairRequestApi.update).not.toHaveBeenCalled()
+      expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync_error' }))
     })
 
     it('rejects 0-row DB updates instead of fabricating ok:true responses', async () => {

@@ -10,6 +10,7 @@ import {
   parseStatusHistory,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
   isFinishedStatusValue,
 } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
@@ -446,6 +447,7 @@ export async function releaseSourceRepair({
   const normSource = normalizeRepairRecord(liveRepair) || liveRepair
   const encodedProblem = (liveRepair.raw_problem_description || liveRepair.problem_description)
     ? encodeRepairProblemDescription(normSource.problem_description || '', {
+        ...buildRepairProblemDescriptionMeta(normSource),
         Design: normSource.Design,
         KI: normSource.KI,
         roll_no: normSource.roll_no,

@@ -98,6 +98,32 @@ export function normalizeRepairRecord(row) {
 }
 
 /**
+ * Collects every meta field that must survive a re-encode of the repair
+ * description. Any writer that rebuilds the PROD tag (edit modal, quick status,
+ * interruption pull, WO sync) must spread this so the completion durations and
+ * interruption log are not silently erased.
+ *
+ * @param {object} record A raw or normalized repair record.
+ * @returns {object} Encoder options for `encodeRepairProblemDescription`.
+ */
+export function buildRepairProblemDescriptionMeta(record = {}) {
+  const norm = normalizeRepairRecord(record) || {}
+  return {
+    Design: norm.Design,
+    KI: norm.KI,
+    roll_no: norm.roll_no,
+    priority: norm.priority,
+    repair_type: norm.repair_type,
+    problem_cause: norm.problem_cause,
+    interruption_logs: norm.interruption_logs,
+    gross_duration_hours: norm.gross_duration_hours,
+    sunday_duration_hours: norm.sunday_duration_hours,
+    lost_duration_hours: norm.lost_duration_hours,
+    net_working_hours: norm.net_working_hours,
+  }
+}
+
+/**
  * Builds the problem description with embedded metadata so that even if
  * Supabase lacks Design/KI/roll_no columns, the data is permanently preserved.
  */

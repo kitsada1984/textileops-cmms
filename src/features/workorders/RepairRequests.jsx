@@ -43,6 +43,7 @@ import {
   syncRepairWorkOrderRecord,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
   buildMonthlyRequestNo,
   dispatchRepairCompletedNotification,
   dispatchTechnicianAssignedNotification,
@@ -543,6 +544,7 @@ export default function RepairRequests({
             }
           : {}),
         problem_description: encodeRepairProblemDescription(form.problem_description, {
+          ...buildRepairProblemDescriptionMeta(form),
           Design: form.Design,
           KI: form.KI,
           roll_no: form.roll_no ?? form.RollNo,
@@ -715,6 +717,7 @@ export default function RepairRequests({
           techNames: rec.technician_name || '',
         })
         updateData.problem_description = encodeRepairProblemDescription(rec.problem_description || '', {
+          ...buildRepairProblemDescriptionMeta(rec),
           Design: rec.Design,
           KI: rec.KI,
           roll_no: rec.roll_no || rec.RollNo,

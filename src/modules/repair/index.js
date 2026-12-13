@@ -6,6 +6,7 @@
 export {
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
 } from './repairNormalizer'
 
 export {

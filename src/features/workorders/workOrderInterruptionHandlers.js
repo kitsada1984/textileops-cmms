@@ -12,6 +12,7 @@ import {
   syncRepairWorkOrderRecord,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
   appendStatusHistoryEntry,
   parseStatusHistory,
   isFinishedStatusValue,
@@ -395,6 +396,7 @@ export async function startInterruption({
               techNames: patch.technician_name,
             })
             patch.problem_description = encodeRepairProblemDescription(normReq.problem_description || '', {
+              ...buildRepairProblemDescriptionMeta(normReq),
               Design: normReq.Design,
               KI: normReq.KI,
               roll_no: normReq.roll_no || normReq.RollNo,
@@ -610,6 +612,7 @@ async function releaseInterruptionTargets({
             techNames: updatePayload.technician_name,
           })
           updatePayload.problem_description = encodeRepairProblemDescription(normReq.problem_description || '', {
+            ...buildRepairProblemDescriptionMeta(normReq),
             Design: normReq.Design,
             KI: normReq.KI,
             roll_no: normReq.roll_no || normReq.RollNo,

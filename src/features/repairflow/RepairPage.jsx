@@ -11,6 +11,7 @@ import {
   syncWorkOrderToRepairRequest,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
@@ -577,6 +578,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             techNames: busyRemainingTechs,
           })
           const sourceProblem = encodeRepairProblemDescription(liveBusyRepair.problem_description || '', {
+            ...buildRepairProblemDescriptionMeta(liveBusyRepair),
             Design: liveBusyRepair.Design,
             KI: liveBusyRepair.KI,
             roll_no: liveBusyRepair.roll_no || liveBusyRepair.RollNo,

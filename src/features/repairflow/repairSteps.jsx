@@ -17,6 +17,7 @@ import {
   syncRepairWorkOrderRecord,
   writeSyncedWorkOrder,
   encodeRepairProblemDescription,
+  buildRepairProblemDescriptionMeta,
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
@@ -987,6 +988,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         })
         const encodedProblem = (request.raw_problem_description || request.problem_description)
           ? encodeRepairProblemDescription(request.problem_description || '', {
+              ...buildRepairProblemDescriptionMeta(request),
               Design: request.Design,
               KI: request.KI,
               roll_no: request.roll_no || request.RollNo,
@@ -1168,6 +1170,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
       })
       const encodedProblem = (request.raw_problem_description || request.problem_description)
         ? encodeRepairProblemDescription(request.problem_description || '', {
+            ...buildRepairProblemDescriptionMeta(request),
             Design: request.Design,
             KI: request.KI,
             roll_no: request.roll_no || request.RollNo,
