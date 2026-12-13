@@ -192,7 +192,10 @@ export async function persistScheduleItems(configKey, updatedItems, options = {}
   const jsonStr = JSON.stringify(updatedItems)
 
   try {
-    const list = await AppConfigAPI.list().catch(() => [])
+    // Do not treat an unreadable config table as "no existing row": the create
+    // that follows would hit the UNIQUE(key) constraint and be reported to the
+    // operator as "another user edited", hiding a connectivity failure.
+    const list = await AppConfigAPI.list()
     const existing = list.find(c => c.key === configKey)
     if (existing) {
       // Compare-and-set on updated_at: another device that synced this month

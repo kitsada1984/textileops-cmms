@@ -186,6 +186,18 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     await expect(enqueue('k', async () => 'ok')).resolves.toBe('ok')
   })
 
+  it('surfaces a read failure instead of reporting a false conflict', async () => {
+    const readErr = Object.assign(new Error('network down'), { code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+    vi.spyOn(AppConfigAPI, 'list').mockRejectedValue(readErr)
+    const createSpy = vi.spyOn(AppConfigAPI, 'create')
+
+    await expect(
+      persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-1' }])
+    ).rejects.toThrow('network down')
+
+    expect(createSpy).not.toHaveBeenCalled()
+  })
+
   it('guards the monthly schedule write with updated_at and surfaces a conflict instead of overwriting', async () => {
     vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
       { id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: '[]', updated_at: '2026-11-01T00:00:00.000Z' },

@@ -94,6 +94,38 @@ export function getPMLogSnapshot(row = {}) {
   return snapshot
 }
 
+/**
+ * Best-effort PM audit-log write. The plan mutation has already succeeded, so a
+ * log failure must never turn the save into an error the operator sees.
+ */
+export async function writePMAuditLog({
+  auditLogApi,
+  user,
+  actionType,
+  serialOld,
+  oldRow = null,
+  newRow = null,
+  comment = '',
+}) {
+  if (!serialOld) return false
+  try {
+    await auditLogApi.create({
+      Module: 'PM',
+      ActionType: normalizeAuditAction(actionType),
+      RecordID: serialOld,
+      FieldName: actionType,
+      OldValue: oldRow ? JSON.stringify(getPMLogSnapshot(oldRow)) : '',
+      NewValue: newRow ? JSON.stringify(getPMLogSnapshot(newRow)) : '',
+      User: user?.full_name || user?.username || 'system',
+      Comment: comment || `${actionType}: ${serialOld}`,
+    })
+    return true
+  } catch (err) {
+    console.warn('[PM] Audit log warning:', err?.message || err)
+    return false
+  }
+}
+
 export function normalizeAuditAction(actionType = '') {
   if (actionType === 'CREATE_PLAN') return 'CREATE'
   if (actionType === 'MERGE_DUPLICATE') return 'DELETE'

@@ -42,8 +42,7 @@ import {
   isInUseCylinder,
   pickCylinderForPM,
   buildPMBySerial,
-  getPMLogSnapshot,
-  normalizeAuditAction,
+  writePMAuditLog,
   stripImageUrlMeta,
   getPMImageUrl,
   appendPMImageMeta,
@@ -422,18 +421,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }
   }
 
-  const createPMLog = async ({ actionType, serialOld, oldRow = null, newRow = null, comment = '' }) => {
-    if (!serialOld) return
-    await AuditLogAPI.create({
-      Module: 'PM',
-      ActionType: normalizeAuditAction(actionType),
-      RecordID: serialOld,
-      FieldName: actionType,
-      OldValue: oldRow ? JSON.stringify(getPMLogSnapshot(oldRow)) : '',
-      NewValue: newRow ? JSON.stringify(getPMLogSnapshot(newRow)) : '',
-      User: user?.full_name || user?.username || 'system',
-      Comment: comment || `${actionType}: ${serialOld}`,
-    })
+  const createPMLog = async (entry) => {
+    // Best effort: the plan write already succeeded, so an audit-log failure
+    // must not make the save look failed.
+    await writePMAuditLog({ auditLogApi: AuditLogAPI, user, ...entry })
   }
 
   const updatePMPlansFromCylinders = async () => {
