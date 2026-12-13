@@ -439,6 +439,43 @@ describe('workOrderDailyLogHandlers behavior', () => {
     })
   })
 
+  it('delete: keeps a newer technician assignment instead of restoring the log snapshot', async () => {
+    const driftedJob = {
+      id: 'job-tech-drift',
+      Job_ID: 'JOB-TECH-DRIFT',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างบี',
+      DailyLogs: [
+        {
+          id: 'DL-DRIFT',
+          date: '2026-12-01',
+          timestamp: '2026-12-01T08:00:00.000Z',
+          status: 'IN_PROGRESS',
+          previousStatus: 'IN_PROGRESS',
+          previousTechs: ['ช่างเอ'],
+          techs: ['ช่างเอ'],
+          details: 'มอบหมายช่างเอ',
+        },
+      ],
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+
+    await deleteDailyLog(deps({
+      dailyLogJob: driftedJob,
+      allJobs: [driftedJob],
+      canDelete: true,
+      logId: 'DL-DRIFT',
+      saveJob: saveMock,
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+
+    const payload = saveMock.mock.calls[0][0]
+    // ช่างบี was assigned after the log was written: the delete must not revert it.
+    expect(payload.Technicians).toBe('ช่างบี')
+    expect(payload.Status).toBe('IN_PROGRESS')
+  })
+
   it('delete: restores completion fields captured when the log reopened a completed job', async () => {
     const completedJob = {
       id: 'job-reopen-complete',

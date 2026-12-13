@@ -391,8 +391,18 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
   const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
   const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry?.id) || latestBefore === deletedEntry
-  const restoredTechs = isLatestEntry && Array.isArray(deletedEntry?.previousTechs) ? deletedEntry.previousTechs : null
+  // The log recorded the technician list it produced. If the live row no longer
+  // carries that list, another writer changed it after the log; restoring the
+  // log's `previousTechs` would silently drop the newer assignment. Legacy logs
+  // without `techs` keep the old restore behavior.
+  const currentTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  const logTechsStillCurrent = !Array.isArray(deletedEntry?.techs) ||
+    haveSameTechnicians(currentTechs, deletedEntry.techs)
+  const restoredTechs = isLatestEntry && logTechsStillCurrent && Array.isArray(deletedEntry?.previousTechs)
+    ? deletedEntry.previousTechs
+    : null
   const restoredCompletion = isLatestEntry &&
+    logTechsStillCurrent &&
     deletedEntry?.previousCompletion &&
     (deletedEntry.previousCompletion.EndTimestamp || deletedEntry.previousCompletion.EndDate)
     ? deletedEntry.previousCompletion
