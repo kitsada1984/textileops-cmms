@@ -259,14 +259,15 @@ export const scheduleSyncQueue = createKeyedTaskQueue()
  * Applies a caller mutation to the live month snapshot and persists it with the
  * snapshot's `updated_at`. One conflict retry re-applies the mutation to a
  * freshly loaded month, so the other device's items survive underneath it.
- * A non-array mutation result is rejected before anything is written.
+ * A non-array mutation result (or a promise resolving to a non-array) is
+ * rejected before anything is written.
  */
 export async function saveScheduleItems({ configKey, mutate, attempts = 2 }) {
   const apply = typeof mutate === 'function' ? mutate : () => mutate
   return scheduleSyncQueue(configKey, async () => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const { items, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
-      const nextItems = apply(items, { attempt })
+      const nextItems = await apply(items, { attempt })
       if (!Array.isArray(nextItems)) {
         throw new Error('PM schedule mutation must return an array of items')
       }

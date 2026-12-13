@@ -452,6 +452,52 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
       persistScheduleItems('pm_monthly_schedule_2026-11', [{ id: 'nov-a' }], { expectedUpdatedAt: 'U1' })
     ).rejects.toThrow('network down')
   })
+
+  it('awaits an async mutation so a conflict retry can refetch work orders', async () => {
+    const key = 'pm_monthly_schedule_2026-11'
+    const otherDeviceItems = [{ id: 'other-1' }]
+    let listCalls = 0
+    vi.spyOn(AppConfigAPI, 'list').mockImplementation(async () => {
+      listCalls += 1
+      const value = listCalls === 1 ? [] : otherDeviceItems
+      return [{
+        id: 'cfg-1',
+        key,
+        value: JSON.stringify(value),
+        updated_at: listCalls === 1 ? 'U1' : 'U2',
+      }]
+    })
+    const casSpy = vi
+      .spyOn(AppConfigAPI, 'updateCas')
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' }))
+      .mockResolvedValue({})
+
+    const seen = []
+    const saved = await saveScheduleItems({
+      configKey: key,
+      mutate: async (items, { attempt }) => {
+        seen.push(attempt)
+        return [...items, { id: `local-${attempt}` }]
+      },
+    })
+
+    expect(seen).toEqual([0, 1])
+    expect(saved.map((i) => i.id)).toEqual(['other-1', 'local-1'])
+    expect(casSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects a non-array result from an async mutation', async () => {
+    const key = 'pm_monthly_schedule_2026-11'
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
+      { id: 'cfg-1', key, value: '[]', updated_at: 'U1' },
+    ])
+    const casSpy = vi.spyOn(AppConfigAPI, 'updateCas')
+
+    await expect(
+      saveScheduleItems({ configKey: key, mutate: async () => ({ nope: true }) })
+    ).rejects.toThrow('PM schedule mutation must return an array of items')
+    expect(casSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {

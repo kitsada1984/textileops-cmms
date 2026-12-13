@@ -1,5 +1,5 @@
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PMMonthlyScheduleView, {
   getMonthlyWorkingDays,
@@ -23,7 +23,7 @@ import PMMonthlyScheduleView, {
   THAI_MONTHS,
   SHORT_THAI_MONTHS,
 } from './PMMonthlyScheduleView'
-import { AppConfigAPI } from '../../api/entities'
+import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
 // Mock AppConfigAPI & WorkOrderAPI
 vi.mock('../../api/entities', () => ({
@@ -1672,5 +1672,72 @@ describe('Annual PM summary — prefetch the twelve month rows', () => {
 
     // Restore so later tests do not inherit these config rows.
     AppConfigAPI.list.mockResolvedValue([])
+  })
+})
+
+describe('UI auto-sync refetches work orders on the conflict retry', () => {
+  const year = new Date().getFullYear()
+  const month = String(new Date().getMonth() + 1).padStart(2, '0')
+  const key = `pm_monthly_schedule_${year}-${month}`
+  const seededItems = [{
+    id: 'blk-b',
+    mc: 'OTHER-1',
+    ki: '11111',
+    plannedStartDate: `${year}-${month}-05`,
+    plannedEndDate: `${year}-${month}-07`,
+    status: 'SCHEDULED',
+    workOrderId: 'WO-B',
+  }]
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    // Restore the module-mock defaults so these implementations cannot leak
+    // into the other describes in this file.
+    AppConfigAPI.list.mockReset().mockResolvedValue([])
+    AppConfigAPI.create.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.update.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.updateCas.mockReset().mockResolvedValue({ ok: true })
+    WorkOrderAPI.list.mockReset().mockResolvedValue([])
+    localStorage.clear()
+  })
+
+  it('keeps a concurrent completion when the UI save retries after a conflict', async () => {
+    localStorage.setItem(key, JSON.stringify(seededItems))
+    AppConfigAPI.list.mockResolvedValue([
+      { id: 'cfg-1', key, value: JSON.stringify(seededItems), updated_at: 'U1' },
+    ])
+    AppConfigAPI.updateCas
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'PM_SCHEDULE_CONFLICT' }))
+      .mockResolvedValue({})
+    // Another device completes WO-B while this device's first save is in flight.
+    WorkOrderAPI.list.mockImplementation(async () => [{
+      Job_ID: 'WO-B',
+      JobType: 'PM',
+      MC: 'OTHER-1',
+      KI: '11111',
+      StartDate: `${year}-${month}-05`,
+      EndDate: `${year}-${month}-06`,
+      Status: AppConfigAPI.updateCas.mock.calls.length > 0 ? 'COMPLETED' : 'IN_PROGRESS',
+    }])
+
+    render(<PMMonthlyScheduleView machinesList={[]} />)
+
+    await waitFor(
+      () => expect(AppConfigAPI.updateCas.mock.calls.length).toBeGreaterThanOrEqual(2),
+      { timeout: 5000 }
+    )
+
+    const payloadStatuses = AppConfigAPI.updateCas.mock.calls.map((call) => {
+      const payload = JSON.parse(call[1].value)
+      const block = payload.find((item) => item.workOrderId === 'WO-B')
+      return block?.status
+    })
+    expect(payloadStatuses).toContain('COMPLETED')
   })
 })

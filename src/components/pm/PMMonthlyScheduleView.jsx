@@ -344,6 +344,22 @@ export function syncWorkOrdersToMonthlyPlan(
 // The queue is shared with every UI save (saveScheduleItems) so an explicit
 // save cannot interleave with a background sync on the same month.
 
+// The UI auto-sync reads work orders through the API first and falls back to
+// the locally cached table. Both reads are caught, so this never throws.
+async function loadWorkOrdersForScheduleSync() {
+  let wos = []
+  try {
+    wos = await WorkOrderAPI.list()
+  } catch {}
+  if (!Array.isArray(wos) || wos.length === 0) {
+    try {
+      const raw = localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')
+      wos = raw ? JSON.parse(raw) : []
+    } catch {}
+  }
+  return Array.isArray(wos) ? wos : []
+}
+
 async function runMonthlyScheduleTargets(targets, { loadWos, computeUpdatedItems }) {
   if (!targets || targets.length === 0) return null
   let firstUpdated = null
@@ -920,26 +936,22 @@ export default function PMMonthlyScheduleView({
   const syncWithWorkOrders = useCallback(async (baseItems = currentItemsRef.current, showToast = false) => {
     try {
       setSyncingWO(true)
-      // 1. Fetch Work Orders (API with LocalStorage fallback)
-      let wos = []
-      try {
-        wos = await WorkOrderAPI.list()
-      } catch {}
-      if (!Array.isArray(wos) || wos.length === 0) {
-        try {
-          const raw = localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')
-          wos = raw ? JSON.parse(raw) : []
-        } catch {}
-      }
+      // 1. Fetch Work Orders (API with LocalStorage fallback) for the precheck
+      const wos = await loadWorkOrdersForScheduleSync()
 
       // 2. Run sync
       const synced = syncWorkOrdersToMonthlyPlan(baseItems, wos, effectiveMachines, selectedYear, selectedMonth)
       const hasChanges = JSON.stringify(synced) !== JSON.stringify(baseItems)
       if (hasChanges && (canEdit || canAdd)) {
         // Re-apply the sync to the live month inside the queue: a device that
-        // saved while this sync was loading must not lose its items.
+        // saved while this sync was loading must not lose its items. Each
+        // attempt reloads the work orders too, so a conflict retry reflects a
+        // completion another device wrote while this save was in flight.
         const ok = await saveSchedule(
-          (live) => syncWorkOrdersToMonthlyPlan(live, wos, effectiveMachines, selectedYear, selectedMonth),
+          async (live) => {
+            const freshWos = await loadWorkOrdersForScheduleSync()
+            return syncWorkOrdersToMonthlyPlan(live, freshWos, effectiveMachines, selectedYear, selectedMonth)
+          },
           configKey,
           null,
           !showToast
