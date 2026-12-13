@@ -34,6 +34,48 @@ describe('useEntity optimistic save rollback', () => {
     expect(result.current.data).toEqual(initialRows)
   })
 
+  it('keeps peer rows that arrived while a failed save was in flight', async () => {
+    const initialRows = [
+      { id: '1', name: 'Original Machine', status: 'RUNNING' },
+      { id: '2', name: 'Backup Machine', status: 'IDLE' },
+    ]
+    let rejectUpdate
+    const api = {
+      list: vi.fn().mockResolvedValue(initialRows),
+      update: vi.fn().mockImplementation(() => new Promise((_, reject) => { rejectUpdate = reject })),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(2))
+
+    let savePromise
+    act(() => {
+      savePromise = result.current.save({ id: '1', name: 'Tampered Machine', status: 'BREAKDOWN' })
+    })
+
+    // A peer row arrives via realtime while the save is pending.
+    api.list.mockResolvedValueOnce([
+      { id: '1', name: 'Tampered Machine', status: 'BREAKDOWN' },
+      { id: '2', name: 'Backup Machine', status: 'IDLE' },
+      { id: '3', name: 'Peer Machine', status: 'RUNNING' },
+    ])
+    await act(async () => {
+      await result.current.load({ silent: true })
+    })
+    expect(result.current.data).toHaveLength(3)
+
+    await act(async () => {
+      rejectUpdate(new Error('403 Forbidden'))
+      await expect(savePromise).rejects.toThrow('403 Forbidden')
+    })
+
+    // Row 1 is restored; the peer row is not dropped by the rollback.
+    expect(result.current.data.map((r) => r.id)).toEqual(['1', '2', '3'])
+    expect(result.current.data[0]).toEqual(initialRows[0])
+  })
+
   it('clears loading state when a silent reload overlaps an active visible load', async () => {
     let resolveVisibleLoad
     let resolveSilentLoad

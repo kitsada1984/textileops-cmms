@@ -86,9 +86,26 @@ export default function useEntity(api) {
             : await api.update(targetId, item))
         : await api.create(item)
     } catch (err) {
-      // Revert optimistic mutation so failed edits never stay shown as saved
+      // Revert only the optimistic row. Restoring the whole pre-save snapshot
+      // would drop peer rows that arrived via realtime while this save was in
+      // flight.
       if (isUpdate && Array.isArray(previousSnapshot) && isMountedRef.current) {
-        commitData(previousSnapshot)
+        const matchesTarget = (r) =>
+          (r?.id && r.id === targetId) ||
+          (r?._id && r._id === targetId) ||
+          (r?.WO_ID && r.WO_ID === targetId) ||
+          (r?.Job_ID && r.Job_ID === targetId)
+        const previousRow = previousSnapshot.find(matchesTarget)
+        const current = dataRef.current
+        if (previousRow) {
+          commitData(
+            current.some(matchesTarget)
+              ? current.map((r) => (matchesTarget(r) ? previousRow : r))
+              : [...current, previousRow]
+          )
+        } else {
+          commitData(current.filter((r) => !matchesTarget(r)))
+        }
       }
       throw err
     }
