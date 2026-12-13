@@ -31,8 +31,32 @@ describe('workOrderTechSync behavior', () => {
     expect(JSON.parse(tgCall.value).technicians).toEqual([{ name: 'ช่างA', chat_id: '' }])
   })
 
+  it('merges a technician added by another admin into the mirrored roster', async () => {
+    upsert.mockClear()
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          value: JSON.stringify([
+            { id: 'T1', Name: 'ช่างA', Line_ID: 'L1' },
+            { id: 'T2', Name: 'ช่างใหม่', Line_ID: 'L2' },
+          ]),
+        },
+      })
+      .mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ data: null })
+
+    await syncTechToNotifications([{ id: 'T1', Name: 'ช่างA', Line_ID: 'L1' }])
+
+    const lineRoster = JSON.parse(upsert.mock.calls[0][0].value).technicians
+    expect(lineRoster.map((t) => t.name)).toEqual(['ช่างA', 'ช่างใหม่'])
+  })
+
   it('survives db failures without throwing', async () => {
-    maybeSingle.mockRejectedValueOnce(new Error('db down'))
+    // First read = live registry (failure falls back to the local list);
+    // the channel read then rejects and is reported.
+    maybeSingle
+      .mockRejectedValueOnce(new Error('db down'))
+      .mockRejectedValueOnce(new Error('db down'))
 
     await expect(syncTechToNotifications([])).resolves.toMatchObject({ ok: false })
   })
@@ -40,6 +64,8 @@ describe('workOrderTechSync behavior', () => {
   it('skips upsert when db select returns { data: null, error } so existing credentials are not wiped', async () => {
     upsert.mockClear()
     maybeSingle
+      // registry read, then both channel configs
+      .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
       .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
       .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
 

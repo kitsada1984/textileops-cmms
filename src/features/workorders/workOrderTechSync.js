@@ -4,6 +4,34 @@ function errorMessage(err) {
   return String(err?.message || err || 'unknown error')
 }
 
+// The caller only has the list it just saved. Another admin may have added a
+// technician in the meantime; mirroring the local list alone would drop them
+// from the LINE/Telegram rosters. Read the live registry and merge by id
+// (the local copy wins for the row being edited).
+async function readLiveTechnicianRegistry() {
+  try {
+    const { data, error } = await db.from('appconfigs').select('value').eq('key', 'technicians').maybeSingle()
+    if (error || !data?.value) return null
+    const parsed = JSON.parse(data.value)
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function mergeRegistryLists(live, local) {
+  const byId = new Map()
+  for (const tech of Array.isArray(live) ? live : []) {
+    const id = tech?.id || tech?.Technician_ID
+    if (id) byId.set(String(id), tech)
+  }
+  for (const tech of Array.isArray(local) ? local : []) {
+    const id = tech?.id || tech?.Technician_ID
+    if (id) byId.set(String(id), tech)
+  }
+  return [...byId.values()]
+}
+
 // Mirrors one channel's technician roster into its appconfigs row.
 // Returns `{ channel, message }` on a rejected read/write, or null on success.
 // Throws only on unexpected failures (the caller reports those as 'ALL').
@@ -54,12 +82,15 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
 // successful. `errors` entries are `{ channel: 'LINE'|'TELEGRAM'|'ALL', message }`.
 export async function syncTechToNotifications(techList) {
   const errors = []
+  let roster = Array.isArray(techList) ? techList : []
+  const liveRegistry = await readLiveTechnicianRegistry()
+  if (liveRegistry) roster = mergeRegistryLists(liveRegistry, roster)
   try {
     const lineError = await mirrorChannelRoster({
       channel: 'LINE',
       configKey: 'line_settings',
       localCacheKey: 'line_settings',
-      techList,
+      techList: roster,
       toEntry: (t) => ({ name: t.Name, user_id: (t.Line_ID || t.line_id || '').trim() }),
     })
     if (lineError) errors.push(lineError)
@@ -68,7 +99,7 @@ export async function syncTechToNotifications(techList) {
       channel: 'TELEGRAM',
       configKey: 'telegram_settings',
       localCacheKey: 'telegram_settings',
-      techList,
+      techList: roster,
       toEntry: (t) => ({ name: t.Name, chat_id: (t.Telegram_ID || t.telegram_id || '').trim() }),
     })
     if (tgError) errors.push(tgError)
@@ -76,7 +107,7 @@ export async function syncTechToNotifications(techList) {
     // Technician cache: only when every channel mirror landed, so a rejected
     // roster write never makes this device look in sync with the cloud.
     if (errors.length === 0 && typeof window !== 'undefined') {
-      try { localStorage.setItem('txops_tbl_technicians', JSON.stringify(techList)) } catch {}
+      try { localStorage.setItem('txops_tbl_technicians', JSON.stringify(roster)) } catch {}
     }
   } catch (e) {
     console.warn('Sync tech to notifications error:', e)
