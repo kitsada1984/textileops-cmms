@@ -157,8 +157,14 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
     if (activeSet) {
       const activeKey = activeSet.setId || activeSet.id || ''
       if (prevSetIdRef.current !== activeKey || !targetMachine) {
+        const setChanged = Boolean(prevSetIdRef.current) && prevSetIdRef.current !== activeKey
         prevSetIdRef.current = activeKey
         setTargetMachine(activeSet.machineId || '')
+        // A quantity typed for the previous set must not be applied to this one.
+        if (setChanged) {
+          setQuantity('')
+          setUploadedImages([])
+        }
       }
     }
   }, [activeSet])
@@ -259,7 +265,9 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       alert('กรุณากรอกจำนวนให้ถูกต้อง')
       return
     }
-    if ((movementType === 'OUT' || movementType === 'SCRAP') && inputQtyNum <= 0) {
+    // A direct count of 0 is meaningful (explicitly empty); every other
+    // movement is a no-op ledger row and must be rejected.
+    if (!(movementType === 'ADJUST' && isDirectCount) && inputQtyNum <= 0) {
       alert('จำนวนต้องมากกว่า 0')
       return
     }

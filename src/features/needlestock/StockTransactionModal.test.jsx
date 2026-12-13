@@ -47,6 +47,50 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
+  it('clears a typed quantity when the selected needle set changes', () => {
+    const twoSets = [
+      { id: 's1', setId: 'SET-A-01', grade: 'เกรด A', machineId: 'MC-01', quantity: 10 },
+      { id: 's2', setId: 'SET-B-01', grade: 'เกรด B', machineId: 'MC-02', quantity: 5 },
+    ]
+    render(
+      <StockTransactionModal
+        isOpen
+        onClose={() => {}}
+        currentSet={twoSets[0]}
+        needleSets={twoSets}
+        comboboxStore={{}}
+        onLearnValues={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+
+    const qtyInput = document.querySelector('input[type="number"]')
+    fireEvent.change(qtyInput, { target: { value: '7' } })
+    expect(qtyInput.value).toBe('7')
+
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'SET-B-01' } })
+
+    // The quantity was typed for SET-A-01 and must not carry over.
+    expect(document.querySelector('input[type="number"]').value).toBe('')
+  })
+
+  it('rejects a zero quantity for IN instead of writing a no-op ledger row', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas')
+    try {
+      renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(document.querySelector('input[type="number"]'), { target: { value: '0' } })
+      fireEvent.submit(document.querySelector('form'))
+
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('จำนวนต้องมากกว่า 0'))
+      expect(casSpy).not.toHaveBeenCalled()
+    } finally {
+      alertSpy.mockRestore()
+      casSpy.mockRestore()
+    }
+  })
+
   it('shows IN-specific source options when receiving', () => {
     renderOpen()
 
