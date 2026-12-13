@@ -325,13 +325,123 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     const updateSpy = vi.fn().mockReturnValue({ eq: mockEq })
     supabase.from.mockReturnValue({ update: updateSpy })
 
-    await approveRepairRequest('RR3', { status: 'APPROVED', technician_name: 'ช่างA' })
+    const res = await approveRepairRequest('RR3', { status: 'APPROVED', technician_name: 'ช่างA' })
 
     // Call 0 = approve payload; call 1 = the encoded status-history write.
     expect(updateSpy).toHaveBeenCalledTimes(2)
     const historyPayload = updateSpy.mock.calls[1][0]
     expect(historyPayload.problem_description).toEqual(expect.any(String))
     expect(historyPayload.updated_at).toEqual(expect.any(String))
+    expect(res.statusHistoryPersisted).toBe(true)
+  })
+
+  it('approveRepairRequest keeps the status change but reports a failed status-history write', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mockMaybeSingle = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          id: 903,
+          request_no: 'RR3',
+          status: 'APPROVED',
+          technician_name: 'ช่างA',
+          problem_description: 'เข็มหัก',
+        },
+        error: null,
+      })
+      .mockRejectedValueOnce(new Error('history write failed'))
+    const mockEq = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle }),
+    })
+    supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+    const res = await approveRepairRequest('RR3', { status: 'APPROVED', technician_name: 'ช่างA' })
+
+    expect(res.ok).toBe(true)
+    expect(res.data.status).toBe('APPROVED')
+    expect(res.statusHistoryPersisted).toBe(false)
+    expect(res.data.raw_problem_description).toBe('เข็มหัก')
+    expect(
+      (res.data.status_history || []).some((entry) => entry.status === 'APPROVED')
+    ).toBe(false)
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Status history write failed'),
+      expect.anything()
+    )
+    warnSpy.mockRestore()
+  })
+
+  it('completeRepairRequest keeps the completion but reports a failed status-history write', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mockMaybeSingle = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          id: 904,
+          status: 'COMPLETED',
+          problem_description: 'เข็มหัก',
+          completed_at: '2026-12-12T09:00:00.000Z',
+        },
+        error: null,
+      })
+      .mockRejectedValueOnce(new Error('history write failed'))
+    const mockEq = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle }),
+    })
+    supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+    const res = await completeRepairRequest(904, {
+      status: 'COMPLETED',
+      completed_by: 'ช่างA',
+      net_working_hours: 1,
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.data.status).toBe('COMPLETED')
+    expect(res.data.completed_at).toBeTruthy()
+    expect(res.statusHistoryPersisted).toBe(false)
+    expect(
+      (res.data.status_history || []).some((entry) => entry.status === 'COMPLETED')
+    ).toBe(false)
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Status history write failed'),
+      expect.anything()
+    )
+    warnSpy.mockRestore()
+  })
+
+  it('approveRepairRequest marks the history as unpersisted when the history update matches no row', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mockMaybeSingle = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          id: 903,
+          request_no: 'RR3',
+          status: 'APPROVED',
+          technician_name: 'ช่างA',
+          problem_description: 'เข็มหัก',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: null, error: null })
+    const mockEq = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle }),
+    })
+    supabase.from.mockReturnValue({ update: vi.fn().mockReturnValue({ eq: mockEq }) })
+
+    const res = await approveRepairRequest('RR3', { status: 'APPROVED', technician_name: 'ช่างA' })
+
+    expect(res.ok).toBe(true)
+    expect(res.statusHistoryPersisted).toBe(false)
+    expect(
+      (res.data.status_history || []).some((entry) => entry.status === 'APPROVED')
+    ).toBe(false)
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Status history write failed'),
+      expect.anything()
+    )
+    warnSpy.mockRestore()
   })
 
   it('sanitizeRepairRequestPayload strips raw_problem_description and in-memory UI fields', () => {

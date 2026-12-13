@@ -183,7 +183,9 @@ export async function createRepairRequest(rawPayload, options = {}) {
 }
 
 async function persistEncodedStatusHistory(updatedData, idField, id, targetStatus, { nowIso, techNames }) {
-  if (!updatedData?.problem_description && !updatedData?.raw_problem_description) return undefined
+  if (!updatedData?.problem_description && !updatedData?.raw_problem_description) {
+    return { encoded: null, persisted: true, error: null }
+  }
   const existingNorm = normalizeRepairRecord(updatedData)
   const nextHist = appendStatusHistoryEntry(parseStatusHistory(updatedData), targetStatus, {
     nowIso,
@@ -199,12 +201,23 @@ async function persistEncodedStatusHistory(updatedData, idField, id, targetStatu
     status_history: nextHist,
   })
   try {
-    await runWithSchemaRetry({ problem_description: encoded, updated_at: nowIso }, (p) => {
+    const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: nowIso }, (p) => {
       const q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id).select()
       return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
     })
-  } catch {}
-  return encoded
+    if (!result?.data) {
+      return {
+        encoded: null,
+        persisted: false,
+        error: Object.assign(new Error('ไม่พบข้อมูลใบแจ้งซ่อมสำหรับบันทึกประวัติสถานะ'), {
+          code: 'RECORD_CONFLICT',
+        }),
+      }
+    }
+    return { encoded, persisted: true, error: null }
+  } catch (error) {
+    return { encoded: null, persisted: false, error }
+  }
 }
 
 /**
@@ -244,10 +257,17 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
     throw new Error('ไม่พบข้อมูลใบแจ้งซ่อมในระบบ (อาจถูกลบแล้ว)')
   }
 
-  const resolvedProblemDesc = await persistEncodedStatusHistory(updatedData, idField, id, status, {
+  const historyResult = await persistEncodedStatusHistory(updatedData, idField, id, status, {
     nowIso: payload.approved_at,
     techNames: payload.technician_name || '',
   })
+  const resolvedProblemDesc = historyResult?.encoded
+  if (historyResult?.persisted === false) {
+    console.warn(
+      '[RepairLifecycle] Status history write failed after approving; the status change is saved but the timeline entry is missing:',
+      historyResult.error
+    )
+  }
 
   const normalized = normalizeRepairRecord({
     ...updatedData,
@@ -263,7 +283,7 @@ export async function approveRepairRequest(id, approvalPayload, options = {}) {
     })
   }
 
-  return { ok: true, data: normalized }
+  return { ok: true, data: normalized, statusHistoryPersisted: historyResult?.persisted !== false }
 }
 
 /**
@@ -316,12 +336,23 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     )
   }
 
-  let resolvedProblemDesc = completionPayload.problem_description
-  if (!resolvedProblemDesc) {
-    resolvedProblemDesc = await persistEncodedStatusHistory(updatedData, idField, id, targetRepairStatus, {
+  let historyResult = {
+    encoded: completionPayload.problem_description || null,
+    persisted: true,
+    error: null,
+  }
+  if (!historyResult.encoded) {
+    historyResult = await persistEncodedStatusHistory(updatedData, idField, id, targetRepairStatus, {
       nowIso,
       techNames: payload.completed_by || updatedData.technician_name || '',
     })
+  }
+  const resolvedProblemDesc = historyResult?.encoded
+  if (historyResult?.persisted === false) {
+    console.warn(
+      '[RepairLifecycle] Status history write failed after completing; the completion is saved but the timeline entry is missing:',
+      historyResult.error
+    )
   }
 
   const normalized = normalizeRepairRecord({
@@ -338,7 +369,7 @@ export async function completeRepairRequest(id, completionPayload, options = {})
     })
   }
 
-  return { ok: true, data: normalized }
+  return { ok: true, data: normalized, statusHistoryPersisted: historyResult?.persisted !== false }
 }
 
 /**
