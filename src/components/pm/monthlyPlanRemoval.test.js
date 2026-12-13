@@ -123,4 +123,100 @@ describe('removePMWorkOrderFromMonthlyPlan duplicate blocks (B20)', () => {
 
     warnSpy.mockRestore()
   })
+
+  it('removal: prefers an unlinked window match over a block linked to another work order', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-05',
+        status: 'IN_PROGRESS',
+        actualTech: 'A',
+        workOrderId: 'WO-OTHER',
+        isUnplanned: false,
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        actualTech: 'B',
+        isUnplanned: false,
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-X', MC: 'M1', KI: 'K1', StartDate: '2026-11-02' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(2)
+    expect(result[0]).toEqual(original[0])
+    expect(result[1].status).toBe('SCHEDULED')
+    expect(result[1].workOrderId).toBeNull()
+  })
+
+  it('removal: changes nothing when the only window match is linked and two free blocks remain', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        actualTech: 'A',
+        workOrderId: 'WO-OTHER',
+        isUnplanned: false,
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-05',
+        plannedEndDate: '2026-11-07',
+        status: 'SCHEDULED',
+        actualTech: '',
+        isUnplanned: false,
+      },
+      {
+        id: 'PMSCH-202611-03',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-09',
+        plannedEndDate: '2026-11-11',
+        status: 'SCHEDULED',
+        actualTech: '',
+        isUnplanned: false,
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const result = removePMWorkOrderFromMonthlyPlan(
+      items,
+      { Job_ID: 'WO-X', MC: 'M1', KI: 'K1', StartDate: '2026-11-02' },
+      [],
+      [],
+      2026,
+      11
+    )
+
+    expect(result).toHaveLength(3)
+    expect(result[0]).toEqual(original[0])
+    expect(result[1]).toEqual(original[1])
+    expect(result[2]).toEqual(original[2])
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    warnSpy.mockRestore()
+  })
 })

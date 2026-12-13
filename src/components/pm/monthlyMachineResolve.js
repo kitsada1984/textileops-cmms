@@ -164,17 +164,16 @@ export function selectSyncPlanItemIndex(
 
   const machineIndexes = collectMachineMatchIndexes(list, effectiveKI, effectiveMC)
 
-  const byWindowIndex = machineIndexes.find(index => isDateInPlannedWindow(list[index], startDate))
-  if (byWindowIndex !== undefined) return byWindowIndex
-
-  if (machineIndexes.length === 1) return machineIndexes[0]
-
-  // A linked block belongs to its own work order. Only an unambiguous free
-  // block can be claimed without guessing; two or more free blocks are
-  // ambiguous and the caller appends an unplanned item instead.
-  const unlinkedIndexes = machineIndexes.filter(index => !String(list[index].workOrderId || '').trim())
-  if (unlinkedIndexes.length === 1) return unlinkedIndexes[0]
-
+  // A block linked to its own work order belongs to that work order and must
+  // never be claimed by another one. Only an unambiguous free block can be
+  // claimed without guessing: the unique free window match, else the only free
+  // machine block. Two or more free candidates are ambiguous and the caller
+  // appends an unplanned item instead.
+  const freeIndexes = machineIndexes.filter(index => !String(list[index].workOrderId || '').trim())
+  const windowIndexes = freeIndexes.filter(index => isDateInPlannedWindow(list[index], startDate))
+  if (windowIndexes.length === 1) return windowIndexes[0]
+  if (windowIndexes.length > 1) return -1
+  if (freeIndexes.length === 1) return freeIndexes[0]
   return -1
 }
 
@@ -195,11 +194,13 @@ export function selectRemovalPlanItemIndex(
 
   const machineIndexes = collectMachineMatchIndexes(list, effectiveKI, effectiveMC)
 
-  const byWindowIndex = machineIndexes.find(index => isDateInPlannedWindow(list[index], startDate))
-  if (byWindowIndex !== undefined) return byWindowIndex
-
-  if (machineIndexes.length === 1) return machineIndexes[0]
-
+  // Same free-only rule as the sync selector: a block linked to another work
+  // order is never reset, and only a unique free candidate is actionable.
+  const freeIndexes = machineIndexes.filter(index => !String(list[index].workOrderId || '').trim())
+  const windowIndexes = freeIndexes.filter(index => isDateInPlannedWindow(list[index], startDate))
+  if (windowIndexes.length === 1) return windowIndexes[0]
+  if (windowIndexes.length > 1) return -1
+  if (freeIndexes.length === 1) return freeIndexes[0]
   return -1
 }
 

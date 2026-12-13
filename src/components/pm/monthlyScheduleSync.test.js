@@ -582,6 +582,142 @@ describe('syncWorkOrdersToMonthlyPlan duplicate blocks (B20)', () => {
     expect(synced[1].status).toBe('COMPLETED')
     expect(synced[1].workOrderId).toBe('WO-B20')
   })
+
+  it('sync: does not claim a block linked to another work order even when its window matches', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        workOrderId: 'WO-OTHER',
+        actualTech: 'A',
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-05',
+        plannedEndDate: '2026-11-07',
+        status: 'SCHEDULED',
+      },
+    ]
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0].status).toBe('IN_PROGRESS')
+    expect(synced[0].workOrderId).toBe('WO-OTHER')
+    expect(synced[0].actualTech).toBe('A')
+    expect(synced[1].status).toBe('COMPLETED')
+    expect(synced[1].workOrderId).toBe('WO-B20')
+  })
+
+  it('sync: prefers an unlinked window match over a linked work order block', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-05',
+        status: 'IN_PROGRESS',
+        workOrderId: 'WO-OTHER',
+        actualTech: 'A',
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'SCHEDULED',
+      },
+    ]
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(2)
+    expect(synced[0].status).toBe('IN_PROGRESS')
+    expect(synced[0].workOrderId).toBe('WO-OTHER')
+    expect(synced[0].actualTech).toBe('A')
+    expect(synced[1].status).toBe('COMPLETED')
+    expect(synced[1].workOrderId).toBe('WO-B20')
+  })
+
+  it('sync: appends an unplanned item when the only window match is linked and two free blocks remain', () => {
+    const items = [
+      {
+        id: 'PMSCH-202611-01',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-01',
+        plannedEndDate: '2026-11-03',
+        status: 'IN_PROGRESS',
+        workOrderId: 'WO-OTHER',
+        actualTech: 'A',
+      },
+      {
+        id: 'PMSCH-202611-02',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-05',
+        plannedEndDate: '2026-11-07',
+        status: 'SCHEDULED',
+      },
+      {
+        id: 'PMSCH-202611-03',
+        mc: 'M1',
+        ki: 'K1',
+        plannedStartDate: '2026-11-09',
+        plannedEndDate: '2026-11-11',
+        status: 'SCHEDULED',
+      },
+    ]
+    const original = items.map((item) => ({ ...item }))
+
+    const wo = {
+      Job_ID: 'WO-B20',
+      JobType: 'PM',
+      MC: 'M1',
+      KI: 'K1',
+      StartDate: '2026-11-02',
+      Status: 'COMPLETED',
+    }
+
+    const synced = syncWorkOrdersToMonthlyPlan(items, [wo], [], 2026, 11)
+
+    expect(synced).toHaveLength(4)
+    expect(synced[0].status).toBe(original[0].status)
+    expect(synced[0].workOrderId).toBe(original[0].workOrderId)
+    expect(synced[0].actualTech).toBe(original[0].actualTech)
+    expect(synced[1].status).toBe(original[1].status)
+    expect(synced[1].workOrderId).toBeUndefined()
+    expect(synced[2].status).toBe(original[2].status)
+    expect(synced[2].workOrderId).toBeUndefined()
+    expect(synced[3].isUnplanned).toBe(true)
+    expect(synced[3].workOrderId).toBe('WO-B20')
+  })
 })
 
 describe('mergeExplicitScheduleSave (explicit Save Plan must not be last-writer-wins)', () => {
