@@ -170,6 +170,39 @@ describe('SpareParts characterization', () => {
     })
   })
 
+  it('rolls back an edited stock quantity with the inverse delta when the ledger write fails', async () => {
+    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValue({
+      data: { ...seedParts[0], Stock_Qty: 15 },
+      previousPart: { ...seedParts[0], Stock_Qty: 10 },
+      expectedStock: 10,
+      nextStock: 15,
+    })
+    // 1st read = the live row before the save (10); 2nd = the rollback read
+    // after the stock was written (15).
+    SparePartAPI.get
+      .mockResolvedValueOnce({ ...seedParts[0], Stock_Qty: 10 })
+      .mockResolvedValue({ ...seedParts[0], Stock_Qty: 15 })
+    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      // 15 - (15 - 10) = 10: the inverse delta, not the pre-write snapshot.
+      expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'p1',
+        expectedStock: 15,
+        nextStock: 10,
+      }))
+    })
+    casSpy.mockRestore()
+  })
+
   it('preserves live stock and logs no ADJUST when only name/remark changed', async () => {
     SparePartAPI.get.mockResolvedValueOnce({
       ...seedParts[0],
