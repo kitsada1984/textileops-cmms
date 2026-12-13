@@ -1124,6 +1124,65 @@ describe('workOrderEdit CAS save paths', () => {
     warnSpy.mockRestore()
   })
 
+  // B18: a sibling source release that settles after another source rejects
+  // must still be rolled back — the batch has to wait for every release.
+  it('saveEditJob: rolls back a slowly released sibling source after another source fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    const src1 = { id: 'wo-src1', Job_ID: 'JOB-SRC1', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'A' }
+    const src2 = { id: 'wo-src2', Job_ID: 'JOB-SRC2', MC: 'SA-303', Status: 'IN_PROGRESS', Technicians: 'B' }
+    const src3 = { id: 'wo-src3', Job_ID: 'JOB-SRC3', MC: 'SA-304', Status: 'IN_PROGRESS', Technicians: 'C' }
+    const target = { id: 'wo-dst-b18', Job_ID: 'JOB-DST-B18', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    const saveJob = vi.fn().mockImplementation(async (payload) => {
+      if (payload.id === 'wo-src1') return { updated_at: 'S1R' }
+      if (payload.id === 'wo-src2') throw new Error('source two failed')
+      if (payload.id === 'wo-src3') {
+        await new Promise((r) => setTimeout(r, 25))
+        return { updated_at: 'S3R' }
+      }
+      return {}
+    })
+    const snapshots = { 'wo-src1': src1, 'wo-src2': src2, 'wo-src3': src3 }
+    const liveVersions = { 'wo-src1': 'S1V', 'wo-src2': 'S2V', 'wo-src3': 'S3V' }
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) =>
+        id === 'wo-dst-b18'
+          ? { ...target, updated_at: 'U1' }
+          : { ...snapshots[id], updated_at: liveVersions[id] }
+      ),
+    }
+
+    await saveEditJob({
+      editJob: { ...target, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['A', 'B', 'C'],
+      user,
+      saveJob,
+      ...baseHandlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        A: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src1', jobRecord: src1 },
+        B: { isBusy: true, machineMc: 'SA-303', source: 'WORK_ORDER', jobId: 'wo-src2', jobRecord: src2 },
+        C: { isBusy: true, machineMc: 'SA-304', source: 'WORK_ORDER', jobId: 'wo-src3', jobRecord: src3 },
+      },
+      allJobs: [src1, src2, src3, target],
+      workOrderApi,
+    })
+
+    const versionsFor = (id) =>
+      saveJob.mock.calls.filter(([p]) => p.id === id).map(([, o]) => o.expectedUpdatedAt)
+    // Release then rollback, each through the version its own save produced.
+    expect(versionsFor('wo-src1')).toEqual(['S1V', 'S1R'])
+    // The slow sibling settled its release, so its rollback must be included.
+    expect(versionsFor('wo-src3')).toEqual(['S3V', 'S3R'])
+    // The failed source only ever attempted its release.
+    expect(versionsFor('wo-src2')).toEqual(['S2V'])
+    // The target save is never attempted after a release failure.
+    expect(versionsFor('wo-dst-b18')).toEqual([])
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.stringContaining('source two failed'))
+    warnSpy.mockRestore()
+  })
+
   // B3: the modal payload is a full-row snapshot. When the user only touched a
   // non-status field, a concurrent completion must survive the save.
   it('saveEditJob: keeps the live completed status and completion meta when the user did not edit status', async () => {

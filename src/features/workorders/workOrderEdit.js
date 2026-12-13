@@ -637,6 +637,16 @@ export async function confirmAndRemoveJob({
   }
 }
 
+// Await every release before surfacing a failure: with a bare `Promise.all`
+// the batch rejects on the first failure while slower siblings keep running, so
+// a late successful release can land after the rollback loop already ran and
+// leave a technician released from a source that was never restored.
+async function settleTransferReleases(tasks) {
+  const results = await Promise.allSettled(tasks)
+  const failed = results.find((result) => result.status === 'rejected')
+  if (failed) throw failed.reason
+}
+
 async function releaseTransferredSources({
   workOrderTransfers,
   repairTransfers,
@@ -654,7 +664,7 @@ async function releaseTransferredSources({
   succeededWoTransfers = [],
   succeededRepairTransfers = [],
 }) {
-  await Promise.all(
+  await settleTransferReleases(
     workOrderTransfers.map(async (tr) => {
       const { sourceJob, pulledTechs } = tr
       // Release from the live row and CAS against its version so a concurrent
@@ -700,7 +710,7 @@ async function releaseTransferredSources({
     })
   )
 
-  await Promise.all(
+  await settleTransferReleases(
     repairTransfers.map(async (tr) => {
       const { sourceRepair, pulledTechs } = tr
       const result = await releaseSourceRepair({
