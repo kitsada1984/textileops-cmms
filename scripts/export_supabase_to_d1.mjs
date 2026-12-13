@@ -89,6 +89,25 @@ async function main() {
       continue
     }
 
+    if (table === 'repair_requests') {
+      // Once the unique request_no index exists, INSERT OR REPLACE with a
+      // duplicate key silently deletes the earlier repair row. Refuse to emit
+      // an import that would lose data; renumber at the source instead.
+      const counts = new Map()
+      for (const row of rows) {
+        const no = String(row.request_no || '').trim()
+        if (no) counts.set(no, (counts.get(no) || 0) + 1)
+      }
+      const duplicates = [...counts.entries()].filter(([, count]) => count > 1).map(([no]) => no)
+      if (duplicates.length > 0) {
+        console.error(
+          `\nABORT: duplicate repair_requests.request_no values: ${duplicates.slice(0, 10).join(', ')}` +
+          `${duplicates.length > 10 ? ' …' : ''}. Renumber them before importing.`
+        )
+        process.exit(1)
+      }
+    }
+
     if (table === 'workorders') {
       const before = rows.length
       rows = rows.filter((r) => !String(r.WO_ID || '').startsWith('SYS_'))

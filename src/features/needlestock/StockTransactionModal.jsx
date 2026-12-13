@@ -160,8 +160,12 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         const setChanged = Boolean(prevSetIdRef.current) && prevSetIdRef.current !== activeKey
         prevSetIdRef.current = activeKey
         setTargetMachine(activeSet.machineId || '')
-        // A quantity typed for the previous set must not be applied to this one.
+        // A quantity typed for the previous set must not be applied to this one,
+        // and an upload still in flight for the old set must be discarded (its
+        // generation is invalidated so the callback does not re-stage it here).
         if (setChanged) {
+          uploadGenRef.current += 1
+          setUploadingImage(false)
           setQuantity('')
           setUploadedImages([])
         }

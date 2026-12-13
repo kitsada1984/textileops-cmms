@@ -224,6 +224,56 @@ describe('PO receive claim lock', () => {
     expect(claimOrder).toBeLessThan(getOrder)
   })
 
+  it('lets a metadata-only edit proceed when a stale claim is held', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    mockState.claimReceive.mockRejectedValueOnce(
+      Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
+    )
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      // Same status and lines: no stock is applied, so the CAS save is safe.
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim' }),
+        { expectedUpdatedAt: 'V1' }
+      )
+    })
+  })
+
+  it('still blocks a stock-changing edit when the claim is held', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    mockState.claimReceive.mockRejectedValueOnce(
+      Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
+    )
+
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    const qtyInput = (await screen.findAllByDisplayValue('4'))[0]
+    fireEvent.change(qtyInput, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('กำลังถูกบันทึกโดยผู้ใช้อื่น')
+      )
+    })
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
   it('rolls back the first line when a later line hits a stock-CAS 409', async () => {
     mockState.orders = [
       {

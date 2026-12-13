@@ -74,6 +74,44 @@ describe('StockTransactionModal characterization', () => {
     expect(document.querySelector('input[type="number"]').value).toBe('')
   })
 
+  it('discards an in-flight image upload when the set changes', async () => {
+    const twoSets = [
+      { id: 's1', setId: 'SET-A-01', grade: 'เกรด A', machineId: 'MC-01', quantity: 10 },
+      { id: 's2', setId: 'SET-B-01', grade: 'เกรด B', machineId: 'MC-02', quantity: 5 },
+    ]
+    const upload = vi.spyOn(mediaUploader, 'uploadMedia').mockImplementation(
+      () => new Promise((resolve) => { resolveUpload = resolve })
+    )
+    let resolveUpload
+    try {
+      render(
+        <StockTransactionModal
+          isOpen
+          onClose={() => {}}
+          currentSet={twoSets[0]}
+          needleSets={twoSets}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={() => {}}
+        />
+      )
+
+      fireEvent.change(document.querySelector('input[type="file"]'), {
+        target: { files: [new File(['a'], 'a.png', { type: 'image/png' })] },
+      })
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(1))
+
+      // Switch sets while the upload is still pending.
+      fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'SET-B-01' } })
+      resolveUpload({ imageUrl: 'https://example.com/set-a.png' })
+      await new Promise((r) => setTimeout(r, 30))
+
+      expect(document.querySelector('img[src*="set-a.png"]')).toBeNull()
+    } finally {
+      upload.mockRestore()
+    }
+  })
+
   it('rejects a zero quantity for IN instead of writing a no-op ledger row', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas')

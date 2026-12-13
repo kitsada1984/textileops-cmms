@@ -1112,6 +1112,21 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
+  // A metadata-only edit (same status, same lines/quantities) applies no stock,
+  // so a stale receive claim must not block it; the save is CAS-guarded below.
+  const isStockNeutralPOEdit = (nextForm, liveRecord) => {
+    if (!liveRecord) return false
+    if (String(nextForm?.Status || '') !== String(liveRecord?.Status || '')) return false
+    const nextItems = parsePOItems(nextForm)
+    const liveItems = parsePOItems(liveRecord)
+    if (nextItems.length !== liveItems.length) return false
+    return nextItems.every((item, idx) => {
+      const live = liveItems[idx] || {}
+      return String(item?.Part_Code || '') === String(live?.Part_Code || '') &&
+        toNumber(item?.Qty) === toNumber(live?.Qty)
+    })
+  }
+
   const submit = async () => {
     if (saving || uploadingImage) return
     const editId = form._id || form.id
@@ -1145,8 +1160,18 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     let claimHeld = false
     try {
       // Claim before reading: the live row is only trustworthy once no other
-      // tab/device can mutate this PO.
-      if (isEdit) claimHeld = await claimPOForWrite(editId)
+      // tab/device can mutate this PO. A stale claim (a crashed receive holds it
+      // for up to 5 minutes) only blocks edits that actually apply stock.
+      if (isEdit) {
+        try {
+          claimHeld = await claimPOForWrite(editId)
+        } catch (claimErr) {
+          if (!claimErr?.claimConflict) throw claimErr
+          const liveForClaimCheck = await resolveLivePO(editId, null)
+          if (!liveForClaimCheck || !isStockNeutralPOEdit(form, liveForClaimCheck)) throw claimErr
+          claimHeld = false
+        }
+      }
       const currentRecord = isEdit
         ? await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId))
         : null

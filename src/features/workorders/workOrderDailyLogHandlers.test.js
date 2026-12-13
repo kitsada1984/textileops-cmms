@@ -451,7 +451,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
           date: '2026-12-01',
           timestamp: '2026-12-01T08:00:00.000Z',
           status: 'IN_PROGRESS',
-          previousStatus: 'IN_PROGRESS',
+          previousStatus: 'WAITING_TECH',
           previousTechs: ['ช่างเอ'],
           techs: ['ช่างเอ'],
           details: 'มอบหมายช่างเอ',

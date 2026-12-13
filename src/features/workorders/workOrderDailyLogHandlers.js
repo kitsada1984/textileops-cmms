@@ -408,13 +408,19 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
     ? deletedEntry.previousCompletion
     : null
   const effectiveNextTechs = restoredTechs !== null ? restoredTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-  const statusPatch = reconcileStatusAfterLogDelete({
-    currentJob,
-    existingLogs,
-    updatedLogs,
-    deletedEntry,
-    allowRevertToCompleted: allowRevertToCompleted || Boolean(restoredCompletion),
-  })
+  // When the live technicians drifted away from what the log produced, the
+  // status revert belongs to the same stale snapshot: skip it too, or the row
+  // can end up WAITING_TECH while a technician is still assigned (the A1
+  // double-booking state).
+  const statusPatch = logTechsStillCurrent
+    ? reconcileStatusAfterLogDelete({
+        currentJob,
+        existingLogs,
+        updatedLogs,
+        deletedEntry,
+        allowRevertToCompleted: allowRevertToCompleted || Boolean(restoredCompletion),
+      })
+    : {}
   const baseStatusAfterDelete = statusPatch.Status || getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
   const effectiveNextStatus = restoredTechs !== null
     ? resolveAutoWaitingStatus({
