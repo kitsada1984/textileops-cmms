@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { StepComplete } from './repairSteps'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
@@ -53,6 +53,25 @@ const base = {
 }
 
 describe('StepComplete characterization', () => {
+  // Every test relies on the hoisted factory defaults. Restore them after each
+  // test so a previous test's implementations (list/get/update/updateCas/create,
+  // repair writes, spare-part mocks) cannot mask a failure by test order.
+  afterEach(() => {
+    workOrderApiMocks.list.mockReset().mockResolvedValue([])
+    workOrderApiMocks.get.mockReset().mockImplementation(async (id) => {
+      const rows = await workOrderApiMocks.list()
+      return (Array.isArray(rows) ? rows : []).find((row) => (row.id || row._id || row.WO_ID) === id) || null
+    })
+    workOrderApiMocks.update.mockReset().mockResolvedValue({})
+    workOrderApiMocks.updateCas.mockReset().mockImplementation(async (id, patch) => ({ ...patch, id }))
+    workOrderApiMocks.create.mockReset().mockResolvedValue({})
+    completeRepairRequest.mockReset().mockResolvedValue({ ok: true, data: { id: 'r1', status: 'COMPLETED' } })
+    updateRepairRequest.mockReset().mockImplementation(async (id, payload) => ({ ok: true, data: { id, ...payload } }))
+    SparePartAPI.list.mockReset().mockResolvedValue([{ id: 'p1', Part_Code: 'NDL-01', Part_Name_EN: 'เข็ม', Unit: 'ชิ้น', Unit_Price: 10, Stock_Qty: 5 }])
+    SparePartAPI.update.mockReset().mockResolvedValue({})
+    StockTxnAPI.create.mockReset().mockResolvedValue({})
+  })
+
   it('gates PENDING requests with approval message', async () => {
     render(<StepComplete request={{ ...base, status: 'PENDING' }} onUpdated={() => {}} />)
 

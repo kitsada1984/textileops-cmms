@@ -134,12 +134,10 @@ describe('workOrderTechHandlers behavior', () => {
     )
   })
 
-  it('deleteTech: maps the server empty-registry 409 to the clear message', async () => {
+  it('deleteTech: maps the server empty-registry rejection (message only, no status) to the clear message', async () => {
     const t = toast()
-    const serverError = Object.assign(
-      new Error('ไม่อนุญาต: ทะเบียนช่างว่างเปล่า (การอ่านค่าอาจล้มเหลว) กรุณาลองใหม่'),
-      { status: 409 }
-    )
+    // No `status` field: production must branch on the message text only.
+    const serverError = new Error('ไม่อนุญาต: ทะเบียนช่างว่างเปล่า (การอ่านค่าอาจล้มเหลว) กรุณาลองใหม่')
     const deleteTechFn = { delete: vi.fn().mockRejectedValue(serverError) }
     const d = {
       tech: { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },

@@ -1642,6 +1642,16 @@ describe('Annual PM summary — prefetch the twelve month rows', () => {
     vi.clearAllMocks()
   })
 
+  afterEach(() => {
+    // Restore the module-mock defaults so the January/February rows cannot leak
+    // into any later describe in this file.
+    AppConfigAPI.list.mockReset().mockResolvedValue([])
+    AppConfigAPI.create.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.update.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.updateCas.mockReset().mockResolvedValue({ ok: true })
+    WorkOrderAPI.list.mockReset().mockResolvedValue([])
+  })
+
   it('prefetches all twelve months for the annual summary without visiting them', async () => {
     AppConfigAPI.list.mockResolvedValue([
       {
@@ -1669,9 +1679,6 @@ describe('Annual PM summary — prefetch the twelve month rows', () => {
 
     const febRow = screen.getByText('กุมภาพันธ์').closest('tr')
     expect(within(febRow).getAllByRole('cell')[2]).toHaveTextContent(/^1$/)
-
-    // Restore so later tests do not inherit these config rows.
-    AppConfigAPI.list.mockResolvedValue([])
   })
 })
 

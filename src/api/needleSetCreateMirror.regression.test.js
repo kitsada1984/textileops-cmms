@@ -38,6 +38,7 @@ vi.mock('../modules/systemConfig', () => ({
 }))
 
 import { NeedleSetAPI } from './entities'
+import * as systemConfig from '../modules/systemConfig'
 
 describe('NeedleSetAPI.create + legacy config mirror (B8)', () => {
   let warnSpy
@@ -66,6 +67,15 @@ describe('NeedleSetAPI.create + legacy config mirror (B8)', () => {
     await expect(NeedleSetAPI.create(record)).resolves.toMatchObject({ id: 'NS-9001' })
 
     expect(mocks.insertSpy).toHaveBeenCalledTimes(1)
-    expect(console.warn).toHaveBeenCalled()
+    // Prove the mirror was actually attempted exactly once. The marker write
+    // (`*_legacy_migrated`, issued by NeedleSetAPI.list) is a different key and
+    // must not be confused with the mirror; filtering by key keeps this a
+    // mirror-specific lock.
+    const mirrorCalls = systemConfig.saveSystemConfig.mock.calls.filter(([key]) => key === 'needle_sets')
+    expect(mirrorCalls).toHaveLength(1)
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[NeedleSetAPI] Legacy needle-set mirror failed'),
+      expect.anything()
+    )
   })
 })

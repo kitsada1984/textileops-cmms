@@ -227,13 +227,14 @@ describe('workOrderEdit characterization', () => {
     }
     const liveJob = { ...editJob, _prevStatus: undefined, updated_at: 'U1' }
     const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+    const setEditSubmitting = vi.fn()
 
     await saveEditJob({
       editJob,
       editTechs: ['ช่างA'],
       user,
       saveJob,
-      setEditSubmitting: vi.fn(),
+      setEditSubmitting,
       setEditModalOpen: vi.fn(),
       setEditJob: vi.fn(),
       technicians: [],
@@ -249,6 +250,8 @@ describe('workOrderEdit characterization', () => {
       'เวลาจบงานไม่ถูกต้อง',
       expect.stringContaining('ก่อนเวลาเริ่มงาน')
     )
+    // The early return must still release the submit lock (AGENTS.md §2.8).
+    expect(setEditSubmitting).toHaveBeenLastCalledWith(false)
   })
 
   it('saveEditJob: allows a comment-only save of a legacy inverted completed row but rejects an end-date edit', async () => {
@@ -288,6 +291,8 @@ describe('workOrderEdit characterization', () => {
       'เวลาจบงานไม่ถูกต้อง',
       expect.stringContaining('ก่อนเวลาเริ่มงาน')
     )
+    // The rejected save must release the submit lock (AGENTS.md §2.8).
+    expect(base.setEditSubmitting).toHaveBeenLastCalledWith(false)
   })
 
   it('saveEditJob: no-ops without a job, saves and closes on success', async () => {
