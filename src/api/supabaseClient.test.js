@@ -1,5 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
-import { sanitizeForSupabase, getBadFieldFromError } from './supabaseClient'
+
+const dbMocks = vi.hoisted(() => ({ payloads: [] }))
+vi.mock('./dbClient', () => ({
+  db: {
+    from: () => ({
+      insert: (payload) => {
+        dbMocks.payloads.push(payload)
+        return {
+          select: () => ({
+            single: async () => ({
+              data: null,
+              error: { message: 'invalid input syntax for type timestamp: "2026-13-45"' },
+            }),
+          }),
+        }
+      },
+    }),
+  },
+}))
+
+import { sanitizeForSupabase, getBadFieldFromError, createEntityClient } from './supabaseClient'
 
 describe('sanitizeForSupabase', () => {
   it('converts empty temporal fields to null', () => {
@@ -75,5 +95,20 @@ describe('getBadFieldFromError', () => {
 
   it('returns null when nothing matches', () => {
     expect(getBadFieldFromError({ message: 'connection reset' }, { MC: 'DA-1' })).toBeNull()
+  })
+})
+
+describe('runWithMissingColumnRetry', () => {
+  it('does not silently drop a field whose value the provider rejected', async () => {
+    dbMocks.payloads = []
+    const api = createEntityClient('workorders')
+
+    await expect(api.create({ StartTime: '2026-13-45', MC: 'DA-1' }))
+      .rejects.toThrow('invalid input syntax for type timestamp')
+
+    // A value error must surface after the first attempt, not be retried with
+    // the offending column stripped.
+    expect(dbMocks.payloads).toHaveLength(1)
+    expect(dbMocks.payloads[0]).toHaveProperty('StartTime', '2026-13-45')
   })
 })

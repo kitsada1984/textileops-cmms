@@ -143,16 +143,20 @@ async function runWithMissingColumnRetry(payload, request) {
     const { data, error } = await request(nextPayload)
     if (!error) return { data, error: null }
 
+    // Only a genuinely missing column may be stripped. An invalid value (date,
+    // number) must surface: dropping the field silently loses the data and
+    // reports the write as successful.
     const missingColumn = getMissingSchemaColumn(error)
-    const badField = getBadFieldFromError(error, nextPayload)
-    const badCol = missingColumn || badField
-
-    if (!badCol || !Object.hasOwn(nextPayload, badCol) || omittedColumns.has(badCol)) {
+    if (
+      !missingColumn ||
+      !Object.hasOwn(nextPayload, missingColumn) ||
+      omittedColumns.has(missingColumn)
+    ) {
       return { data, error }
     }
 
-    omittedColumns.add(badCol)
-    nextPayload = omitColumn(nextPayload, badCol)
+    omittedColumns.add(missingColumn)
+    nextPayload = omitColumn(nextPayload, missingColumn)
   }
 
   return request(nextPayload)
