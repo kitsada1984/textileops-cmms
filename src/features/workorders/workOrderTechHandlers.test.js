@@ -92,6 +92,31 @@ describe('workOrderTechHandlers behavior', () => {
     expect(lastList[0].Name).toBe('new')
   })
 
+  it('saveTech: rejects a technician name that contains a comma', async () => {
+    const t = toast()
+    TechnicianAPI.create = vi.fn()
+    TechnicianAPI.update = vi.fn()
+    const base = {
+      technicians: [], saveTechFn: TechnicianAPI, setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(), reloadFn: vi.fn(), toast: t,
+    }
+
+    // A comma inside the name is the list separator for every reader: the
+    // registry key would never match the two phantom technicians it produces.
+    await saveTech({ ...base, techForm: { Name: 'สมชาย, ช่างยนต์' }, editingTechId: null })
+    expect(TechnicianAPI.create).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith(expect.stringContaining('จุลภาค'))
+
+    await saveTech({
+      ...base,
+      technicians: [{ id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'old' }],
+      techForm: { Name: 'new, name' },
+      editingTechId: 'TECH-001',
+    })
+    expect(TechnicianAPI.update).not.toHaveBeenCalled()
+    expect(base.setTechModalOpen).not.toHaveBeenCalled()
+  })
+
   it('deleteTech: confirms, removes, reloads', async () => {
     const t = toast()
     TechnicianAPI.delete = vi.fn().mockResolvedValue({})

@@ -1,6 +1,7 @@
 import { createEntityClient } from './supabaseClient'
 import { db, getActiveDbProvider } from './dbClient'
 import { getAuthToken } from './d1Client'
+import { hasTechnicianNameSeparator } from '../utils/technicianName'
 import { toNumber, buildStockTxnRecord } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
@@ -446,6 +447,19 @@ async function mutateTechnicianRegistry(mutate) {
   throw lastErr
 }
 
+/* The registry key is the technician's full name, but every work-order reader
+ * splits the assignment string on `,`. A name that contains a comma therefore
+ * becomes two phantom technicians and the availability lock stops matching it.
+ * Reject it at the registry boundary (UI validates first with a friendly toast;
+ * this guard covers imports and any other writer). */
+function assertAssignableTechnicianName(item) {
+  if (!item || item.Name === undefined) return
+  if (!hasTechnicianNameSeparator(item.Name)) return
+  const err = new Error('ชื่อช่างต้องไม่มีเครื่องหมายจุลภาค (,) เพราะระบบใช้เครื่องหมายนี้แยกชื่อช่างหลายคน')
+  err.code = 'TECH_NAME_INVALID'
+  throw err
+}
+
 export const TechnicianAPI = {
   tableName: 'appconfigs',
   realtimeTables: ['appconfigs', 'workorders'],
@@ -474,6 +488,7 @@ export const TechnicianAPI = {
     })
   },
   create: async (item) => {
+    assertAssignableTechnicianName(item)
     const { result } = await mutateTechnicianRegistry((list) => {
       const maxNum = list.reduce((max, t) => {
         const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
@@ -487,6 +502,7 @@ export const TechnicianAPI = {
     return result
   },
   update: async (id, item) => {
+    assertAssignableTechnicianName(item)
     const { result } = await mutateTechnicianRegistry((list) => ({
       next: list.map((t) => (t.id === id || t.Technician_ID === id ? { ...t, ...item, id } : t)),
       result: { ...item, id },

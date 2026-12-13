@@ -3,6 +3,7 @@ import { db } from '../../api/dbClient'
 import { buildTechFromUser } from './WorkOrders.jsx'
 import { isAdminUser } from './workOrderNormalize.js'
 import { syncTechToNotifications } from './workOrderTechSync.js'
+import { validateTechnicianName } from '../../utils/technicianName'
 
 // Technician management + initial data load moved verbatim out of the
 // WorkOrders component. Every free variable of the original closure is an
@@ -101,8 +102,9 @@ export async function saveTech({
     return
   }
   if (isSavingTechInFlight) return
-  const cleanName = String(techForm?.Name || '').trim()
-  if (!cleanName) { toast.error('กรุณาระบุชื่อช่าง'); return }
+  const nameCheck = validateTechnicianName(techForm?.Name)
+  if (!nameCheck.valid) { toast.error(nameCheck.error); return }
+  const cleanName = nameCheck.name
   isSavingTechInFlight = true
   const targetId = editingTechId || techForm.id || techForm.Technician_ID || `TECH-${Date.now()}`
   const payload = {
