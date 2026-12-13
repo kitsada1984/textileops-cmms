@@ -701,25 +701,28 @@ export default function NeedleStock() {
   }
 
   // Export CSV functions
+  // Every free-text cell must be quoted with internal quotes doubled: a comma
+  // or quote in a remark would otherwise shift the remaining columns.
+  const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
   const exportSetsCSV = () => {
     const headers = [
       'Set_ID', 'Machine_ID', 'Machine_Type', 'Gauge', 'Brand', 'Needle_Model',
       'Grade', 'Condition_Detail', 'Quantity', 'Location', 'Inspector', 'Date_Recorded', 'Remarks'
     ]
     const rows = filteredSets.map(s => [
-      `"${s.setId || ''}"`,
-      `"${s.machineId || ''}"`,
-      `"${s.machineType || ''}"`,
-      `"${s.gauge || ''}"`,
-      `"${s.brand || ''}"`,
-      `"${(s.needleModel || '').replace(/"/g, '""')}"`,
-      `"${s.grade || ''}"`,
-      `"${(s.conditionDetail || '').replace(/"/g, '""')}"`,
+      csvCell(s.setId),
+      csvCell(s.machineId),
+      csvCell(s.machineType),
+      csvCell(s.gauge),
+      csvCell(s.brand),
+      csvCell(s.needleModel),
+      csvCell(s.grade),
+      csvCell(s.conditionDetail),
       s.quantity || 0,
-      `"${s.location || ''}"`,
-      `"${s.inspector || ''}"`,
-      `"${s.dateRecorded || ''}"`,
-      `"${(s.remarks || '').replace(/"/g, '""')}"`,
+      csvCell(s.location),
+      csvCell(s.inspector),
+      csvCell(s.dateRecorded),
+      csvCell(s.remarks),
     ])
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
@@ -731,6 +734,7 @@ export default function NeedleStock() {
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
     toast.success('ส่งออกไฟล์ CSV สำเร็จ')
   }
 
@@ -744,22 +748,22 @@ export default function NeedleStock() {
       const { reqNo, tracksSource, issuer, targetMc } = resolveSpareLedgerDisplayMeta(l, matchedReq)
       const tracksText = formatSpareTracksList(tracksSource).map((t) => t.text).join(' | ')
       return [
-        `"${l.logId || ''}"`,
-        `"${l.setId || ''}"`,
-        `"${l.actionType || ''}"`,
-        `"${reqNo}"`,
-        `"${tracksText.replace(/"/g, '""')}"`,
-        `"${l.dateAction || ''}"`,
+        csvCell(l.logId),
+        csvCell(l.setId),
+        csvCell(l.actionType),
+        csvCell(reqNo),
+        csvCell(tracksText),
+        csvCell(l.dateAction),
         l.qtyChange || 0,
         l.balanceAfter || 0,
-        `"${targetMc}"`,
-        `"${l.sourceFrom || ''}"`,
-        `"${l.scrapReason || ''}"`,
-        `"${l.stockDetail || ''}"`,
-        `"${l.technician || ''}"`,
-        `"${issuer.replace(/"/g, '""')}"`,
-        `"${(l.remarks || '').replace(/"/g, '""')}"`,
-        `"${l.createdAt || ''}"`,
+        csvCell(targetMc),
+        csvCell(l.sourceFrom),
+        csvCell(l.scrapReason),
+        csvCell(l.stockDetail),
+        csvCell(l.technician),
+        csvCell(issuer),
+        csvCell(l.remarks),
+        csvCell(l.createdAt),
       ]
     })
 
@@ -772,6 +776,7 @@ export default function NeedleStock() {
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
     toast.success('ส่งออกไฟล์ CSV ประวัติสต็อกสำเร็จ')
   }
 

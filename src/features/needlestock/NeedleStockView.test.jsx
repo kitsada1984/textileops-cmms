@@ -39,7 +39,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
       balanceAfter: 5,
       targetMachine: 'DG-341M',
       technician: 'ช่างเอก',
-      remarks: 'เบิกเข็ม Spare สำหรับ DG-341M (SNR-20261129-001) โดย พี่ตุ๊ก',
+      remarks: 'เบิกเข็ม "พิเศษ", สำหรับ DG-341M (SNR-20261129-001) โดย พี่ตุ๊ก',
       stockDetail: 'SPARE',
     },
   ]
@@ -111,12 +111,47 @@ describe('NeedleStock characterization', () => {
 
       await waitFor(() => {
         expect(downloads[0]).toBe('Needle_Stock_Inventory_2026-12-01.csv')
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test')
       })
     } finally {
       clickSpy.mockRestore()
       URL.createObjectURL = originalCreateUrl
       URL.revokeObjectURL = originalRevokeUrl
       vi.useRealTimers()
+    }
+  })
+
+  it('escapes quotes and commas in the ledger CSV and revokes the blob URL', async () => {
+    const captured = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const originalCreateUrl = URL.createObjectURL
+    const originalRevokeUrl = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn((blob) => {
+      captured.push(blob)
+      return 'blob:ledger'
+    })
+    URL.revokeObjectURL = vi.fn()
+    try {
+      render(<NeedleStock />)
+      await screen.findAllByText('SET-B-01')
+
+      fireEvent.click(screen.getAllByText('บันทึกสต็อก')[0])
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }))
+
+      await waitFor(() => expect(captured).toHaveLength(1))
+      const text = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = reject
+        reader.readAsText(captured[0])
+      })
+      // The remark contains "พิเศษ", — quotes doubled, cell still quoted.
+      expect(text).toContain('"เบิกเข็ม ""พิเศษ"", สำหรับ DG-341M')
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:ledger')
+    } finally {
+      clickSpy.mockRestore()
+      URL.createObjectURL = originalCreateUrl
+      URL.revokeObjectURL = originalRevokeUrl
     }
   })
 
