@@ -709,11 +709,12 @@ export default function RepairRequests({
       } else if (wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
         updateData.completed_at = null
         updateData.completed_by = null
-        updateData.gross_duration_hours = null
-        updateData.sunday_duration_hours = null
-        updateData.lost_duration_hours = null
-        updateData.net_working_hours = null
       }
+      const isReopeningFromCompleted =
+        wasCompleted &&
+        effectiveStatus !== 'COMPLETED' &&
+        effectiveStatus !== 'CANCELLED' &&
+        effectiveStatus !== 'REJECTED'
       if (rec.raw_problem_description || rec.problem_description) {
         const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), effectiveStatus, {
           nowIso: new Date().toISOString(),
@@ -721,6 +722,17 @@ export default function RepairRequests({
         })
         updateData.problem_description = encodeRepairProblemDescription(rec.problem_description || '', {
           ...buildRepairProblemDescriptionMeta(rec),
+          // Reopening clears the completion meta; the old column nulls were
+          // stripped by the sanitizer and no longer had any effect.
+          ...(isReopeningFromCompleted
+            ? {
+                interruption_logs: [],
+                gross_duration_hours: null,
+                sunday_duration_hours: null,
+                lost_duration_hours: null,
+                net_working_hours: null,
+              }
+            : {}),
           Design: rec.Design,
           KI: rec.KI,
           roll_no: rec.roll_no || rec.RollNo,

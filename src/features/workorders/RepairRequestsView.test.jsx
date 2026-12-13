@@ -1,7 +1,12 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RepairRequests, { calculateRepairDaysDuration } from './RepairRequests'
-import { updateRepairRequest, createRepairRequest, dispatchTechnicianAssignedNotification } from '../../modules/repair'
+import {
+  updateRepairRequest,
+  createRepairRequest,
+  dispatchTechnicianAssignedNotification,
+  encodeRepairProblemDescription,
+} from '../../modules/repair'
 import { useAuth } from '../../contexts/AuthContext'
 
 // Characterization tests: lock RepairRequests stats behavior before
@@ -625,6 +630,14 @@ describe('RepairRequests characterization', () => {
             sunday_duration_hours: 2,
             lost_duration_hours: 1,
             net_working_hours: 9,
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D1',
+              interruption_logs: [{ id: 'I1', duration_hours: 1 }],
+              gross_duration_hours: 12,
+              sunday_duration_hours: 2,
+              lost_duration_hours: 1,
+              net_working_hours: 9,
+            }),
             created_at: '2026-06-01T10:00:00Z',
           },
         ]}
@@ -660,13 +673,64 @@ describe('RepairRequests characterization', () => {
           status: 'IN_PROGRESS',
           completed_at: null,
           completed_by: null,
-          gross_duration_hours: null,
-          sunday_duration_hours: null,
-          lost_duration_hours: null,
-          net_working_hours: null,
         }),
         { expectedStatus: 'COMPLETED' }
       )
     })
+    // The duration columns do not exist: the clear must land in the PROD meta.
+    const reopenPayload = updateRepairRequest.mock.calls.at(-1)[1]
+    expect(reopenPayload).not.toHaveProperty('net_working_hours')
+    const reopenMeta = JSON.parse(
+      reopenPayload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1]
+    )
+    expect(reopenMeta.net_working_hours).toBeUndefined()
+    expect(reopenMeta.gross_duration_hours).toBeUndefined()
+    expect(reopenMeta.sunday_duration_hours).toBeUndefined()
+    expect(reopenMeta.lost_duration_hours).toBeUndefined()
+    expect(reopenMeta.interruption_logs).toBeUndefined()
+  })
+
+  it('keeps completion meta on a quick-status transition that does not reopen', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-active',
+            request_no: 'REQ-ACTIVE',
+            status: 'IN_PROGRESS',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-A1',
+            machine_mc: 'MC-04',
+            technician_name: 'ช่างว่าง',
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D1',
+              interruption_logs: [{ id: 'I1', duration_hours: 0.5 }],
+              gross_duration_hours: 3,
+              sunday_duration_hours: 0,
+              lost_duration_hours: 0.5,
+              net_working_hours: 2.5,
+            }),
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByText('REQ-ACTIVE'))[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'WAITING_PARTS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalled()
+    })
+    const payload = updateRepairRequest.mock.calls.at(-1)[1]
+    const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.net_working_hours).toBe(2.5)
+    expect(meta.gross_duration_hours).toBe(3)
+    expect(meta.sunday_duration_hours).toBe(0)
+    expect(meta.lost_duration_hours).toBe(0.5)
+    expect(meta.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
   })
 })
