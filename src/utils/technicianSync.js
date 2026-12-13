@@ -11,6 +11,17 @@ function normalizeText(val) {
 }
 
 /**
+ * Notification display names are free text. A comma inside a registry name
+ * would be read back as two phantom technicians (the assignment string is
+ * comma-separated), so replace it before creating or renaming a registry row.
+ * This is the sync's choke point: `TechnicianAPI.saveAll` is a raw mirror writer
+ * and must still be able to persist legacy rows.
+ */
+function sanitizeNotificationTechName(val) {
+  return String(val || '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/**
  * Extract next Technician_ID from a list of technicians (e.g. TECH-001, TECH-002, ...)
  */
 export function getNextTechnicianId(techList = []) {
@@ -34,7 +45,7 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType) {
   const createdNames = []
 
   for (const item of notificationTechs) {
-    const rawName = String(item?.name || '').trim()
+    const rawName = sanitizeNotificationTechName(item?.name)
     const rawId = String(item?.user_id || item?.chat_id || '').trim()
 
     // If both name and ID are empty, skip

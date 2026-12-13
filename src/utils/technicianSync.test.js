@@ -69,6 +69,21 @@ describe('technicianSync utility', () => {
       })
     })
 
+    it('replaces a comma in a LINE display name so the registry key stays assignable', async () => {
+      TechnicianAPI.list.mockResolvedValueOnce([])
+      TechnicianAPI.saveAll.mockResolvedValueOnce(undefined)
+
+      const res = await syncNotificationTechsToRegistry(
+        [{ name: 'สมชาย, ช่างยนต์', user_id: 'U3333333333' }],
+        'LINE'
+      )
+
+      expect(res.createdNames).toEqual(['สมชาย ช่างยนต์'])
+      const savedList = TechnicianAPI.saveAll.mock.calls[0][0]
+      expect(savedList[0].Name).toBe('สมชาย ช่างยนต์')
+      expect(savedList[0].Name).not.toContain(',')
+    })
+
     it('updates existing technician matched by Line_ID without creating duplicate', async () => {
       const existing = [
         {
