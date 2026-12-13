@@ -671,4 +671,41 @@ describe('functions/api/d1/query.js - D1 & Batch Operations', () => {
     expect(seen.sql).not.toContain('LIMIT -1')
     expect(seen.sql).not.toContain('OFFSET')
   })
+
+  it('maps a duplicate repair request_no unique violation to a 409', async () => {
+    const DB = {
+      prepare: (sql) => ({
+        bind: () => ({
+          all: async () => {
+            if (String(sql).trim().toUpperCase().startsWith('UPDATE')) {
+              throw new Error('D1_ERROR: UNIQUE constraint failed: repair_requests.request_no: SQLITE_CONSTRAINT')
+            }
+            return { results: [] }
+          },
+          run: async () => ({ success: true }),
+          first: async () => null,
+        }),
+        all: async () => ({ results: [] }),
+        run: async () => ({ success: true }),
+        first: async () => null,
+      }),
+    }
+
+    const response = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-token' },
+        body: JSON.stringify({
+          table: 'repair_requests',
+          action: 'update',
+          data: { request_no: 'RR202612-0001' },
+          filters: [{ column: 'id', op: 'eq', value: 'rr-1' }],
+        }),
+      }),
+      env: { DB },
+    })
+
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatch(/ถูกใช้แล้ว/)
+  })
 })

@@ -754,6 +754,41 @@ describe('RepairRequests characterization', () => {
     expect(cleared.interruption_logs).toBeUndefined()
   })
 
+  it('blocks a duplicate request_no on edit instead of cross-linking two repairs', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-a', request_no: 'REQ-A', status: 'IN_PROGRESS', repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-A', machine_mc: 'MC-01', technician_name: 'ช่างว่าง',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+          {
+            id: 'r-b', request_no: 'REQ-B', status: 'IN_PROGRESS', repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-B', machine_mc: 'MC-02', technician_name: 'ช่างว่าง',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    const noInput = await screen.findByLabelText('เลขที่ใบแจ้งซ่อม')
+    fireEvent.change(noInput, { target: { value: 'REQ-B' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(toastSpies.error).toHaveBeenCalledWith(
+        'เลขที่ใบแจ้งซ่อมซ้ำ',
+        expect.stringContaining('REQ-B')
+      )
+    })
+    expect(updateRepairRequest).not.toHaveBeenCalled()
+  })
+
   it('keeps completion meta on a quick-status transition that does not reopen', async () => {
     render(
       <RepairRequests

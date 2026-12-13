@@ -445,6 +445,19 @@ export default function RepairRequests({
           console.warn('Repair request_no generation warning:', e)
         }
       }
+      // request_no is the work-order link key: a duplicate would cross-link two
+      // repairs and make the cascade delete the wrong work order.
+      if (requestNo) {
+        const normalizedNo = requestNo.toLowerCase()
+        const duplicate = (Array.isArray(data) ? data : []).find((r) => {
+          if (!r || (r._id || r.id) === (form._id || form.id)) return false
+          return String(r.request_no || '').trim().toLowerCase() === normalizedNo
+        })
+        if (duplicate) {
+          toast.error('เลขที่ใบแจ้งซ่อมซ้ำ', `เลขที่ ${requestNo} ถูกใช้โดยรายการอื่นแล้ว`)
+          return
+        }
+      }
 
       const wasCompleted = existing?.status === 'COMPLETED'
       const rawStatus = form.status || 'PENDING'

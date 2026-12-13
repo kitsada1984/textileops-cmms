@@ -1745,6 +1745,9 @@ export async function onRequestPost(context) {
     if (missingColumn) {
       return jr({ data: null, error: `no such column: ${missingColumn[1]}` }, 500)
     }
+    if (/UNIQUE constraint failed: repair_requests\.request_no/i.test(message)) {
+      return jr({ data: null, error: 'เลขที่ใบแจ้งซ่อมนี้ถูกใช้แล้ว กรุณาใช้เลขอื่น' }, 409)
+    }
     const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)/i.test(message)
     return jr(
       { data: null, error: isClientError ? 'Invalid request' : (message || 'เกิดข้อผิดพลาดของระบบ') },
