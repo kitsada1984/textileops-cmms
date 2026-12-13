@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Purchasing from './Purchasing'
-import { SparePartAPI, StockTxnAPI } from '../../api/entities'
+import { PurchaseOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
 
 // Regression: a second tab/device must not apply stock for a PO whose receive
 // claim is held by another tab. The claim is always released in `finally`.
@@ -180,7 +180,8 @@ describe('PO receive claim lock', () => {
         expect.objectContaining({ Stock_Qty: 14 })
       )
       expect(mockState.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' })
+        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' }),
+        expect.anything()
       )
       expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
     })
@@ -217,6 +218,11 @@ describe('PO receive claim lock', () => {
       expect(mockState.claimReceive).toHaveBeenCalledWith('po-claim')
       expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
     })
+    // The claim must be held before the live row is read, otherwise a second
+    // device can slip a write between the read and the save.
+    const claimOrder = mockState.claimReceive.mock.invocationCallOrder[0]
+    const getOrder = PurchaseOrderAPI.get.mock.invocationCallOrder[0]
+    expect(claimOrder).toBeLessThan(getOrder)
   })
 
   it('rolls back the first line when a later line hits a stock-CAS 409', async () => {

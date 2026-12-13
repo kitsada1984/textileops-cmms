@@ -532,13 +532,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
-  const saveWithColumnFallback = async (payload) => {
+  const saveWithColumnFallback = async (payload, options = {}) => {
     let nextPayload = { ...payload }
     const removedColumns = []
 
     while (true) {
       try {
-        const saved = await save(nextPayload)
+        const saved = await save(nextPayload, options)
         return { removedColumns, saved }
       } catch (error) {
         const missingColumn = getMissingPurchaseOrderColumn(error)
@@ -1142,6 +1142,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const rollbackOps = []
     let claimHeld = false
     try {
+      // Claim before reading: the live row is only trustworthy once no other
+      // tab/device can mutate this PO.
+      if (isEdit) claimHeld = await claimPOForWrite(editId)
       const currentRecord = isEdit
         ? await resolveLivePO(editId, data.find((item) => (item.id || item._id) === editId))
         : null
@@ -1151,7 +1154,6 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         setModal(false)
         return
       }
-      if (isEdit) claimHeld = await claimPOForWrite(editId)
       const allParts = await SparePartAPI.list()
       const { updatedItems, createdCount } = await ensureMissingSparePartsForPO({
         items,
@@ -1193,7 +1195,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
       })
-      const { removedColumns } = await saveWithColumnFallback(payload)
+      const { removedColumns } = await saveWithColumnFallback(
+        payload,
+        // CAS against the post-claim live version so a mutation that slipped
+        // past the claim cannot be overwritten by this modal snapshot.
+        currentRecord?.updated_at ? { expectedUpdatedAt: currentRecord.updated_at } : {}
+      )
       if (createdCount > 0 || form.Status === 'RECEIVED') {
         onPartsMutated?.()
       }
@@ -1234,13 +1241,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const rollbackOps = []
     let claimHeld = false
     try {
+      if (canEdit) claimHeld = await claimPOForWrite(id)
       const targetPO = await resolveLivePO(id, data.find((item) => (item.id || item._id) === id))
       if (!targetPO) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
         await load()
         return false
       }
-      if (canEdit) claimHeld = await claimPOForWrite(id)
       await validatePORollback(targetPO)
       await rollbackPOAppliedItems(targetPO, rollbackOps)
       await remove(id)
