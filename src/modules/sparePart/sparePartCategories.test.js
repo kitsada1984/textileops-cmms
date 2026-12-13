@@ -130,5 +130,19 @@ describe('SparePartCategories Domain Module', () => {
 
       await expect(saveSparePartCategories(['ลูกปืน'])).rejects.toThrow('quota exceeded')
     })
+
+    it('restores the local cache when the save fails', async () => {
+      const previous = JSON.stringify(['อะไหล่', 'สายพาน'])
+      localStorage.setItem(SPARE_PART_CATEGORIES_CACHE_KEY, previous)
+      vi.mocked(systemRepo.saveSystemConfig).mockImplementationOnce(async () => {
+        // The repository writes the cache before the cloud call.
+        localStorage.setItem(SPARE_PART_CATEGORIES_CACHE_KEY, JSON.stringify(['ลูกปืน']))
+        throw new Error('quota exceeded')
+      })
+
+      await expect(saveSparePartCategories(['ลูกปืน'])).rejects.toThrow('quota exceeded')
+
+      expect(localStorage.getItem(SPARE_PART_CATEGORIES_CACHE_KEY)).toBe(previous)
+    })
   })
 })

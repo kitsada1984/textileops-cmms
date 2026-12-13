@@ -177,10 +177,26 @@ export async function saveSparePartCategories(categories = []) {
 
   cleanList.sort((a, b) => a.localeCompare(b, 'th', { numeric: true, sensitivity: 'base' }))
 
-  await saveSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, cleanList, {
-    legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
-    localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
-  })
+  // The repository writes the local cache before the cloud call, so a failed
+  // save would otherwise leave an unsaved list that an offline reload reads
+  // back as if it had been persisted.
+  const previousCache = typeof localStorage !== 'undefined'
+    ? localStorage.getItem(SPARE_PART_CATEGORIES_CACHE_KEY)
+    : null
+  try {
+    await saveSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, cleanList, {
+      legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
+      localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
+    })
+  } catch (err) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (previousCache === null) localStorage.removeItem(SPARE_PART_CATEGORIES_CACHE_KEY)
+        else localStorage.setItem(SPARE_PART_CATEGORIES_CACHE_KEY, previousCache)
+      }
+    } catch {}
+    throw err
+  }
 
   return cleanList
 }
