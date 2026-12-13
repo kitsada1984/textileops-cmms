@@ -1176,7 +1176,22 @@ export const PurchaseOrderAPI   = {
   releaseReceive: releasePurchaseOrderReceive,
   renewReceive: renewPurchaseOrderReceive,
 }
-export const StockTxnAPI        = createEntityClient('stocktransactions')
+/* D1's stocktransactions schema has no `created_date`, `Date`, `MC`, or
+ * `Machine_MC` columns. The movement builders still emit them for Supabase, so
+ * strip them at the client boundary to avoid a 500 (`no such column`) on every
+ * insert, while keeping Supabase payloads and the public API shape unchanged. */
+const stockTxnClient = createEntityClient('stocktransactions')
+const D1_UNSUPPORTED_STOCK_TXN_FIELDS = ['created_date', 'Date', 'MC', 'Machine_MC']
+
+export const StockTxnAPI = {
+  ...stockTxnClient,
+  create: (item) => {
+    if (getActiveDbProvider() !== 'd1' || !item) return stockTxnClient.create(item)
+    const clean = { ...item }
+    for (const key of D1_UNSUPPORTED_STOCK_TXN_FIELDS) delete clean[key]
+    return stockTxnClient.create(clean)
+  },
+}
 export const AppConfigAPI       = createEntityClient('appconfigs')
 export const UserAPI            = createEntityClient('users')
 export const RepairRequestAPI   = createEntityClient('repair_requests')
