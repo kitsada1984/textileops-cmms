@@ -373,18 +373,41 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       } catch (histErr) {
         // Undo through the same quantity CAS: expectedQty is the value this
         // flow just wrote, so a concurrent winner is never clobbered. A CAS
-        // conflict here means someone else already moved the stock — leave it.
-        await NeedleSetAPI.updateStockCas({
-          id: targetSetId,
-          expectedQty: nextQty,
-          nextQty: liveQty,
-          fields: latestSet,
-        }).catch(() => {})
+        // conflict here means someone else already moved the stock — leave it,
+        // but never report a clean failure as if the stock had been restored.
+        let compensated = true
+        try {
+          await NeedleSetAPI.updateStockCas({
+            id: targetSetId,
+            expectedQty: nextQty,
+            nextQty: liveQty,
+            fields: latestSet,
+          })
+        } catch (rollbackErr) {
+          compensated = false
+          console.warn('Stock compensation warning:', rollbackErr)
+        }
         // NeedleHistoryAPI.create rolls back its own DB insert on mirror
         // failure. If that rollback itself failed, it flags the orphan id so
         // this compensating path can retry the cleanup before surfacing error.
         if (histErr?.orphanHistoryLogId && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
           await NeedleHistoryAPI.deleteManyByIds([histErr.orphanHistoryLogId]).catch(() => {})
+        }
+        if (!compensated) {
+          let observedQty = null
+          try {
+            const live = await NeedleSetAPI.getById(targetSetId)
+            const parsed = parseInt(live?.quantity, 10)
+            if (Number.isFinite(parsed)) observedQty = parsed
+          } catch {}
+          const err = new Error(
+            `บันทึกประวัติสต็อกไม่สำเร็จ และคืนยอดอัตโนมัติไม่สำเร็จ` +
+            (observedQty !== null ? ` (ยอดล่าสุด ${observedQty})` : '') +
+            ' กรุณาตรวจสอบยอดคงเหลือของชุดเข็มก่อนทำรายการใหม่'
+          )
+          err.cause = histErr
+          err.stockCompensationFailed = true
+          throw err
         }
         throw histErr
       }

@@ -234,6 +234,33 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
+  it('warns when the stock rollback itself fails instead of claiming a clean revert', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas')
+      .mockResolvedValueOnce({}) // forward stock write
+      .mockRejectedValueOnce(new Error('conflict')) // compensating write
+    const createSpy = vi.spyOn(NeedleHistoryAPI, 'create').mockRejectedValue(new Error('ledger down'))
+
+    try {
+      renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => {
+        expect(casSpy).toHaveBeenCalledTimes(2)
+        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('คืนยอดอัตโนมัติไม่สำเร็จ'))
+      })
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      casSpy.mockRestore()
+      createSpy.mockRestore()
+    }
+  })
+
   it('rolls back the needle set and retries orphaned history cleanup when create fails after insert', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
