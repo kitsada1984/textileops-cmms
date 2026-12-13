@@ -94,6 +94,24 @@ describe('Batch 1 — Auth Live Role, TechnicianAPI IDs, StockMC NaN & PDF Orien
     expect(created.Technician_ID).toBe('TECH-004')
   })
 
+  it('2b. TechnicianAPI.create allocates a free id when the UI-requested id is already taken', async () => {
+    let store = [
+      { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'A' },
+      { id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'B' },
+    ]
+    vi.spyOn(TechnicianAPI, 'list').mockImplementation(async () => [...store])
+    vi.spyOn(TechnicianAPI, 'saveAll').mockImplementation(async (next) => { store = next })
+
+    // Two admins both opened the modal when TECH-003 was the next free id.
+    const created = await TechnicianAPI.create({ id: 'TECH-003', Name: 'C' })
+    const second = await TechnicianAPI.create({ id: 'TECH-003', Name: 'D' })
+
+    expect(created.id).toBe('TECH-003')
+    expect(second.id).not.toBe('TECH-003')
+    expect(store.filter((t) => t.id === second.id)).toHaveLength(1)
+    expect(new Set(store.map((t) => t.id)).size).toBe(store.length)
+  })
+
   it('3. summarizeMachineParts handles non-numeric strings without producing NaN', () => {
     const res = summarizeMachineParts([
       { Part_Code: 'SP-1', Qty_Change: '-3', Unit_Price: '1200' },

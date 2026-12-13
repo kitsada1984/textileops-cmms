@@ -490,12 +490,24 @@ export const TechnicianAPI = {
   create: async (item) => {
     assertAssignableTechnicianName(item)
     const { result } = await mutateTechnicianRegistry((list) => {
-      const maxNum = list.reduce((max, t) => {
-        const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
-        return m ? Math.max(max, Number(m[1])) : max
-      }, 0)
-      const nextNum = Math.max(maxNum, list.length) + 1
-      const nextId = item.id || item.Technician_ID || `TECH-${String(nextNum).padStart(3, '0')}`
+      const isTaken = (id) => list.some((t) => t.id === id || t.Technician_ID === id)
+      // The UI pre-allocates TECH-nnn from its local list; two admins can pick
+      // the same one. Trust a requested id only when it is still free, then
+      // allocate the next free id from the live registry.
+      const requestedId = item.id || item.Technician_ID
+      let nextId = requestedId && !isTaken(requestedId) ? requestedId : null
+      if (!nextId) {
+        const maxNum = list.reduce((max, t) => {
+          const m = String(t?.id || t?.Technician_ID || '').match(/^TECH-(\d+)$/i)
+          return m ? Math.max(max, Number(m[1])) : max
+        }, 0)
+        let nextNum = Math.max(maxNum, list.length) + 1
+        nextId = `TECH-${String(nextNum).padStart(3, '0')}`
+        while (isTaken(nextId)) {
+          nextNum += 1
+          nextId = `TECH-${String(nextNum).padStart(3, '0')}`
+        }
+      }
       const newItem = { ...item, id: nextId, Technician_ID: nextId }
       return { next: [...list, newItem], result: newItem }
     })
