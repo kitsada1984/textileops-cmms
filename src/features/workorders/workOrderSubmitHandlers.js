@@ -239,9 +239,12 @@ export async function completeJob({
     return
   }
   const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
-  let latestCompJob = (Array.isArray(allJobs) && targetId
+  // Capture the row the parent preview memo (`compCalcDuration`) was built from,
+  // before the live read replaces `latestCompJob` (A6: live interruption logs).
+  const snapshotCompJob = (Array.isArray(allJobs) && targetId
     ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
     : null) || compJob
+  let latestCompJob = snapshotCompJob
   if (workOrderApi?.get && targetId) {
     try {
       latestCompJob = (await workOrderApi.get(targetId)) || latestCompJob
@@ -281,7 +284,12 @@ export async function completeJob({
     const jobForDuration = closedInterruptions !== existingInterruptions
       ? { ...latestCompJob, Interruption_Logs: closedInterruptions }
       : latestCompJob
-    const durationResult = (!clampedSameMinute && compCalcDuration)
+    // A6: the memoized duration was built from the snapshot's logs. A log added
+    // by another device between opening the modal and confirming must feed the
+    // saved duration, so recompute from the live row with the closed list.
+    const snapshotInterruptions = getJobInterruptions(snapshotCompJob)
+    const logsChanged = JSON.stringify(snapshotInterruptions) !== JSON.stringify(existingInterruptions)
+    const durationResult = (!clampedSameMinute && compCalcDuration && !logsChanged)
       ? compCalcDuration
       : computeCompleteDuration(jobForDuration, compEndDate, normalizedEndTime)
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))

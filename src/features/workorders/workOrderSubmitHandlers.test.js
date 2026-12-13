@@ -246,6 +246,113 @@ describe('workOrderSubmitHandlers behavior', () => {
     }), { expectedUpdatedAt: undefined })
   })
 
+  it('complete: recomputes the duration from a live interruption missing from the snapshot', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = {
+      id: 'wo-complete-live-log',
+      Job_ID: 'JOB-COMPLETE-LIVE-LOG',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+      Tech: 'ช่างเอ',
+      StartTimestamp: '2026-12-07T01:00:00.000Z',
+      Interruption_Logs: [],
+      updated_at: 'U0',
+    }
+    const liveLog = {
+      id: 'INT-LIVE',
+      task_name: 'งานแทรก',
+      is_active: true,
+      start_time: '2026-12-07T02:00:00.000Z',
+    }
+    const live = { ...snapshot, Interruption_Logs: [liveLog], updated_at: 'U1' }
+
+    await completeJob({
+      compSubmitting: false,
+      compJob: snapshot,
+      compEndDate: '2026-12-07',
+      compEndTime: '17:00',
+      // Deliberately stale: the modal never saw the interruption the live row added.
+      compCalcDuration: {
+        netHoursDecimal: 9, daysText: '0 วัน', grossHoursDecimal: 9, grossDurationText: '9 ชม.',
+        offShiftHoursDecimal: 0, offShiftDurationText: '0 นาที', sundayHoursDecimal: 0,
+        sundayDurationText: '0 นาที', lostHoursDecimal: 0, lostDurationText: '0 นาที',
+      },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+      cylinders: [],
+      allJobs: [snapshot],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    const saved = saveJob.mock.calls[0][0]
+    // The closure still runs: the live entry is stopped at the completion time.
+    expect(saved.Interruption_Logs[0]).toMatchObject({ id: 'INT-LIVE', is_active: false })
+    expect(saved.Interruption_Logs[0].end_time).toBeTruthy()
+    // 08:00–17:00 Thai shift with 09:00–17:00 interrupted = 8 lost hours, 1 net hour.
+    // The stale memo's `0`/`9` must not win.
+    expect(saved.LostDurationHours).toBe(8)
+    expect(saved.LostDurationText).toContain('ชม.')
+    expect(saved.WorkingHoursDecimal).toBe(1)
+    expect(t.success).toHaveBeenCalled()
+    expect(t.error).not.toHaveBeenCalled()
+  })
+
+  it('complete: keeps the modal-calculated duration when the live logs match the snapshot', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = {
+      id: 'wo-complete-same-log',
+      Job_ID: 'JOB-COMPLETE-SAME-LOG',
+      Status: 'IN_PROGRESS',
+      StartTimestamp: '2026-12-07T01:00:00.000Z',
+      Interruption_Logs: [{
+        id: 'INT-SAME',
+        is_active: false,
+        start_time: '2026-12-07T02:00:00.000Z',
+        end_time: '2026-12-07T03:00:00.000Z',
+      }],
+      updated_at: 'U0',
+    }
+    const live = { ...snapshot, updated_at: 'U1' }
+
+    await completeJob({
+      compSubmitting: false,
+      compJob: snapshot,
+      compEndDate: '2026-12-07',
+      compEndTime: '17:00',
+      compCalcDuration: {
+        netHoursDecimal: 3, daysText: '0 วัน', grossHoursDecimal: 9, grossDurationText: '9 ชม.',
+        offShiftHoursDecimal: 0, offShiftDurationText: '0 นาที', sundayHoursDecimal: 0,
+        sundayDurationText: '0 นาที', lostHoursDecimal: 0.5, lostDurationText: '30 นาที',
+      },
+      saveJob,
+      setCompSubmitting: vi.fn(),
+      setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(),
+      toast: t,
+      user: { role: 'admin', username: 'admin' },
+      cylinders: [],
+      allJobs: [snapshot],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    const saved = saveJob.mock.calls[0][0]
+    // Equal logs keep the memo values byte-for-byte, even though the live row
+    // differs elsewhere (updated_at).
+    expect(saved.WorkingHoursDecimal).toBe(3)
+    expect(saved.LostDurationHours).toBe(0.5)
+    expect(t.error).not.toHaveBeenCalled()
+  })
+
   it('complete: blocks unauthorized user from completing the job', async () => {
     const t = toast()
     const saveJob = vi.fn().mockResolvedValue({})
