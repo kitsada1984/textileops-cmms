@@ -346,7 +346,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           approval_notes: notes.trim(),
           approved_at: new Date().toISOString(),
           approved_by: activeUser?.full_name || activeUser?.username || 'Supervisor',
-        })
+        }, { expectedStatus: 'PENDING' })
         onUpdated(data)
         setSaving('')
         approveLockRef.current = false
@@ -640,7 +640,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             approved_at: new Date().toISOString(),
             approved_by: activeUser?.full_name || activeUser?.username || tech.trim() || 'Supervisor',
           },
-          { skipNotification: false }
+          { skipNotification: false, expectedStatus: 'PENDING' }
         )
         onUpdated(data)
       }

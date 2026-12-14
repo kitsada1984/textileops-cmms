@@ -356,9 +356,26 @@ describe('StepApprove One-Stop Interruption Flow', () => {
           status: 'APPROVED',
           technician_name: 'ช่างสมชาย',
         }),
-        { skipNotification: false }
+        { skipNotification: false, expectedStatus: 'PENDING' }
       )
       expect(onUpdated).toHaveBeenCalled()
+    })
+  })
+
+  it('reject sends expectedStatus PENDING so a concurrent decision is not overwritten', async () => {
+    render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('ไม่อนุมัติ')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByText('ไม่อนุมัติ'))
+
+    await waitFor(() => {
+      expect(approveRepairRequest).toHaveBeenCalledWith(
+        'rr-35',
+        expect.objectContaining({ status: 'REJECTED' }),
+        { expectedStatus: 'PENDING' }
+      )
     })
   })
 

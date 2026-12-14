@@ -91,7 +91,7 @@ export function WorkOrdersInterruptionModal({
         approval_notes: `[งานแทรก] อนุมัติงานแทรกสำหรับช่าง ${techs.join(', ')}`,
         approved_by: user?.full_name || user?.username || 'หัวหน้างาน (งานแทรก)',
         approved_at: new Date().toISOString(),
-      })
+      }, { expectedStatus: 'PENDING' })
       const updatedReq = res?.data || { ...req, status: 'APPROVED', technician_name: techName }
       const woSyncRes = await syncRepairWorkOrderRecord(updatedReq).catch(() => ({ action: 'none' }))
       setLocalRepairRequests((prev) =>

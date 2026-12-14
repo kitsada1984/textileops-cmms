@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { StepComplete } from './repairSteps'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { completeRepairRequest, updateRepairRequest } from '../../modules/repair'
+import { approveRepairRequest, completeRepairRequest, updateRepairRequest } from '../../modules/repair'
 
 // Characterization: lock StepComplete status-gate behavior before
 // splitting the gates out (no logic change).
@@ -40,6 +40,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
   const mod = await importOriginal()
   return {
     ...mod,
+    approveRepairRequest: vi.fn(async () => ({ ok: true, data: { id: 'r1', status: 'APPROVED' } })),
     completeRepairRequest: vi.fn(async () => ({ ok: true, data: { id: 'r1', status: 'COMPLETED' } })),
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
   }
@@ -125,6 +126,11 @@ describe('StepComplete characterization', () => {
     await waitFor(() => {
       expect(WorkOrderAPI.create).toHaveBeenCalledWith(expect.objectContaining({ Status: 'WAITING_DYE_TEST' }))
     })
+    // A pause state must not publish a completion duration into the WO comment;
+    // the later completion would otherwise reuse it as the final duration.
+    const createdWo = WorkOrderAPI.create.mock.calls[0][0]
+    const meta = JSON.parse(createdWo.Comment)
+    expect(meta).not.toHaveProperty('net_working_hours')
     expect(onUpdated).toHaveBeenCalled()
   })
 
@@ -172,6 +178,26 @@ describe('StepComplete characterization', () => {
       <StepComplete request={{ ...base, status: 'PENDING' }} onUpdated={() => {}} currentUser={{ role: 'supervisor', full_name: 'หัวหน้า' }} />
     )
     expect(screen.getByRole('button', { name: /อนุมัติและบันทึกผลซ่อมทันที/ })).toBeInTheDocument()
+  })
+
+  it('quick approve sends expectedStatus PENDING so a concurrent decision is not overwritten', async () => {
+    render(
+      <StepComplete
+        request={{ ...base, status: 'PENDING', id: 'r-quick' }}
+        onUpdated={vi.fn()}
+        currentUser={{ role: 'supervisor', full_name: 'หัวหน้า' }}
+      />
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /อนุมัติและบันทึกผลซ่อมทันที/ }))
+
+    await waitFor(() => {
+      expect(approveRepairRequest).toHaveBeenCalledWith(
+        'r-quick',
+        expect.objectContaining({ status: 'APPROVED' }),
+        { skipNotification: true, expectedStatus: 'PENDING' }
+      )
+    })
   })
 
   it('passes closingStatus WAITING_DYE_TEST into completeRepairRequest so RR stays pending', async () => {

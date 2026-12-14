@@ -972,7 +972,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
                     approved_by: 'หัวหน้างาน (งานแทรก)',
                     approved_at: new Date().toISOString(),
                   },
-                  { skipNotification: true }
+                  { skipNotification: true, expectedStatus: 'PENDING' }
                 )
               } catch (apprErr) {
                 console.warn('Auto-approve on accept warning:', apprErr)

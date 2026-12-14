@@ -1053,7 +1053,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           approved_by: activeUser?.full_name || activeUser?.username || 'หัวหน้างาน (ปลดล็อคด่วน)',
           approved_at: new Date().toISOString(),
         },
-        { skipNotification: true }
+        { skipNotification: true, expectedStatus: 'PENDING' }
       )
       if (!String(tech || '').trim() && data?.technician_name) {
         setTech(data.technician_name)
@@ -1245,10 +1245,14 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
               ...(Array.isArray(liveDailyLogs) ? { daily_logs: liveDailyLogs } : {}),
               ...(Array.isArray(liveInterruptions) ? { interruption_logs: liveInterruptions } : {}),
               ...existingCommentMeta,
-              gross_duration_hours: grossHours,
-              sunday_duration_hours: submitDuration.sundayHoursDecimal,
-              lost_duration_hours: lostHours,
-              net_working_hours: netHours,
+              // Pause states must not publish a completion duration: the later
+              // completion would reuse it as the final WO duration.
+              ...(isClosedStatus ? {
+                gross_duration_hours: grossHours,
+                sunday_duration_hours: submitDuration.sundayHoursDecimal,
+                lost_duration_hours: lostHours,
+                net_working_hours: netHours,
+              } : {}),
               interruption_logs: mergedInterruptions,
               status_history: nextHist,
             },
