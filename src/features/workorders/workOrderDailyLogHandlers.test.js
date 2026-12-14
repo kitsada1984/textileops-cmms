@@ -250,6 +250,26 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(cancelledRow.toast.warning).not.toHaveBeenCalled()
   })
 
+  it('BUG-019: a stale CANCELLED draft does not block a documentary append on a reopened row', async () => {
+    // The modal was seeded from a cancelled row and the row was reopened while
+    // it stayed open: CANCELLED is the draft value, not a status edit.
+    const cancelledDraft = { id: 'job-reopened', Job_ID: 'JOB-REOPENED', Status: 'CANCELLED', Technicians: 'ช่างA' }
+    const liveActive = { ...cancelledDraft, Status: 'IN_PROGRESS' }
+    const d = deps({
+      dailyLogJob: cancelledDraft, allJobs: [liveActive],
+      dailyLogDetails: 'บันทึกหลังเปิดงานใหม่', dailyLogDate: '2026-11-06',
+      dailyLogStatus: 'CANCELLED', dailyLogHours: '', dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.saveJob.mock.calls[0][0].Status).toBe('IN_PROGRESS')
+  })
+
   it('delete: guards permission and removes the entry', async () => {
     const denied = deps({ canDelete: false, logId: 'DLOG-1', setDailyLogJob: vi.fn() })
     await deleteDailyLog(denied)

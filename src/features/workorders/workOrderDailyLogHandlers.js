@@ -196,9 +196,13 @@ export async function saveDailyLog({
       liveVersion = liveRead.liveVersion
     }
     // CANCELLED is written only by the cancel dialog (reason + audit log). The
-    // status select no longer offers it; this blocks stale or scripted payloads.
-    const requestedStatus = dailyLogStatus || getWorkOrderStatusMeta(dailyLogJob?.Status).value
-    if (getWorkOrderStatusMeta(requestedStatus).isCancelled && !getWorkOrderStatusMeta(liveJob.Status).isCancelled) {
+    // status select no longer offers it; this blocks a genuine edit to CANCELLED
+    // from a stale or scripted payload. A seeded draft that still says CANCELLED
+    // from a previously cancelled row is not an edit — the live status wins.
+    const requestedMeta = getWorkOrderStatusMeta(dailyLogStatus)
+    const draftMeta = getWorkOrderStatusMeta(dailyLogJob?.Status)
+    const isCancelEdit = Boolean(dailyLogStatus) && requestedMeta.value !== draftMeta.value && requestedMeta.isCancelled
+    if (isCancelEdit && !getWorkOrderStatusMeta(liveJob.Status).isCancelled) {
       toast.warning('ต้องยกเลิกผ่านปุ่มยกเลิกเพื่อระบุเหตุผล', 'การบันทึกประจำวันไม่สามารถเปลี่ยนสถานะเป็น "ยกเลิก" ได้')
       return
     }
