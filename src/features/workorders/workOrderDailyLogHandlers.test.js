@@ -366,6 +366,108 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(new Date(afterSave.EndTimestamp).toISOString().slice(0, 10)).toMatch(/^2026-11-1[12]$/)
   })
 
+  it('save: refuses to re-stamp a completed row for a user without completion rights', async () => {
+    const legacyCompleted = {
+      id: 'job-legacy-complete',
+      Job_ID: 'JOB-LEGACY-COMP',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T08:00:00.000Z',
+      CompletedBy: 'ช่างเอ',
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+    const d = deps({
+      dailyLogJob: legacyCompleted,
+      allJobs: [legacyCompleted],
+      dailyLogDetails: 'ตรวจเครื่อง',
+      dailyLogDate: '2026-12-02',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+      user: { username: 'tech-other', full_name: 'ช่างอื่น', role: 'technician' },
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ไม่มีสิทธิ์ปิดงาน', expect.any(String))
+    expect(saveMock).not.toHaveBeenCalled()
+  })
+
+  it('save: keeps an existing end time when re-stamping a completed row', async () => {
+    const legacyCompleted = {
+      id: 'job-legacy-endtime',
+      Job_ID: 'JOB-LEGACY-END',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T08:00:00.000Z',
+      EndTime: '17:00:00',
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+    const d = deps({
+      dailyLogJob: legacyCompleted,
+      allJobs: [legacyCompleted],
+      dailyLogDetails: 'ตรวจ',
+      dailyLogDate: '2026-12-02',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(saveMock).toHaveBeenCalledTimes(1)
+    expect(saveMock.mock.calls[0][0].EndTime).toBe('17:00:00')
+  })
+
+  it('save: writes the full completion duration set for a daily-log completion', async () => {
+    const active = {
+      id: 'job-duration-set',
+      Job_ID: 'JOB-DURATION-SET',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-11-30T01:00:00.000Z',
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+    const d = deps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogDetails: 'เสร็จแล้ว',
+      dailyLogDate: '2026-12-01',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(saveMock).toHaveBeenCalledTimes(1)
+    const payload = saveMock.mock.calls[0][0]
+    for (const key of [
+      'Duration', 'WorkingHoursDecimal', 'WorkingDurationText',
+      'GrossDurationHours', 'GrossDurationText',
+      'OffShiftDurationHours', 'OffShiftDurationText',
+      'SundayDurationHours', 'SundayDurationText',
+      'LostDurationHours', 'LostDurationText',
+    ]) {
+      expect(payload).toHaveProperty(key)
+    }
+  })
+
   it('save: enforces canEdit and canUserCompleteJob RBAC locks cleanly', async () => {
     const saveMock = vi.fn().mockResolvedValue({})
     await saveDailyLog(deps({

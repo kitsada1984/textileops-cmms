@@ -3,7 +3,7 @@ import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssign
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
-import { combineDateTimeInput } from './workOrderEdit.js'
+import { combineDateTimeInput, buildCompletionDurationFields } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
@@ -106,8 +106,9 @@ function buildDailyLogSavePayload({
   if (isFreshCompletion(currentMeta, nextMeta, currentJob)) {
     const now = new Date()
     const endDate = dailyLogDate || format(now, 'yyyy-MM-dd')
-    const endTime = format(now, 'HH:mm:ss')
-    const effectiveEndIso = combineDateTimeInput(endDate, endTime) || nowIso
+    // Preserve an existing end time instead of replacing it with the save clock.
+    const endTime = currentJob.EndTime || format(now, 'HH:mm:ss')
+    const effectiveEndIso = currentJob.EndTimestamp || currentJob.DateEnd || combineDateTimeInput(endDate, endTime) || nowIso
     const existingInterruptions = getJobInterruptions(currentJob)
     const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, effectiveEndIso)
     const jobForDuration = closedInterruptions !== existingInterruptions
@@ -121,11 +122,8 @@ function buildDailyLogSavePayload({
       EndTimestamp: effectiveEndIso,
       DateEnd: effectiveEndIso,
       CompletedBy: currentJob.CompletedBy || user?.username || user?.full_name || 'ผู้บันทึกรายวัน',
-      ...(d ? {
-        Duration: d.netHoursDecimal,
-        WorkingHoursDecimal: d.netHoursDecimal,
-        WorkingDurationText: d.daysText || (typeof d.daysCount === 'number' ? `${d.daysCount} วัน` : d.netDurationText),
-      } : {}),
+      // Same full duration set as the complete/edit modals.
+      ...(d ? buildCompletionDurationFields(d) : {}),
     }
   }
   const logsJson = JSON.stringify(updatedLogs)
@@ -189,7 +187,9 @@ export async function saveDailyLog({
       const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
         currentJob: liveJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
       })
-      if (nextMeta.isCompleted && !currentMeta.isCompleted && !canUserCompleteJob(liveJob, user)) {
+      // Use the same predicate as the completion patch: a legacy COMPLETED row
+      // with no EndDate is also (re)stamped and needs the completion right.
+      if (isFreshCompletion(currentMeta, nextMeta, liveJob) && !canUserCompleteJob(liveJob, user)) {
         toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(liveJob, user))
         return
       }
