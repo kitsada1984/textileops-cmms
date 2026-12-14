@@ -150,6 +150,37 @@ describe('WorkOrdersReportModal Component', () => {
     expect(screen.getByText('MC-08')).toBeInTheDocument()
   })
 
+  it('BUG-029: adds a cancelled bucket so the printed categories reconcile with the total', () => {
+    const cancelledJob = {
+      id: 'wo-4',
+      Job_ID: 'JOB-20261024-001',
+      MC: 'MC-09',
+      KI: 'KI-9019',
+      JobType: 'REPAIR',
+      Status: 'CANCELLED',
+      Comment: 'ลูกค้ายกเลิกงาน',
+      Technicians: 'ช่างหนึ่ง',
+      StartDate: '2026-10-24',
+    }
+
+    render(
+      <WorkOrdersReportModal
+        open={true}
+        onClose={vi.fn()}
+        items={[...mockItems, cancelledJob]}
+        filterContext={{}}
+        kpiTargets={mockKpiTargets}
+      />
+    )
+
+    expect(screen.getByTestId('report-summary-cancelled')).toHaveTextContent('1')
+
+    fireEvent.click(screen.getByTitle('แชร์สรุปรายงานเข้า LINE'))
+    const preview = screen.getByDisplayValue(/ยกเลิก/)
+    expect(preview.value).toContain('งานทั้งหมด: 4 รายการ')
+    expect(preview.value).toContain('ยกเลิก: 1 รายการ')
+  })
+
   it('triggers window.print when clicking print button', () => {
     render(
       <WorkOrdersReportModal

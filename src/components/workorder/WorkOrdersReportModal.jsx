@@ -81,6 +81,7 @@ export default function WorkOrdersReportModal({
     let inProgress = 0
     let waiting = 0
     let completed = 0
+    let cancelled = 0
     let onTimeCount = 0
     let evaluatedSlaCount = 0
 
@@ -90,7 +91,9 @@ export default function WorkOrdersReportModal({
         completed++
       } else if (meta.value === 'IN_PROGRESS') {
         inProgress++
-      } else if (meta.value !== 'CANCELLED') {
+      } else if (meta.value === 'CANCELLED') {
+        cancelled++
+      } else {
         waiting++
       }
 
@@ -110,6 +113,7 @@ export default function WorkOrdersReportModal({
       inProgress,
       waiting,
       completed,
+      cancelled,
       onTimeCount,
       slaComplianceRate,
     }
@@ -353,6 +357,7 @@ export default function WorkOrdersReportModal({
 • ⏳ กำลังซ่อม: ${summary.inProgress} รายการ
 • 🕒 รอดำเนินการ: ${summary.waiting} รายการ
 • ✅ ปิดงานแล้ว: ${summary.completed} รายการ
+• 🔴 ยกเลิก: ${summary.cancelled} รายการ
 • 🎯 อัตราทำตาม SLA: ${summary.slaComplianceRate}%
 
 📝 รายการใบสั่งงาน:
@@ -652,7 +657,7 @@ ${origin}`
           </div>
 
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-4 text-center">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 mb-4 text-center">
             <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 print:bg-white print:border-slate-300">
               <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">รายการทั้งหมด</div>
               <div className="text-lg font-black text-slate-900 font-mono mt-0.5">{summary.total}</div>
@@ -675,6 +680,12 @@ ${origin}`
               <div className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">🟢 เสร็จสิ้น</div>
               <div className="text-lg font-black text-emerald-600 font-mono mt-0.5">{summary.completed}</div>
               <div className="text-[9px] text-emerald-700">ปิดงานเรียบร้อย</div>
+            </div>
+
+            <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/50 print:bg-white print:border-slate-300">
+              <div className="text-[10px] font-bold text-rose-700 uppercase tracking-wider">🔴 ยกเลิก</div>
+              <div className="text-lg font-black text-rose-600 font-mono mt-0.5" data-testid="report-summary-cancelled">{summary.cancelled}</div>
+              <div className="text-[9px] text-rose-700">ยกเลิกงาน</div>
             </div>
 
             <div className="p-2.5 rounded-xl border border-blue-200 bg-blue-50/50 print:bg-white print:border-slate-300 col-span-2 sm:col-span-1">
