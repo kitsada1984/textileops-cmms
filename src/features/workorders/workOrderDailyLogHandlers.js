@@ -193,6 +193,14 @@ export async function saveDailyLog({
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      // The row was deleted by another device: saving the snapshot would
+      // recreate it. Abort with the deleted-row message and close instead.
+      if (liveRead.missing) {
+        toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+        setDailyLogModalOpen(false)
+        setDailyLogJob(null)
+        return
+      }
       liveJob = liveRead.job
       liveVersion = liveRead.liveVersion
     }
@@ -236,6 +244,13 @@ export async function saveDailyLog({
         }
         // Another device won the race: re-read and merge once more.
         const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+        if (retryRead.missing) {
+          // The row was deleted while retrying: nothing left to save.
+          toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+          setDailyLogModalOpen(false)
+          setDailyLogJob(null)
+          return
+        }
         liveJob = retryRead.job
         liveVersion = retryRead.liveVersion
         if (!liveVersion) {
@@ -311,6 +326,15 @@ export async function confirmCancelJob({
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      // The row was deleted by another device: cancelling the snapshot would
+      // recreate it. Abort with the deleted-row message and close.
+      if (liveRead.missing) {
+        toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+        setCancelJobModalOpen(false)
+        setDailyLogModalOpen(false)
+        setDailyLogJob(null)
+        return
+      }
       currentJob = liveRead.job
       liveVersion = liveRead.liveVersion
     }
@@ -483,7 +507,7 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
 // Was `const handleDeleteDailyLog = async (logId) => {...}`.
 export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
-  saveJob, setDailyLogJob, toast, user, cylinders = [],
+  saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
 }) {
@@ -502,6 +526,14 @@ export async function deleteDailyLog({
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+      // The row was deleted by another device: there is nothing to update and
+      // a snapshot save would recreate it. Abort and close the stale modal.
+      if (liveRead.missing) {
+        toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+        setDailyLogModalOpen?.(false)
+        setDailyLogJob(null)
+        return
+      }
       liveJob = liveRead.job
       liveVersion = liveRead.liveVersion
     }
@@ -521,6 +553,13 @@ export async function deleteDailyLog({
         }
         // Another device won the race: re-read and merge once more.
         const retryRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
+        if (retryRead.missing) {
+          // The row was deleted while retrying: nothing left to update.
+          toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+          setDailyLogModalOpen?.(false)
+          setDailyLogJob(null)
+          return
+        }
         liveJob = retryRead.job
         liveVersion = retryRead.liveVersion
         if (!liveVersion) {

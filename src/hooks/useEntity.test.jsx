@@ -107,6 +107,43 @@ describe('useEntity optimistic save rollback', () => {
     expect(result.current.data[0]).toEqual(initialRows[0])
   })
 
+  it('keeps a row removed by a realtime delete out of the rollback', async () => {
+    const initialRows = [
+      { id: '1', name: 'Original Machine', status: 'RUNNING' },
+      { id: '2', name: 'Backup Machine', status: 'IDLE' },
+    ]
+    let rejectUpdate
+    const api = {
+      list: vi.fn().mockResolvedValue(initialRows),
+      update: vi.fn().mockImplementation(() => new Promise((_, reject) => { rejectUpdate = reject })),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(2))
+
+    let savePromise
+    act(() => {
+      savePromise = result.current.save({ id: '1', name: 'Tampered Machine', status: 'BREAKDOWN' })
+    })
+
+    // Another device deletes row 1 while this save is in flight.
+    api.list.mockResolvedValueOnce([initialRows[1]])
+    await act(async () => {
+      await result.current.load({ silent: true })
+    })
+    expect(result.current.data.map((r) => r.id)).toEqual(['2'])
+
+    await act(async () => {
+      rejectUpdate(Object.assign(new Error('missing'), { code: 'PGRST116' }))
+      await expect(savePromise).rejects.toThrow('missing')
+    })
+
+    // The delete won: the rollback must not resurrect the ghost row.
+    expect(result.current.data.map((r) => r.id)).toEqual(['2'])
+  })
+
   it('clears loading state when a silent reload overlaps an active visible load', async () => {
     let resolveVisibleLoad
     let resolveSilentLoad

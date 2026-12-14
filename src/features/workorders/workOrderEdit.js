@@ -20,6 +20,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
+import { isMissingRowError } from '../../utils/inventory'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
@@ -749,7 +750,10 @@ async function releaseTransferredSources({
       // Release from the live row and CAS against its version so a concurrent
       // edit is not silently replaced by the stale render snapshot. A failed
       // live read keeps the old snapshot/absolute path (liveVersion undefined).
-      const { job: liveSourceJob, liveVersion } = await readLiveSourceJobResult({ job: sourceJob, workOrderApi })
+      const { job: liveSourceJob, liveVersion, missing: sourceMissing } = await readLiveSourceJobResult({ job: sourceJob, workOrderApi })
+      // A source deleted by another device has no assignment left to release;
+      // writing the snapshot back would resurrect the deleted row.
+      if (sourceMissing) return
       const updatedSourceJob = buildSourceWorkOrderReleasePayload(liveSourceJob, pulledTechs, { nowIso, updatedBy })
       let savedSource
       try {
@@ -1236,7 +1240,13 @@ export async function saveEditJob({
     // is no API or the live read fails, keeping the old absolute-save path.
     // A conflict aborts without retrying; the catch below surfaces the Thai
     // conflict message and rolls back any released source transfers.
-    const { job: liveJob, liveVersion } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    const { job: liveJob, liveVersion, missing: liveMissing } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    // The row was deleted while the modal was open: saving the snapshot would
+    // recreate it. Go through the catch so already-released sources are rolled
+    // back and the user gets the deleted-row message instead of a raw error.
+    if (liveMissing) {
+      throw Object.assign(new Error('ใบสั่งงานนี้ถูกลบไปแล้ว'), { code: 'WORK_ORDER_DELETED' })
+    }
     // The payload is a full-row spread of the modal-open snapshot, so an
     // append-only collection (interruption log or daily log) written by another
     // device while the modal was open would be silently erased once the stale
@@ -1319,6 +1329,10 @@ export async function saveEditJob({
     setEditModalOpen(false)
     setEditJob(null)
   } catch (err) {
+    // A row deleted by another device (during or right after the live read)
+    // must show the deleted-row message and refresh/close, not the generic
+    // save error or a conflict prompt for a record that no longer exists.
+    const deletedRow = err?.code === 'WORK_ORDER_DELETED' || isMissingRowError(err)
     let failedRollbacks = []
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed.
@@ -1332,7 +1346,13 @@ export async function saveEditJob({
         onRepairChanged,
       })
     }
-    toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err.message)
+    if (deletedRow) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setEditModalOpen(false)
+      setEditJob(null)
+    } else {
+      toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err.message)
+    }
     if (failedRollbacks.length > 0) {
       toast.warning(
         'คืนช่างกลับงานต้นทางไม่สำเร็จ',

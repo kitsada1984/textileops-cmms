@@ -1195,3 +1195,37 @@ describe('BUG-005: a cancelled row reopened from the daily log drops its complet
     }
   })
 })
+
+// BUG-023: a row deleted by another device must abort the write instead of
+// saving the stale snapshot back (which would recreate the deleted row).
+describe('BUG-023: daily-log writes abort on a deleted work order', () => {
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('saveDailyLog warns, closes, and does not save the snapshot', async () => {
+    const d = deps({
+      dailyLogDetails: 'ทำงานต่อ',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      dailyLogDate: '2026-12-14',
+      dailyLogHours: '1',
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+      workOrderApi: { get: vi.fn().mockRejectedValue(missingRow()) },
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      expect.stringContaining('ถูกลบ')
+    )
+    expect(d.setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(d.setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+})

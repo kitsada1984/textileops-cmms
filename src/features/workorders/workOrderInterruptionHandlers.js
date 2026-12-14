@@ -203,6 +203,12 @@ export async function startInterruption({
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
     const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    // The row was deleted by another device: a snapshot save would recreate it.
+    if (liveRead.missing) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setInterruptionJob(null)
+      return
+    }
     sourceJob = liveRead.job
     const sourceVersion = liveRead.liveVersion
     if (isFinishedStatusValue(sourceJob.Status || sourceJob.status)) {
@@ -834,6 +840,12 @@ export async function stopInterruption({
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
     const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    // The row was deleted by another device: a snapshot save would recreate it.
+    if (liveRead.missing) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setInterruptionJob(null)
+      return
+    }
     sourceJob = liveRead.job
     const sourceVersion = liveRead.liveVersion
     const currentLogs = getJobInterruptions(sourceJob)
@@ -980,6 +992,14 @@ export async function stopInterruption({
           if (!compensated) {
             toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
           }
+        }
+        // The row was deleted after the target release: the compensation above
+        // put released technicians back on the target, and saving the snapshot
+        // would recreate the deleted row.
+        if (freshRead.missing) {
+          toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+          setInterruptionJob(null)
+          return
         }
         throw createWorkOrderConflictError()
       }
@@ -1170,6 +1190,12 @@ export async function addManualInterruption({
     // liveVersion stays undefined unless a live row was actually read, so a
     // missing API or failed read keeps the old absolute single-save path.
     let result = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    // The row was deleted by another device: a snapshot save would recreate it.
+    if (result.missing) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setInterruptionJob(null)
+      return
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const currentLogs = getJobInterruptions(result.job)
       const updatedLogs = [...currentLogs, newEntry]
@@ -1185,6 +1211,12 @@ export async function addManualInterruption({
         }
         // Another device won the race: re-read and merge once more.
         result = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+        if (result.missing) {
+          // The row was deleted while retrying: nothing left to update.
+          toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+          setInterruptionJob(null)
+          return
+        }
         if (!result.liveVersion) {
           // The re-read failed (or the row carries no version): retrying would
           // fall back to the snapshot absolute save and silently erase the
@@ -1242,7 +1274,14 @@ export async function deleteInterruption({
   try {
     // liveVersion stays undefined unless a live row was actually read, so a
     // missing API or failed read keeps the old absolute-save path.
-    const { job: sourceJob, liveVersion } = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    const { job: sourceJob, liveVersion, missing: sourceMissing } = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+    // The row was deleted by another device: deleting an entry from the
+    // snapshot would recreate it.
+    if (sourceMissing) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setInterruptionJob(null)
+      return
+    }
     const currentLogs = getJobInterruptions(sourceJob)
     const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
     if (!logToDelete) return

@@ -2330,3 +2330,84 @@ describe('BUG-005: reopening a cancelled row clears its completion output', () =
     expect(p.Duration).toBeUndefined()
   })
 })
+
+// BUG-023: saving an edit for a row another device deleted must abort with the
+// deleted-row message instead of writing the modal snapshot back (a ghost row)
+// or surfacing the raw missing-row error.
+describe('BUG-023: editing a deleted work order', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+  const baseHandlers = () => ({
+    setEditSubmitting: vi.fn(),
+    setEditModalOpen: vi.fn(),
+    setEditJob: vi.fn(),
+  })
+
+  it('aborts without saving and warns when the live read reports the row deleted', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const handlers = baseHandlers()
+    const saveJob = vi.fn()
+    const editJob = {
+      id: 'wo-deleted-edit',
+      Job_ID: 'JOB-DELETED-EDIT',
+      Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์',
+      Technicians: 'ช่างเอ',
+      _prevStatus: 'IN_PROGRESS',
+    }
+    const workOrderApi = { get: vi.fn().mockRejectedValue(missingRow()) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      expect.stringContaining('ถูกลบ')
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    // The stale modal is closed so the user works from the refreshed list.
+    expect(handlers.setEditModalOpen).toHaveBeenCalledWith(false)
+    expect(handlers.setEditJob).toHaveBeenCalledWith(null)
+    expect(handlers.setEditSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
+  it('treats a missing-row save failure as deleted instead of the generic error', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const handlers = baseHandlers()
+    const saveJob = vi.fn().mockRejectedValue(missingRow())
+    const editJob = {
+      id: 'wo-deleted-race',
+      Job_ID: 'JOB-DELETED-RACE',
+      Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์',
+      Technicians: 'ช่างเอ',
+      _prevStatus: 'IN_PROGRESS',
+    }
+    // The row existed at the live read and was deleted before the write landed.
+    const workOrderApi = {
+      get: vi.fn().mockResolvedValue({ ...editJob, updated_at: 'U1' }),
+    }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(toast.warning).toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      expect.stringContaining('ถูกลบ')
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(handlers.setEditModalOpen).toHaveBeenCalledWith(false)
+  })
+})

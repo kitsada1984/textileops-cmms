@@ -1003,6 +1003,13 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           // live read keeps liveVersion undefined → absolute write as before.
           const acceptFromLive = async () => {
             const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi: WorkOrderAPI })
+            // The row was deleted before this deep link could accept it: do not
+            // write the snapshot back (it would recreate the row).
+            if (liveRead.missing) {
+              toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+              routeAfterAccept(null)
+              return
+            }
             const targetJob = liveRead.job
             const logs = getJobInterruptions(targetJob)
             const logIdx = logs.findIndex((l) => String(l.id) === String(targetLogId))
@@ -1355,7 +1362,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Delete a Daily Log Entry (admin / correction)
   const handleDeleteDailyLog = async (logId) => {
     await deleteDailyLog({
-      dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, toast, user, cylinders,
+      dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,
     })

@@ -127,11 +127,13 @@ export default function useEntity(api) {
         const previousRow = previousSnapshot.find(matchesTarget)
         const current = dataRef.current
         if (previousRow) {
-          commitData(
-            current.some(matchesTarget)
-              ? current.map((r) => (matchesTarget(r) ? previousRow : r))
-              : [...current, previousRow]
-          )
+          // Restore only the optimistic row that is still in the live list. When
+          // the row vanished (another device deleted it while this save was in
+          // flight), re-adding `previousRow` would resurrect a ghost row: the
+          // delete won, so leave the live list alone.
+          if (current.some(matchesTarget)) {
+            commitData(current.map((r) => (matchesTarget(r) ? previousRow : r)))
+          }
         } else {
           commitData(current.filter((r) => !matchesTarget(r)))
         }

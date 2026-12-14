@@ -2,6 +2,7 @@
 // workOrderInterruptionHandlers.js and generalized (`interruptionJob` → `job`)
 // so daily-log saves and interruption logs all merge from the live row instead
 // of the render snapshot.
+import { isMissingRowError } from '../../utils/inventory'
 
 // Re-read the source work order right before writing so interruption logs,
 // status and technicians are computed from the live row instead of the
@@ -22,6 +23,10 @@ export async function readLiveSourceJobResult({ job, workOrderApi }) {
     if (!live) return { job, liveVersion: undefined }
     return { job: live, liveVersion: live?.updated_at }
   } catch (err) {
+    // A deleted row is not a transient read failure: report it so the caller
+    // aborts instead of writing the snapshot back (which would resurrect the
+    // row). Keep the snapshot fallback for transient errors only.
+    if (isMissingRowError(err)) return { job: null, liveVersion: undefined, missing: true }
     console.warn('[liveSource] Live source read failed; falling back to snapshot:', err)
     return { job, liveVersion: undefined }
   }

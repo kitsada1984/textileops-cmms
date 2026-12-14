@@ -2852,3 +2852,29 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
     expect(d.toast.success).not.toHaveBeenCalled()
   })
 })
+
+// BUG-023: a row deleted by another device must abort the interruption write
+// instead of saving the stale snapshot back (which would recreate the row).
+describe('BUG-023: interruption writes abort on a deleted work order', () => {
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('start: warns, clears the modal job, and does not save', async () => {
+    const d = deps({
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+      workOrderApi: { get: vi.fn().mockRejectedValue(missingRow()) },
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก' })
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      expect.stringContaining('ถูกลบ')
+    )
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(null)
+  })
+})
