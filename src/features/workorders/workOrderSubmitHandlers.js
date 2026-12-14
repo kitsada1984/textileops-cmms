@@ -10,7 +10,7 @@ import {
   isStoppedInterruptionLog,
   REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
-import { readLiveSourceJobResult } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
 import { shouldRejectEndBeforeStart, WORK_ORDER_END_START_TOLERANCE_MS } from '../../utils/safeDate.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
@@ -357,6 +357,20 @@ export async function startJob({
   }
 }
 
+// Post-live-read deleted row: a strict missing-row error is decisive; a CAS
+// RECORD_CONFLICT is only a deletion when a fresh probe confirms the row is gone.
+async function isDeletedWorkOrderSaveError(err, job, workOrderApi) {
+  if (err?.code === 'WORK_ORDER_DELETED' || isMissingWorkOrderRowError(err)) return true
+  if (err?.code !== 'RECORD_CONFLICT') return false
+  if (!workOrderApi || typeof workOrderApi.get !== 'function') return false
+  const probe = await readLiveSourceJobResult({ job, workOrderApi })
+  return Boolean(probe.missing)
+}
+
+function warnDeletedWorkOrder(toast) {
+  toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+}
+
 // BUG-016: double-clicking "ยืนยันจบงาน" ran two completions because the
 // `compSubmitting` guard flips only after the live-read await. The lock is
 // taken before the first await and released in `finally`.
@@ -409,6 +423,12 @@ async function completeJobUnlocked({
   // can be completed.
   if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCancelled) {
     toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    return
+  }
+  // BUG-068: another device already completed this row. Never overwrite its
+  // end time/duration/completedBy from a stale complete dialog.
+  if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCompleted) {
+    toast.warning('จบงานแล้ว', 'งานนี้ถูกจบโดยผู้ใช้อื่นแล้ว กรุณารีเฟรชข้อมูล')
     return
   }
   if (!canUserCompleteJob(latestCompJob, user)) {
@@ -502,7 +522,13 @@ async function completeJobUnlocked({
     setCompleteModalOpen(false)
     setCompJob(null)
   } catch (err) {
-    toast.error('ไม่สามารถบันทึกจบงานได้', err.message)
+    if (await isDeletedWorkOrderSaveError(err, latestCompJob, workOrderApi)) {
+      warnDeletedWorkOrder(toast)
+      setCompleteModalOpen(false)
+      setCompJob(null)
+    } else {
+      toast.error('ไม่สามารถบันทึกจบงานได้', err.message)
+    }
   } finally {
     setCompSubmitting(false)
   }
@@ -671,7 +697,11 @@ export async function quickStatusChange({
       console.warn('[WorkOrders] Failed to reverse sync quick status change to repair request:', e)
     })
   } catch (err) {
-    toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
+    if (await isDeletedWorkOrderSaveError(err, liveJob, workOrderApi)) {
+      warnDeletedWorkOrder(toast)
+    } else {
+      toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
+    }
   } finally {
     if (lockKey) inFlightQuickStatus.delete(lockKey)
   }

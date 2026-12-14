@@ -20,6 +20,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
@@ -455,8 +456,9 @@ export async function releaseSourceRepair({
 
   // Release from the live repair row so a concurrent completion/reassignment is
   // reflected in the remaining-tech merge, and CAS the release against the live
-  // `updated_at`. A failed live read keeps the snapshot + old absolute path
-  // (liveUpdatedAt stays undefined).
+  // `updated_at`. A transient live-read failure keeps the snapshot + old
+  // absolute path (liveUpdatedAt stays undefined); a deleted source repair is
+  // skipped as already gone instead of throwing and failing the whole edit.
   let liveRepair = sourceRepair
   let liveUpdatedAt
   if (repairRequestApi && typeof repairRequestApi.get === 'function') {
@@ -465,8 +467,17 @@ export async function releaseSourceRepair({
       if (live) {
         liveRepair = live
         liveUpdatedAt = live.updated_at
+      } else {
+        console.warn('[WorkOrders] Source repair no longer exists; skipping release:', targetId)
+        onReleaseSkipped?.({ source: sourceRepair, reason: 'NOT_FOUND' })
+        return null
       }
     } catch (err) {
+      if (isMissingRowErrorStrict(err)) {
+        console.warn('[WorkOrders] Source repair no longer exists; skipping release:', err)
+        onReleaseSkipped?.({ source: sourceRepair, reason: 'NOT_FOUND', error: err })
+        return null
+      }
       console.warn('[WorkOrders] Live repair read failed; falling back to snapshot:', err)
     }
   }
@@ -513,7 +524,8 @@ export async function releaseSourceRepair({
 
   let updatedRecord = null
   let updateError = null
-  if (typeof updateRepairFn === 'function') {
+  const hasUpdateRepairFn = typeof updateRepairFn === 'function'
+  if (hasUpdateRepairFn) {
     try {
       const res = liveUpdatedAt
         ? await updateRepairFn(targetId, patch, { expectedUpdatedAt: liveUpdatedAt })
@@ -534,7 +546,11 @@ export async function releaseSourceRepair({
     return null
   }
 
-  if (!updatedRecord && repairRequestApi && typeof repairRequestApi.update === 'function') {
+  // Never downgrade a failed CAS update into an unguarded absolute write; the
+  // absolute path exists only for callers that supplied no updater at all.
+  if (hasUpdateRepairFn && updateError) throw updateError
+
+  if (!updatedRecord && !hasUpdateRepairFn && repairRequestApi && typeof repairRequestApi.update === 'function') {
     updatedRecord = await repairRequestApi.update(targetId, patch)
     updateError = null
   } else if (!updatedRecord && updateError) {
@@ -800,20 +816,28 @@ async function releaseTransferredSources({
   await settleTransferReleases(
     repairTransfers.map(async (tr) => {
       const { sourceRepair, pulledTechs } = tr
-      const result = await releaseSourceRepair({
-        sourceRepair,
-        pulledTechs,
-        nowIso,
-        repairRequestApi,
-        workOrderApi,
-        onRepairChanged,
-        updateRepairFn,
-        syncRepairWoFn,
-        onReleaseSkipped: ({ source }) => skippedTransfers.push({
-          sourceType: 'REPAIR_REQUEST',
-          label: source.request_no || String(source.id ?? source._id ?? ''),
-        }),
-      })
+      let result
+      try {
+        result = await releaseSourceRepair({
+          sourceRepair,
+          pulledTechs,
+          nowIso,
+          repairRequestApi,
+          workOrderApi,
+          onRepairChanged,
+          updateRepairFn,
+          syncRepairWoFn,
+          onReleaseSkipped: ({ source }) => skippedTransfers.push({
+            sourceType: 'REPAIR_REQUEST',
+            label: source.request_no || String(source.id ?? source._id ?? ''),
+          }),
+        })
+      } catch (err) {
+        // Repair-source failures must not be mapped to the deleted-WO flow
+        // (BUG-078); tag them so saveEditJob keeps the form open.
+        if (err && typeof err === 'object') err.isRepairSourceError = true
+        throw err
+      }
       // `null` means the release lost the race and was skipped (not released);
       // a skipped release must not be rolled back afterwards.
       if (result === null) return
@@ -909,6 +933,33 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
   return merged
 }
 
+// Effective technician list after applying only the user's add/remove delta on
+// top of the live row. Also returns the technicians this save actually adds
+// (effective − live) and removes (live names the user unticked), so transfer
+// planning and the availability guard use the exact same assignment state.
+function resolveEditTechnicianDelta(snapshotJob, payloadJob, liveJob) {
+  const snapshotTechs = parseAssignedTechList(snapshotJob?.Technicians || snapshotJob?.Tech || '')
+  const payloadTechs = parseAssignedTechList(payloadJob?.Technicians || payloadJob?.Tech || '')
+  const liveTechs = (!liveJob || liveJob === snapshotJob)
+    ? snapshotTechs
+    : parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
+  let effectiveTechs = liveTechs
+  let removed = []
+  if (!haveSameTechnicians(payloadTechs, snapshotTechs)) {
+    removed = snapshotTechs.filter((name) => !payloadTechs.includes(name))
+    const added = payloadTechs.filter((name) => !snapshotTechs.includes(name))
+    effectiveTechs = liveTechs.filter((name) => !removed.includes(name))
+    for (const name of added) {
+      if (!effectiveTechs.includes(name)) effectiveTechs.push(name)
+    }
+  }
+  return {
+    effectiveTechs,
+    addedTechs: effectiveTechs.filter((name) => !liveTechs.includes(name)),
+    removedTechs: liveTechs.filter((name) => removed.includes(name)),
+  }
+}
+
 // The payload's technician list is a copy of the modal-open snapshot, so a
 // concurrent assignment made while the modal was open would be erased by an
 // otherwise-unrelated save (CAS passes at the fresh version).
@@ -917,19 +968,8 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
 //   keeping the names the user never saw.
 // Both legacy keys are kept in sync (`Technicians` + `Tech`).
 export function mergeLiveTechnicianList(merged, snapshotJob, liveJob) {
-  const snapshotTechs = parseAssignedTechList(snapshotJob?.Technicians || snapshotJob?.Tech || '')
-  const payloadTechs = parseAssignedTechList(merged.Technicians || merged.Tech || '')
-  const liveTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
-  let nextTechs = liveTechs
-  if (!haveSameTechnicians(payloadTechs, snapshotTechs)) {
-    const removed = snapshotTechs.filter((name) => !payloadTechs.includes(name))
-    const added = payloadTechs.filter((name) => !snapshotTechs.includes(name))
-    nextTechs = liveTechs.filter((name) => !removed.includes(name))
-    for (const name of added) {
-      if (!nextTechs.includes(name)) nextTechs.push(name)
-    }
-  }
-  const techStr = nextTechs.join(', ')
+  const { effectiveTechs } = resolveEditTechnicianDelta(snapshotJob, merged, liveJob)
+  const techStr = effectiveTechs.join(', ')
   merged.Technicians = techStr
   merged.Tech = techStr
 }
@@ -960,6 +1000,45 @@ function canonicalStatusOrUndefined(status) {
   return status !== undefined ? canonicalizeTimelineStatus(status) : undefined
 }
 
+// A deliberate status edit only counts when the user touched the dropdown AND
+// the canonical final status differs from the modal-open baseline. Selecting
+// another status then back to the baseline must not let the stale snapshot
+// overwrite a concurrent completion.
+function resolveStatusEdited(payload, snapshotJob) {
+  const hasStatusTouched = typeof snapshotJob?.statusTouched === 'boolean'
+  const prevStatus = snapshotJob?._prevStatus
+  if (hasStatusTouched) {
+    if (!snapshotJob.statusTouched) return false
+    return prevStatus === undefined ||
+      canonicalizeTimelineStatus(payload?.Status) !== canonicalizeTimelineStatus(prevStatus)
+  }
+  return prevStatus === undefined || payload?.Status !== prevStatus
+}
+
+// Preview of the status `mergeLiveStatusFields` will produce, shared by the
+// save path's transfer/guard/completion-closure decisions so they agree with
+// the final merged row.
+function resolveEffectiveEditStatus(payload, snapshotJob, liveJob, effectiveTechs = []) {
+  const hasLive = Boolean(liveJob) && liveJob !== snapshotJob
+  let status = payload?.Status
+  if (hasLive && !resolveStatusEdited(payload, snapshotJob)) {
+    const snapshotStatus = snapshotJob?._prevStatus || snapshotJob?.Status
+    const liveCanonicalStatus = canonicalStatusOrUndefined(liveJob.Status)
+    const snapshotCanonicalStatus = canonicalStatusOrUndefined(snapshotStatus)
+    const liveStatusChanged =
+      liveCanonicalStatus !== undefined && liveCanonicalStatus !== snapshotCanonicalStatus
+    if (liveStatusChanged) status = liveCanonicalStatus
+  }
+  if (
+    hasLive &&
+    canonicalizeTimelineStatus(status) === 'WAITING_TECH' &&
+    effectiveTechs.length > 0
+  ) {
+    status = resolveAutoWaitingStatus({ currentStatus: status, technicians: effectiveTechs })
+  }
+  return status
+}
+
 /**
  * Keeps a concurrent completion (or cancellation) made while the edit modal was
  * open from being reverted by a non-status edit. The payload is a full-row
@@ -988,9 +1067,7 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   // No live row was read: the payload already came from the only row we have.
   if (liveJob === snapshotJob) return payload
   const hasStatusTouched = typeof snapshotJob?.statusTouched === 'boolean'
-  const statusEdited = hasStatusTouched
-    ? snapshotJob.statusTouched
-    : (snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus)
+  const statusEdited = resolveStatusEdited(payload, snapshotJob)
 
   const merged = { ...payload }
   // Applied before the early return: a concurrent assignment must survive even
@@ -1095,15 +1172,51 @@ async function rollbackReleasedTransfers({
   saveJob,
   updateRepairFn,
   onRepairChanged,
+  cylinders = [],
+  repairRequests = [],
+  repairsLoaded = null,
+  repairRequestApi = null,
+  syncRepairWoFn = null,
+  workOrderApi = null,
 }) {
   const failedRollbacks = []
   for (const tr of releasedWoTransfers) {
     if (!tr?.liveSourceJob) continue
+    const restoredJob = tr.liveSourceJob
+    let rolledBack = false
     try {
-      await saveJob(tr.liveSourceJob, { expectedUpdatedAt: tr.releasedVersion })
+      await saveJob(restoredJob, { expectedUpdatedAt: tr.releasedVersion })
+      rolledBack = true
     } catch (rollbackErr) {
       console.warn('[WorkOrders] Rollback released source work order failed:', rollbackErr)
       failedRollbacks.push(rollbackSourceLabel(tr))
+    }
+    if (!rolledBack) continue
+    // The release fired PM/repair syncs; the restore must reverse them from the
+    // restored source row too, otherwise the linked record keeps the released
+    // technician/status.
+    if (String(restoredJob.JobType || '').toUpperCase() === 'PM') {
+      try {
+        syncPMWorkOrderToMonthlySchedule(restoredJob, cylinders).catch((e) => {
+          console.warn('[WorkOrders] Failed to sync rolled-back PM source work order to monthly schedule:', e)
+        })
+      } catch (e) {
+        console.warn('[WorkOrders] Failed to sync rolled-back PM source work order to monthly schedule:', e)
+      }
+    }
+    if (isRepairLinkedWorkOrder(restoredJob)) {
+      try {
+        syncWorkOrderToRepairRequest(restoredJob, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        }).catch((e) => {
+          console.warn('[WorkOrders] Failed to reverse sync rolled-back source work order to repair request:', e)
+        })
+      } catch (e) {
+        console.warn('[WorkOrders] Failed to reverse sync rolled-back source work order to repair request:', e)
+      }
     }
   }
   for (const tr of releasedRepairTransfers) {
@@ -1119,8 +1232,9 @@ async function rollbackReleasedTransfers({
       updated_at: new Date().toISOString(),
     }
     let rolledBack = false
+    let rollbackResult = null
     try {
-      await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
+      rollbackResult = await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
         skipNotification: true,
         expectedUpdatedAt: tr.releasedVersion,
       })
@@ -1139,6 +1253,20 @@ async function rollbackReleasedTransfers({
         onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
       } catch (notifyErr) {
         console.warn('[WorkOrders] Repair list notify after rollback failed:', notifyErr)
+      }
+    }
+    if (rolledBack && workOrderApi && typeof syncRepairWoFn === 'function') {
+      const restoredRecord = {
+        ...rollbackRepair,
+        ...(rollbackResult?.data || {}),
+        ...origPatch,
+      }
+      try {
+        syncRepairWoFn(restoredRecord, { workOrderApi, createIfMissing: false }).catch((e) => {
+          console.warn('[WorkOrders] Failed to sync rolled-back source repair to work order:', e)
+        })
+      } catch (e) {
+        console.warn('[WorkOrders] Failed to sync rolled-back source repair to work order:', e)
       }
     }
   }
@@ -1229,7 +1357,7 @@ export async function saveEditJob({
     // and clears its completion output (BUG-043).
     const parkedCompletedSnapshot =
       getWorkOrderStatusMeta(editJob._prevStatus || editJob.Status).isCompleted &&
-      editJob.statusTouched !== true
+      !resolveStatusEdited(payload, editJob)
     if (
       isCompleted &&
       getWorkOrderStatusMeta(liveJob?.Status || liveJob?.status).isCancelled &&
@@ -1239,23 +1367,31 @@ export async function saveEditJob({
       return
     }
 
+    // BUG-066/070: derive the effective technician delta and final status once
+    // so transfers, the availability guard and completion closure all use the
+    // same assignment/status the merged save will actually write.
+    const { effectiveTechs, addedTechs } = resolveEditTechnicianDelta(editJob, payload, liveJob)
+    const finalStatus = resolveEffectiveEditStatus(payload, editJob, liveJob, effectiveTechs)
+    const finalIsCompleted = getWorkOrderStatusMeta(finalStatus).isCompleted
+    const finalIsActive = canonicalizeTimelineStatus(finalStatus) === 'IN_PROGRESS'
+    const guardTechs = finalIsActive && effectiveTechs.length > 0 ? effectiveTechs : addedTechs
+
     const isCancelled = payload.Status === 'CANCELLED' || payload.Status === 'ยกเลิก'
     const shouldTransferBusyTechs = !isCompleted && !isCancelled && payload.Status !== 'WAITING_TECH'
     const { workOrderTransfers, repairTransfers } = shouldTransferBusyTechs
       ? planEditTechnicianTransfers({
           editJob,
-          nextTechs: editTechs,
+          nextTechs: addedTechs,
           techAvailabilityMap,
           allJobs,
           repairRequests,
         })
       : { workOrderTransfers: [], repairTransfers: [] }
 
-    // BUG-044: re-check newly added technicians against the fresh availability
-    // map (exclude the current WO/linked RR). A failed/unknown repair list or a
+    // BUG-044/070: re-check technicians against the fresh availability map
+    // (exclude the current WO/linked RR). A failed/unknown repair list or a
     // busy tech that this save is not transferring blocks the edit.
-    const guardAddedTechs = resolveNewlyAddedTechs(liveJob, editTechs)
-    if (guardAddedTechs.length > 0) {
+    if (guardTechs.length > 0) {
       const liveJobId = liveJob?.id || liveJob?.WO_ID || liveJob?.wo_id || liveJob?.Job_ID || liveJob?.['Job ID'] || null
       const linkedRepair = (Array.isArray(repairRequests) ? repairRequests : []).find((r) =>
         r && isWorkOrderLinkedToRepair(liveJob, { reqNo: r.request_no, reqId: r.id ?? r._id })
@@ -1275,7 +1411,7 @@ export async function saveEditJob({
         ...repairTransfers.map((tr) => tr.sourceRepair?.id ?? tr.sourceRepair?._id ?? tr.sourceRepair?.request_no),
       ]
       const availabilityWarning = resolveTechnicianAvailabilityWarning({
-        techNames: guardAddedTechs,
+        techNames: guardTechs,
         availability: freshAvailability,
         repairsLoaded,
         repairsError,
@@ -1319,10 +1455,16 @@ export async function saveEditJob({
     // deliberate interruption closing is preserved because a changed collection
     // is never overridden.
     payload = mergeLiveAppendOnlyCollections(payload, editJob, liveJob)
+    // BUG-067: a stale COMPLETED snapshot must not close/recompute the live
+    // interruptions when the final merged row is no longer COMPLETED (a
+    // concurrent reopen may have started a new active interruption).
+    if (isCompleted && !finalIsCompleted && liveJob && liveJob.Interruption_Logs !== undefined) {
+      payload = { ...payload, Interruption_Logs: liveJob.Interruption_Logs }
+    }
     // Completing from the edit modal must close interruptions over the *live*
     // log list (which may have gained a concurrently-added entry since the
     // modal opened), not the stale snapshot captured above.
-    if (isCompleted) {
+    if (isCompleted && finalIsCompleted) {
       const snapshotLogs = getJobInterruptions(editJob)
       const liveLogs = getJobInterruptions(liveJob)
       const liveClosed = closeActiveInterruptionsAt(
@@ -1395,7 +1537,9 @@ export async function saveEditJob({
     // A row deleted by another device (during or right after the live read)
     // must show the deleted-row message and refresh/close, not the generic
     // save error or a conflict prompt for a record that no longer exists.
-    const deletedRow = err?.code === 'WORK_ORDER_DELETED' || isMissingWorkOrderRowError(err)
+    // Repair-source errors are not WO missing-row errors (BUG-078).
+    const deletedRow = err?.code === 'WORK_ORDER_DELETED' ||
+      (!err?.isRepairSourceError && isMissingWorkOrderRowError(err))
     let failedRollbacks = []
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed.
@@ -1407,6 +1551,12 @@ export async function saveEditJob({
         saveJob,
         updateRepairFn,
         onRepairChanged,
+        cylinders,
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        syncRepairWoFn,
+        workOrderApi,
       })
     }
     if (deletedRow) {

@@ -236,7 +236,10 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                     if (typeof onEditStatusChange === 'function') {
                       onEditStatusChange(nextStatusVal)
                     } else {
-                      setEditJob({ ...editJob, Status: nextStatusVal, statusTouched: true })
+                      const baseline = editJob._prevStatus ?? editJob.Status
+                      const statusTouched =
+                        getWorkOrderStatusMeta(nextStatusVal).value !== getWorkOrderStatusMeta(baseline).value
+                      setEditJob({ ...editJob, Status: nextStatusVal, statusTouched })
                     }
                   }}
                   className="select font-semibold"
