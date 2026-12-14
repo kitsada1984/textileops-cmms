@@ -124,12 +124,20 @@ export function WorkOrdersInterruptionModal({
     return parseJobTechnicians(liveJob)
   }, [liveJob])
 
-  // Initialize selectedTechs only on modal open / job switch
+  // Initialize selectedTechs only on modal open / job switch. Live technician
+  // updates (realtime) must not wipe the supervisor's ticks while the modal is
+  // open (BUG-032), so the seed is keyed by the opened job, not the live list.
+  const seededInterruptionJobRef = useRef(null)
   useEffect(() => {
-    if (interruptionModalOpen && liveJob) {
-      setSelectedTechs(parseJobTechnicians(liveJob))
+    if (!interruptionModalOpen || !liveJob) {
+      seededInterruptionJobRef.current = null
+      return
     }
-  }, [interruptionModalOpen, liveJob?.id, liveJob?.Job_ID, liveJob?.Technicians, liveJob?.Tech])
+    const jobKey = String(liveJob.id || liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID || '')
+    if (seededInterruptionJobRef.current === jobKey) return
+    seededInterruptionJobRef.current = jobKey
+    setSelectedTechs(parseJobTechnicians(liveJob))
+  }, [interruptionModalOpen, liveJob])
 
   // Evaluate whether no technicians remain working at the machine
   const noTechRemaining = useMemo(() => {
@@ -619,6 +627,17 @@ export function WorkOrdersInterruptionModal({
                         (targetReqId && (String(r.id) === String(targetReqId) || String(r.request_no) === String(targetReqId))) ||
                         (!targetReqId && targetMc && String(r.machine_mc || r.MC || '').trim().toUpperCase() === String(targetMc).trim().toUpperCase() && String(r.status || '').toUpperCase() !== 'COMPLETED')
                       )
+                      // BUG-007: only the log's own explicit target_req_id may be
+                      // approved. A machine-matched repair request stays
+                      // display-only — the routing module's rule is authoritative.
+                      const explicitTargetReqId = String(item.target_req_id || '').trim()
+                      const approveReq =
+                        explicitTargetReqId &&
+                        linkedReq &&
+                        (String(linkedReq.id ?? '') === explicitTargetReqId ||
+                          String(linkedReq.request_no ?? '') === explicitTargetReqId)
+                          ? linkedReq
+                          : null
 
                       return (
                         <div key={item.id || idx} className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
@@ -657,16 +676,16 @@ export function WorkOrdersInterruptionModal({
                                   <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
                                     ⚠️ รออนุมัติงานซ่อม
                                   </span>
-                                  {canApproveRepair && (
+                                  {approveReq && canApproveRepair && (
                                     <button
                                       type="button"
-                                      onClick={() => handleManualApprove(linkedReq, itemTechs)}
-                                      disabled={approvingId === (linkedReq.id || linkedReq.request_no)}
+                                      onClick={() => handleManualApprove(approveReq, itemTechs)}
+                                      disabled={approvingId === (approveReq.id || approveReq.request_no)}
                                       className="px-2 py-0.5 rounded text-[9.5px] font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1 shadow-xs"
                                       title="กดอนุมัติงานแทรกนี้ทันที"
                                     >
                                       <Check size={10} />
-                                      <span>{approvingId === (linkedReq.id || linkedReq.request_no) ? 'กำลังอนุมัติ...' : '⚡ กดอนุมัติงานแทรกทันที'}</span>
+                                      <span>{approvingId === (approveReq.id || approveReq.request_no) ? 'กำลังอนุมัติ...' : '⚡ กดอนุมัติงานแทรกทันที'}</span>
                                     </button>
                                   )}
                                 </div>

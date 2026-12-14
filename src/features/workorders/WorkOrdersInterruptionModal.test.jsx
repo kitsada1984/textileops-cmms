@@ -1,6 +1,16 @@
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { WorkOrdersInterruptionModal } from './WorkOrdersInterruptionModal'
+import * as repairLifecycle from '../../modules/repair/repairLifecycle'
+
+vi.mock('../../modules/repair/repairLifecycle', async (importOriginal) => {
+  const mod = await importOriginal()
+  return {
+    ...mod,
+    approveRepairRequest: vi.fn(mod.approveRepairRequest),
+    syncRepairWorkOrderRecord: vi.fn(mod.syncRepairWorkOrderRecord),
+  }
+})
 
 // Characterization: lock the interruption modal exactly as WorkOrders rendered it.
 const interruptionJob = {
@@ -35,8 +45,11 @@ function renderModal(over = {}) {
     onOpenCreateWorkOrder: vi.fn(),
     ...over,
   }
-  render(<WorkOrdersInterruptionModal {...handlers} />)
-  return handlers
+  const view = render(<WorkOrdersInterruptionModal {...handlers} />)
+  return {
+    ...handlers,
+    rerender: (nextOver = {}) => view.rerender(<WorkOrdersInterruptionModal {...handlers} {...nextOver} />),
+  }
 }
 
 describe('WorkOrdersInterruptionModal characterization & technician pulling', () => {
@@ -296,5 +309,83 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     await waitFor(() => {
       expect(h2.onOpenCreateWorkOrder).toHaveBeenCalledWith(expect.objectContaining({ mc: 'MC-66' }))
     })
+  })
+
+  // BUG-007: the approve action may only target the log's own explicit
+  // `target_req_id`; a machine match is display-only (routing-module rule).
+  it('does not offer approve for a machine-matched PENDING repair without target_req_id', () => {
+    renderModal({
+      getJobInterruptions: () => [
+        {
+          id: 'INT-MACHINE-MATCH',
+          task_name: 'ไปช่วยเครื่อง MC-01',
+          technicians: ['ช่างสมชาย'],
+          start_time: new Date(Date.now() - 10 * 60000).toISOString(),
+          end_time: new Date(Date.now() - 5 * 60000).toISOString(),
+          is_active: false,
+        },
+      ],
+      repairRequests: [{ id: 'rr-1', request_no: 'RR-1', machine_mc: 'MC-01', status: 'PENDING' }],
+    })
+
+    expect(screen.getByText('⚠️ รออนุมัติงานซ่อม')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /กดอนุมัติงานแทรกทันที/i })).toBeNull()
+  })
+
+  it('approves the repair request named by an explicit target_req_id', async () => {
+    vi.mocked(repairLifecycle.approveRepairRequest).mockClear()
+    vi.mocked(repairLifecycle.approveRepairRequest).mockResolvedValueOnce({
+      data: { id: 'rr-2', request_no: 'RR-2', machine_mc: 'MC-99', status: 'APPROVED', technician_name: 'ช่างสมชาย' },
+    })
+    vi.mocked(repairLifecycle.syncRepairWorkOrderRecord).mockResolvedValueOnce({ action: 'none' })
+
+    renderModal({
+      getJobInterruptions: () => [
+        {
+          id: 'INT-EXPLICIT-REQ',
+          task_name: 'ซ่อม RR-2',
+          technicians: ['ช่างสมชาย'],
+          target_req_id: 'rr-2',
+          start_time: new Date(Date.now() - 10 * 60000).toISOString(),
+          end_time: new Date(Date.now() - 5 * 60000).toISOString(),
+          is_active: false,
+        },
+      ],
+      repairRequests: [{ id: 'rr-2', request_no: 'RR-2', machine_mc: 'MC-99', status: 'PENDING' }],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /กดอนุมัติงานแทรกทันที/i }))
+
+    await waitFor(() => {
+      expect(repairLifecycle.approveRepairRequest).toHaveBeenCalledWith(
+        'rr-2',
+        expect.objectContaining({ status: 'APPROVED', technician_name: 'ช่างสมชาย' }),
+        { expectedStatus: 'PENDING' }
+      )
+    })
+  })
+
+  // BUG-032: a realtime technician-list update must not wipe the supervisor's
+  // unsaved ticks while the modal is open.
+  it('keeps the user technician selection when the live technician list changes while open', () => {
+    const h = renderModal()
+
+    // Deselect one assigned technician (the user's unsaved choice).
+    fireEvent.click(screen.getByText('ช่างวิชัย'))
+
+    h.rerender({
+      interruptionJob: {
+        ...interruptionJob,
+        Technicians: 'ช่างสมชาย, ช่างวิชัย, ช่างทดสอบ',
+        updated_at: '2026-12-14T00:00:00.000Z',
+      },
+    })
+
+    fireEvent.click(screen.getByText('⏸️ เริ่มจับเวลางานแทรกทันที (Auto Timestamp)'))
+
+    expect(h.handleStartInterruption).toHaveBeenCalledWith(
+      'ไปขึ้นด้าย',
+      expect.objectContaining({ selectedTechs: ['ช่างสมชาย'] })
+    )
   })
 })

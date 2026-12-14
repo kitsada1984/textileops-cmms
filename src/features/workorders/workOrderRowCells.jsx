@@ -200,8 +200,8 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
   return (
                         <td className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            {/* Interruption / Lost Time Button */}
-                            {!isDeleted && !isCancelled && canEdit && (
+                            {/* Interruption / Lost Time Button (hidden on completed rows, matching the card) */}
+                            {!isDeleted && !isCancelled && !isCompleted && canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openInterruptionModal(job)}

@@ -224,6 +224,36 @@ describe('workOrderRowCells characterization', () => {
     expect(screen.queryByTitle('ลบใบสั่งงาน')).toBeNull()
   })
 
+  // BUG-008: the table row must hide the interruption action on completed rows
+  // exactly like the card does, so no back-dated interruption can be recorded.
+  it('hides the interruption action on completed rows', () => {
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <WorkOrderRowActions
+              job={{ ...job, Status: 'COMPLETED' }}
+              sla={{ activeInterruption: null, lostHoursDecimal: 0 }}
+              isCompleted
+              canEdit
+              canDelete
+              dailyLogs={[]}
+              openInterruptionModal={vi.fn()}
+              openCompleteModal={vi.fn()}
+              openDailyLogModal={vi.fn()}
+              openPrintModal={vi.fn()}
+              openEditModal={vi.fn()}
+              handleDeleteJob={vi.fn()}
+            />
+          </tr>
+        </tbody>
+      </table>
+    )
+
+    expect(screen.queryByTitle('บันทึกงานแทรก / เวลาที่สูญเสียไป')).toBeNull()
+    expect(screen.queryByTitle(/กำลังทำงานแทรก/)).toBeNull()
+  })
+
   it('formatWorkOrderDurationDays counts < 24h as 0 วัน and >= 24h as 1 วัน', () => {
     // 1. Saved WorkingDurationText in days
     expect(formatWorkOrderDurationDays({ WorkingDurationText: '0 วัน' }, {}, true)).toBe('0 วัน')

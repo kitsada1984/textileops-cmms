@@ -1252,7 +1252,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Start New Job
   const handleStartJob = async (e) => {
-    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink, workOrderApi: WorkOrderAPI, repairRequests, repairsLoaded, repairsError })
+    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink, workOrderApi: WorkOrderAPI, removeJob, repairRequests, repairsLoaded, repairsError })
   }
 
   // Open Complete Modal

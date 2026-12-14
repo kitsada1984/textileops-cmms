@@ -36,17 +36,18 @@ function isDuplicateWorkOrderIdError(err) {
 // and concurrent status/technician edits are never overwritten; the save is
 // CAS-guarded with the live row's version so a concurrent write made between
 // the read and the save aborts with a conflict instead of being replaced.
+// Returns `{ ok }` so the caller can roll back the just-created work order when
+// the link did not land (approved G4 / BUG-013).
 async function linkInterruptionTargetJob({
   pendingInterruptionLink,
   targetJobId,
   allJobs = [],
   workOrderApi = null,
   saveJob,
-  toast,
 }) {
   const sourceRef = pendingInterruptionLink?.pulledFromJobId
   const logId = pendingInterruptionLink?.interruptionLogId
-  if (!sourceRef || !logId) return
+  if (!sourceRef || !logId) return { ok: true }
 
   const snapshot = (Array.isArray(allJobs) ? allJobs : []).find(
     (j) =>
@@ -66,10 +67,14 @@ async function linkInterruptionTargetJob({
       console.warn('[startJob] Live interruption source read failed; using snapshot:', err)
     }
   }
-  if (!sourceJob) return
+  if (!sourceJob) {
+    return { ok: false, error: new Error('ไม่พบใบสั่งงานต้นทางของงานแทรก') }
+  }
 
   const sourceLogs = getJobInterruptions(sourceJob)
-  if (!sourceLogs.some((entry) => entry && entry.id === logId)) return
+  if (!sourceLogs.some((entry) => entry && entry.id === logId)) {
+    return { ok: false, error: new Error('ไม่พบรายการงานแทรกต้นทาง') }
+  }
   const linkedLogs = sourceLogs.map((entry) =>
     entry && entry.id === logId ? { ...entry, target_job_id: targetJobId } : entry
   )
@@ -79,8 +84,9 @@ async function linkInterruptionTargetJob({
       { ...sourceJob, Interruption_Logs: linkedLogs },
       { expectedUpdatedAt: sourceJob.updated_at },
     )
+    return { ok: true }
   } catch (err) {
-    toast.error('เชื่อมโยงงานแทรกไม่สำเร็จ', err.message)
+    return { ok: false, error: err }
   }
 }
 
@@ -93,6 +99,7 @@ export async function startJob({
   isWaitingTech = false, setIsWaitingTech = null,
   pendingInterruptionLink = null, setPendingInterruptionLink = null,
   workOrderApi = null,
+  removeJob = null,
   repairRequests = [], repairsLoaded = null, repairsError = null,
 }) {
   e?.preventDefault()
@@ -190,8 +197,9 @@ export async function startJob({
       Priority: 'MEDIUM',
     }
 
+    let createdJob = null
     try {
-      await saveJob(payload)
+      createdJob = await saveJob(payload)
     } catch (err) {
       // Two clients can derive the same sequence from their own list, so the
       // unique `workorders.WO_ID` index rejects the loser. Retry once from a
@@ -201,7 +209,7 @@ export async function startJob({
       jobId = generateJobId(Array.isArray(freshJobs) ? freshJobs : [])
       payload = { ...payload, Job_ID: jobId, WO_ID: jobId }
       try {
-        await saveJob(payload)
+        createdJob = await saveJob(payload)
       } catch (retryErr) {
         if (isDuplicateWorkOrderIdError(retryErr)) {
           toast.error('เปิดใบสั่งงานไม่สำเร็จ', 'รหัสงาน (Job ID) ซ้ำกับผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
@@ -211,14 +219,43 @@ export async function startJob({
       }
     }
     if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
-      await linkInterruptionTargetJob({
+      const linkResult = await linkInterruptionTargetJob({
         pendingInterruptionLink,
         targetJobId: jobId,
         allJobs,
         workOrderApi,
         saveJob,
-        toast,
       })
+      if (!linkResult?.ok) {
+        // Approved G4 (BUG-013): never leave an unlinked interruption work
+        // order behind. Delete the row just created and keep the source log
+        // active so the user can retry the whole flow. The pending link is
+        // cleared only after the rollback succeeded.
+        const createdId = createdJob?.id ?? createdJob?._id
+        const linkError = linkResult?.error?.message || ''
+        if (!createdId || typeof removeJob !== 'function') {
+          toast.error(
+            'เชื่อมโยงงานแทรกไม่สำเร็จ',
+            `ไม่สามารถยกเลิกใบสั่งงาน ${jobId} ได้ กรุณาลบใบสั่งงานนี้ด้วยตนเองแล้วเริ่มงานแทรกใหม่${linkError ? ` (${linkError})` : ''}`
+          )
+          return
+        }
+        try {
+          await removeJob(createdId)
+        } catch (rollbackErr) {
+          console.warn('[startJob] Rollback of the interruption work order failed:', rollbackErr)
+          toast.error(
+            'เชื่อมโยงงานแทรกไม่สำเร็จ',
+            `ไม่สามารถลบใบสั่งงาน ${jobId} ได้ กรุณาลบด้วยตนเองแล้วเริ่มงานแทรกใหม่${linkError ? ` (${linkError})` : ''}`
+          )
+          return
+        }
+        toast.error(
+          'เชื่อมโยงงานแทรกไม่สำเร็จ',
+          `ยกเลิกใบสั่งงาน ${jobId} แล้ว กรุณาเริ่มงานแทรกอีกครั้ง${linkError ? ` (${linkError})` : ''}`
+        )
+        return
+      }
       setPendingInterruptionLink?.(null)
     }
     toast.success('เปิดใบสั่งงานสำเร็จ', `${jobId} (${mc} - ${ki})`)

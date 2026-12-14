@@ -1,4 +1,4 @@
-import { getJobInterruptions, isStoppedInterruptionLog } from './workOrderInterruptions.js'
+import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartValue } from './workOrderInterruptions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
@@ -468,13 +468,31 @@ export async function startInterruption({
       }
     }
     if (sourceSaved) {
+      // BUG-010: the UI state restore does not belong inside the rollback try.
+      // When the rollback fails the active log may still be live on the server,
+      // so restoring the pre-start snapshot would hide a running interruption
+      // and a retry could append a second active log. Re-read and adopt the
+      // live row instead, and say so.
+      let sourceRolledBack = false
       try {
         // Roll the source back through the version our own save produced, so
         // an edit made after it cannot be clobbered by this compensation.
         await saveJob(sourceJob, { expectedUpdatedAt: savedSource?.updated_at })
-        setInterruptionJob(sourceJob)
+        sourceRolledBack = true
       } catch (rollbackErr) {
         console.warn('[startInterruption] Rollback source job failed:', rollbackErr)
+      }
+      if (sourceRolledBack) {
+        setInterruptionJob(sourceJob)
+      } else {
+        const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+        // The reader falls back to the caller's snapshot when the read fails;
+        // adopting that would hide the possibly-live log again. Keep the
+        // running state in that case and let the warning do the talking.
+        if (liveRead?.job && liveRead.job !== interruptionJob) {
+          setInterruptionJob(liveRead.job)
+        }
+        toast.warning('ตรวจสอบสถานะงานแทรก', 'งานแทรกอาจเริ่มไปแล้ว กรุณาตรวจสอบ')
       }
     }
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
@@ -585,11 +603,37 @@ async function releaseInterruptionTargets({
         (String(r.id ?? '').trim().toUpperCase() === targetKey ||
           String(r.request_no || '').trim().toUpperCase() === targetKey)
     )
-    const matchedReq = await readLiveRepairRequest({
+    let matchedReq = await readLiveRepairRequest({
       repairRequest: snapshotReq,
       repairRequestApi,
     }) || snapshotReq
+    // BUG-011: the page list (or a failed list()) may not carry the recorded
+    // target. Resolve `target_req_id` by id before declaring the release done;
+    // an unresolved target means the technician may still be on it, so the
+    // caller must warn instead of claiming a successful stop.
+    if (!matchedReq) {
+      const readById =
+        typeof repairRequestApi?.getById === 'function'
+          ? (id) => repairRequestApi.getById(id)
+          : typeof repairRequestApi?.get === 'function'
+            ? (id) => repairRequestApi.get(id)
+            : null
+      if (readById) {
+        try {
+          matchedReq = (await readById(targetReqId)) || null
+        } catch (err) {
+          console.warn('[releaseInterruptionTargets] Target repair request read by id failed:', err)
+        }
+      }
+    }
     const reqStatus = String(matchedReq?.status || '').trim().toUpperCase()
+    if (!matchedReq) {
+      repairSkipped = true
+      if (reason !== 'RECORD_CONFLICT') {
+        reason = reason || 'TARGET_NOT_FOUND'
+      }
+      console.warn('[releaseInterruptionTargets] Target repair request not found:', targetReqId)
+    }
     if (matchedReq && isOpenRepairStatus(reqStatus)) {
       const reqTechs = parseAssignedTechList(matchedReq.technician_name || '')
       const remainingReqTechs = deductTechnicians(reqTechs, pulledList)
@@ -868,12 +912,33 @@ export async function stopInterruption({
     // fresh row before compensating; otherwise it aborts instead of silently
     // overwriting the concurrent winner.
     const releasedForThisStop = releaseResult.released && releaseResult.targetReleasedVersion !== undefined
+    // BUG-003: any source-save failure after a successful target release must
+    // put the pulled technicians back on the target, or they end up on neither
+    // record. Mirrors the conflict branches' compensation and names the
+    // affected technicians when the compensation itself fails.
+    const compensateAfterFailedSourceSave = async () => {
+      const compensated = await compensateTargetRelease({
+        targetSnapshot: releaseResult.targetSnapshot,
+        targetReleasedVersion: releaseResult.targetReleasedVersion,
+        saveJob,
+      })
+      if (!compensated) {
+        const techNotice = pulledList.length > 0 ? pulledList.join(', ') : 'ช่าง'
+        toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', `${techNotice} อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง`)
+      }
+      return compensated
+    }
     let sourceSaveSucceeded = false
     try {
       savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
       sourceSaveSucceeded = true
     } catch (err) {
-      if (err?.code !== 'RECORD_CONFLICT') throw err
+      if (err?.code !== 'RECORD_CONFLICT') {
+        if (releasedForThisStop && !releaseResult.skipped) {
+          await compensateAfterFailedSourceSave()
+        }
+        throw err
+      }
       if (!releasedForThisStop) throw createWorkOrderConflictError()
       // The target was released but the source save conflicted: re-read the
       // source and retry once, rebuilding the payload from the fresh logs.
@@ -947,7 +1012,14 @@ export async function stopInterruption({
         sourceSaveSucceeded = true
         updatedJob = freshBuilt.updatedJob
       } catch (retryErr) {
-        if (retryErr?.code !== 'RECORD_CONFLICT') throw retryErr
+        if (retryErr?.code !== 'RECORD_CONFLICT') {
+          // A plain failure on the retried source save still leaves the target
+          // released; compensate before surfacing the error (BUG-003).
+          if (releasedForThisStop && !releaseResult.skipped) {
+            await compensateAfterFailedSourceSave()
+          }
+          throw retryErr
+        }
         // Still conflicting: compensate the already-released target by putting
         // the pulled technicians back, then abort with the Thai conflict message.
         // A partially released target (skipped) must not be compensated — the
@@ -1027,12 +1099,30 @@ export async function addManualInterruption({
   workOrderApi = null,
 }) {
   if (!interruptionJob || !canEdit) return
+  // BUG-008: a finished row must never accept a back-dated interruption (the
+  // row/card action is hidden too; this is the defense-in-depth guard).
+  if (isFinishedStatusValue(interruptionJob.Status || interruptionJob.status)) {
+    return toast.warning('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+  }
   const lockKey = getInterruptionLockKey(interruptionJob)
   if (inFlightInterruptionOps.has(lockKey)) return
   const name = interruptionTaskName.trim()
   const mins = parseInt(interruptionManualMins, 10)
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
   if (!mins || mins <= 0) return toast.warning('กรุณาระบุจำนวนนาทีที่สูญเสียไป', 'เช่น 30 นาที')
+  // BUG-017: lost minutes can never exceed the job's elapsed time. Clamp is
+  // skipped only when the row has no usable start value (legacy rows).
+  const startValue = resolveWorkOrderStartValue(interruptionJob)
+  const startMs = startValue ? new Date(startValue).getTime() : NaN
+  if (Number.isFinite(startMs)) {
+    const elapsedMinutes = Math.max(0, Math.floor((Date.now() - startMs) / 60000))
+    if (mins > elapsedMinutes) {
+      return toast.warning(
+        'จำนวนนาทีมากกว่าเวลาทำงานของใบสั่งงาน',
+        `ระบุได้ไม่เกิน ${elapsedMinutes} นาที (เวลาทำงานจริงของใบสั่งงานนี้)`
+      )
+    }
+  }
   inFlightInterruptionOps.add(lockKey)
 
   const duration_hours = Math.round((mins / 60) * 100) / 100

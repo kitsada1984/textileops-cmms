@@ -2555,3 +2555,212 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.toast.warning).not.toHaveBeenCalledWith('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', expect.any(String))
   })
 })
+
+describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', () => {
+  it('BUG-003: compensates a released target when the source save fails with a plain error', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // target release
+      .mockRejectedValueOnce(new Error('network down'))       // source save (plain)
+      .mockResolvedValueOnce({})                              // compensation
+    const workOrderApi = { get: vi.fn(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+  })
+
+  it('BUG-003: warns with the affected technicians when the compensation itself fails', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' })
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(new Error('compensation rejected'))
+    const workOrderApi = { get: vi.fn(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
+      'ช่างA อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
+    )
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
+  })
+
+  it('BUG-010: re-reads and adopts the live source, then warns, when the start rollback fails', async () => {
+    const source = { id: 'J1', updated_at: 'U1', Status: 'IN_PROGRESS', Technicians: 'ช่างA', Interruption_Logs: [] }
+    const liveAfterStart = {
+      ...source,
+      updated_at: 'U2',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [{ id: 'INT-LIVE', is_active: true, task_name: 'งานแทรก', pulled_techs: ['ช่างA'] }],
+    }
+    const target = { id: 'T1', Job_ID: 'JOB-T1', Status: 'IN_PROGRESS', Technicians: '' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...source, updated_at: 'U1b' }) // source save
+      .mockRejectedValueOnce(new Error('target save failed'))  // target save
+      .mockRejectedValueOnce(new Error('rollback failed'))     // source rollback
+    const sourceReads = [Promise.resolve(source), Promise.resolve(liveAfterStart)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Status: 'IN_PROGRESS', Technicians: 'ช่างA', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: ['ช่างA'], targetJob: target })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'U1b' })
+    const adopted = d.setInterruptionJob.mock.calls[d.setInterruptionJob.mock.calls.length - 1][0]
+    expect(adopted).toMatchObject({ id: 'J1', Status: 'WAITING_TECH' })
+    expect(adopted.Interruption_Logs).toHaveLength(1)
+    expect(d.toast.warning).toHaveBeenCalledWith('ตรวจสอบสถานะงานแทรก', 'งานแทรกอาจเริ่มไปแล้ว กรุณาตรวจสอบ')
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'target save failed')
+  })
+
+  it('BUG-010: a successful rollback keeps the old restore behavior without the stale-run warning', async () => {
+    const targetJob = { id: 'wo-target-rb', Job_ID: 'JOB-TARGET-RB', MC: 'MC-02', Status: 'WAITING_TECH', Technicians: '' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('target save failed'))
+      .mockResolvedValueOnce({})
+    const d = deps({
+      saveJob,
+      interruptionTaskName: 'ช่วยเครื่อง MC-02',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      targetJob,
+    })
+
+    await startInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(d.setInterruptionJob).toHaveBeenLastCalledWith(d.interruptionJob)
+    expect(d.toast.warning).not.toHaveBeenCalledWith('ตรวจสอบสถานะงานแทรก', 'งานแทรกอาจเริ่มไปแล้ว กรุณาตรวจสอบ')
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'target save failed')
+  })
+
+  it('BUG-011: resolves target_req_id by id when the page list does not carry it', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    const updated = { id: 'rr-late', status: 'WAITING_TECH', technician_name: '' }
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({ data: updated })
+    const active = {
+      id: 'INT-RR-BYID', task_name: 'ซ่อม RR', is_active: true, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-late', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'IN_PROGRESS', Technicians: 'ช่างB', Interruption_Logs: [active] }
+    const repairRequestApi = {
+      getById: vi.fn().mockResolvedValue({ id: 'rr-late', status: 'APPROVED', technician_name: 'ช่างA' }),
+    }
+    const d = deps({ interruptionJob: source, repairRequests: [], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-RR-BYID', returnTechsToJob: true })
+
+    expect(repairRequestApi.getById).toHaveBeenCalledWith('rr-late')
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-late',
+      expect.objectContaining({ technician_name: '', status: 'WAITING_TECH' }),
+      expect.any(Object)
+    )
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-011: warns, skips the success toast, and keeps source techs when the target cannot be resolved', async () => {
+    const active = {
+      id: 'INT-RR-GONE', task_name: 'ซ่อม RR', is_active: true, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-gone', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'IN_PROGRESS', Technicians: 'ช่างB', Interruption_Logs: [active] }
+    const repairRequestApi = { getById: vi.fn().mockRejectedValue(new Error('not found')) }
+    const d = deps({ interruptionJob: source, repairRequests: [], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-RR-GONE', returnTechsToJob: true })
+
+    expect(repairRequestApi.getById).toHaveBeenCalledWith('rr-gone')
+    expect(d.toast.warning).toHaveBeenCalledWith('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+    expect(d.toast.success).not.toHaveBeenCalled()
+    const saved = d.saveJob.mock.calls[0][0]
+    expect(saved.Technicians).toBe('ช่างB')
+    expect(saved.Status).toBe('IN_PROGRESS')
+  })
+
+  it('BUG-008: rejects a manual interruption on a finished work order', async () => {
+    for (const status of ['COMPLETED', 'CANCELLED']) {
+      const d = deps({
+        interruptionJob: { ...job, id: `job-${status}`, Job_ID: `JOB-${status}`, Status: status },
+        interruptionTaskName: 'งานแทรกย้อนหลัง',
+        interruptionManualMins: '30',
+        setInterruptionTaskName: vi.fn(),
+        setInterruptionManualMins: vi.fn(),
+        setInterruptionManualNotes: vi.fn(),
+        setShowManualAdd: vi.fn(),
+      })
+
+      await addManualInterruption(d)
+
+      expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+      expect(d.saveJob).not.toHaveBeenCalled()
+      expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    }
+  })
+
+  it('BUG-017: rejects manual minutes beyond the job elapsed time', async () => {
+    const started = new Date(Date.now() - 10 * 60000).toISOString()
+    const d = deps({
+      interruptionJob: { ...job, StartTimestamp: started },
+      interruptionTaskName: 'งานแทรกย้อนหลัง',
+      interruptionManualMins: '600',
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'จำนวนนาทีมากกว่าเวลาทำงานของใบสั่งงาน',
+      expect.stringMatching(/ระบุได้ไม่เกิน \d+ นาที/)
+    )
+    expect(d.saveJob).not.toHaveBeenCalled()
+  })
+
+  it('BUG-017: saves manual minutes within the elapsed time', async () => {
+    const started = new Date(Date.now() - 10 * 60000).toISOString()
+    const d = deps({
+      interruptionJob: { ...job, StartTimestamp: started },
+      interruptionTaskName: 'งานแทรกย้อนหลัง',
+      interruptionManualMins: '5',
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].Interruption_Logs[0].duration_minutes).toBe(5)
+  })
+})

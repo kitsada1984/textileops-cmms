@@ -978,7 +978,7 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(linked.Interruption_Logs[0].target_job_id).toBe(d.saveJob.mock.calls[0][0].Job_ID)
   })
 
-  it('start: surfaces a toast when linking the interruption log fails instead of swallowing it', async () => {
+  it('start: rolls back the just-created work order and keeps the pending link when the interruption link fails (G4)', async () => {
     const liveSource = {
       id: 'src-live-2',
       Job_ID: 'JOB-SRC-2',
@@ -990,22 +990,67 @@ describe('workOrderSubmitHandlers behavior', () => {
     }
     const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
     const saveJob = vi.fn()
-      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ id: 'wo-new-2', Job_ID: 'JOB-NEW-2' })
       .mockRejectedValueOnce(new Error('link failed'))
+    const removeJob = vi.fn().mockResolvedValue({})
     const d = startDeps({
       allJobs: [liveSource],
       workOrderApi,
       saveJob,
+      removeJob,
       pendingInterruptionLink: { pulledFromJobId: 'src-live-2', interruptionLogId: 'INT-LINK-2' },
       setPendingInterruptionLink: vi.fn(),
     })
 
     await startJob(d)
 
-    expect(d.toast.error).toHaveBeenCalledWith('เชื่อมโยงงานแทรกไม่สำเร็จ', 'link failed')
-    // The newly created work order still succeeds and the form resets.
-    expect(d.toast.success).toHaveBeenCalled()
-    expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
+    expect(removeJob).toHaveBeenCalledWith('wo-new-2')
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('เริ่มงานแทรกอีกครั้ง')
+    )
+    // No success, no form reset/close: the flow aborts so the user can retry.
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+    // The source log is still active and the pending link is kept for the retry.
+    expect(liveSource.Interruption_Logs[0].target_job_id).toBeUndefined()
+    expect(d.setPendingInterruptionLink).not.toHaveBeenCalled()
+    expect(d.setSubmittingStart).toHaveBeenLastCalledWith(false)
+  })
+
+  it('start: warns strongly and keeps the pending link when the work-order rollback delete fails (G4)', async () => {
+    const liveSource = {
+      id: 'src-live-3',
+      Job_ID: 'JOB-SRC-3',
+      Status: 'IN_PROGRESS',
+      Interruption_Logs: [
+        { id: 'INT-LINK-3', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'wo-new-3', Job_ID: 'JOB-NEW-3' })
+      .mockRejectedValueOnce(new Error('link failed'))
+    const removeJob = vi.fn().mockRejectedValue(new Error('delete failed'))
+    const d = startDeps({
+      allJobs: [liveSource],
+      workOrderApi,
+      saveJob,
+      removeJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-live-3', interruptionLogId: 'INT-LINK-3' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(removeJob).toHaveBeenCalledWith('wo-new-3')
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('ไม่สามารถลบใบสั่งงาน')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+    expect(d.setPendingInterruptionLink).not.toHaveBeenCalled()
   })
 })
 
