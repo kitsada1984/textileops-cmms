@@ -1,5 +1,5 @@
 import { format } from 'date-fns'
-import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
+import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, haveSameTechnicians, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
@@ -29,12 +29,8 @@ export function resolveDailyLogJob(allJobs, dailyLogJob) {
   )
 }
 
-function haveSameTechnicians(left = [], right = []) {
-  if (left.length !== right.length) return false
-  const a = [...left].sort()
-  const b = [...right].sort()
-  return a.every((name, idx) => name === b[idx])
-}
+// Shared technician-list comparison rule lives in workOrderNormalize.js so the
+// edit merge and this daily-log merge agree on "the user did not touch it".
 
 // Captures the completion fields that reopening clears, so deleting the log
 // that reopened the job can restore them instead of leaving a COMPLETED row

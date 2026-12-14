@@ -217,9 +217,9 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                         currentRepairId: linkedRepair?.id || linkedRepair?._id || linkedRepair?.request_no || null,
                       })
                       const originalTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
-                      return technicians.filter((t) => dailyLogTechs.includes(t.Name) || isActiveTechnician(t)).map((t, i) => {
+                      return technicians.filter((t) => dailyLogTechs.includes(String(t.Name || '').trim()) || isActiveTechnician(t)).map((t, i) => {
                         const cleanName = String(t.Name || '').trim()
-                        const isSel = dailyLogTechs.includes(cleanName) || dailyLogTechs.includes(t.Name)
+                        const isSel = dailyLogTechs.some((name) => String(name || '').trim() === cleanName)
                         const badge = getTechnicianBadgeInfo(cleanName, availMap, {
                           currentAssignedTechs: originalTechs,
                         })
@@ -232,12 +232,12 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                             onClick={() => {
                               if (disabled) return
                               setDailyLogTechs((prev) =>
-                                prev.includes(t.Name)
-                                  ? prev.filter((name) => name !== t.Name)
-                                  : [...prev, t.Name]
+                                prev.some((name) => String(name || '').trim() === cleanName)
+                                  ? prev.filter((name) => String(name || '').trim() !== cleanName)
+                                  : [...prev, cleanName]
                               )
                             }}
-                            title={disabled ? `ช่าง ${t.Name} ${badge.label} (กรุณาย้ายช่างผ่านปุ่มแทรกงาน)` : ''}
+                            title={disabled ? `ช่าง ${cleanName} ${badge.label} (กรุณาย้ายช่างผ่านปุ่มแทรกงาน)` : ''}
                             className={`px-2 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 border ${
                               disabled
                                 ? 'opacity-55 bg-slate-100 dark:bg-slate-900 text-slate-400 border-slate-200 dark:border-slate-800 cursor-not-allowed'
@@ -247,7 +247,7 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                             }`}
                           >
                             {isSel && <Check size={11} strokeWidth={3} />}
-                            <span>{t.Name}</span>
+                            <span>{cleanName}</span>
                             {disabled && <span className="text-[9px] text-rose-500">({badge.label})</span>}
                           </button>
                         )

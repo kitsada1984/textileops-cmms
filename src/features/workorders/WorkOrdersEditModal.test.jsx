@@ -86,6 +86,25 @@ describe('WorkOrdersEditModal characterization', () => {
     expect(toggleEditTechSelection).toHaveBeenCalledWith('ช่างบี')
   })
 
+  it('BUG-018: an assigned technician whose registry name has a trailing space renders checked and unassigns', () => {
+    const toggleEditTechSelection = vi.fn()
+    renderModal({
+      // `parseAssignedTechList` stores the trimmed name; the registry row keeps
+      // the trailing space from the seed data.
+      editTechs: ['ช.ต๋อง'],
+      toggleEditTechSelection,
+      technicians: [{ Name: 'ช.ต๋อง ', Status: 'ACTIVE' }],
+    })
+
+    const btn = screen.getByText('ช.ต๋อง').closest('button')
+    expect(btn).not.toBeDisabled()
+    // Checked styling, i.e. the assigned tech is not rendered as unselected.
+    expect(btn.className).toContain('border-blue-500')
+
+    fireEvent.click(btn)
+    expect(toggleEditTechSelection).toHaveBeenCalledWith('ช.ต๋อง')
+  })
+
   it('routes status dropdown changes through onEditStatusChange when provided', () => {
     const onEditStatusChange = vi.fn()
     const h = renderModal({ onEditStatusChange })

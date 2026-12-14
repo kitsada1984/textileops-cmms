@@ -15,7 +15,7 @@ import {
 } from '../../modules/repair'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
-import { getWorkOrderStatusMeta, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
+import { getWorkOrderStatusMeta, haveSameTechnicians, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
@@ -65,6 +65,28 @@ export function toTimeInputValue(v) {
   return m ? `${m[1]}:${m[2]}` : ''
 }
 
+// The end instant an edited row means: the stored timestamp when present, else
+// the date + time inputs (the same resolution the completion guard uses).
+function resolveEditEndValue(job) {
+  if (!job) return null
+  return job.EndTimestamp || job.DateEnd || combineDateTimeInput(job.EndDate, job.EndTime)
+}
+
+// Compares two stored instants at the resolution the edit modal can actually
+// change: its date/time inputs are minute-granular, while a legacy row keeps
+// seconds in its stored timestamp. Re-serializing an unchanged legacy instant
+// from the form is therefore not a change. Unparseable/empty values fall back
+// to an exact string comparison (same rule as the completion guard).
+function sameInstant(a, b) {
+  const ta = String(a || '').trim()
+  const tb = String(b || '').trim()
+  if (!ta && !tb) return true
+  const ma = Date.parse(ta)
+  const mb = Date.parse(tb)
+  if (!Number.isFinite(ma) || !Number.isFinite(mb)) return ta === tb
+  return Math.floor(ma / 60000) === Math.floor(mb / 60000)
+}
+
 // Recompute Duration with the exact complete-flow formula (no new logic).
 // Returns null when dates are incomplete. Pure: reads editJob only.
 export function recomputeDurationForEdit(editJob) {
@@ -99,7 +121,13 @@ function syncEditedDateFields(editJob) {
     const prevEndVal = toDateInputValue(editJob.EndTimestamp || editJob.DateEnd)
     const hasIsoEndTime = typeof editJob.EndTime === 'string' && editJob.EndTime.includes('T')
     if (editJob.EndTimestamp || hasIsoEndTime || (editJob.DateEnd && prevEndVal !== endDateVal) || (prevEndVal && prevEndVal !== endDateVal)) {
-      const endIso = combineDateTimeInput(endDateVal, toTimeInputValue(editJob.EndTime) || '17:00')
+      // A legacy completion can store the end instant only in EndTimestamp /
+      // DateEnd. Derive the time from that instant instead of stamping the
+      // 17:00 default, which would move the stored completion.
+      const endIso = combineDateTimeInput(
+        endDateVal,
+        toTimeInputValue(editJob.EndTime) || toTimeInputValue(editJob.EndTimestamp || editJob.DateEnd) || '17:00'
+      )
       if (endIso) {
         patch.EndTimestamp = endIso
         patch.EndTime = endIso
@@ -170,7 +198,13 @@ export function buildEditJobPayload(editJob, editTechs, user) {
   if (isComp) {
     const now = new Date()
     const effectiveEndDate = toDateInputValue(syncedJob.EndDate) || format(now, 'yyyy-MM-dd')
-    const effectiveEndTime = toTimeInputValue(syncedJob.EndTime) || format(now, 'HH:mm')
+    // BUG-004: a legacy completion can store its end instant only in
+    // EndTimestamp / DateEnd. Derive the end time from that instant instead of
+    // falling back to "now", so a comment-only save never moves the completion.
+    const effectiveEndTime =
+      toTimeInputValue(syncedJob.EndTime) ||
+      toTimeInputValue(syncedJob.EndTimestamp || syncedJob.DateEnd) ||
+      format(now, 'HH:mm')
     const effectiveEndIso = syncedJob.EndTimestamp || combineDateTimeInput(effectiveEndDate, effectiveEndTime) || now.toISOString()
     const existingInterruptions = getJobInterruptions(syncedJob)
     const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, effectiveEndIso)
@@ -179,16 +213,22 @@ export function buildEditJobPayload(editJob, editTechs, user) {
       : syncedJob
     const prevMeta = getWorkOrderStatusMeta(editJob._prevStatus ?? ((editJob.EndTimestamp || editJob.EndDate) ? 'COMPLETED' : ''))
     const wasTransitioningToCompleted = Boolean(editJob._prevStatus) && !prevMeta.isCompleted
-    const datesChanged = Boolean(syncedDates.StartDate || syncedDates.StartTimestamp || syncedDates.EndDate || syncedDates.EndTimestamp || syncedDates.DateEnd)
+    // Compare the actual start/end instants (payload vs the modal snapshot)
+    // instead of the patch keys `syncEditedDateFields` writes: re-serializing
+    // the same instant is not an edit, and only a real change may recompute the
+    // stored historical duration of a completed row.
+    const snapshotStart = resolveWorkOrderStartValue(editJob)
+    const payloadStart = resolveWorkOrderStartValue(syncedJob)
+    const snapshotEnd = resolveEditEndValue(editJob)
+    const payloadEnd = resolveEditEndValue(syncedJob)
+    const datesChanged =
+      !sameInstant(snapshotStart, payloadStart) ||
+      !sameInstant(snapshotEnd, payloadEnd)
     const needsEndStamp = !toDateInputValue(syncedJob.EndDate)
     const needsEndTimeStamp = !toTimeInputValue(syncedJob.EndTime)
     const needsEndIsoStamp = !syncedJob.EndTimestamp || !syncedJob.DateEnd
     const needsCompletedByStamp = (needsEndStamp || wasTransitioningToCompleted) && !editJob.CompletedBy
-    const needsDurationCalc =
-      wasTransitioningToCompleted ||
-      datesChanged ||
-      needsEndStamp ||
-      !syncedJob.WorkingHoursDecimal
+    const needsDurationCalc = wasTransitioningToCompleted || datesChanged || needsEndStamp
     const d = needsDurationCalc
       ? computeCompleteDuration(jobForDuration, effectiveEndDate, effectiveEndTime.slice(0, 5))
       : null
@@ -860,6 +900,50 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
   return merged
 }
 
+// The payload's technician list is a copy of the modal-open snapshot, so a
+// concurrent assignment made while the modal was open would be erased by an
+// otherwise-unrelated save (CAS passes at the fresh version).
+// - Untouched list (payload === snapshot): the live list wins verbatim.
+// - User-edited list: apply only the add/remove delta on top of the live list,
+//   keeping the names the user never saw.
+// Both legacy keys are kept in sync (`Technicians` + `Tech`).
+function mergeLiveTechnicianList(merged, snapshotJob, liveJob) {
+  const snapshotTechs = parseAssignedTechList(snapshotJob?.Technicians || snapshotJob?.Tech || '')
+  const payloadTechs = parseAssignedTechList(merged.Technicians || merged.Tech || '')
+  const liveTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
+  let nextTechs = liveTechs
+  if (!haveSameTechnicians(payloadTechs, snapshotTechs)) {
+    const removed = snapshotTechs.filter((name) => !payloadTechs.includes(name))
+    const added = payloadTechs.filter((name) => !snapshotTechs.includes(name))
+    nextTechs = liveTechs.filter((name) => !removed.includes(name))
+    for (const name of added) {
+      if (!nextTechs.includes(name)) nextTechs.push(name)
+    }
+  }
+  const techStr = nextTechs.join(', ')
+  merged.Technicians = techStr
+  merged.Tech = techStr
+}
+
+// A merged row must never stay `WAITING_TECH` while technicians are assigned:
+// the availability map then reports those technicians as free. Resolve the
+// derived status with the same rule the technician toggle uses. A genuine
+// concurrent transition was adopted before this runs, so a finished/paused live
+// status is untouched.
+function resolveMergedTechnicianStatus(merged) {
+  if (canonicalizeTimelineStatus(merged.Status) !== 'WAITING_TECH') return merged
+  const techs = parseAssignedTechList(merged.Technicians || merged.Tech || '')
+  if (techs.length === 0) return merged
+  merged.Status = resolveAutoWaitingStatus({ currentStatus: merged.Status, technicians: techs })
+  return merged
+}
+
+// undefined stays undefined so "the live row has no status field" is distinct
+// from an empty status (which canonicalizes to IN_PROGRESS).
+function canonicalStatusOrUndefined(status) {
+  return status !== undefined ? canonicalizeTimelineStatus(status) : undefined
+}
+
 /**
  * Keeps a concurrent completion (or cancellation) made while the edit modal was
  * open from being reverted by a non-status edit. The payload is a full-row
@@ -877,9 +961,11 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
  * `payload.Status !== _prevStatus` heuristic.
  * Completion keys are copied only when the payload
  * still carries the snapshot value, so a user-edited value always wins.
- * `Technicians` and the comment text are never taken from the live row. A live
- * reopen (finished snapshot → active live status) clears the completion output
- * via `REOPEN_CLEAR_FIELDS` instead of leaving stale meta on the active row.
+ * `Technicians` are merged from the live row: an untouched modal list keeps the
+ * live list, a user-edited list applies only its add/remove delta. The comment
+ * text is never taken from the live row. A live reopen (finished snapshot →
+ * active live status) clears the completion output via `REOPEN_CLEAR_FIELDS`
+ * instead of leaving stale meta on the active row.
  */
 export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   if (!payload || !liveJob) return payload
@@ -889,7 +975,12 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   const statusEdited = hasStatusTouched
     ? snapshotJob.statusTouched
     : (snapshotJob?._prevStatus === undefined || payload.Status !== snapshotJob._prevStatus)
-  if (statusEdited) return payload
+
+  const merged = { ...payload }
+  // Applied before the early return: a concurrent assignment must survive even
+  // when the user only changed the status dropdown.
+  mergeLiveTechnicianList(merged, snapshotJob, liveJob)
+  if (statusEdited) return resolveMergedTechnicianStatus(merged)
 
   // Auto technician flip: `statusTouched` is explicitly false but the derived
   // status moved (IN_PROGRESS <-> WAITING_TECH). The user never edited the
@@ -901,7 +992,6 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
     snapshotJob.statusTouched === false &&
     payload.Status !== snapshotJob._prevStatus
 
-  const merged = { ...payload }
   // Compare the live row against the status the modal *opened* on, not the
   // current editJob.Status: the technician toggle rewrites editJob.Status to the
   // derived flip (WorkOrders `toggleEditTechSelection`), so comparing against it
@@ -913,10 +1003,14 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   // carries the snapshot status, the technician-driven derived status must be
   // saved as is: adopting the live status would drop the flip and leave
   // `WAITING_TECH` with a technician, which the availability map reports as free.
+  // Both sides are canonicalized first: a legacy/Thai live value (`กำลังทำ`,
+  // `รอช่าง`) is the same status as the canonical one the modal opened on, not a
+  // concurrent change; a real change is adopted in its canonical form.
+  const liveCanonicalStatus = canonicalStatusOrUndefined(liveJob.Status)
+  const snapshotCanonicalStatus = canonicalStatusOrUndefined(snapshotStatus)
   const liveStatusChanged =
-    liveJob.Status !== undefined &&
-    (snapshotStatus === undefined || liveJob.Status !== snapshotStatus)
-  if (liveStatusChanged) merged.Status = liveJob.Status
+    liveCanonicalStatus !== undefined && liveCanonicalStatus !== snapshotCanonicalStatus
+  if (liveStatusChanged) merged.Status = liveCanonicalStatus
   // `parseStatusHistory(liveJob)` also covers a repair-linked row whose history
   // only exists inside the JSON Comment (or a raw JSON-string StatusHistory).
   merged.StatusHistory = autoTechFlip
@@ -958,7 +1052,67 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
     }
   }
 
-  return merged
+  return resolveMergedTechnicianStatus(merged)
+}
+
+// Human label for one released source, used in the aggregated rollback warning.
+function rollbackSourceLabel(transfer) {
+  const job = transfer?.sourceJob
+  return job?.Job_ID || job?.['Job ID'] || job?.WO_ID || job?.id || ''
+}
+
+function rollbackRepairLabel(repair) {
+  return repair?.request_no || String(repair?.id ?? repair?._id ?? repair?.request_no ?? '')
+}
+
+// Restores every source whose technician release already committed. Returns the
+// labels that could not be restored so the caller can warn once (a failed
+// restore silently leaves the technician off the source). Never throws.
+async function rollbackReleasedTransfers({
+  releasedWoTransfers,
+  releasedRepairTransfers,
+  saveJob,
+  updateRepairFn,
+  onRepairChanged,
+}) {
+  const failedRollbacks = []
+  for (const tr of releasedWoTransfers) {
+    if (!tr?.liveSourceJob) continue
+    try {
+      await saveJob(tr.liveSourceJob, { expectedUpdatedAt: tr.releasedVersion })
+    } catch (rollbackErr) {
+      console.warn('[WorkOrders] Rollback released source work order failed:', rollbackErr)
+      failedRollbacks.push(rollbackSourceLabel(tr))
+    }
+  }
+  for (const tr of releasedRepairTransfers) {
+    if (!tr?.sourceRepair) continue
+    const rollbackRepair = tr.liveSourceRepair || tr.sourceRepair
+    const origProb = rollbackRepair.raw_problem_description ?? rollbackRepair.problem_description
+    const repairTargetId = rollbackRepair.id ?? rollbackRepair._id ?? rollbackRepair.request_no
+    const origPatch = {
+      status: rollbackRepair.status,
+      technician_name: rollbackRepair.technician_name || '',
+      approval_notes: rollbackRepair.approval_notes || '',
+      ...(origProb !== undefined ? { problem_description: origProb } : {}),
+      updated_at: new Date().toISOString(),
+    }
+    try {
+      await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
+        skipNotification: true,
+        expectedUpdatedAt: tr.releasedVersion,
+      })
+      // Notify only for a rollback that actually landed; a failed write leaves
+      // the repair on its released (WAITING_TECH / empty-tech) state.
+      if (typeof onRepairChanged === 'function') {
+        onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
+      }
+    } catch (rollbackErr) {
+      console.warn('[WorkOrders] Rollback released source repair failed:', rollbackErr)
+      failedRollbacks.push(rollbackRepairLabel(rollbackRepair))
+    }
+  }
+  return failedRollbacks
 }
 
 // Was `const handleEditJob = async () => {...}` in the WorkOrders component.
@@ -988,18 +1142,10 @@ export async function saveEditJob({
     // compared as instants (start/end resolved exactly like duration math), not
     // raw fields: syncEditedDateFields rewrites a bare EndTime to an ISO string,
     // which is the same instant and must not count as a change.
-    const sameInstant = (a, b) => {
-      const ta = String(a || '').trim()
-      const tb = String(b || '').trim()
-      if (!ta && !tb) return true
-      const ma = Date.parse(ta)
-      const mb = Date.parse(tb)
-      return Number.isFinite(ma) && Number.isFinite(mb) ? ma === mb : ta === tb
-    }
     const snapshotStart = resolveWorkOrderStartValue(editJob)
     const payloadStart = resolveWorkOrderStartValue(payload)
-    const snapshotEnd = editJob.EndTimestamp || editJob.DateEnd || combineDateTimeInput(editJob.EndDate, editJob.EndTime)
-    const payloadEnd = payload.EndTimestamp || payload.DateEnd || combineDateTimeInput(payload.EndDate, payload.EndTime)
+    const snapshotEnd = resolveEditEndValue(editJob)
+    const payloadEnd = resolveEditEndValue(payload)
     const datesChanged =
       !sameInstant(snapshotStart, payloadStart) ||
       !sameInstant(snapshotEnd, payloadEnd)
@@ -1159,38 +1305,26 @@ export async function saveEditJob({
     setEditModalOpen(false)
     setEditJob(null)
   } catch (err) {
+    let failedRollbacks = []
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
-      // Roll back any already-committed source jobs/repairs if a transfer or target save failed
-      for (const tr of releasedWoTransfers) {
-        if (tr?.liveSourceJob) {
-          await saveJob(tr.liveSourceJob, { expectedUpdatedAt: tr.releasedVersion }).catch((err) => {
-            console.warn('[WorkOrders] Rollback released source work order failed:', err)
-          })
-        }
-      }
-      for (const tr of releasedRepairTransfers) {
-        if (tr?.sourceRepair) {
-          const rollbackRepair = tr.liveSourceRepair || tr.sourceRepair
-          const origProb = rollbackRepair.raw_problem_description ?? rollbackRepair.problem_description
-          const repairTargetId = rollbackRepair.id ?? rollbackRepair._id ?? rollbackRepair.request_no
-          const origPatch = {
-            status: rollbackRepair.status,
-            technician_name: rollbackRepair.technician_name || '',
-            approval_notes: rollbackRepair.approval_notes || '',
-            ...(origProb !== undefined ? { problem_description: origProb } : {}),
-            updated_at: new Date().toISOString(),
-          }
-          await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
-            skipNotification: true,
-            expectedUpdatedAt: tr.releasedVersion,
-          }).catch(() => {})
-          if (typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
-          }
-        }
-      }
+      // Roll back any already-committed source jobs/repairs if a transfer or target save failed.
+      // A failed restore leaves the technician released from the source with only a
+      // generic error, so collect every failure and warn once.
+      failedRollbacks = await rollbackReleasedTransfers({
+        releasedWoTransfers,
+        releasedRepairTransfers,
+        saveJob,
+        updateRepairFn,
+        onRepairChanged,
+      })
     }
     toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err.message)
+    if (failedRollbacks.length > 0) {
+      toast.warning(
+        'คืนช่างกลับงานต้นทางไม่สำเร็จ',
+        `${failedRollbacks.join(', ')} ถูกปล่อยช่างออกแล้วแต่กู้คืนไม่สำเร็จ กรุณาตรวจสอบและกำหนดช่างใหม่`
+      )
+    }
   } finally {
     setEditSubmitting(false)
   }

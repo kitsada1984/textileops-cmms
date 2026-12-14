@@ -1833,3 +1833,358 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     expect(result).toBeNull()
   })
 })
+
+// BUG-004: the payload builder gated duration recomputation on "the sync patch
+// wrote a key", which is always true for a completed row with a DateStart, and
+// on "no WorkingHoursDecimal", which is always true for a legacy row. A
+// comment-only save therefore rewrote the stored historical Duration.
+describe('BUG-004: a comment-only edit of a legacy completed row keeps its duration', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+
+  // Seed-like legacy row (migrations/0002_seed_data.sql, JOB-20260826-0001):
+  // the completion lives in the legacy columns only — `Duration` with no
+  // `WorkingHoursDecimal`, second-precision ISO instants, Thai technician.
+  const legacyCompletedJob = () => ({
+    id: '8c1929a3-7f46-4506-a5f4-c1520dfcb8cc',
+    WO_ID: 'JOB-20260826-0001',
+    Job_ID: 'JOB-20260826-0001',
+    MC: 'DA-305M',
+    KI: '260874',
+    Status: 'COMPLETED',
+    _prevStatus: 'COMPLETED',
+    statusTouched: false,
+    Comment: 'Design เดิม ขึ้นด้ายตัดผ้าเทส',
+    Technicians: 'ช.หนึ่ง',
+    DateStart: '2026-08-26T09:04:19.869+00:00',
+    StartDate: '2026-08-26',
+    StartTime: '16:04:19',
+    StartTimestamp: '2026-08-26T09:04:19.869+00:00',
+    DateEnd: '2026-08-27T06:37:00+00:00',
+    EndDate: '2026-08-27',
+    EndTime: '13:37:00',
+    EndTimestamp: '2026-08-27T06:37:00+00:00',
+    Duration: 21.53,
+    WorkingDurationText: '21.53 ชม.',
+  })
+
+  it('keeps Duration and the duration text on a comment-only edit', () => {
+    const p = buildEditJobPayload(
+      { ...legacyCompletedJob(), Comment: 'อัปเดตหมายเหตุ' },
+      ['ช.หนึ่ง'],
+      user
+    )
+
+    expect(p.Duration).toBe(21.53)
+    expect(p.WorkingDurationText).toBe('21.53 ชม.')
+    // No recomputed net-hours may be written over the legacy column-only value.
+    expect(p.WorkingHoursDecimal).toBeUndefined()
+    expect(p.Comment).toBe('อัปเดตหมายเหตุ')
+  })
+
+  it('still recomputes when the end instant actually changes', () => {
+    // The modal writes only the date input on a date edit; EndTimestamp/DateEnd
+    // keep the old instant and syncEditedDateFields rebuilds them for the new day.
+    const p = buildEditJobPayload(
+      { ...legacyCompletedJob(), EndDate: '2026-09-02' },
+      ['ช.หนึ่ง'],
+      user
+    )
+
+    expect(p.Duration).not.toBe(21.53)
+    expect(typeof p.WorkingHoursDecimal).toBe('number')
+    expect(p.WorkingHoursDecimal).toBeGreaterThan(21.53)
+  })
+
+  it('still stamps the duration fields when the row transitions to COMPLETED', () => {
+    const p = buildEditJobPayload(
+      { ...legacyCompletedJob(), _prevStatus: 'IN_PROGRESS', Status: 'COMPLETED' },
+      ['ช.หนึ่ง'],
+      user
+    )
+
+    expect(typeof p.Duration).toBe('number')
+    expect(typeof p.WorkingHoursDecimal).toBe('number')
+    expect(p.WorkingDurationText).toBeTruthy()
+  })
+
+  it('derives a missing EndTime from the stored end instant instead of restamping it', () => {
+    const p = buildEditJobPayload({ ...legacyCompletedJob(), EndTime: '' }, ['ช.หนึ่ง'], user)
+
+    expect(toTimeInputValue(p.EndTime)).toBe('13:37')
+    // The completion instant must not move to the modal default (17:00).
+    expect(Date.parse(p.EndTimestamp)).toBe(Date.parse('2026-08-27T06:37:00+00:00'))
+    expect(p.Duration).toBe(21.53)
+  })
+})
+
+// BUG-009: the payload carries the modal-open technician list, so a technician
+// assigned by another device while the modal was open was erased by any save.
+describe('BUG-009: the edit save keeps technicians assigned by another device', () => {
+  const payloadWithTechs = (techs, over = {}) => ({
+    Status: 'IN_PROGRESS',
+    Technicians: techs.join(', '),
+    Tech: techs.join(', '),
+    StatusHistory: [],
+    ...over,
+  })
+
+  it('keeps the live list when the modal list was not touched', () => {
+    const merged = mergeLiveStatusFields(
+      payloadWithTechs(['A']),
+      { Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS', statusTouched: false, Technicians: 'A', Tech: 'A' },
+      { Status: 'IN_PROGRESS', Technicians: 'A, B', Tech: 'A, B' }
+    )
+
+    expect(merged.Technicians).toBe('A, B')
+    expect(merged.Tech).toBe('A, B')
+  })
+
+  it('applies only the technician the user added on top of the live list', () => {
+    const merged = mergeLiveStatusFields(
+      payloadWithTechs(['A', 'C']),
+      { Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS', Technicians: 'A', Tech: 'A' },
+      { Status: 'IN_PROGRESS', Technicians: 'A, B', Tech: 'A, B' }
+    )
+
+    expect(merged.Technicians).toBe('A, B, C')
+    expect(merged.Tech).toBe('A, B, C')
+  })
+
+  it('removes only the technician the user unticked, keeping live names', () => {
+    const merged = mergeLiveStatusFields(
+      payloadWithTechs([], { Status: 'WAITING_PARTS' }),
+      { Status: 'WAITING_PARTS', _prevStatus: 'WAITING_PARTS', Technicians: 'A', Tech: 'A' },
+      { Status: 'WAITING_PARTS', Technicians: 'A, B', Tech: 'A, B' }
+    )
+
+    expect(merged.Technicians).toBe('B')
+    expect(merged.Tech).toBe('B')
+  })
+
+  it('saveEditJob: an untouched modal list saves the live technicians', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-tech-live', Job_ID: 'JOB-TECH-LIVE', Status: 'IN_PROGRESS',
+      _prevStatus: 'IN_PROGRESS', statusTouched: false,
+      Comment: 'ซ่อมมอเตอร์', Technicians: 'A',
+    }
+    // Another device assigned B while the modal was open; the CAS re-read is at U1.
+    const liveJob = { ...editJob, updated_at: 'U1', Technicians: 'A, B', Tech: 'A, B' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['A'], user: { username: 'admin', full_name: 'Admin' }, saveJob,
+      setEditSubmitting: vi.fn(), setEditModalOpen: vi.fn(), setEditJob: vi.fn(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ Technicians: 'A, B', Tech: 'A, B' })
+    expect(saveJob.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
+  })
+})
+
+// BUG-021: a legacy/Thai live status was compared raw against the canonical
+// snapshot status, so an unchanged row looked like a concurrent transition and
+// the technician status flip was dropped.
+describe('BUG-021: legacy/Thai live status is not a concurrent change', () => {
+  it('keeps the WAITING_TECH flip when the live row only differs by its legacy spelling', () => {
+    const merged = mergeLiveStatusFields(
+      {
+        Status: 'WAITING_TECH', Technicians: '', Tech: '',
+        StatusHistory: [{ status: 'WAITING_TECH', start_at: 'S2', end_at: null }],
+      },
+      { Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS', statusTouched: false, Technicians: 'A', Tech: 'A' },
+      { Status: 'กำลังทำ', Technicians: 'A', Tech: 'A' }
+    )
+
+    expect(merged.Status).toBe('WAITING_TECH')
+    expect(merged.Technicians).toBe('')
+  })
+
+  it('resolves IN_PROGRESS instead of saving WAITING_TECH with a technician', () => {
+    const merged = mergeLiveStatusFields(
+      {
+        Status: 'IN_PROGRESS', Technicians: 'C', Tech: 'C',
+        StatusHistory: [{ status: 'IN_PROGRESS', start_at: 'S2', end_at: null }],
+      },
+      { Status: 'WAITING_TECH', _prevStatus: 'WAITING_TECH', statusTouched: false, Technicians: '', Tech: '' },
+      { Status: 'รอช่าง', Technicians: '', Tech: '' }
+    )
+
+    expect(merged.Status).toBe('IN_PROGRESS')
+    expect(merged.Technicians).toBe('C')
+  })
+
+  it('still adopts a genuine live completion, in canonical form', () => {
+    const merged = mergeLiveStatusFields(
+      {
+        Status: 'IN_PROGRESS', Technicians: 'A', Tech: 'A',
+        StatusHistory: [{ status: 'IN_PROGRESS', start_at: 'S1', end_at: null }],
+      },
+      { Status: 'IN_PROGRESS', _prevStatus: 'IN_PROGRESS', statusTouched: false, Technicians: 'A', Tech: 'A' },
+      {
+        Status: 'เสร็จสิ้น', Technicians: 'A', Tech: 'A', CompletedBy: 'admin',
+        StatusHistory: [
+          { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+          { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+        ],
+      }
+    )
+
+    expect(merged.Status).toBe('COMPLETED')
+    expect(merged.CompletedBy).toBe('admin')
+  })
+})
+
+// BUG-014: a failed rollback of a released source was console-only, so the
+// technician could end up on neither record with only a generic error toast.
+describe('BUG-014: edit-with-transfer rollback failures are surfaced', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const conflict = () => Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+  const handlers = () => ({
+    setEditSubmitting: vi.fn(), setEditModalOpen: vi.fn(), setEditJob: vi.fn(),
+  })
+
+  it('warns naming the source work order whose rollback failed', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const sourceWo = { id: 'wo-src-fail', Job_ID: 'JOB-SRC-FAIL', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'A' }
+    const targetWo = { id: 'wo-dst-fail', Job_ID: 'JOB-DST-FAIL', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    let call = 0
+    const saveJob = vi.fn().mockImplementation(async () => {
+      call += 1
+      if (call === 1) return { updated_at: 'S1' }              // source release
+      if (call === 2) throw new Error('target save failed')    // target edit
+      throw new Error('rollback down')                         // rollback
+    })
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) => (id === 'wo-src-fail'
+        ? { ...sourceWo, updated_at: 'S0' }
+        : { ...targetWo, updated_at: 'U1' })),
+    }
+    const ui = handlers()
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['A'],
+      user,
+      saveJob,
+      ...ui,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        A: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src-fail', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.stringContaining('target save failed'))
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างกลับงานต้นทางไม่สำเร็จ',
+      expect.stringContaining('JOB-SRC-FAIL')
+    )
+    // A rollback failure must not abort or fake a success.
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(ui.setEditModalOpen).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('does not warn when every rollback succeeded', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const sourceWo = { id: 'wo-src-ok', Job_ID: 'JOB-SRC-OK', MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'A' }
+    const targetWo = { id: 'wo-dst-ok', Job_ID: 'JOB-DST-OK', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    let call = 0
+    const saveJob = vi.fn().mockImplementation(async () => {
+      call += 1
+      if (call === 1) return { updated_at: 'S1' }            // source release
+      if (call === 2) throw new Error('target save failed')  // target edit
+      return {}                                              // rollback
+    })
+    const workOrderApi = {
+      get: vi.fn().mockImplementation(async (id) => (id === 'wo-src-ok'
+        ? { ...sourceWo, updated_at: 'S0' }
+        : { ...targetWo, updated_at: 'U1' })),
+    }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['A'],
+      user,
+      saveJob,
+      ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        A: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'wo-src-ok', jobRecord: sourceWo },
+      },
+      allJobs: [sourceWo, targetWo],
+      workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(toast.error).toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('does not notify the repair list for a rollback write that failed', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    // Snapshot sees X, Y; the live repair gained Z while the modal was open.
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', status: 'IN_PROGRESS', technician_name: 'X, Y' }
+    const liveRepair = { ...sourceRepair, technician_name: 'X, Y, Z', updated_at: 'R0' }
+    const targetWo = { id: 'wo-dst-rb-fail', Job_ID: 'JOB-DST-RB-FAIL', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+
+    const saveJob = vi.fn().mockRejectedValue(conflict()) // main edit save loses the race
+    const updateRepairFn = vi.fn()
+      .mockResolvedValueOnce({ data: { ...liveRepair, updated_at: 'R1' } }) // release
+      .mockRejectedValueOnce(new Error('rollback down'))                    // rollback
+    const syncRepairWoFn = vi.fn().mockResolvedValue({ action: 'none' })
+    const onRepairChanged = vi.fn()
+    const repairRequestApi = { get: vi.fn().mockResolvedValue(liveRepair) }
+    const workOrderApi = { get: vi.fn().mockResolvedValue({ ...targetWo, updated_at: 'U1' }) }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['X'],
+      user,
+      saveJob,
+      ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        X: { isBusy: true, source: 'REPAIR', jobId: 88, jobRecord: sourceRepair },
+      },
+      allJobs: [targetWo],
+      repairRequests: [sourceRepair],
+      workOrderApi,
+      repairRequestApi,
+      updateRepairFn,
+      syncRepairWoFn,
+      onRepairChanged,
+    })
+
+    // Release (call 0) then rollback (call 1).
+    expect(updateRepairFn).toHaveBeenCalledTimes(2)
+    // Only the successful release notified; the failed rollback must not.
+    expect(onRepairChanged).toHaveBeenCalledTimes(1)
+    expect(onRepairChanged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'update',
+        record: expect.objectContaining({ id: 88, technician_name: 'Y, Z' }),
+      })
+    )
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างกลับงานต้นทางไม่สำเร็จ',
+      expect.stringContaining('RR202611-088')
+    )
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
+    warnSpy.mockRestore()
+  })
+})

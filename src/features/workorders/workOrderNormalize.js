@@ -119,9 +119,23 @@ export function parseAssignedTechList(raw) {
   const list = Array.isArray(raw)
     ? raw.map((t) => (typeof t === 'string' ? t : t?.Name || t?.name || ''))
     : String(raw).split(',')
-  return list
+  const names = list
     .map((s) => (typeof s === 'string' ? s.trim() : String(s || '').trim()))
     .filter((s) => s && !UNASSIGNED_TECH_SENTINELS.has(s))
+  // Seed registry names carry a trailing space, so the same technician can be
+  // assigned twice (`'ช.ต๋อง'` + `'ช.ต๋อง '`). Trim at the boundary above and
+  // keep one entry per exact name (first-seen order, case-sensitive).
+  return Array.from(new Set(names))
+}
+
+// Shared technician-list comparison rule (order-insensitive, exact names).
+// Used by the edit merge and the daily-log merge so both paths agree on what
+// "the user did not touch the list" means.
+export function haveSameTechnicians(left = [], right = []) {
+  if (left.length !== right.length) return false
+  const a = [...left].sort()
+  const b = [...right].sort()
+  return a.every((name, idx) => name === b[idx])
 }
 
 export function hasAssignedTechnicians(job = {}) {

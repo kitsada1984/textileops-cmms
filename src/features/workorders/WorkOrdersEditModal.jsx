@@ -86,6 +86,12 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
   )
 }
 
+// Registry rows can carry a trailing space (seed data); the assigned list is
+// trimmed, so compare/toggle the trimmed registry name.
+function registryTechName(tech) {
+  return String(tech?.Name || '').trim()
+}
+
 // Edit-job modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {}, onEditStatusChange = null }) {
   const [durationPreview, setDurationPreview] = useState(null)
@@ -303,11 +309,12 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
                 {technicians
-                  .filter((t) => editTechs.includes(t.Name) || isActiveTechnician(t))
+                  .filter((t) => editTechs.includes(registryTechName(t)) || isActiveTechnician(t))
                   .map((t, idx) => {
-                  const isChecked = editTechs.includes(t.Name)
+                  const cleanName = registryTechName(t)
+                  const isChecked = editTechs.includes(cleanName)
                   const isAdm = canEditDate || isAdminUser(user)
-                  const badge = getTechnicianBadgeInfo(t.Name, techAvailabilityMap, {
+                  const badge = getTechnicianBadgeInfo(cleanName, techAvailabilityMap, {
                     isAdmin: isAdm,
                     currentAssignedTechs: editTechs,
                     allowBusyTransfer: true,
@@ -320,7 +327,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                       type="button"
                       disabled={disabled}
                       onClick={() => {
-                        if (!disabled) toggleEditTechSelection(t.Name)
+                        if (!disabled) toggleEditTechSelection(cleanName)
                       }}
                       className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
                         disabled
@@ -333,9 +340,9 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                       }`}
                       title={
                         disabled
-                          ? `ช่าง ${t.Name} ${badge.label}`
+                          ? `ช่าง ${cleanName} ${badge.label}`
                           : badge.isTransferable
-                            ? `คลิกเพื่อโยกย้ายช่าง ${t.Name} จาก ${badge.machineMc || 'เครื่องอื่น'} มาปฏิบัติงานนี้`
+                            ? `คลิกเพื่อโยกย้ายช่าง ${cleanName} จาก ${badge.machineMc || 'เครื่องอื่น'} มาปฏิบัติงานนี้`
                             : ''
                       }
                     >
@@ -351,7 +358,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                         >
                           {isChecked && <Check size={10} strokeWidth={3} />}
                         </div>
-                        <span className="truncate">{t.Name}</span>
+                        <span className="truncate">{cleanName}</span>
                       </div>
                       {badge.isBusy && (
                         <span

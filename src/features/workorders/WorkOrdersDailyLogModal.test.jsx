@@ -108,6 +108,26 @@ describe('WorkOrdersDailyLogModal characterization', () => {
     expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
   })
 
+  it('BUG-018: an assigned technician whose registry name has a trailing space is selected and unassigns', () => {
+    const setDailyLogTechs = vi.fn()
+    renderModal({
+      dailyLogTechs: ['ช.ต๋อง'],
+      setDailyLogTechs,
+      technicians: [{ id: 't1', Name: 'ช.ต๋อง ', Status: 'ACTIVE' }],
+    })
+
+    const btn = screen.getByText('ช.ต๋อง').closest('button')
+    expect(btn).not.toBeDisabled()
+    // Selected styling for the trimmed assignment.
+    expect(btn.className).toContain('bg-indigo-600')
+
+    fireEvent.click(btn)
+    expect(setDailyLogTechs).toHaveBeenCalled()
+    // The updater must remove the trimmed name, not append the raw registry name.
+    const updater = setDailyLogTechs.mock.calls[0][0]
+    expect(updater(['ช.ต๋อง'])).toEqual([])
+  })
+
   it('OS-8: excludes inactive technicians via status/Active flags while keeping assigned ones', () => {
     renderModal({
       dailyLogTechs: [],

@@ -174,6 +174,12 @@ describe('parseAssignedTechList', () => {
     expect(parseAssignedTechList('ช่างเอก, , ช่างโท')).toEqual(['ช่างเอก', 'ช่างโท'])
     expect(parseAssignedTechList(['-', 'ช่างเอก'])).toEqual(['ช่างเอก'])
   })
+
+  it('BUG-018: trims and de-duplicates the same name (seed registry names carry trailing spaces)', () => {
+    expect(parseAssignedTechList('ช.ต๋อง , ช.ต๋อง')).toEqual(['ช.ต๋อง'])
+    expect(parseAssignedTechList('ช่างเอก, ช่างเอก ,ช่างโท, ช่างเอก')).toEqual(['ช่างเอก', 'ช่างโท'])
+    expect(parseAssignedTechList(['ช่างเอก', ' ช่างเอก '])).toEqual(['ช่างเอก'])
+  })
 })
 
 describe('isDeletedRecord & syncCommentDailyLogs', () => {
