@@ -24,7 +24,10 @@ import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 // `UNIQUE constraint failed: workorders.WO_ID` and Postgres `duplicate key`.
 function isDuplicateWorkOrderIdError(err) {
   const message = String(err?.message || err || '')
-  return /UNIQUE constraint failed:\s*workorders\.WO_ID/i.test(message) || /duplicate key/i.test(message)
+  if (/UNIQUE constraint failed:\s*workorders\.WO_ID/i.test(message)) return true
+  // Postgres names the index (e.g. workorders_WO_ID_key); an unrelated unique
+  // violation must not trigger a create retry.
+  return /duplicate key/i.test(message) && /workorders[._]?\.?"?WO_ID/i.test(message)
 }
 
 // Link a newly created work order to the interruption log that spawned it.

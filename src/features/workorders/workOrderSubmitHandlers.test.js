@@ -107,6 +107,21 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(d.toast.success).toHaveBeenCalled()
   })
 
+  it('start: does not retry on an unrelated duplicate-key error', async () => {
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([]) }
+    d.saveJob.mockRejectedValue(
+      new Error('duplicate key value violates unique constraint "repair_requests_request_no_key"')
+    )
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.workOrderApi.list).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ไม่สามารถเปิดใบสั่งงานได้', expect.stringContaining('duplicate key'))
+  })
+
   it('start: maps a second WO_ID collision to a friendly Thai message', async () => {
     const d = startDeps()
     d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
