@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers'
+import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId, resolveInterruptionBusyExemptIds } from './workOrderSubmitHandlers'
 import { encodeWorkOrderForDb, generateJobId } from '../../api/entities'
 import { REOPEN_CLEAR_FIELDS } from './workOrderInterruptions'
 
@@ -1593,5 +1593,113 @@ describe('BUG-054: create payload normalizes trimmed technician names', () => {
     expect(payload.Technicians).toBe('ช.ต๋อง')
     expect(payload.Tech).toBe('ช.ต๋อง')
     expect(payload.StatusHistory[0].techs).toBe('ช.ต๋อง')
+  })
+})
+
+// BUG-064: create-from-interruption must also exempt the source WO's linked
+// repair request, whose lagging technician lock still names the pulled tech.
+describe('BUG-064: create-from-interruption exempts the source linked repair', () => {
+  it('allows startJob when the source WO linked repair still holds the pulled tech', async () => {
+    const sourceJob = {
+      id: 'wo-src-64',
+      Job_ID: 'JOB-SRC-64',
+      WO_ID: 'WO-RR202612-0064',
+      Status: 'WAITING_PARTS',
+      Technicians: '',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR202612-0064',
+        req_id: 'rr-64',
+      }),
+      Interruption_Logs: [
+        { id: 'INT-64', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const linkedRepair = {
+      id: 'rr-64',
+      request_no: 'RR202612-0064',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างA',
+      machine_mc: 'MC-64',
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      repairRequests: [linkedRepair],
+      repairsLoaded: true,
+      repairsError: null,
+      pendingInterruptionLink: { pulledFromJobId: 'wo-src-64', interruptionLogId: 'INT-64' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalledWith('ช่างไม่ว่าง', expect.anything())
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('resolves both the source WO and its linked repair id for the prefill exemption', () => {
+    const sourceJob = {
+      id: 'wo-prefill-64',
+      Job_ID: 'JOB-PREFILL-64',
+      WO_ID: 'WO-RR202612-0064P',
+      Status: 'WAITING_PARTS',
+      Technicians: '',
+    }
+    const linkedRepair = {
+      id: 'rr-prefill-64',
+      request_no: 'RR202612-0064P',
+      status: 'APPROVED',
+      technician_name: 'ช่างA',
+      machine_mc: 'MC-64',
+    }
+
+    expect(resolveInterruptionBusyExemptIds({
+      pulledFromJobId: 'wo-prefill-64',
+      allJobs: [sourceJob],
+      repairRequests: [linkedRepair],
+    })).toEqual(['wo-prefill-64', 'rr-prefill-64'])
+  })
+
+  it('still blocks an unrelated busy repair request', async () => {
+    const sourceJob = {
+      id: 'wo-src-64b',
+      Job_ID: 'JOB-SRC-64B',
+      WO_ID: 'WO-RR202612-0064B',
+      Status: 'WAITING_PARTS',
+      Technicians: '',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR202612-0064B',
+        req_id: 'rr-64b',
+      }),
+      Interruption_Logs: [
+        { id: 'INT-64B', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const unrelatedRepair = {
+      id: 'rr-other-64',
+      request_no: 'RR202612-9999',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างA',
+      machine_mc: 'MC-99',
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      repairRequests: [unrelatedRepair],
+      repairsLoaded: true,
+      repairsError: null,
+      pendingInterruptionLink: { pulledFromJobId: 'wo-src-64b', interruptionLogId: 'INT-64B' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.any(String))
   })
 })

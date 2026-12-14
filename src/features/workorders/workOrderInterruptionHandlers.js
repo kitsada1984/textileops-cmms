@@ -1,6 +1,6 @@
-import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartValue } from './workOrderInterruptions.js'
+import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartValue, resolveClampedInterruptionInterval } from './workOrderInterruptions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
-import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
+import { parseJobTechnicians, parseInterruptionTargetFromTitle, resolvePendingRepairTarget } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
@@ -135,32 +135,40 @@ async function readLiveTargetJob({ targetJob, workOrderApi }) {
   }
 }
 
+// BUG-060: a live read that proves the repair row is gone returns a sentinel
+// instead of falling back to a stale snapshot; release then classifies it
+// `targetMissing` so the source technicians can be restored.
+const MISSING_LIVE_REPAIR_REQUEST = Object.freeze({ __missingLiveRepairRequest: true })
+
 // Re-read a repair request right before an interruption writes its status or
 // technicians. A stale snapshot must not reopen a request another supervisor
 // already completed/cancelled.
 async function readLiveRepairRequest({ repairRequest, repairRequestApi }) {
   if (!repairRequest) return null
-  const id = repairRequest.id ?? repairRequest._id ?? repairRequest.request_no
-  if (!id || !repairRequestApi) return repairRequest
+  const normalized = resolvePendingRepairTarget(repairRequest) || repairRequest
+  const id = normalized.id ?? normalized._id ?? normalized.request_no
+  if (!id || !repairRequestApi) return normalized
   try {
     if (typeof repairRequestApi.getById === 'function') {
       const row = await repairRequestApi.getById(id)
-      return row || repairRequest
+      return row || MISSING_LIVE_REPAIR_REQUEST
     }
     if (typeof repairRequestApi.get === 'function') {
       const row = await repairRequestApi.get(id)
-      return row || repairRequest
+      return row || MISSING_LIVE_REPAIR_REQUEST
     }
     if (typeof repairRequestApi.list === 'function') {
       const rows = await repairRequestApi.list()
-      return (Array.isArray(rows) ? rows : []).find(
+      if (!Array.isArray(rows)) return normalized
+      return rows.find(
         (r) => r && (String(r.id ?? '') === String(id) || String(r.request_no ?? '') === String(id))
-      ) || repairRequest
+      ) || MISSING_LIVE_REPAIR_REQUEST
     }
   } catch (err) {
+    if (isMissingWorkOrderRowError(err)) return MISSING_LIVE_REPAIR_REQUEST
     console.warn('[interruption] Live repair-request read failed; falling back to snapshot:', err)
   }
-  return repairRequest
+  return normalized
 }
 
 export async function startInterruption({
@@ -181,6 +189,7 @@ export async function startInterruption({
   systemUsers = [],
   repairRequests = [],
   repairsLoaded = null,
+  repairsError = null,
   repairRequestApi = null,
   onRepairChanged = null,
   workOrderApi = null,
@@ -200,11 +209,13 @@ export async function startInterruption({
   // BUG-040: the fallback selector must not let a busy technician be pulled to
   // a target. Check the availability map passed by the page (built with the
   // source job excluded, and ignore source identifiers defensively here too).
-  const effectiveAvailability = techAvailabilityMap || availabilityMap || availability || null
-  if (techList.length > 0 && effectiveAvailability) {
+  const effectiveAvailability = techAvailabilityMap || availabilityMap || availability || {}
+  if (techList.length > 0) {
     const busyWarning = resolveTechnicianAvailabilityWarning({
       techNames: techList,
       availability: effectiveAvailability,
+      repairsLoaded,
+      repairsError,
       ignoreBusyJobIds: [
         lockKey,
         interruptionJob.id,
@@ -365,13 +376,19 @@ export async function startInterruption({
           (String(r.id ?? '').trim().toUpperCase() === targetReqKey ||
             String(r.request_no || '').trim().toUpperCase() === targetReqKey)
       )
-      const matchedReq = await readLiveRepairRequest({
-        repairRequest: snapshotReq || (targetJob?.source === 'REPAIR_REQUEST' ? targetJob : null),
+      const repairTargetSource =
+        targetJob?.source === 'REPAIR_REQUEST' ? resolvePendingRepairTarget(targetJob) : null
+      const liveReadReq = await readLiveRepairRequest({
+        repairRequest: snapshotReq || repairTargetSource,
         repairRequestApi,
-      }) || snapshotReq
+      })
+      const liveReqMissing = liveReadReq === MISSING_LIVE_REPAIR_REQUEST
+      const matchedReq = liveReqMissing ? null : (liveReadReq || snapshotReq || repairTargetSource)
       const currentReqStatus = matchedReq
         ? String(matchedReq.status || 'PENDING').trim().toUpperCase()
-        : (targetJob?.source === 'REPAIR_REQUEST' ? String(targetJob?.status || 'PENDING').trim().toUpperCase() : '')
+        : (liveReqMissing
+            ? ''
+            : (targetJob?.source === 'REPAIR_REQUEST' ? String(targetJob?.status || 'PENDING').trim().toUpperCase() : ''))
       // CAS the technician merge against the version of the row we just read.
       // Legacy rows without `updated_at` (and fixtures/older deployments) keep
       // the two-option absolute write, exactly as before.
@@ -493,12 +510,47 @@ export async function startInterruption({
       try {
         // CAS the target rollback against the version our own target save
         // produced, so a target edited after our save is left alone instead of
-        // being clobbered by this compensation. A conflict here logs and leaves
-        // the target untouched (same lost-update guard the branch applies on
-        // the source).
+        // being clobbered by this compensation. A conflict here leaves the
+        // target untouched (same lost-update guard the branch applies on the
+        // source).
         await saveJob(targetBaseline, { expectedUpdatedAt: savedTarget?.updated_at })
       } catch (targetRollbackErr) {
         console.warn('[startInterruption] Rollback target job failed:', targetRollbackErr)
+        // BUG-057: never silently leave the pulled technicians on the target
+        // while the source is rolled back. Re-read the live target to adopt its
+        // actual state; when it still holds a pulled technician (or the read
+        // cannot prove otherwise), surface a warning naming them and the target.
+        let targetAdopted = false
+        let reportTarget = targetBaseline
+        const liveTargetId =
+          targetBaseline?.id || targetBaseline?._id || targetBaseline?.WO_ID ||
+          targetBaseline?.Job_ID || targetBaseline?.['Job ID'] || null
+        if (liveTargetId && typeof workOrderApi?.get === 'function') {
+          try {
+            const liveTargetAfterFailure = await workOrderApi.get(liveTargetId)
+            if (liveTargetAfterFailure) {
+              reportTarget = liveTargetAfterFailure
+              targetAdopted = !freshSourceAlreadyHasPulledTechs(liveTargetAfterFailure, techList)
+            } else {
+              targetAdopted = true
+            }
+          } catch (readErr) {
+            if (isMissingWorkOrderRowError(readErr)) {
+              targetAdopted = true
+            } else {
+              console.warn('[startInterruption] Live target read after rollback failure failed:', readErr)
+            }
+          }
+        }
+        if (!targetAdopted) {
+          const targetLabel =
+            reportTarget?.WO_ID || reportTarget?.Job_ID || reportTarget?.['Job ID'] || reportTarget?.id || name
+          const techNotice = techList.length > 0 ? techList.join(', ') : 'ช่าง'
+          toast.warning(
+            'ย้อนกลับงานเป้าหมายไม่สำเร็จ',
+            `${techNotice} อาจยังอยู่ในงานเป้าหมาย ${targetLabel} กรุณาตรวจสอบและนำออกด้วยตนเอง`
+          )
+        }
       }
     }
     if (sourceSaved) {
@@ -571,6 +623,7 @@ async function releaseInterruptionTargets({
           String(j.WO_ID || '') === String(targetJobId))
     )
     let targetWo = null
+    let listProvedMissing = false
     if (snapshotTarget) {
       targetWo = await readLiveTargetJob({ targetJob: snapshotTarget, workOrderApi })
       if (!targetWo) targetMissing = true
@@ -590,14 +643,17 @@ async function releaseInterruptionTargets({
       if (!targetWo && typeof workOrderApi?.list === 'function') {
         try {
           const rows = await workOrderApi.list()
-          targetWo = (Array.isArray(rows) ? rows : []).find(
-            (j) =>
-              j &&
-              (String(j.id ?? '') === String(targetJobId) ||
-                String(j.Job_ID || '') === String(targetJobId) ||
-                String(j['Job ID'] || '') === String(targetJobId) ||
-                String(j.WO_ID || '') === String(targetJobId))
-          ) || null
+          if (Array.isArray(rows)) {
+            targetWo = rows.find(
+              (j) =>
+                j &&
+                (String(j.id ?? '') === String(targetJobId) ||
+                  String(j.Job_ID || '') === String(targetJobId) ||
+                  String(j['Job ID'] || '') === String(targetJobId) ||
+                  String(j.WO_ID || '') === String(targetJobId))
+            ) || null
+            if (!targetWo) listProvedMissing = true
+          }
         } catch (err) {
           console.warn('[releaseInterruptionTargets] Target job list fallback failed:', err)
           targetWo = null
@@ -606,11 +662,17 @@ async function releaseInterruptionTargets({
     }
     if (!targetWo) {
       if (!snapshotTarget) {
-        woSkipped = true
-        if (reason !== 'RECORD_CONFLICT') {
-          reason = reason || 'TARGET_READ_FAILED'
+        if (listProvedMissing) {
+          // BUG-061: an authoritative list() succeeded without the target, so
+          // it is provably deleted; restore the source instead of skipping.
+          targetMissing = true
+        } else {
+          woSkipped = true
+          if (reason !== 'RECORD_CONFLICT') {
+            reason = reason || 'TARGET_READ_FAILED'
+          }
+          console.warn('[releaseInterruptionTargets] Target job unresolved:', targetJobId)
         }
-        console.warn('[releaseInterruptionTargets] Target job unresolved:', targetJobId)
       }
     } else if (!isFinishedStatusValue(targetWo.Status || targetWo.status)) {
       const targetTechs = parseJobTechnicians(targetWo)
@@ -637,10 +699,22 @@ async function releaseInterruptionTargets({
           targetReleasedVersion = savedTarget?.updated_at
           targetSnapshot = targetWo
         } catch (err) {
-          woSkipped = true
           const code = err?.code || 'TARGET_SAVE_FAILED'
-          if (reason !== 'RECORD_CONFLICT') {
-            reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
+          let targetGone = false
+          if (code === 'RECORD_CONFLICT') {
+            // BUG-058: a zero-row CAS maps to RECORD_CONFLICT. Re-read the
+            // target to distinguish a deleted row (restore source) from a
+            // genuine concurrent edit (skip + warn).
+            const refreshed = await readLiveTargetJob({ targetJob: targetWo, workOrderApi })
+            if (!refreshed) targetGone = true
+          }
+          if (targetGone) {
+            targetMissing = true
+          } else {
+            woSkipped = true
+            if (reason !== 'RECORD_CONFLICT') {
+              reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
+            }
           }
           console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
         }
@@ -695,18 +769,20 @@ async function releaseInterruptionTargets({
         console.warn('[releaseInterruptionTargets] Target repair request list fallback failed:', err)
       }
     }
-    let matchedReq = await readLiveRepairRequest({
+    const liveReqRead = await readLiveRepairRequest({
       repairRequest: snapshotReq,
       repairRequestApi,
-    }) || snapshotReq
+    })
+    const liveReqMissing = liveReqRead === MISSING_LIVE_REPAIR_REQUEST
+    let matchedReq = liveReqMissing ? null : (liveReqRead || snapshotReq)
     // BUG-011: the page list (or a failed list()) may not carry the recorded
     // target. Resolve `target_req_id` by id before declaring the release done;
     // an unresolved target means the technician may still be on it, so the
     // caller must warn instead of claiming a successful stop. A definitely
     // missing row is distinct from a transient read failure: only the former
     // proves no leg still holds the technicians.
-    let unresolvedReason = 'TARGET_READ_FAILED'
-    if (!matchedReq) {
+    let unresolvedReason = liveReqMissing ? 'TARGET_NOT_FOUND' : 'TARGET_READ_FAILED'
+    if (!matchedReq && !liveReqMissing) {
       const readById =
         typeof repairRequestApi?.getById === 'function'
           ? (id) => repairRequestApi.getById(id)
@@ -805,10 +881,54 @@ async function releaseInterruptionTargets({
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
           }
         } catch (rrErr) {
-          repairSkipped = true
           const code = rrErr?.code || 'REPAIR_RELEASE_FAILED'
-          if (reason !== 'RECORD_CONFLICT') {
-            reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : (reason || code)
+          let targetGone = false
+          if (code === 'RECORD_CONFLICT') {
+            // BUG-058: a zero-row repair CAS maps to RECORD_CONFLICT. Re-read
+            // the target so a deleted row restores the source while a genuine
+            // concurrent edit still skips and warns.
+            const probeId = matchedReq?.id ?? matchedReq?.request_no ?? targetReqId
+            const readById =
+              typeof repairRequestApi?.getById === 'function'
+                ? (id) => repairRequestApi.getById(id)
+                : typeof repairRequestApi?.get === 'function'
+                  ? (id) => repairRequestApi.get(id)
+                  : null
+            if (readById && probeId) {
+              try {
+                const fresh = await readById(probeId)
+                if (!fresh) targetGone = true
+              } catch (readErr) {
+                if (isMissingWorkOrderRowError(readErr)) targetGone = true
+                else console.warn('[releaseInterruptionTargets] Target repair request re-read failed:', readErr)
+              }
+            } else if (typeof repairRequestApi?.list === 'function') {
+              try {
+                const rows = await repairRequestApi.list()
+                if (Array.isArray(rows)) {
+                  const probeKey = String(probeId ?? '').trim().toUpperCase()
+                  const stillThere = rows.some(
+                    (r) =>
+                      r &&
+                      (String(r.id ?? '').trim().toUpperCase() === probeKey ||
+                        String(r.request_no ?? '').trim().toUpperCase() === probeKey ||
+                        String(r.id ?? '').trim().toUpperCase() === targetKey ||
+                        String(r.request_no ?? '').trim().toUpperCase() === targetKey)
+                  )
+                  if (!stillThere) targetGone = true
+                }
+              } catch (readErr) {
+                console.warn('[releaseInterruptionTargets] Target repair request list re-read failed:', readErr)
+              }
+            }
+          }
+          if (targetGone) {
+            targetMissing = true
+          } else {
+            repairSkipped = true
+            if (reason !== 'RECORD_CONFLICT') {
+              reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : (reason || code)
+            }
           }
           console.warn('[releaseInterruptionTargets] Target repair release skipped:', rrErr)
         }
@@ -833,7 +953,7 @@ async function releaseInterruptionTargets({
 // Build the stopped source payload from a source row. The release outcome
 // (`releaseSkipped`) is already known: it decides both `returned_to_pool` and
 // whether the pulled technicians are restored onto the source.
-function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkipped, now, nowIso }) {
+function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkipped, nowIso }) {
   const currentLogs = getJobInterruptions(sourceJob)
   const activeLogs = currentLogs.filter((log) => log?.is_active && !log?.end_time)
   const legacyTarget = !logId && activeLogs.length === 1 ? activeLogs[0] : null
@@ -843,14 +963,17 @@ function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkip
       ? log.id === logId && !isStoppedInterruptionLog(log)
       : Boolean(legacyTarget && log === legacyTarget)
     if (isMatch) {
-      const start = new Date(log.start_time || log.created_at)
-      const diffMs = Math.max(0, now.getTime() - start.getTime())
+      const startRaw = log.start_time || log.created_at
+      // BUG-063: clamp end_time/resumed_at to the start (same rule as
+      // closeActiveInterruptionsAt) so future-skewed starts never invert.
+      const { startMs, effectiveEndIso, effectiveEndMs } = resolveClampedInterruptionInterval(startRaw, nowIso)
+      const diffMs = Number.isFinite(startMs) && Number.isFinite(effectiveEndMs) ? Math.max(0, effectiveEndMs - startMs) : 0
       const duration_minutes = Math.floor(diffMs / (1000 * 60))
       const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
       stoppedEntry = {
         ...log,
-        end_time: nowIso,
-        resumed_at: nowIso,
+        end_time: effectiveEndIso,
+        resumed_at: effectiveEndIso,
         duration_minutes,
         duration_hours,
         returned_to_pool: !returnTechsToJob && !releaseSkipped,
@@ -1084,7 +1207,6 @@ export async function stopInterruption({
       logId,
       returnTechsToJob,
       releaseSkipped: releaseResult.skipped,
-      now,
       nowIso,
     })
     let updatedJob = built.updatedJob
@@ -1181,7 +1303,6 @@ export async function stopInterruption({
         logId,
         returnTechsToJob,
         releaseSkipped: releaseResult.skipped,
-        now,
         nowIso,
       })
       // Re-validate the entry on the fresh row: if the concurrent winner
@@ -1205,13 +1326,14 @@ export async function stopInterruption({
             toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
           }
         } else if (releasedForThisStop) {
-          // BUG-035: if the concurrent winner already stopped the entry and
-          // restored the pulled technicians to the fresh source, skip the
-          // target compensation — re-adding the snapshot would double-assign.
-          const winnerRestoredToSource =
-            !freshBuilt.stoppedEntry &&
-            freshSourceAlreadyHasPulledTechs(freshRead.job, pulledList)
-          if (!winnerRestoredToSource) {
+          // BUG-035 / BUG-056: when the fresh row shows the matched entry
+          // already stopped or deleted, the concurrent winner settled the
+          // accounting regardless of where the winner put the pulled techs
+          // (source, pool, transfer). Compensating the pre-release target
+          // snapshot would re-add them there. Compensate only when the fresh
+          // row still resolves an active entry (legacy different-entry path).
+          const freshEntryStillActive = Boolean(freshBuilt.stoppedEntry)
+          if (freshEntryStillActive) {
             const compensated = await compensateTargetRelease({
               targetSnapshot: releaseResult.targetSnapshot,
               targetReleasedVersion: releaseResult.targetReleasedVersion,

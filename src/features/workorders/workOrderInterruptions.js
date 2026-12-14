@@ -56,24 +56,35 @@ export function isStoppedInterruptionLog(log) {
   )
 }
 
+// BUG-042 / BUG-063: clamp an interruption closing instant to its start so a
+// back-dated completion or a future-skewed start never stores end_time <
+// start_time. Shared by completion-close and the stop handler.
+export function resolveClampedInterruptionInterval(startRaw, endIso) {
+  const startMs = startRaw ? new Date(startRaw).getTime() : NaN
+  const endMs = new Date(endIso).getTime()
+  const clampedToStart = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs < startMs
+  return {
+    startMs,
+    clampedToStart,
+    effectiveEndIso: clampedToStart ? (startRaw || new Date(startMs).toISOString()) : endIso,
+    effectiveEndMs: clampedToStart ? startMs : endMs,
+  }
+}
+
 // Closes every still-open interruption at `endIso`. Returns the input array
 // unchanged (same reference) when nothing was modified, so callers can detect
 // "no active interruption" without allocating a fresh array.
 export function closeActiveInterruptionsAt(logs = [], endIso = new Date().toISOString()) {
   if (!Array.isArray(logs) || logs.length === 0) return logs
-  const endMs = new Date(endIso).getTime()
   let changed = false
   const result = logs.map((log) => {
     if (!log || isStoppedInterruptionLog(log)) return log
     changed = true
     const startRaw = log.start_time || log.StartTime || log.created_at
-    const startMs = startRaw ? new Date(startRaw).getTime() : NaN
     // BUG-042: a back-dated completion/cancel can land before the active log
     // started. Clamp the closing instant to the log start so no inverted
     // interval (end_time < start_time) or future-dated end is stored.
-    const clampedToStart = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs < startMs
-    const effectiveEndIso = clampedToStart ? (startRaw || new Date(startMs).toISOString()) : endIso
-    const effectiveEndMs = clampedToStart ? startMs : endMs
+    const { startMs, effectiveEndIso, effectiveEndMs } = resolveClampedInterruptionInterval(startRaw, endIso)
     const diffMs = Number.isFinite(startMs) && Number.isFinite(effectiveEndMs) ? Math.max(0, effectiveEndMs - startMs) : 0
     const duration_minutes = Math.floor(diffMs / (1000 * 60))
     const duration_hours = Math.round((duration_minutes / 60) * 100) / 100

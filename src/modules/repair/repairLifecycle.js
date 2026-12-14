@@ -12,8 +12,8 @@ import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { normalizeRepairRecord, encodeRepairProblemDescription } from './repairNormalizer'
 import { buildRepairWorkOrderPayload, durationHoursBetween, parseLogsArray, writeSyncedWorkOrder } from './repairWorkOrderSync'
-import { isFinishedStatusValue, parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
-import { isMissingRowError } from '../../utils/inventory'
+import { parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import {
   dispatchNewRepairNotification,
   dispatchTechnicianAssignedNotification,
@@ -763,7 +763,7 @@ async function syncExistingWorkOrder({ savedRecord, existingWo, woId, targetStat
       buildPayload: (live) => buildSyncedWoPayload(savedRecord, live, live.WO_ID || woId, targetStatus, fallback),
     })
   } catch (err) {
-    if (!RECOVERABLE_SYNC_READ_CODES.has(err?.code) && !isMissingRowError(err)) throw err
+    if (!RECOVERABLE_SYNC_READ_CODES.has(err?.code) && !isMissingRowErrorStrict(err)) throw err
     console.warn('[syncRepairWorkOrderRecord] Live work-order read failed; skipping the sync:', err)
     return { action: 'none', workOrder: null, error: err }
   }
@@ -937,7 +937,7 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
         liveRead = true
       }
     } catch (err) {
-      if (isMissingRowError(err)) {
+      if (isMissingRowErrorStrict(err)) {
         return { action: 'none', record: null }
       }
       // Transient read failure: keep the list snapshot (previous behavior); a
@@ -961,7 +961,6 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
     if (currentUpper === 'PENDING' || currentUpper === 'REJECTED' || currentUpper === 'CANCELLED') {
       return null
     }
-    const nextIsFinished = nextStatus ? isFinishedStatusValue(nextStatus) : isFinishedStatusValue(currentUpper)
     const wasCompleted = currentUpper === 'COMPLETED'
     const rawTech = workOrder.Technicians !== undefined ? workOrder.Technicians : workOrder.Tech
     const techVal = String(rawTech || '').trim()
@@ -1020,7 +1019,7 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
     } else if (
       wasCompleted &&
       nextStatus &&
-      !nextIsFinished &&
+      nextStatus !== 'COMPLETED' &&
       (current.completed_at ||
         current.completed_by ||
         currentNorm.gross_duration_hours != null ||
@@ -1086,6 +1085,21 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
       if (canRetry) {
         const fresh = await repairRequestApi.get(targetId).catch(() => null)
         if (fresh) {
+          // BUG-079: a stale cross-device work-order snapshot must not re-apply
+          // an older status (e.g. COMPLETED) over a live repair edited later
+          // (e.g. reopened). Fail closed instead of retrying the stale patch.
+          const freshMs = fresh.updated_at ? Date.parse(fresh.updated_at) : NaN
+          const snapshotVersion = workOrder.updated_at ?? workOrder.UpdatedAt ?? null
+          const snapshotMs = snapshotVersion ? Date.parse(snapshotVersion) : NaN
+          if (Number.isFinite(freshMs) && Number.isFinite(snapshotMs) && freshMs > snapshotMs) {
+            const staleErr = Object.assign(
+              new Error('ใบแจ้งซ่อมถูกแก้ไขใหม่กว่าข้อมูลใบสั่งงาน กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง'),
+              { code: 'STALE_SOURCE_SNAPSHOT' }
+            )
+            console.warn('[syncWorkOrderToRepairRequest] Stale work-order snapshot; failing closed:', staleErr)
+            onRepairChanged?.({ type: 'sync_error', error: staleErr, workOrder, targetRepair: fresh })
+            return { action: 'none', record: null, error: staleErr }
+          }
           liveRepair = fresh
           const nextPatch = buildPatch(fresh)
           if (nextPatch === null) return { action: 'noop', record: fresh }

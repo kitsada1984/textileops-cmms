@@ -156,6 +156,32 @@ export function filterPendingTasks(tasks = [], search = '', typeFilter = 'ALL') 
 }
 
 /**
+ * Unwraps a pending repair task wrapper (`{ id: 'req-…', reqId, raw }`) into
+ * the real repair row/identifier used by live reads and approve/update calls.
+ * Raw repair rows pass through unchanged.
+ */
+export function resolvePendingRepairTarget(task) {
+  if (!task || typeof task !== 'object') return null
+  if (task.raw && typeof task.raw === 'object') {
+    if (task.raw.id == null && task.raw.request_no == null && task.reqId != null) {
+      return { ...task.raw, id: task.reqId }
+    }
+    return task.raw
+  }
+  const wrapperId = String(task.id ?? '')
+  const isWrapper =
+    wrapperId.startsWith('req-') ||
+    (task.source === 'REPAIR_REQUEST' && task.reqId != null && wrapperId !== String(task.reqId))
+  if (!isWrapper) return task
+  const realId = task.reqId ?? wrapperId.replace(/^req-/, '')
+  return {
+    ...task,
+    id: realId,
+    ...(task.request_no ? {} : (/^RR\d/i.test(String(realId)) ? { request_no: realId } : {})),
+  }
+}
+
+/**
  * Builds a standardized, human-readable interruption task name from a selected pending task.
  */
 export function buildInterruptionTaskNameFromPending(task) {

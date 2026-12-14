@@ -164,7 +164,11 @@ export async function startJob({
       availability: buildTechnicianAvailabilityMap({ allJobs, repairRequests, currentJobId: null }),
       repairsLoaded,
       repairsError,
-      ignoreBusyJobIds: pendingInterruptionLink?.pulledFromJobId ? [pendingInterruptionLink.pulledFromJobId] : [],
+      ignoreBusyJobIds: resolveInterruptionBusyExemptIds({
+        pulledFromJobId: pendingInterruptionLink?.pulledFromJobId,
+        allJobs,
+        repairRequests,
+      }),
     })
     if (availabilityWarning) {
       toast.warning(availabilityWarning.title, availabilityWarning.message)
@@ -505,6 +509,39 @@ async function completeJobUnlocked({
 }
 
 const inFlightQuickStatus = new Set()
+
+// BUG-064: a create-from-interruption must exempt both the source WO and the
+// Repair Request linked to it (a lagging reverse sync may still hold the pulled
+// technician under the repair id). Shared by startJob and the prefill filter.
+export function resolveInterruptionBusyExemptIds({
+  pulledFromJobId = null,
+  allJobs = [],
+  repairRequests = [],
+  extraIds = [],
+} = {}) {
+  const ids = []
+  const add = (id) => {
+    if (id === null || id === undefined) return
+    const text = String(id).trim()
+    if (!text) return
+    if (!ids.some((existing) => String(existing).trim() === text)) ids.push(text)
+  }
+  if (!pulledFromJobId) {
+    extraIds.forEach(add)
+    return ids
+  }
+  add(pulledFromJobId)
+  const sourceJob = (Array.isArray(allJobs) ? allJobs : []).find(
+    (j) =>
+      j &&
+      [j.id, j._id, j.Job_ID, j['Job ID'], j.WO_ID, j.wo_id].some(
+        (v) => v !== null && v !== undefined && String(v) === String(pulledFromJobId)
+      )
+  ) || null
+  add(resolveLinkedRepairRequestId(sourceJob, repairRequests))
+  extraIds.forEach(add)
+  return ids
+}
 
 // The availability map must ignore the Repair Request that produced this work
 // order, otherwise its own technician blocks the WAITING_PARTS → IN_PROGRESS

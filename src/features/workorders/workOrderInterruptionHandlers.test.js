@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   startInterruption,
   stopInterruption,
@@ -2174,14 +2174,14 @@ describe('workOrderInterruptionHandlers behavior', () => {
   })
 
   // Retry entry re-validation (2026-12-11b final review, corrected by
-  // 2026-12-11c A2): when the target was already released and the first source
-  // save conflicted, the retry must NOT blindly rewrite the fresh row. A
-  // concurrent winner that already stopped or deleted the named entry (or left
-  // a *different* single active entry on the no-logId legacy path) settled the
-  // SOURCE-side accounting — report and abort with no source save. Our own
-  // successful target release, though, must be compensated first, or the
-  // pulled technicians end up on neither record.
-  it('stop: on a source conflict after a release, retry compensates the target and aborts without a source save when the named entry was already stopped by a concurrent winner', async () => {
+  // 2026-12-11c A2 and Round 5 BUG-056): when the target was already released
+  // and the first source save conflicted, the retry must NOT blindly rewrite the
+  // fresh row. A concurrent winner that already stopped or deleted the named
+  // entry settled the SOURCE-side accounting — report and abort with no source
+  // save. BUG-056: the winner also settled where the pulled technicians live
+  // (source, pool or transfer), so compensating the pre-release target snapshot
+  // is skipped regardless of the winner's tech placement.
+  it('stop: on a source conflict after a release, retry skips target compensation when the named entry was already stopped by a concurrent winner (pool outcome)', async () => {
     const live = {
       id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
       Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
@@ -2189,26 +2189,22 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const relive = {
       ...live,
       updated_at: 'U3',
-      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: '2026-11-01T10:00:00.000Z', duration_minutes: 120, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: '2026-11-01T10:00:00.000Z', duration_minutes: 120, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z', returned_to_pool: true }]),
     }
     const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const saveJob = vi.fn()
       .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
-      .mockResolvedValueOnce({ ...target, updated_at: 'T3' })                                     // target compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
 
-    // Release (1) + failed source save (2) + compensation (3). The compensation
-    // re-adds the pulled techs onto the WO snapshot CAS-guarded with the version
-    // our release produced; no retry source save happens afterwards.
-    expect(saveJob).toHaveBeenCalledTimes(3)
+    // Release (1) + failed source save (2); no compensation re-add because the
+    // concurrent winner already stopped the entry to the pool.
+    expect(saveJob).toHaveBeenCalledTimes(2)
     expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
-    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
-    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
     expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
     expect(d.toast.warning).not.toHaveBeenCalled()
     expect(d.toast.success).not.toHaveBeenCalled()
@@ -2258,18 +2254,26 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(d.setInterruptionJob).not.toHaveBeenCalled()
   })
 
-  // 2026-12-11c A2 + Task 4: when the compensation itself fails on this branch,
-  // the specific warning surfaces, the info toast stays the outcome, and the
-  // handler does not throw (no error toast, no rollback writes).
-  it('stop: on the already-stopped retry branch, a failed compensation warns but keeps the info outcome without throwing', async () => {
+  // 2026-12-11c A2 + Task 4: when the compensation itself fails on the legacy
+  // different-active-entry branch, the specific warning surfaces, the info
+  // toast stays the outcome, and the handler does not throw (no error toast,
+  // no rollback writes). A named entry already stopped is skipped (BUG-056).
+  it('stop: on the legacy different-active-entry retry branch, a failed compensation warns but keeps the info outcome without throwing', async () => {
+    const original = {
+      task_name: 'งานเดิม', is_active: true, end_time: null,
+      pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const different = {
+      task_name: 'งานใหม่', is_active: true, end_time: null,
+      pulled_techs: ['ช่างB'], target_job_id: 'T2', start_time: '2026-11-01T09:00:00.000Z',
+    }
     const live = {
       id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
-      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+      Interruption_Logs: JSON.stringify([original]),
     }
     const relive = {
-      ...live,
-      updated_at: 'U3',
-      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: false, end_time: '2026-11-01T10:00:00.000Z', duration_minutes: 120, pulled_techs: ['ช่างA'], target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z' }]),
+      id: 'J1', updated_at: 'U3', Status: 'WAITING_TECH', Technicians: 'ช่างB',
+      Interruption_Logs: JSON.stringify([different]),
     }
     const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const saveJob = vi.fn()
@@ -2278,9 +2282,9 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(new Error('compensation CAS rejected'))                              // compensation fails
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
-    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+    const d = deps({ interruptionJob: { ...job, id: 'J1', Interruption_Logs: [original] }, saveJob, workOrderApi, allJobs: [target] })
 
-    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+    await stopInterruption({ ...d, returnTechsToJob: true })
 
     // Release (1) + failed source save (2) + failed compensation (3); still no
     // retry source save and no rollback — this branch reports, it never throws.
@@ -3417,5 +3421,523 @@ describe('BUG-045: manual interruption on a row completed by another device', ()
     expect(saveJob).toHaveBeenCalledTimes(1)
     expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
     expect(d.toast.success).not.toHaveBeenCalled()
+  })
+})
+
+// Round 5 (Task 9): interruption lifecycle, release compensation, repair-list
+// guards, pending repair wrappers and stop-time clamping.
+describe('Work Orders interruptions Round 5 fixes (BUG-056..063)', () => {
+  const missingRow = () => Object.assign(new Error('missing'), { code: 'PGRST116' })
+
+  beforeEach(() => {
+    vi.mocked(repairModule.approveRepairRequest).mockReset()
+    vi.mocked(repairModule.updateRepairRequest).mockReset()
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset()
+  })
+
+  it('BUG-056: two-stop pool-return interleaving leaves the tech off the target', async () => {
+    const active = {
+      id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    // The concurrent winner stopped the entry to the pool: the tech is not
+    // restored to the source, but must not be re-added to the target either.
+    const relive = {
+      id: 'J1', updated_at: 'U3', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{
+        ...active, is_active: false, end_time: '2026-11-01T10:00:00.000Z',
+        duration_minutes: 120, returned_to_pool: true,
+      }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, Technicians: '', updated_at: 'T2' })
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: false })
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'T1', Technicians: '' })
+    saveJob.mock.calls.forEach(([row]) => {
+      if (row.id === 'T1') expect(row.Technicians).not.toContain('ช่างA')
+    })
+    expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-056: a genuine failure with a still-active entry still compensates the target', async () => {
+    const active = {
+      id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T1', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const relive = {
+      ...live,
+      updated_at: 'U3',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, Technicians: '', updated_at: 'T2' })
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({ ...target, updated_at: 'T3' })
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(saveJob.mock.calls[3][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[3][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
+  })
+
+  it('BUG-057: warns naming the pulled technicians when the target rollback fails', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockRejectedValueOnce(new Error('downstream failed'))
+    const targetWo = {
+      id: 'wo-r5-57', WO_ID: 'WO-R5-0057', Status: 'PENDING', MC: 'MC-57', Technicians: '', updated_at: 'T1',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ updated_at: 'U2' }) // source save
+      .mockResolvedValueOnce({ updated_at: 'T2' }) // target save
+      .mockRejectedValueOnce(Object.assign(new Error('target conflict'), { code: 'RECORD_CONFLICT' })) // target rollback
+      .mockResolvedValueOnce({}) // source rollback
+    const d = deps({
+      interruptionTaskName: '[งานแทรก] MC-57: ใบงาน WO-R5-0057',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [{ id: 'rr-r5-57', request_no: 'RR-R5-57', status: 'PENDING', mc: 'MC-57' }],
+      saveJob,
+      targetInfo: { reqId: 'rr-r5-57', mc: 'MC-57' },
+      targetJob: targetWo,
+    })
+
+    await startInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'downstream failed')
+    const warningText = d.toast.warning.mock.calls.flat().join(' ')
+    expect(warningText).toContain('ช่าง1')
+    expect(warningText).toContain('WO-R5-0057')
+  })
+
+  it('BUG-057: adopts the live target re-read and stays quiet when the techs are already gone', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockRejectedValueOnce(new Error('downstream failed'))
+    const snapshotTarget = {
+      id: 'wo-r5-57-live', WO_ID: 'WO-R5-0057L', Status: 'PENDING', MC: 'MC-57', Technicians: '', updated_at: 'T1',
+    }
+    const liveTarget = { ...snapshotTarget, updated_at: 'T9', Technicians: 'ช่างคนอื่น' }
+    const workOrderApi = {
+      get: vi.fn(async (id) => {
+        if (id === 'wo-r5-57-live') return liveTarget
+        if (id === 'job-1') return job
+        return null
+      }),
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ updated_at: 'U2' })
+      .mockResolvedValueOnce({ updated_at: 'T2' })
+      .mockRejectedValueOnce(new Error('target conflict'))
+      .mockResolvedValueOnce({})
+    const d = deps({
+      interruptionTaskName: '[งานแทรก] MC-57: ใบงาน WO-R5-0057L',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [{ id: 'rr-r5-57l', request_no: 'RR-R5-57L', status: 'PENDING', mc: 'MC-57' }],
+      saveJob,
+      workOrderApi,
+      targetInfo: { reqId: 'rr-r5-57l', mc: 'MC-57' },
+      targetJob: snapshotTarget,
+    })
+
+    await startInterruption(d)
+
+    // Initial live target read + post-rollback-failure re-read.
+    expect(workOrderApi.get.mock.calls.filter(([id]) => id === 'wo-r5-57-live').length).toBeGreaterThanOrEqual(2)
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกงานแทรกไม่สำเร็จ', 'downstream failed')
+  })
+
+  it('BUG-058: WO target deleted between live read and CAS restores source techs', async () => {
+    const active = {
+      id: 'INT-58-WO', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T58', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const target = { id: 'T58', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    let targetReads = 0
+    const workOrderApi = {
+      get: vi.fn(async (id) => {
+        if (id === 'J1') return live
+        if (id === 'T58') {
+          targetReads += 1
+          return targetReads === 1 ? target : null
+        }
+        return null
+      }),
+    }
+    const saveJob = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'INT-58-WO', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-058: WO target concurrent edit still skips restoration and warns', async () => {
+    const active = {
+      id: 'INT-58-WO2', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T58B', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const target = { id: 'T58B', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const editedTarget = { ...target, updated_at: 'T2V', Technicians: 'ช่างA, ช่างB' }
+    const workOrderApi = {
+      get: vi.fn(async (id) => {
+        if (id === 'J1') return live
+        if (id === 'T58B') return editedTarget
+        return null
+      }),
+    }
+    const saveJob = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'INT-58-WO2', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0].Technicians).toBe('')
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-058: RR target deleted between live read and update restores source techs', async () => {
+    const liveReq = {
+      id: 'rr-58', request_no: 'RR202612-0058', status: 'APPROVED',
+      technician_name: 'ช่างA', updated_at: 'R0',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    const active = {
+      id: 'INT-58-RR', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-58', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValueOnce(liveReq).mockResolvedValueOnce(null),
+    }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...source, updated_at: 'U2' })
+    const d = deps({ interruptionJob: source, saveJob, repairRequests: [liveReq], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-58-RR', returnTechsToJob: true })
+
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledTimes(1)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-058: RR target concurrent edit still skips restoration and warns', async () => {
+    const liveReq = {
+      id: 'rr-58b', request_no: 'RR202612-0058B', status: 'APPROVED',
+      technician_name: 'ช่างA', updated_at: 'R0',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    const active = {
+      id: 'INT-58-RR2', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-58b', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const editedReq = { ...liveReq, updated_at: 'R1', technician_name: 'ช่างA, ช่างB' }
+    const repairRequestApi = {
+      get: vi.fn().mockResolvedValueOnce(liveReq).mockResolvedValueOnce(editedReq),
+    }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...source, updated_at: 'U2' })
+    const d = deps({ interruptionJob: source, saveJob, repairRequests: [liveReq], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-58-RR2', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('')
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-059: blocks a technician-pulling start when repairsLoaded is false', async () => {
+    const d = deps({
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+      techAvailabilityMap: { 'ช่างA': { isBusy: false } },
+      repairsLoaded: false,
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: ['ช่างA'] })
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('โหลดข้อมูลงานซ่อมไม่ครบ', expect.any(String))
+  })
+
+  it('BUG-059: blocks a technician-pulling start when repairsError is set', async () => {
+    const d = deps({
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+      techAvailabilityMap: { 'ช่างA': { isBusy: false } },
+      repairsLoaded: true,
+      repairsError: 'load failed',
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: ['ช่างA'] })
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('โหลดข้อมูลงานซ่อมไม่ครบ', expect.any(String))
+  })
+
+  it('BUG-059: a known repair list allows the technician-pulling start', async () => {
+    const d = deps({
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+      techAvailabilityMap: { 'ช่างA': { isBusy: false } },
+      repairsLoaded: true,
+      repairsError: null,
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: ['ช่างA'] })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-060: deleted RR still in the page list restores source techs', async () => {
+    const snapshotReq = {
+      id: 'rr-60', request_no: 'RR202612-0060', status: 'APPROVED',
+      technician_name: 'ช่างA', updated_at: 'R0',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    const active = {
+      id: 'INT-60', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-60', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const repairRequestApi = { get: vi.fn().mockRejectedValue(missingRow()) }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...source, updated_at: 'U2' })
+    const d = deps({ interruptionJob: source, saveJob, repairRequests: [snapshotReq], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-60', returnTechsToJob: true })
+
+    expect(repairModule.updateRepairRequest).not.toHaveBeenCalled()
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-060: a transient RR read failure stays conservative', async () => {
+    const snapshotReq = {
+      id: 'rr-60b', request_no: 'RR202612-0060B', status: 'APPROVED',
+      technician_name: 'ช่างA', updated_at: 'R0',
+    }
+    vi.mocked(repairModule.updateRepairRequest).mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    const active = {
+      id: 'INT-60B', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-60b', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const repairRequestApi = { get: vi.fn().mockRejectedValue(new Error('offline')) }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...source, updated_at: 'U2' })
+    const d = deps({ interruptionJob: source, saveJob, repairRequests: [snapshotReq], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-60B', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('')
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'คืนช่างจากงานเป้าหมายไม่สำเร็จ',
+      'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง'
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-061: target WO proved missing by list() restores source techs', async () => {
+    const active = {
+      id: 'INT-61', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T61-MISSING', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const workOrderApi = {
+      get: vi.fn(async (id) => (id === 'J1' ? live : null)),
+      list: vi.fn().mockResolvedValue([live]),
+    }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const d = deps({ interruptionJob: live, allJobs: [live], saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-61', returnTechsToJob: true })
+
+    expect(workOrderApi.list).toHaveBeenCalled()
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-061: a failed list() check still skips and warns', async () => {
+    const active = {
+      id: 'INT-61B', is_active: true, end_time: null, pulled_techs: ['ช่างA'],
+      target_job_id: 'T61-FAIL', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const workOrderApi = {
+      get: vi.fn(async (id) => (id === 'J1' ? live : null)),
+      list: vi.fn().mockRejectedValue(new Error('offline')),
+    }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const d = deps({ interruptionJob: live, allJobs: [live], saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-61B', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('')
+    expect(d.toast.warning).toHaveBeenCalledWith('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-062: a pending repair task wrapper resolves the real RR and starts successfully', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: 'rr-real-1', request_no: 'RR202612-0101', status: 'IN_PROGRESS',
+        technician_name: 'ช่างเดิม, ช่าง1', updated_at: 'R2',
+      },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockResolvedValueOnce({ action: 'none' })
+    const rawReq = {
+      id: 'rr-real-1', request_no: 'RR202612-0101', status: 'APPROVED',
+      technician_name: 'ช่างเดิม', updated_at: 'R1', mc: 'MC-50', machine_mc: 'MC-50',
+    }
+    const targetTask = {
+      id: 'req-RR202612-0101', refId: 'RR202612-0101', source: 'REPAIR_REQUEST',
+      reqId: 'rr-real-1', status: 'APPROVED', mc: 'MC-50', raw: rawReq,
+    }
+    const repairRequestApi = {
+      get: vi.fn(async (id) => (id === 'rr-real-1' ? rawReq : null)),
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงาน RR202612-0101',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [],
+      repairRequestApi,
+      targetInfo: { reqId: 'rr-real-1', mc: 'MC-50' },
+      targetJob: targetTask,
+    })
+
+    await startInterruption(d)
+
+    expect(repairRequestApi.get).toHaveBeenCalledWith('rr-real-1')
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-real-1',
+      expect.objectContaining({ technician_name: 'ช่างเดิม, ช่าง1' }),
+      expect.objectContaining({ expectedUpdatedAt: 'R1' })
+    )
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('BUG-062: a raw RR target keeps its id behavior unchanged', async () => {
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: 'rr-raw-1', request_no: 'RR202612-0102', status: 'IN_PROGRESS',
+        technician_name: 'ช่าง1', updated_at: 'R2',
+      },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockResolvedValueOnce({ action: 'none' })
+    const rawReq = {
+      source: 'REPAIR_REQUEST', id: 'rr-raw-1', reqId: 'rr-raw-1',
+      request_no: 'RR202612-0102', status: 'APPROVED', technician_name: '', updated_at: 'R1', mc: 'MC-51',
+    }
+    const repairRequestApi = {
+      get: vi.fn(async (id) => (id === 'rr-raw-1' ? rawReq : null)),
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงาน RR202612-0102',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [],
+      repairRequestApi,
+      targetInfo: { reqId: 'rr-raw-1', mc: 'MC-51' },
+      targetJob: rawReq,
+    })
+
+    await startInterruption(d)
+
+    expect(repairRequestApi.get).toHaveBeenCalledWith('rr-raw-1')
+    expect(repairModule.updateRepairRequest).toHaveBeenCalledWith(
+      'rr-raw-1',
+      expect.objectContaining({ technician_name: 'ช่าง1' }),
+      expect.objectContaining({ expectedUpdatedAt: 'R1' })
+    )
+  })
+
+  it('BUG-063: stop clamps end_time and resumed_at to a future-skewed start_time', async () => {
+    const futureStart = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    const active = {
+      id: 'INT-63', task_name: 'อนาคต', is_active: true, end_time: null,
+      pulled_techs: [], start_time: futureStart,
+    }
+    const source = { ...job, Status: 'IN_PROGRESS', Interruption_Logs: [active] }
+    const d = deps({ interruptionJob: source })
+
+    await stopInterruption({ ...d, logId: 'INT-63', returnTechsToJob: true })
+
+    const savedLog = d.saveJob.mock.calls[0][0].Interruption_Logs[0]
+    expect(savedLog.end_time).toBe(futureStart)
+    expect(savedLog.resumed_at).toBe(futureStart)
+    expect(savedLog.duration_minutes).toBe(0)
+    expect(savedLog.duration_hours).toBe(0)
   })
 })

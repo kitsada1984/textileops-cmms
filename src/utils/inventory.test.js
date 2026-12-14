@@ -11,6 +11,8 @@ import {
   buildStockTxnRecord,
   rollbackInventoryOperations,
   rollbackSparePartMutation,
+  isMissingRowError,
+  isMissingRowErrorStrict,
 } from './inventory'
 
 describe('getPartStockStatus', () => {
@@ -330,6 +332,23 @@ describe('Stock safety & ledger helpers', () => {
     })
 
     expect(updates).toEqual([{ id: 'sp-1', patch: { Stock_Qty: 8, Status: 'IN_STOCK' } }])
+  })
+})
+
+describe('BUG-080: strict row-level missing predicate', () => {
+  it('matches PGRST116, row-not-found text, and exact legacy 404 Not Found', () => {
+    expect(isMissingRowErrorStrict(Object.assign(new Error('x'), { code: 'PGRST116' }))).toBe(true)
+    expect(isMissingRowErrorStrict(new Error('JSON object requested, multiple (or no) rows returned'))).toBe(true)
+    expect(isMissingRowErrorStrict(new Error('row not found'))).toBe(true)
+    expect(isMissingRowErrorStrict(new Error('ไม่พบข้อมูลในระบบ'))).toBe(true)
+    expect(isMissingRowErrorStrict(Object.assign(new Error('Not Found'), { status: 404 }))).toBe(true)
+  })
+
+  it('rejects transport 404 messages without changing the legacy predicate', () => {
+    const transport = Object.assign(new Error('404 Not Found'), { status: 404 })
+    expect(isMissingRowErrorStrict(transport)).toBe(false)
+    expect(isMissingRowErrorStrict(Object.assign(new Error('Request failed with status 404'), { status: 404 }))).toBe(false)
+    expect(isMissingRowError(transport)).toBe(true)
   })
 })
 

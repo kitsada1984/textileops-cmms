@@ -160,4 +160,24 @@ describe('writeSyncedWorkOrder', () => {
       writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
     ).rejects.toThrow('write failed')
   })
+
+  it('BUG-080: tags a transport 404 read as transient SYNC_WO_READ_FAILED, not missing', async () => {
+    const api = {
+      get: vi.fn().mockRejectedValue(Object.assign(new Error('404 Not Found'), { status: 404 })),
+    }
+
+    await expect(
+      writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
+    ).rejects.toMatchObject({ code: 'SYNC_WO_READ_FAILED' })
+  })
+
+  it('BUG-080: still tags PGRST116 as SYNC_WO_MISSING', async () => {
+    const api = {
+      get: vi.fn().mockRejectedValue(Object.assign(new Error('missing'), { code: 'PGRST116' })),
+    }
+
+    await expect(
+      writeSyncedWorkOrder({ workOrderApi: api, matchedWo: { id: 'wo-1' }, buildPayload: () => ({}) })
+    ).rejects.toMatchObject({ code: 'SYNC_WO_MISSING' })
+  })
 })

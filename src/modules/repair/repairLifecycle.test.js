@@ -1832,3 +1832,262 @@ describe('BUG-022: reverse syncs are serialized per work order', () => {
     expect(store.updates.map((entry) => entry.patch.status)).toEqual(['COMPLETED', 'IN_PROGRESS'])
   })
 });
+
+describe('Round 5 shared repair sync fixes (BUG-065, BUG-079, BUG-080)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.setItem('textileops_db_provider', 'supabase')
+    sessionStorage.setItem('textileops_db_provider', 'supabase')
+  })
+
+  const repairComment = (requestNo, reqId) => JSON.stringify({
+    synced_from_repair: true,
+    request_no: requestNo,
+    req_id: reqId,
+  })
+
+  it('BUG-065: cancelling a completed linked WO clears RR completion metrics', async () => {
+    const completedRepair = {
+      id: 1101,
+      request_no: 'RR202612-1101',
+      status: 'COMPLETED',
+      completed_at: '2026-12-01T08:00:00.000Z',
+      completed_by: 'ช่างเอ',
+      updated_at: 'R1',
+      problem_description: encodeRepairProblemDescription('ซ่อมเสร็จ', {
+        net_working_hours: 2.5,
+        gross_duration_hours: 3,
+        sunday_duration_hours: 0.5,
+        lost_duration_hours: 0.25,
+      }),
+    }
+    const mockMaybeSingle = vi.fn().mockResolvedValue({
+      data: { id: 1101, request_no: 'RR202612-1101', status: 'CANCELLED', completed_at: null, completed_by: null, updated_at: 'R2' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+    const chain = { eq: vi.fn(() => chain), select: mockSelect }
+    const mockUpdate = vi.fn().mockReturnValue(chain)
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    const res = await syncWorkOrderToRepairRequest(
+      { WO_ID: 'WO-RR202612-1101', Status: 'CANCELLED', Technicians: 'ช่างเอ', Comment: repairComment('RR202612-1101', 1101) },
+      { repairRequests: [completedRepair] }
+    )
+
+    expect(res.action).toBe('updated')
+    const patch = mockUpdate.mock.calls[0][0]
+    expect(patch).toMatchObject({ status: 'CANCELLED', completed_at: null, completed_by: null })
+    const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.net_working_hours).toBeUndefined()
+    expect(meta.gross_duration_hours).toBeUndefined()
+    expect(meta.sunday_duration_hours).toBeUndefined()
+    expect(meta.lost_duration_hours).toBeUndefined()
+  })
+
+  it('BUG-079: a stale WO completion snapshot with a newer live repair fails closed on conflict retry', async () => {
+    let updateCalls = 0
+    const successRow = {
+      id: 1200, request_no: 'RR202612-1200', status: 'COMPLETED',
+      completed_at: '2026-12-15T10:00:00.000Z', updated_at: 'R9',
+    }
+    const mockUpdate = vi.fn(() => {
+      updateCalls += 1
+      const result = updateCalls === 1 ? { data: null, error: null } : { data: successRow, error: null }
+      const chain = {
+        eq: vi.fn(() => chain),
+        select: vi.fn(() => ({
+          maybeSingle: vi.fn().mockResolvedValue(result),
+          single: vi.fn().mockResolvedValue(result),
+        })),
+      }
+      return chain
+    })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    const repairRequestApi = {
+      get: vi.fn()
+        .mockResolvedValueOnce({
+          id: 1200, request_no: 'RR202612-1200', status: 'IN_PROGRESS',
+          technician_name: 'ช่างเอ', updated_at: '2026-12-15T11:00:00.000Z',
+        })
+        .mockResolvedValueOnce({
+          id: 1200, request_no: 'RR202612-1200', status: 'IN_PROGRESS',
+          technician_name: 'ช่างเอ', updated_at: '2026-12-15T12:00:00.000Z',
+        }),
+      update: vi.fn(),
+      list: vi.fn(),
+    }
+    const onRepairChanged = vi.fn()
+    const workOrder = {
+      id: 'wo-a', WO_ID: 'WO-RR202612-1200', Status: 'COMPLETED',
+      Technicians: 'ช่างเอ', CompletedBy: 'ช่างเอ', WorkingHoursDecimal: 2,
+      updated_at: '2026-12-15T10:00:00.000Z',
+      Comment: repairComment('RR202612-1200', 1200),
+    }
+
+    const res = await syncWorkOrderToRepairRequest(workOrder, {
+      repairRequests: [{ id: 1200, request_no: 'RR202612-1200', status: 'IN_PROGRESS', updated_at: '2026-12-15T09:00:00.000Z' }],
+      repairRequestApi,
+      onRepairChanged,
+    })
+
+    expect(repairRequestApi.get).toHaveBeenCalledTimes(2)
+    expect(updateCalls).toBe(1)
+    expect(repairRequestApi.update).not.toHaveBeenCalled()
+    expect(res.action).not.toBe('updated')
+    expect(res.record).toBeNull()
+    expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync_error' }))
+  })
+
+  it('BUG-079: a normal concurrent repair edit with the WO still newer retries as before', async () => {
+    let updateCalls = 0
+    const updatedRow = {
+      id: 1201, request_no: 'RR202612-1201', status: 'COMPLETED',
+      completed_at: '2026-12-15T12:00:00.000Z', updated_at: 'R3',
+    }
+    const mockUpdate = vi.fn(() => {
+      updateCalls += 1
+      const result = updateCalls === 1 ? { data: null, error: null } : { data: updatedRow, error: null }
+      const chain = {
+        eq: vi.fn(() => chain),
+        select: vi.fn(() => ({
+          maybeSingle: vi.fn().mockResolvedValue(result),
+          single: vi.fn().mockResolvedValue(result),
+        })),
+      }
+      return chain
+    })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+
+    const repairRequestApi = {
+      get: vi.fn()
+        .mockResolvedValueOnce({
+          id: 1201, request_no: 'RR202612-1201', status: 'IN_PROGRESS',
+          technician_name: 'ช่างเอ', updated_at: '2026-12-15T11:00:00.000Z',
+        })
+        .mockResolvedValueOnce({
+          id: 1201, request_no: 'RR202612-1201', status: 'IN_PROGRESS',
+          technician_name: 'ช่างเอ', updated_at: '2026-12-15T11:30:00.000Z',
+        }),
+      update: vi.fn(),
+      list: vi.fn(),
+    }
+    const workOrder = {
+      id: 'wo-b', WO_ID: 'WO-RR202612-1201', Status: 'COMPLETED',
+      Technicians: 'ช่างเอ', CompletedBy: 'ช่างเอ', WorkingHoursDecimal: 2,
+      updated_at: '2026-12-15T12:00:00.000Z',
+      Comment: repairComment('RR202612-1201', 1201),
+    }
+
+    const res = await syncWorkOrderToRepairRequest(workOrder, {
+      repairRequests: [{ id: 1201, request_no: 'RR202612-1201', status: 'IN_PROGRESS', updated_at: '2026-12-15T09:00:00.000Z' }],
+      repairRequestApi,
+    })
+
+    expect(repairRequestApi.get).toHaveBeenCalledTimes(2)
+    expect(updateCalls).toBe(2)
+    expect(res.action).toBe('updated')
+  })
+
+  it('BUG-080: reverse sync treats a transport 404 read as transient instead of dropping the sync', async () => {
+    const updatedRow = {
+      id: 1300, request_no: 'RR202612-1300', status: 'COMPLETED',
+      completed_at: '2026-12-15T10:00:00.000Z', updated_at: 'R2',
+    }
+    const mockUpdate = vi.fn().mockReturnValue({
+      eq: vi.fn(() => {
+        const chain = {
+          eq: vi.fn(() => chain),
+          select: vi.fn(() => ({
+            maybeSingle: vi.fn().mockResolvedValue({ data: updatedRow, error: null }),
+            single: vi.fn().mockResolvedValue({ data: updatedRow, error: null }),
+          })),
+        }
+        return chain
+      }),
+    })
+    supabase.from.mockReturnValue({ update: mockUpdate })
+    const repairRequestApi = {
+      get: vi.fn().mockRejectedValue(Object.assign(new Error('404 Not Found'), { status: 404 })),
+      update: vi.fn(),
+      list: vi.fn(),
+    }
+    const onRepairChanged = vi.fn()
+
+    const res = await syncWorkOrderToRepairRequest(
+      {
+        id: 'wo-1300', WO_ID: 'WO-RR202612-1300', Status: 'COMPLETED',
+        Technicians: 'ช่างเอ', CompletedBy: 'ช่างเอ', WorkingHoursDecimal: 2,
+        Comment: repairComment('RR202612-1300', 1300),
+      },
+      {
+        repairRequests: [{ id: 1300, request_no: 'RR202612-1300', status: 'IN_PROGRESS', updated_at: 'R1' }],
+        repairRequestApi,
+        onRepairChanged,
+      }
+    )
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1)
+    expect(res.action).toBe('updated')
+    expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({ type: 'update' }))
+  })
+
+  it('BUG-080: reverse sync still treats PGRST116 as a missing row and writes nothing', async () => {
+    const mockUpdate = vi.fn()
+    supabase.from.mockReturnValue({ update: mockUpdate })
+    const repairRequestApi = {
+      get: vi.fn().mockRejectedValue(Object.assign(new Error('missing'), { code: 'PGRST116' })),
+      update: vi.fn(),
+      list: vi.fn(),
+    }
+    const onRepairChanged = vi.fn()
+
+    const res = await syncWorkOrderToRepairRequest(
+      {
+        id: 'wo-1301', WO_ID: 'WO-RR202612-1301', Status: 'COMPLETED',
+        Technicians: 'ช่างเอ', CompletedBy: 'ช่างเอ', WorkingHoursDecimal: 2,
+        Comment: repairComment('RR202612-1301', 1301),
+      },
+      {
+        repairRequests: [{ id: 1301, request_no: 'RR202612-1301', status: 'IN_PROGRESS', updated_at: 'R1' }],
+        repairRequestApi,
+        onRepairChanged,
+      }
+    )
+
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(res.action).toBe('none')
+    expect(onRepairChanged).not.toHaveBeenCalled()
+  })
+
+  it('BUG-080: repair→WO sync rethrows a transport 404 write failure instead of swallowing it', async () => {
+    const existingWo = {
+      id: 'wo-1302',
+      WO_ID: 'WO-RR202612-1302',
+      Status: 'IN_PROGRESS',
+      updated_at: 'U1',
+      Comment: repairComment('RR202612-1302', 1302),
+    }
+    const api = {
+      list: vi.fn().mockResolvedValue([existingWo]),
+      get: vi.fn().mockResolvedValue(existingWo),
+      updateCas: vi.fn().mockRejectedValue(Object.assign(new Error('404 Not Found'), { status: 404 })),
+      update: vi.fn(),
+      create: vi.fn(),
+    }
+    const record = {
+      id: 1302,
+      request_no: 'RR202612-1302',
+      machine_mc: 'MC-1302',
+      status: 'COMPLETED',
+      approved_at: '2026-12-15T01:00:00.000Z',
+      completed_at: '2026-12-15T05:00:00.000Z',
+      net_working_hours: 4,
+    }
+
+    await expect(syncRepairWorkOrderRecord(record, { workOrderApi: api })).rejects.toThrow('404 Not Found')
+    expect(api.updateCas).toHaveBeenCalledTimes(1)
+    expect(api.update).not.toHaveBeenCalled()
+  })
+});

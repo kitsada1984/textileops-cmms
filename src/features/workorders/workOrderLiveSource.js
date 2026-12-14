@@ -5,16 +5,10 @@
 // Strict row-level missing predicate at the Work Orders boundary. Unlike the
 // shared `isMissingRowError`, a plain transport 404 ("404 Not Found") from a
 // misrouted endpoint must not be classified as a deleted row (BUG-053).
+import { isMissingRowErrorStrict } from '../../utils/inventory'
+
 export function isMissingWorkOrderRowError(err) {
-  if (!err) return false
-  if (err.code === 'PGRST116') return true
-  const msg = String(err?.message || '')
-  if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล/i.test(msg)) {
-    return true
-  }
-  // Exact legacy API 404 deleted-row shape (`Not Found` with status 404);
-  // generic transport 404 messages stay transient failures.
-  return err.status === 404 && /^\s*not\s+found\s*$/i.test(msg)
+  return isMissingRowErrorStrict(err)
 }
 
 // Re-read the source work order right before writing so interruption logs,

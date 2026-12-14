@@ -6,7 +6,7 @@
  * synced work orders without WO_ID / technician / dates.
  */
 
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 
 /** Column names that really exist in the workorders table (D1 + Supabase). */
 export const WORKORDER_COLUMNS = new Set([
@@ -155,7 +155,7 @@ async function readLiveWorkOrder(workOrderApi, woTargetId, matchedWo) {
   try {
     liveWo = await workOrderApi.get(woTargetId)
   } catch (err) {
-    if (isMissingRowError(err)) {
+    if (isMissingRowErrorStrict(err)) {
       throw createLiveReadError('SYNC_WO_MISSING', 'ไม่พบใบสั่งงานที่เชื่อมโยง', err)
     }
     throw createLiveReadError(

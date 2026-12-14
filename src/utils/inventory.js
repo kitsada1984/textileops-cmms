@@ -17,6 +17,23 @@ export function isMissingRowError(err) {
   )
 }
 
+/**
+ * Strict row-level missing-row predicate for sync/write paths. Unlike the
+ * legacy `isMissingRowError`, a plain transport 404 ("404 Not Found" from a
+ * misrouted endpoint) stays transient instead of being treated as a deleted
+ * row. Only row-level signals count: PostgREST PGRST116, explicit row-not-found
+ * text, or the exact legacy API `Not Found` shape.
+ */
+export function isMissingRowErrorStrict(err) {
+  if (!err) return false
+  if (err.code === 'PGRST116') return true
+  const msg = String(err?.message || '')
+  if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล/i.test(msg)) {
+    return true
+  }
+  return err.status === 404 && /^\s*not\s+found\s*$/i.test(msg)
+}
+
 export function getPartStockStatus(stockQty = 0, minQty = 0) {
   const stock = toNumber(stockQty)
   const min = toNumber(minQty)

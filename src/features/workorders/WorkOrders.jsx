@@ -25,7 +25,7 @@ import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } fr
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause } from './workOrderTechHandlers.js'
-import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
+import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId, resolveInterruptionBusyExemptIds } from './workOrderSubmitHandlers.js'
 import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
@@ -654,6 +654,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       systemUsers,
       repairRequests,
       repairsLoaded,
+      repairsError,
       techAvailabilityMap: interruptionAvailabilityMap,
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
@@ -765,11 +766,15 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     setMc(targetMc || '')
     setComment(initialComment || '')
     setJobType(initialJobType || 'REPAIR')
+    const exemptBusyIds = new Set(
+      resolveInterruptionBusyExemptIds({ pulledFromJobId, allJobs, repairRequests })
+        .map((id) => String(id).trim())
+    )
     const freeInitialTechs = Array.isArray(initialTechs)
       ? initialTechs.filter((name) => {
           const busyInfo = techAvailabilityMap?.[String(name || '').trim()]
           if (!busyInfo?.isBusy) return true
-          return Boolean(pulledFromJobId && String(busyInfo.jobId || '') === String(pulledFromJobId))
+          return exemptBusyIds.has(String(busyInfo.jobId || '').trim())
         })
       : []
     setSelectedTechs(freeInitialTechs)
