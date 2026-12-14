@@ -20,6 +20,13 @@ import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
 // Every free variable of the original closure is an explicit deps field;
 // bodies run at call time exactly as before.
 
+// A concurrent create can mint the same client-derived Job ID; D1 reports
+// `UNIQUE constraint failed: workorders.WO_ID` and Postgres `duplicate key`.
+function isDuplicateWorkOrderIdError(err) {
+  const message = String(err?.message || err || '')
+  return /UNIQUE constraint failed:\s*workorders\.WO_ID/i.test(message) || /duplicate key/i.test(message)
+}
+
 // Link a newly created work order to the interruption log that spawned it.
 // The live source row is re-read first so only `Interruption_Logs` is patched
 // and concurrent status/technician edits are never overwritten; the save is
@@ -104,7 +111,7 @@ export async function startJob({
     const startDate = format(now, 'yyyy-MM-dd')
     const startTime = format(now, 'HH:mm:ss')
     const startTimestamp = now.toISOString()
-    const jobId = generateJobId(allJobs)
+    let jobId = generateJobId(allJobs)
 
     const isComp = status === 'COMPLETED'
     const detailText = comment.trim() || 'เปิดใบสั่งงาน'
@@ -119,7 +126,7 @@ export async function startJob({
     })
 
     const createdByName = user?.username || user?.full_name || 'ช่างประจำกะ'
-    const payload = {
+    let payload = {
       // Modern CMMS columns
       Job_ID: jobId,
       StartDate: startDate,
@@ -162,7 +169,26 @@ export async function startJob({
       Priority: 'MEDIUM',
     }
 
-    await saveJob(payload)
+    try {
+      await saveJob(payload)
+    } catch (err) {
+      // Two clients can derive the same sequence from their own list, so the
+      // unique `workorders.WO_ID` index rejects the loser. Retry once from a
+      // fresh list with a newly generated Job ID; only the collision is retried.
+      if (!isDuplicateWorkOrderIdError(err) || typeof workOrderApi?.list !== 'function') throw err
+      const freshJobs = await workOrderApi.list()
+      jobId = generateJobId(Array.isArray(freshJobs) ? freshJobs : [])
+      payload = { ...payload, Job_ID: jobId, WO_ID: jobId }
+      try {
+        await saveJob(payload)
+      } catch (retryErr) {
+        if (isDuplicateWorkOrderIdError(retryErr)) {
+          toast.error('เปิดใบสั่งงานไม่สำเร็จ', 'รหัสงาน (Job ID) ซ้ำกับผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
+          return
+        }
+        throw retryErr
+      }
+    }
     if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
       await linkInterruptionTargetJob({
         pendingInterruptionLink,

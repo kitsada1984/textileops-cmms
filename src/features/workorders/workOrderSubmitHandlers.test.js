@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers'
-import { encodeWorkOrderForDb } from '../../api/entities'
+import { encodeWorkOrderForDb, generateJobId } from '../../api/entities'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -72,6 +72,52 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
     expect(d.setSubmittingStart).toHaveBeenLastCalledWith(false)
     expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: retries once with a fresh Job ID when the create collides on WO_ID', async () => {
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob
+      .mockRejectedValueOnce(new Error('D1_ERROR: UNIQUE constraint failed: workorders.WO_ID'))
+      .mockResolvedValueOnce({})
+
+    await startJob(d)
+
+    expect(d.workOrderApi.list).toHaveBeenCalledTimes(1)
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const first = d.saveJob.mock.calls[0][0]
+    const second = d.saveJob.mock.calls[1][0]
+    expect(second.Job_ID).not.toBe(first.Job_ID)
+    expect(second.WO_ID).toBe(second.Job_ID)
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalledWith('เปิดใบสั่งงานสำเร็จ', expect.stringContaining(second.Job_ID))
+  })
+
+  it('start: retries on a Postgres duplicate-key error as well', async () => {
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob
+      .mockRejectedValueOnce(new Error('duplicate key value violates unique constraint "workorders_WO_ID_key"'))
+      .mockResolvedValueOnce({})
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    expect(d.saveJob.mock.calls[1][0].Job_ID).not.toBe(d.saveJob.mock.calls[0][0].Job_ID)
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: maps a second WO_ID collision to a friendly Thai message', async () => {
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob.mockRejectedValue(new Error('UNIQUE constraint failed: workorders.WO_ID'))
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('เปิดใบสั่งงานไม่สำเร็จ', expect.stringContaining('ซ้ำ'))
+    expect(d.setSubmittingStart).toHaveBeenLastCalledWith(false)
   })
 
   it('complete: guards, saves with duration fields, closes the modal', async () => {
