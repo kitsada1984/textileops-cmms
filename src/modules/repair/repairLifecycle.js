@@ -645,7 +645,9 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const endIso = isClosed ? (savedRecord.completed_at || existingWo?.EndTimestamp || existingWo?.DateEnd || existingEndTime || new Date().toISOString()) : ''
   const existingMeta = existingWo ? parseCommentJson(existingWo.Comment) : null
   const computedDuration = durationHoursBetween(startIso, endIso)
-  const rawNetHours = savedRecord.net_working_hours ?? existingMeta?.net_working_hours ?? (Number.isFinite(computedDuration) ? computedDuration : 0)
+  // Prefer the repair's own duration, then the actual start→end span, and only
+  // then the WO comment mirror (which may hold a stale pause measurement).
+  const rawNetHours = savedRecord.net_working_hours ?? (Number.isFinite(computedDuration) ? computedDuration : existingMeta?.net_working_hours ?? 0)
   const durationHours = targetStatus === 'COMPLETED' ? (Number.isFinite(Number(rawNetHours)) ? Number(rawNetHours) : 0) : 0
   const detail = savedRecord.repair_details || fallback.repair_details || existingMeta?.detail || existingWo?.Detail || ''
 

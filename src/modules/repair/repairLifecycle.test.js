@@ -1204,6 +1204,42 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(mockList).not.toHaveBeenCalled()
     })
 
+    it('uses the computed start-to-end duration instead of a stale WO comment value', async () => {
+      const existingWo = {
+        id: 'wo-stale-duration',
+        WO_ID: 'WO-RR202612-0100',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202612-0100',
+          req_id: 600,
+          net_working_hours: 99,
+        }),
+      }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue({ ...existingWo, updated_at: 'U2' }),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 600,
+        request_no: 'RR202612-0100',
+        status: 'COMPLETED',
+        approved_at: '2026-12-01T01:00:00.000Z',
+        completed_at: '2026-12-01T05:00:00.000Z',
+        repair_details: 'done',
+      }
+
+      await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      const patch = api.updateCas.mock.calls[0][1]
+      // 4 real hours, not the stale 99 stored in the WO comment.
+      expect(patch.Duration).toBe(4)
+    })
+
     it('completeRepairRequest honors non-completed status (keeps completed_at null and skips completion notification)', async () => {
       telegramUtils.notifyCompleted.mockClear()
       const mockSingle = vi.fn().mockResolvedValue({ data: { id: 601, status: 'WAITING_DYE_TEST' }, error: null })
