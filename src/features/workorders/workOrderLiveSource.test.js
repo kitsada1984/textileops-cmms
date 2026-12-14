@@ -59,6 +59,27 @@ describe('BUG-053: transport 404 is not a deleted row', () => {
     expect(res).toEqual({ job, liveVersion: undefined })
     expect(res.missing).toBeUndefined()
   })
+
+  it('falls back to the snapshot for other generic status-404 transport messages', async () => {
+    const job = { id: 'wo-live-404-generic', Job_ID: 'JOB-LIVE-404-GENERIC' }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const results = await Promise.all(
+        ['HTTP 404 Not Found', 'Request failed with status 404', ''].map((message) => {
+          const err = Object.assign(new Error(message), { status: 404 })
+          const workOrderApi = { get: vi.fn().mockRejectedValue(err) }
+          return readLiveSourceJobResult({ job, workOrderApi })
+        })
+      )
+
+      results.forEach((res) => {
+        expect(res).toEqual({ job, liveVersion: undefined })
+        expect(res.missing).toBeUndefined()
+      })
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })
 
 describe('BUG-037: a null live read is a deleted row, not a snapshot fallback', () => {

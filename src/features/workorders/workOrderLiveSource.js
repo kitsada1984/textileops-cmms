@@ -12,9 +12,9 @@ export function isMissingWorkOrderRowError(err) {
   if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล/i.test(msg)) {
     return true
   }
-  // Existing API 404 deleted-row shape (`Not Found` with status 404), but not
-  // the transport error message that already starts with the HTTP status.
-  return err.status === 404 && !/^\s*\d{3}\b/.test(msg)
+  // Exact legacy API 404 deleted-row shape (`Not Found` with status 404);
+  // generic transport 404 messages stay transient failures.
+  return err.status === 404 && /^\s*not\s+found\s*$/i.test(msg)
 }
 
 // Re-read the source work order right before writing so interruption logs,

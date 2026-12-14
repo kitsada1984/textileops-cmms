@@ -172,20 +172,44 @@ describe('WorkOrdersRecords characterization', () => {
       fireEvent.click(screen.getByText('อัปเดต Sheet'))
 
       expect(confirm).toHaveBeenCalledTimes(1)
-      expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 4')
+      expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 2')
     } finally {
       confirm.mockRestore()
     }
   })
 
-  it('BUG-052: does not warn when the full sheet is sent', async () => {
+  it('BUG-052: warns before overwriting the sheet from a normal-mode filtered subset', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      const active1 = { ...job, id: 'active-1', Job_ID: 'JOB-A1', IsDeleted: false }
+      const active2 = { ...job, id: 'active-2', Job_ID: 'JOB-A2', IsDeleted: false }
+      const deleted1 = { ...job, id: 'deleted-1', Job_ID: 'JOB-D1', IsDeleted: true }
+      renderTab({
+        showDeleted: false,
+        filteredJobs: [active1],
+        allJobs: [active1, active2, deleted1],
+        yearCounts: { ALL: 2 },
+        typeCounts: { ALL: 2 },
+      })
+
+      fireEvent.click(screen.getByText('อัปเดต Sheet'))
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 2')
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('BUG-052: does not warn when the full non-deleted sheet is sent with deleted rows present', async () => {
     const confirm = vi.spyOn(window, 'confirm')
     try {
       const active1 = { ...job, id: 'active-1', Job_ID: 'JOB-A1', IsDeleted: false }
       const active2 = { ...job, id: 'active-2', Job_ID: 'JOB-A2', IsDeleted: false }
+      const deleted1 = { ...job, id: 'deleted-1', Job_ID: 'JOB-D1', IsDeleted: true }
       renderTab({
         filteredJobs: [active1, active2],
-        allJobs: [active1, active2],
+        allJobs: [active1, active2, deleted1],
         yearCounts: { ALL: 2 },
         typeCounts: { ALL: 2 },
       })

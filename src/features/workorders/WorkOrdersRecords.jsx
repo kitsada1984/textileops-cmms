@@ -20,6 +20,7 @@ import {
   getWorkOrderDetails,
   getJobDailyLogs,
   getLatestDailyLog,
+  isDeletedRecord,
 } from './workOrderNormalize.js'
 import { calculateSlaPerformance } from '../../api/entities'
 import { WorkOrderCard } from './WorkOrderCard.jsx'
@@ -64,7 +65,7 @@ export function WorkOrdersRecords({
   sort = { key: 'Date', dir: 'desc' },
   toggleSort,
   setSortDir,
-  allJobs = [],
+  allJobs,
   showDeleted = false,
   setShowDeleted,
   isFilterOpen,
@@ -146,9 +147,11 @@ export function WorkOrdersRecords({
   }
 
   const effectiveTotal = yearCounts?.ALL ?? typeCounts?.ALL ?? allJobs?.length ?? filteredJobs.length
-  // The sheet overwrite confirm compares against the full sheet set, which
-  // must not follow the deleted-visibility mode (BUG-052).
-  const fullSheetTotal = Array.isArray(allJobs) && allJobs.length > 0 ? allJobs.length : effectiveTotal
+  // The sheet overwrite confirm compares against the full export population
+  // (non-deleted jobs), independent of the deleted-visibility mode (BUG-052).
+  const fullSheetTotal = Array.isArray(allJobs)
+    ? allJobs.filter((j) => !isDeletedRecord(j)).length
+    : effectiveTotal
   return (
     <div className="space-y-3">
       {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet) ── */}
