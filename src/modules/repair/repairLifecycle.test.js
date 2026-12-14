@@ -1654,3 +1654,181 @@ describe('updateRepairRequest optimistic concurrency (expectedUpdatedAt)', () =>
     ).rejects.toMatchObject({ code: 'RECORD_CONFLICT' })
   })
 });
+
+// BUG-022: the reverse sync is fire-and-forget, so overlapping syncs for the
+// same work order could apply their patches in reverse order and let an older
+// COMPLETED snapshot revert a newer reopen. These tests pin the serialization.
+describe('BUG-022: reverse syncs are serialized per work order', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.setItem('textileops_db_provider', 'supabase')
+    sessionStorage.setItem('textileops_db_provider', 'supabase')
+  })
+
+  const repairComment = (requestNo, reqId) => JSON.stringify({
+    synced_from_repair: true,
+    request_no: requestNo,
+    req_id: reqId,
+  })
+
+  // Minimal in-memory repair_requests table: applies the update payload when
+  // the id and the optional CAS version match, exactly like the DB adapter.
+  function createLiveRepairStore(rows) {
+    const store = new Map(rows.map((row) => [String(row.id), { ...row }]))
+    const updates = []
+    supabase.from.mockImplementation(() => ({
+      update: (patch) => {
+        let targetId = null
+        let versionMatches = true
+        const chain = {
+          eq: (column, value) => {
+            if (column === 'id' || column === 'request_no') targetId = String(value)
+            if (column === 'updated_at') versionMatches = store.get(targetId)?.updated_at === value
+            return chain
+          },
+          select: () => ({
+            maybeSingle: async () => {
+              const current = store.get(targetId)
+              if (!current || !versionMatches) return { data: null, error: null }
+              const next = { ...current, ...patch }
+              store.set(targetId, next)
+              updates.push({ id: targetId, patch: { ...patch } })
+              return { data: { ...next }, error: null }
+            },
+          }),
+        }
+        return chain
+      },
+    }))
+    return {
+      get: (id) => ({ ...store.get(String(id)) }),
+      updates,
+    }
+  }
+
+  function createDeferred() {
+    let resolve
+    const promise = new Promise((res) => { resolve = res })
+    return { promise, resolve }
+  }
+
+  const completionWo = (requestNo, reqId) => ({
+    id: `wo-${reqId}`,
+    Job_ID: `JOB-${reqId}`,
+    WO_ID: `WO-${requestNo}`,
+    Status: 'COMPLETED',
+    Technicians: 'ช่างเอ',
+    CompletedBy: 'ช่างเอ',
+    WorkingHoursDecimal: 2,
+    Comment: repairComment(requestNo, reqId),
+  })
+
+  const reopenWo = (requestNo, reqId) => ({
+    ...completionWo(requestNo, reqId),
+    Status: 'IN_PROGRESS',
+    WorkingHoursDecimal: undefined,
+  })
+
+  it('waits for the previous sync of the same work order before starting', async () => {
+    const store = createLiveRepairStore([
+      { id: 920, request_no: 'RR202612-0920', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'R1' },
+    ])
+    const firstRead = createDeferred()
+    const repairRequestApi = {
+      get: vi.fn()
+        .mockImplementationOnce(() => firstRead.promise)
+        .mockImplementation(async (id) => store.get(id)),
+      list: vi.fn(),
+    }
+    const snapshot = { id: 920, request_no: 'RR202612-0920', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'R1' }
+
+    const completion = syncWorkOrderToRepairRequest(
+      completionWo('RR202612-0920', 920),
+      { repairRequests: [snapshot], repairRequestApi }
+    )
+    const reopen = syncWorkOrderToRepairRequest(
+      reopenWo('RR202612-0920', 920),
+      { repairRequests: [snapshot], repairRequestApi }
+    )
+
+    // RED before the fix: both calls read the live repair immediately, so the
+    // reopen sync can build a no-op/finished patch from the pre-completion row.
+    await Promise.resolve()
+    expect(repairRequestApi.get).toHaveBeenCalledTimes(1)
+
+    firstRead.resolve(store.get(920))
+    const completionRes = await completion
+    const reopenRes = await reopen
+
+    expect(completionRes.action).toBe('updated')
+    expect(reopenRes.action).toBe('updated')
+    // Invocation order is preserved: completion landed first, reopen second.
+    expect(store.updates.map((entry) => entry.patch.status)).toEqual(['COMPLETED', 'IN_PROGRESS'])
+    expect(store.get(920).status).toBe('IN_PROGRESS')
+  })
+
+  it('does not serialize syncs for different work orders', async () => {
+    const store = createLiveRepairStore([
+      { id: 930, request_no: 'RR202612-0930', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'A1' },
+      { id: 931, request_no: 'RR202612-0931', status: 'IN_PROGRESS', technician_name: 'ช่างบี', updated_at: 'B1' },
+    ])
+    const firstRead = createDeferred()
+    const repairRequestApi = {
+      get: vi.fn((id) => (String(id) === '930' ? firstRead.promise : Promise.resolve(store.get(id)))),
+      list: vi.fn(),
+    }
+    const snapshotA = { id: 930, request_no: 'RR202612-0930', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'A1' }
+    const snapshotB = { id: 931, request_no: 'RR202612-0931', status: 'IN_PROGRESS', technician_name: 'ช่างบี', updated_at: 'B1' }
+
+    const pendingA = syncWorkOrderToRepairRequest(
+      completionWo('RR202612-0930', 930),
+      { repairRequests: [snapshotA], repairRequestApi }
+    )
+    const pendingB = syncWorkOrderToRepairRequest(
+      {
+        ...completionWo('RR202612-0931', 931),
+        Technicians: 'ช่างบี',
+        CompletedBy: 'ช่างบี',
+      },
+      { repairRequests: [snapshotB], repairRequestApi }
+    )
+
+    await Promise.resolve()
+    // Work order B is not blocked by the pending read of work order A.
+    expect(repairRequestApi.get).toHaveBeenCalledTimes(2)
+
+    firstRead.resolve(store.get(930))
+    await Promise.all([pendingA, pendingB])
+    expect(store.get(931).status).toBe('COMPLETED')
+  })
+
+  it('keeps the queue moving after a rejected sync', async () => {
+    const store = createLiveRepairStore([
+      { id: 940, request_no: 'RR202612-0940', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'Q1' },
+    ])
+    const repairRequestApi = {
+      get: vi.fn(async (id) => store.get(id)),
+      list: vi.fn(),
+    }
+    const snapshot = { id: 940, request_no: 'RR202612-0940', status: 'IN_PROGRESS', technician_name: 'ช่างเอ', updated_at: 'Q1' }
+    // The first sync's caller callback throws after the repair write landed.
+    const onRepairChanged = vi.fn(() => { throw new Error('listener boom') })
+
+    const failed = syncWorkOrderToRepairRequest(
+      completionWo('RR202612-0940', 940),
+      { repairRequests: [snapshot], repairRequestApi, onRepairChanged }
+    )
+    const next = syncWorkOrderToRepairRequest(
+      reopenWo('RR202612-0940', 940),
+      { repairRequests: [snapshot], repairRequestApi }
+    )
+
+    const [failure] = await Promise.all([failed.catch((err) => err), next])
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure.message).toBe('listener boom')
+    // The next sync still ran and reopened the repair.
+    expect(store.get(940).status).toBe('IN_PROGRESS')
+    expect(store.updates.map((entry) => entry.patch.status)).toEqual(['COMPLETED', 'IN_PROGRESS'])
+  })
+});

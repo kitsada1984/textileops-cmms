@@ -839,6 +839,42 @@ export function mapWorkOrderStatusToRepairStatus(woStatus) {
 }
 
 /**
+ * Reverse syncs are fire-and-forget and each call rebuilds its patch from its
+ * own work-order snapshot. Two overlapping syncs for the same work order (a
+ * completion followed by a reopen) could therefore land in reverse order and
+ * let the older COMPLETED patch win the retry, reverting the newer reopen.
+ * Serialize them per work-order identity so the repair request is patched in
+ * invocation order.
+ */
+const reverseSyncQueues = new Map()
+
+function resolveReverseSyncKey(workOrder) {
+  const raw = workOrder?.id || workOrder?.Job_ID || workOrder?.WO_ID || workOrder?.request_no
+  const key = raw === undefined || raw === null ? '' : String(raw).trim()
+  return key || 'unknown'
+}
+
+export function syncWorkOrderToRepairRequest(workOrder, options = {}) {
+  const key = resolveReverseSyncKey(workOrder)
+  const previous = reverseSyncQueues.get(key) || Promise.resolve()
+  // A queued sync starts only after the previous sync for the same work order
+  // settles; a failed sync must not poison the queue, so both outcomes
+  // continue the chain.
+  const run = previous.then(
+    () => syncWorkOrderToRepairRequestNow(workOrder, options),
+    () => syncWorkOrderToRepairRequestNow(workOrder, options)
+  )
+  const settled = run.then(() => undefined, () => undefined)
+  reverseSyncQueues.set(key, settled)
+  // Drop the queue entry once this sync is the tail again, so the map does not
+  // grow per work order.
+  settled.then(() => {
+    if (reverseSyncQueues.get(key) === settled) reverseSyncQueues.delete(key)
+  })
+  return run
+}
+
+/**
  * Reverse sync: Synchronizes updates from a Work Order back into its linked Repair Request.
  * Hardened:
  * - Preserves PENDING / REJECTED approval gates (only supervisor approves/rejects).
@@ -846,7 +882,7 @@ export function mapWorkOrderStatusToRepairStatus(woStatus) {
  * - Avoids full-table RR list() scans when parent state already provided loaded repairs.
  * - Reports failures cleanly via onRepairChanged({ type: 'sync_error' }) with no fake records.
  */
-export async function syncWorkOrderToRepairRequest(workOrder, {
+async function syncWorkOrderToRepairRequestNow(workOrder, {
   repairRequests = [],
   repairsLoaded = null,
   repairRequestApi = RepairRequestAPI,
