@@ -6,6 +6,7 @@ import {
   closeActiveInterruptionsAt,
   normalizeEndTimeString,
   resolveWorkOrderStartValue,
+  isReopenTransition,
   REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart, WORK_ORDER_END_START_TOLERANCE_MS } from '../../utils/safeDate.js'
@@ -14,7 +15,7 @@ import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyS
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, isWorkOrderLinkedToRepair } from '../../modules/repair'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
-import { buildTechnicianAvailabilityMap } from './workOrderTechAvailability.js'
+import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 
 // Stateful submit handlers moved verbatim out of the WorkOrders component.
 // Every free variable of the original closure is an explicit deps field;
@@ -92,6 +93,7 @@ export async function startJob({
   isWaitingTech = false, setIsWaitingTech = null,
   pendingInterruptionLink = null, setPendingInterruptionLink = null,
   workOrderApi = null,
+  repairRequests = [], repairsLoaded = null, repairsError = null,
 }) {
   e?.preventDefault()
   if (submittingStart) return
@@ -106,6 +108,22 @@ export async function startJob({
   if (status === 'COMPLETED' && user && !canUserCompleteJob({ Technicians: selectedTechs.join(', ') }, user)) {
     toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice({ Technicians: selectedTechs.join(', ') }, user))
     return
+  }
+  // BUG-024: the selection-time busy check goes stale while the form stays
+  // open. Re-check the live map before creating; an unknown repair list blocks
+  // too (BUG-012) instead of assuming every technician is free.
+  if (selectedTechs.length > 0) {
+    const availabilityWarning = resolveTechnicianAvailabilityWarning({
+      techNames: selectedTechs,
+      availability: buildTechnicianAvailabilityMap({ allJobs, repairRequests, currentJobId: null }),
+      repairsLoaded,
+      repairsError,
+      ignoreBusyJobIds: pendingInterruptionLink?.pulledFromJobId ? [pendingInterruptionLink.pulledFromJobId] : [],
+    })
+    if (availabilityWarning) {
+      toast.warning(availabilityWarning.title, availabilityWarning.message)
+      return
+    }
   }
 
   setSubmittingStart(true)
@@ -253,8 +271,26 @@ export async function startJob({
   }
 }
 
-// Was `const handleCompleteJob = async () => {...}`.
-export async function completeJob({
+// BUG-016: double-clicking "ยืนยันจบงาน" ran two completions because the
+// `compSubmitting` guard flips only after the live-read await. The lock is
+// taken before the first await and released in `finally`.
+const inFlightCompletions = new Set()
+
+export async function completeJob(deps = {}) {
+  const { compJob } = deps
+  if (!compJob) return
+  const targetId = compJob.id || compJob.Job_ID || compJob['Job ID']
+  const lockKey = String(targetId || '')
+  if (lockKey && inFlightCompletions.has(lockKey)) return
+  if (lockKey) inFlightCompletions.add(lockKey)
+  try {
+    await completeJobUnlocked(deps)
+  } finally {
+    if (lockKey) inFlightCompletions.delete(lockKey)
+  }
+}
+
+async function completeJobUnlocked({
   compSubmitting, compJob, compEndDate, compEndTime, compCalcDuration,
   saveJob, setCompSubmitting, setCompleteModalOpen, setCompJob, toast, user, cylinders,
   allJobs = [],
@@ -408,7 +444,7 @@ export function resolveLinkedRepairRequestId(job, repairRequests = []) {
 export async function quickStatusChange({
   job, nextStatusCode, canEdit, openCompleteModal, openCancelModal,
   saveJob, toast, user, cylinders, allJobs = [],
-  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairsError = null, repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
 }) {
   if (!job || !canEdit) return
@@ -449,26 +485,30 @@ export async function quickStatusChange({
 
   try {
     const existingTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
-    if (!currentMeta.isCompleted && nextMeta.value === 'IN_PROGRESS') {
+    // BUG-015: every transition into IN_PROGRESS needs a responsible technician
+    // and a live availability check, including reopening a COMPLETED row.
+    if (nextMeta.value === 'IN_PROGRESS') {
       if (existingTechs.length === 0) {
         toast.warning('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', 'สถานะ "กำลังทำ" ต้องมีช่างรับผิดชอบอย่างน้อย 1 คน')
         return
       }
-      const availability = buildTechnicianAvailabilityMap({
-        allJobs,
-        repairRequests,
-        currentJobId: lockKey,
-        currentRepairId: resolveLinkedRepairRequestId(liveJob, repairRequests),
+      const availabilityWarning = resolveTechnicianAvailabilityWarning({
+        techNames: existingTechs,
+        availability: buildTechnicianAvailabilityMap({
+          allJobs,
+          repairRequests,
+          currentJobId: lockKey,
+          currentRepairId: resolveLinkedRepairRequestId(liveJob, repairRequests),
+        }),
+        repairsLoaded,
+        repairsError,
       })
-      const busyTech = existingTechs.find((name) => availability[name]?.isBusy)
-      if (busyTech) {
-        const info = availability[busyTech]
-        const mcLabel = info?.machineMc ? ` (ติดเครื่อง ${info.machineMc})` : ''
-        toast.warning('ช่างไม่ว่าง', `${busyTech} กำลังติดงานอื่นอยู่${mcLabel} กรุณาใช้ระบบแทรกงานหรือเลือกช่างที่ว่าง`)
+      if (availabilityWarning) {
+        toast.warning(availabilityWarning.title, availabilityWarning.message)
         return
       }
     }
-    const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+    const isReopening = isReopenTransition(currentMeta, nextMeta)
     const isSwitchingToWaitingTech = nextMeta.value === 'WAITING_TECH'
     const nextTechs = isSwitchingToWaitingTech ? '' : (liveJob.Technicians || liveJob.Tech || '')
     const nextHistory = appendStatusHistoryEntry(parseStatusHistory(liveJob), nextMeta.value, {

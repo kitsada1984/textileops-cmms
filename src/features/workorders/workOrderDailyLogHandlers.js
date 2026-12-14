@@ -1,7 +1,7 @@
 import { format } from 'date-fns'
 import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, haveSameTechnicians, parseAssignedTechList, resolveAutoWaitingStatus, syncCommentDailyLogs } from './workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, isReopenTransition, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { combineDateTimeInput, buildCompletionDurationFields, toTimeInputValue } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
@@ -88,7 +88,12 @@ function buildDailyLogSavePayload({
   // must never reach the stored log (it would corrupt the day totals).
   const parsedHours = parseFloat(dailyLogHours)
   const hours = Number.isFinite(parsedHours) && parsedHours >= 0 ? parsedHours : null
-  const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
+  // BUG-005: CANCELLED is a finished source for a reopen too, so a cancelled
+  // row that was completed first also drops its completion output here.
+  const isReopening = isReopenTransition(currentMeta, nextMeta)
+  const capturedCompletion = currentMeta.isCompleted && isReopening
+    ? captureCompletionSnapshot(currentJob)
+    : null
   const newEntry = {
     id: `DLOG-${Date.now()}`,
     date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
@@ -96,7 +101,7 @@ function buildDailyLogSavePayload({
     status: nextMeta.value,
     previousStatus: currentMeta.value,
     previousTechs,
-    ...(isReopening ? { previousCompletion: captureCompletionSnapshot(currentJob) } : {}),
+    ...(capturedCompletion ? { previousCompletion: capturedCompletion } : {}),
     details: dailyLogDetails.trim(),
     hours,
     techs: effectiveTechs,

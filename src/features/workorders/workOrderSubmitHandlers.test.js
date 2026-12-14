@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers'
 import { encodeWorkOrderForDb, generateJobId } from '../../api/entities'
+import { REOPEN_CLEAR_FIELDS } from './workOrderInterruptions'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -208,6 +209,7 @@ describe('workOrderSubmitHandlers behavior', () => {
       Job_ID: 'JOB-002',
       Status: 'COMPLETED',
       JobType: 'REPAIR',
+      Technicians: 'ช่างเอ',
       EndDate: '2026-11-10',
       EndTime: '17:00:00',
       EndTimestamp: '2026-11-10T10:00:00.000Z',
@@ -1004,5 +1006,225 @@ describe('workOrderSubmitHandlers behavior', () => {
     // The newly created work order still succeeds and the form resets.
     expect(d.toast.success).toHaveBeenCalled()
     expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('Work Orders availability & reopen guards (BUG-005, 012, 015, 016, 024)', () => {
+  it('BUG-005: reopening a CANCELLED row that was completed clears every completion field', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const cancelled = {
+      id: 'wo-cancelled', Job_ID: 'JOB-CAN', Status: 'CANCELLED', Technicians: 'ช่างเอ',
+      EndDate: '2026-11-10', EndTime: '17:00:00', EndTimestamp: '2026-11-10T10:00:00.000Z',
+      DateEnd: '2026-11-10T10:00:00.000Z', WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 16, Duration: 16, GrossDurationHours: 20,
+      OffShiftDurationHours: 1, SundayDurationHours: 0, LostDurationHours: 3, CompletedBy: 'ช่างเอ',
+    }
+
+    await quickStatusChange({
+      job: cancelled, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [cancelled], repairsLoaded: true,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('IN_PROGRESS')
+    for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
+      expect(saved[key]).toEqual(cleared)
+    }
+  })
+
+  it('BUG-015: reopening a COMPLETED row with no technicians warns and does not save', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const completed = {
+      id: 'wo-reopen-none', Job_ID: 'JOB-REOPEN-NONE', Status: 'COMPLETED', Technicians: '',
+      EndTimestamp: '2026-11-10T10:00:00.000Z', EndDate: '2026-11-10',
+    }
+
+    await quickStatusChange({
+      job: completed, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [completed], repairsLoaded: true,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('กรุณาระบุช่างในหน้าแก้ไขใบสั่งงาน', expect.any(String))
+  })
+
+  it('BUG-015: reopening a COMPLETED row whose technician is busy elsewhere warns and does not save', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const completed = {
+      id: 'wo-reopen-busy', Job_ID: 'JOB-REOPEN-BUSY', Status: 'COMPLETED', Technicians: 'ช่างเอ',
+      EndTimestamp: '2026-11-10T10:00:00.000Z', EndDate: '2026-11-10',
+    }
+    const busyElsewhere = {
+      id: 'wo-busy-2', Job_ID: 'JOB-BUSY-2', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ', MC: 'MC-07',
+    }
+
+    await quickStatusChange({
+      job: completed, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [completed, busyElsewhere], repairsLoaded: true,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('MC-07'))
+  })
+
+  it('BUG-012: an unknown repair list blocks a technician transition but not a non-technician one', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const waiting = { id: 'wo-rr-unknown', Job_ID: 'JOB-RR-UNKNOWN', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ' }
+
+    await quickStatusChange({
+      job: waiting, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [waiting], repairsLoaded: false,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('โหลดข้อมูลงานซ่อมไม่ครบ', 'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่')
+
+    // The same row may still move to a paused status: no technician is assigned.
+    await quickStatusChange({
+      job: { ...waiting, Status: 'IN_PROGRESS' }, nextStatusCode: 'WAITING_PARTS',
+      canEdit: true, openCompleteModal: vi.fn(), saveJob, toast: t,
+      user: { username: 'admin' }, cylinders: [], allJobs: [waiting], repairsLoaded: false,
+    })
+    expect(saveJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('BUG-012: a technician transition proceeds once the repair list has loaded', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const waiting = { id: 'wo-rr-loaded', Job_ID: 'JOB-RR-LOADED', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ' }
+
+    await quickStatusChange({
+      job: waiting, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [waiting], repairsLoaded: true,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].Status).toBe('IN_PROGRESS')
+  })
+
+  it('BUG-016: a double-clicked completion performs one save and one success toast', async () => {
+    const t = toast()
+    const job = {
+      id: 'wo-double', Job_ID: 'JOB-DOUBLE', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T01:00:00.000Z', DateStart: '2026-12-01T01:00:00.000Z',
+      StartDate: '2026-12-01', JobType: 'REPAIR',
+    }
+    const pendingGets = []
+    const workOrderApi = { get: vi.fn(() => new Promise((resolve) => { pendingGets.push(resolve) })) }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const base = {
+      compSubmitting: false, compJob: job, compEndDate: '2026-12-02', compEndTime: '10:00',
+      compCalcDuration: null, saveJob, setCompSubmitting: vi.fn(), setCompleteModalOpen: vi.fn(),
+      setCompJob: vi.fn(), toast: t, user: { username: 'admin', role: 'admin' }, cylinders: [],
+      workOrderApi,
+    }
+
+    const first = completeJob(base)
+    const second = completeJob({
+      ...base, setCompSubmitting: vi.fn(), setCompleteModalOpen: vi.fn(), setCompJob: vi.fn(),
+    })
+    // BUG-016: release both deferred live reads (pre-fix both completions await
+    // and write; post-fix the second call never reaches the read).
+    pendingGets.forEach((resolve) => resolve(job))
+    await Promise.all([first, second])
+    expect(workOrderApi.get).toHaveBeenCalledTimes(1)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(t.success).toHaveBeenCalledTimes(1)
+    expect(t.error).not.toHaveBeenCalled()
+  })
+
+  it('BUG-016: the completion lock is released so a later attempt can run', async () => {
+    const job = {
+      id: 'wo-double-release', Job_ID: 'JOB-DOUBLE-RELEASE', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T01:00:00.000Z', DateStart: '2026-12-01T01:00:00.000Z',
+      StartDate: '2026-12-01', JobType: 'REPAIR',
+    }
+    const buildDeps = () => {
+      const t = toast()
+      const saveJob = vi.fn().mockResolvedValue({})
+      return {
+        t, saveJob,
+        deps: {
+          compSubmitting: false, compJob: job, compEndDate: '2026-12-02', compEndTime: '10:00',
+          compCalcDuration: null, saveJob, setCompSubmitting: vi.fn(), setCompleteModalOpen: vi.fn(),
+          setCompJob: vi.fn(), toast: t, user: { username: 'admin', role: 'admin' }, cylinders: [],
+          workOrderApi: { get: vi.fn().mockResolvedValue(job) },
+        },
+      }
+    }
+
+    const first = buildDeps()
+    await completeJob(first.deps)
+    expect(first.saveJob).toHaveBeenCalledTimes(1)
+
+    const second = buildDeps()
+    await completeJob(second.deps)
+    expect(second.saveJob).toHaveBeenCalledTimes(1)
+    expect(second.t.success).toHaveBeenCalledTimes(1)
+  })
+
+  it('BUG-024: create re-checks availability and blocks a technician who became busy', async () => {
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [{ id: 'wo-became-busy', Job_ID: 'JOB-BECAME-BUSY', Status: 'IN_PROGRESS', Technicians: 'ช่างA', MC: 'MC-99' }],
+      repairsLoaded: true,
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('MC-99'))
+  })
+
+  it('BUG-024: create proceeds when the selected technician is still free', async () => {
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [{ id: 'wo-other', Job_ID: 'JOB-OTHER', Status: 'IN_PROGRESS', Technicians: 'ช่างB', MC: 'MC-01' }],
+      repairsLoaded: true,
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-012/BUG-024: create blocks with the unknown-list warning instead of assuming the technician is free', async () => {
+    const d = startDeps({ selectedTechs: ['ช่างA'], repairsError: 'network down' })
+
+    await startJob(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('โหลดข้อมูลงานซ่อมไม่ครบ', 'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่')
+  })
+
+  it('BUG-024: the interruption pull create may take over the source job it is linked to', async () => {
+    const source = {
+      id: 'wo-pull-source', Job_ID: 'JOB-PULL-SOURCE', Status: 'IN_PROGRESS', Technicians: 'ช่างA',
+      Interruption_Logs: [{ id: 'INT-PULL', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] }],
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [source],
+      repairsLoaded: true,
+      workOrderApi: { get: vi.fn().mockResolvedValue(source) },
+      pendingInterruptionLink: { pulledFromJobId: 'wo-pull-source', interruptionLogId: 'INT-PULL' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.warning).not.toHaveBeenCalled()
   })
 })

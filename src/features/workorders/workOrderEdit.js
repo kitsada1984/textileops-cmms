@@ -16,7 +16,7 @@ import {
 import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { parseJobTechnicians } from './workOrderPendingMachines.js'
 import { getWorkOrderStatusMeta, haveSameTechnicians, parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
-import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
+import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, isReopenTransition, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
@@ -241,11 +241,16 @@ export function buildEditJobPayload(editJob, editTechs, user) {
       ...(needsCompletedByStamp ? { CompletedBy: user?.username || user?.full_name || 'ผู้แก้ไข' } : {}),
       ...(d ? buildCompletionDurationFields(d) : {}),
     }
-  } else if (editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd || editJob.WorkingDurationText || editJob.WorkingHoursDecimal) {
-    // Reopening from COMPLETED back to active clears stale completion timestamps and cached duration stats
+  } else if (
+    editJob.EndDate || editJob.EndTimestamp || editJob.DateEnd || editJob.WorkingDurationText ||
+    editJob.WorkingHoursDecimal || editJob.Duration || editJob.GrossDurationHours ||
+    editJob.OffShiftDurationHours || editJob.SundayDurationHours || editJob.LostDurationHours
+  ) {
+    // Reopening from COMPLETED (or a cancelled row that was completed first)
+    // back to active clears stale completion timestamps and cached duration stats
     const prevMeta = getWorkOrderStatusMeta(editJob._prevStatus || (editJob.EndTimestamp ? 'COMPLETED' : ''))
     const nextMeta = getWorkOrderStatusMeta(nextStatus)
-    if (prevMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled) {
+    if (isReopenTransition(prevMeta, nextMeta)) {
       autoCompPatch = { ...REOPEN_CLEAR_FIELDS }
     }
   }

@@ -2277,3 +2277,49 @@ describe('BUG-014: edit-with-transfer rollback failures are surfaced', () => {
     warnSpy.mockRestore()
   })
 })
+
+describe('BUG-005: reopening a cancelled row clears its completion output', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+
+  it('clears every completion field when CANCELLED -> IN_PROGRESS', () => {
+    const p = buildEditJobPayload(
+      {
+        Job_ID: 'JOB-CAN-EDIT',
+        _prevStatus: 'CANCELLED',
+        Status: 'IN_PROGRESS',
+        EndDate: '2026-11-10',
+        EndTime: '17:00:00',
+        EndTimestamp: '2026-11-10T10:00:00.000Z',
+        DateEnd: '2026-11-10T10:00:00.000Z',
+        WorkingDurationText: '3 วัน',
+        WorkingHoursDecimal: 36,
+        Duration: 36,
+        GrossDurationHours: 40,
+        OffShiftDurationHours: 2,
+        SundayDurationHours: 0,
+        LostDurationHours: 2,
+        CompletedBy: 'ช่างเอ',
+      },
+      ['ช่างเอ'],
+      user
+    )
+
+    expect(p.Status).toBe('IN_PROGRESS')
+    for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
+      expect(p[key]).toEqual(cleared)
+    }
+  })
+
+  it('leaves a normal active edit untouched', () => {
+    const p = buildEditJobPayload(
+      { Job_ID: 'JOB-ACTIVE-EDIT', _prevStatus: 'IN_PROGRESS', Status: 'IN_PROGRESS', Comment: 'ซ่อมต่อ' },
+      ['ช่างเอ'],
+      user
+    )
+
+    expect(p.Status).toBe('IN_PROGRESS')
+    expect(p.EndTimestamp).toBeUndefined()
+    expect(p.CompletedBy).toBeUndefined()
+    expect(p.Duration).toBeUndefined()
+  })
+})

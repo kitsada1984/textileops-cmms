@@ -25,6 +25,14 @@ export const REOPEN_CLEAR_FIELDS = {
   CompletedBy: '',
 }
 
+// BUG-005: a reopen starts from either finished status. A row completed and
+// then cancelled keeps its completion stamps until this clears them, so the
+// predicate must treat CANCELLED as finished too.
+export function isReopenTransition(currentMeta, nextMeta) {
+  const wasFinished = Boolean(currentMeta?.isCompleted || currentMeta?.isCancelled)
+  return wasFinished && !nextMeta?.isCompleted && !nextMeta?.isCancelled
+}
+
 export function normalizeEndTimeString(timeStr = '') {
   const s = String(timeStr || '').trim()
   if (!s) return '00:00:00'

@@ -272,4 +272,64 @@ describe('WorkOrdersCreateModal characterization', () => {
     expect(screen.queryByText('ช่างปิดstatus')).not.toBeInTheDocument()
     expect(screen.queryByText('ช่างปิดactive')).not.toBeInTheDocument()
   })
+
+  it('BUG-020: a second submit while the KI confirm box is open does not save; its confirm saves once', () => {
+    const kiHistoryIndex = buildKiHistoryIndex([
+      { Job_ID: 'JOB-1', MC: 'DA-306M', KI: '1819', Design: 'JACQUARD-01', StartTimestamp: '2026-10-01T08:00:00Z' },
+    ], [])
+    const handleStartJob = vi.fn()
+
+    function Wrapper() {
+      const [mc, setMc] = useState('DA-999M')
+      const [ki, setKi] = useState('')
+      const [design, setDesign] = useState('')
+      return (
+        <WorkOrdersCreateModal
+          createModalOpen
+          setCreateModalOpen={vi.fn()}
+          handleStartJob={handleStartJob}
+          submittingStart={false}
+          mc={mc}
+          setMc={setMc}
+          ki={ki}
+          setKi={setKi}
+          design={design}
+          setDesign={setDesign}
+          jobType="REPAIR"
+          setJobType={vi.fn()}
+          status="IN_PROGRESS"
+          setStatus={vi.fn()}
+          problemCause=""
+          setProblemCause={vi.fn()}
+          rollNo=""
+          setRollNo={vi.fn()}
+          comment=""
+          setComment={vi.fn()}
+          selectedTechs={[]}
+          toggleTechSelection={vi.fn()}
+          technicians={[]}
+          inUseMachines={[]}
+          matchedActiveMachine={null}
+          user={{ username: 'admin' }}
+          kiHistoryIndex={kiHistoryIndex}
+        />
+      )
+    }
+
+    render(<Wrapper />)
+    fireEvent.change(screen.getByPlaceholderText('เช่น KI-9012'), { target: { value: '1819' } })
+
+    const form = screen.getByText('ยืนยันเปิดใบสั่งงาน (เริ่มงาน)').closest('button').closest('form')
+    fireEvent.submit(form)
+    expect(handleStartJob).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    // BUG-020: the second footer submit used to count as the confirmation.
+    fireEvent.submit(form)
+    expect(handleStartJob).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('ยืนยันบันทึกต่อ'))
+    expect(handleStartJob).toHaveBeenCalledTimes(1)
+  })
 })

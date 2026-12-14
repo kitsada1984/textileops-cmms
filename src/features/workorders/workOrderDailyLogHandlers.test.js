@@ -37,6 +37,7 @@ vi.mock('../../api/dbClient', async (importOriginal) => {
 })
 
 import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers'
+import { REOPEN_CLEAR_FIELDS } from './workOrderInterruptions'
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -1142,5 +1143,48 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(saveJob.mock.calls[0][0].updated_at).not.toBe('STALE')
     expect(toast.success).toHaveBeenCalled()
     expect(setCancelJobModalOpen).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('BUG-005: a cancelled row reopened from the daily log drops its completion output', () => {
+  it('clears the completion stamps and duration stats on CANCELLED -> IN_PROGRESS', async () => {
+    const cancelled = {
+      id: 'job-cancelled',
+      Job_ID: 'JOB-CANCELLED',
+      Status: 'CANCELLED',
+      Technicians: 'ช่างเอก',
+      EndDate: '2026-11-10',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-11-10T10:00:00.000Z',
+      DateEnd: '2026-11-10T10:00:00.000Z',
+      WorkingDurationText: '1 วัน',
+      WorkingHoursDecimal: 8,
+      Duration: 8,
+      GrossDurationHours: 9,
+      OffShiftDurationHours: 0,
+      SundayDurationHours: 0,
+      LostDurationHours: 1,
+      CompletedBy: 'ช่างเอก',
+    }
+    const ok = deps({
+      dailyLogJob: cancelled,
+      allJobs: [cancelled],
+      dailyLogDetails: 'เปิดงานแก้ไขเพิ่มเติม',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างเอก'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(ok)
+
+    expect(ok.saveJob).toHaveBeenCalledTimes(1)
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('IN_PROGRESS')
+    for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
+      expect(payload[key]).toEqual(cleared)
+    }
   })
 })

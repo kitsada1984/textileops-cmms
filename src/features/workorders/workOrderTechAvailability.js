@@ -187,6 +187,61 @@ export function buildTechnicianAvailabilityMap({
 }
 
 /**
+ * Re-checks a technician assignment against the live availability map.
+ * A failed or still-pending repair-request read makes every technician look
+ * free, so an unknown list is blocked instead of double-booking.
+ * Returns `{ title, message }` for a Thai warning, or null when the save is safe.
+ * @param {Object} params
+ * @param {string[]} [params.techNames] - technicians about to be assigned
+ * @param {Record<string, object>} [params.availability] - `buildTechnicianAvailabilityMap` output
+ * @param {boolean|null} [params.repairsLoaded] - false until a repair-request list resolved
+ * @param {string|null} [params.repairsError] - last repair-request load error
+ * @param {Array<string|number>} [params.ignoreBusyJobIds] - records whose technician
+ *   lock is being transferred by this save (interruption pull / create-from-interruption)
+ * @returns {{ title: string, message: string } | null}
+ */
+export function resolveTechnicianAvailabilityWarning({
+  techNames = [],
+  availability = {},
+  repairsLoaded = null,
+  repairsError = null,
+  ignoreBusyJobIds = [],
+} = {}) {
+  const names = (Array.isArray(techNames) ? techNames : [])
+    .map((name) => String(name || '').trim())
+    .filter(Boolean)
+  if (names.length === 0) return null
+
+  if (repairsError || repairsLoaded === false) {
+    return {
+      title: 'โหลดข้อมูลงานซ่อมไม่ครบ',
+      message: 'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่',
+    }
+  }
+
+  const ignoredJobIds = new Set(
+    (Array.isArray(ignoreBusyJobIds) ? ignoreBusyJobIds : [])
+      .filter((id) => id !== null && id !== undefined && String(id).trim() !== '')
+      .map((id) => String(id).trim())
+  )
+  const busyTech = names.find((name) => {
+    const info = availability?.[name]
+    if (!info?.isBusy) return false
+    // The interruption pull already releases the source record right after
+    // this save, so its lock is the one this create is allowed to take over.
+    const busyJobId = info.jobId
+    return !(busyJobId !== null && busyJobId !== undefined && ignoredJobIds.has(String(busyJobId).trim()))
+  })
+  if (!busyTech) return null
+  const info = availability[busyTech]
+  const mcLabel = info?.machineMc ? ` (ติดเครื่อง ${info.machineMc})` : ''
+  return {
+    title: 'ช่างไม่ว่าง',
+    message: `${busyTech} กำลังติดงานอื่นอยู่${mcLabel} กรุณาใช้ระบบแทรกงานหรือเลือกช่างที่ว่าง`,
+  }
+}
+
+/**
  * Counts how many active registered technicians are currently available (idle)
  * @param {Array} technicians 
  * @param {Record<string, object>} availabilityMap 

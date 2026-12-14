@@ -26,6 +26,7 @@ import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSyn
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause } from './workOrderTechHandlers.js'
 import { startJob, completeJob, quickStatusChange } from './workOrderSubmitHandlers.js'
+import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
 import { confirmAndRemoveJob, saveEditJob, syncEditStatusOnTechToggle } from './workOrderEdit.js'
@@ -77,6 +78,10 @@ import { SHEET_EXPORTS } from '../../utils/sheetExportConfigs'
 import RepairRequests from './RepairRequests'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { syncPMWorkOrderToMonthlySchedule, removePMWorkOrderFromMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
+
+// BUG-012: the repair-request list feeds the 1-tech-1-machine availability
+// map, so its load failure is tracked under its own banner key.
+const REPAIR_LOAD_ERROR_KEY = 'workorders_repair_requests'
 
 const DEFAULT_KPI_TARGETS = {
   REPAIR: 1.0,
@@ -1061,7 +1066,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Unified Real-Time Availability Engine across Work Orders and Repair Requests
   const [repairRequests, setRepairRequests] = useState([])
   const [repairsLoaded, setRepairsLoaded] = useState(false)
+  const [repairsError, setRepairsError] = useState(null)
   const repairLoadSeqRef = useRef(0)
+  const repairLoadErrorTokenRef = useRef({})
 
   const loadRepairRequests = async () => {
     if (RepairRequestAPI && typeof RepairRequestAPI.list === 'function') {
@@ -1071,12 +1078,31 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         if (seq === repairLoadSeqRef.current && Array.isArray(res)) {
           setRepairRequests(res)
           setRepairsLoaded(true)
+          setRepairsError(null)
+          clearDataLoadError(REPAIR_LOAD_ERROR_KEY, repairLoadErrorTokenRef.current)
         }
       } catch (err) {
+        if (seq !== repairLoadSeqRef.current) return
         console.warn('Failed to load repair requests for tech availability:', err)
+        // BUG-012: an empty/failed list makes every technician look free. Treat
+        // availability as unknown, surface it in the shared banner, and retry
+        // from there until a load actually succeeds.
+        const message = err?.message || 'โหลดรายการใบแจ้งซ่อมไม่สำเร็จ'
+        setRepairsLoaded(false)
+        setRepairsError(message)
+        reportDataLoadError(REPAIR_LOAD_ERROR_KEY, {
+          token: repairLoadErrorTokenRef.current,
+          label: 'รายการใบแจ้งซ่อม',
+          message,
+          retry: () => loadRepairRequests(),
+        })
       }
     }
   }
+
+  useEffect(() => () => {
+    clearDataLoadError(REPAIR_LOAD_ERROR_KEY, repairLoadErrorTokenRef.current)
+  }, [])
 
   useEffect(() => {
     loadRepairRequests()
@@ -1226,7 +1252,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Submit Start New Job
   const handleStartJob = async (e) => {
-    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink, workOrderApi: WorkOrderAPI })
+    await startJob({ e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause, allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders, setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs, setComment, setStatus, setCreateModalOpen, toast, isWaitingTech, setIsWaitingTech, pendingInterruptionLink, setPendingInterruptionLink, workOrderApi: WorkOrderAPI, repairRequests, repairsLoaded, repairsError })
   }
 
   // Open Complete Modal
@@ -1280,7 +1306,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await quickStatusChange({
       job, nextStatusCode, canEdit, openCompleteModal, openCancelModal: openCancelModalForJob,
       saveJob, toast, user, cylinders, allJobs,
-      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairsError, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,
     })
   }
