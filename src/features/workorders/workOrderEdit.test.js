@@ -2412,6 +2412,46 @@ describe('BUG-023: editing a deleted work order', () => {
   })
 })
 
+describe('BUG-053: transport 404 keeps the edit modal open and surfaces the error', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+
+  it('does not treat a plain "404 Not Found" transport failure as a deleted row', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const handlers = {
+      setEditSubmitting: vi.fn(),
+      setEditModalOpen: vi.fn(),
+      setEditJob: vi.fn(),
+    }
+    const editJob = {
+      id: 'wo-transport-404',
+      Job_ID: 'JOB-TRANSPORT-404',
+      Status: 'IN_PROGRESS',
+      Comment: 'ซ่อมมอเตอร์',
+      Technicians: 'ช่างเอ',
+      _prevStatus: 'IN_PROGRESS',
+    }
+    const transport404 = Object.assign(new Error('404 Not Found'), { status: 404 })
+    const workOrderApi = { get: vi.fn().mockRejectedValue(transport404) }
+    const saveJob = vi.fn().mockRejectedValue(new Error('404 Not Found'))
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', '404 Not Found')
+    expect(toast.warning).not.toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      expect.anything()
+    )
+    expect(handlers.setEditModalOpen).not.toHaveBeenCalledWith(false)
+    expect(handlers.setEditJob).not.toHaveBeenCalledWith(null)
+    expect(handlers.setEditSubmitting).toHaveBeenLastCalledWith(false)
+  })
+})
+
 // BUG-043: a stale edit opened on COMPLETED must not copy completion metrics
 // back onto a row another device cancelled.
 describe('BUG-043: stale completed edit onto a cancelled row', () => {

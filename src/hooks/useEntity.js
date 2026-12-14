@@ -153,11 +153,8 @@ export default function useEntity(api) {
 
   const remove = async (id) => {
     await api.delete(id)
-    setData((prev) => (
-      Array.isArray(prev)
-        ? prev.filter((r) => r && r.id !== id && r._id !== id)
-        : prev
-    ))
+    const current = Array.isArray(dataRef.current) ? dataRef.current : []
+    commitData(current.filter((r) => r && r.id !== id && r._id !== id))
     await load({ silent: true })
     const targetTable = api?.tableName || (Array.isArray(realtimeTables) ? realtimeTables[0] : null)
     if (targetTable) {

@@ -2,7 +2,20 @@
 // workOrderInterruptionHandlers.js and generalized (`interruptionJob` → `job`)
 // so daily-log saves and interruption logs all merge from the live row instead
 // of the render snapshot.
-import { isMissingRowError } from '../../utils/inventory'
+// Strict row-level missing predicate at the Work Orders boundary. Unlike the
+// shared `isMissingRowError`, a plain transport 404 ("404 Not Found") from a
+// misrouted endpoint must not be classified as a deleted row (BUG-053).
+export function isMissingWorkOrderRowError(err) {
+  if (!err) return false
+  if (err.code === 'PGRST116') return true
+  const msg = String(err?.message || '')
+  if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล/i.test(msg)) {
+    return true
+  }
+  // Existing API 404 deleted-row shape (`Not Found` with status 404), but not
+  // the transport error message that already starts with the HTTP status.
+  return err.status === 404 && !/^\s*\d{3}\b/.test(msg)
+}
 
 // Re-read the source work order right before writing so interruption logs,
 // status and technicians are computed from the live row instead of the
@@ -29,7 +42,7 @@ export async function readLiveSourceJobResult({ job, workOrderApi }) {
     // A deleted row is not a transient read failure: report it so the caller
     // aborts instead of writing the snapshot back (which would resurrect the
     // row). Keep the snapshot fallback for transient errors only.
-    if (isMissingRowError(err)) return { job: null, liveVersion: undefined, missing: true }
+    if (isMissingWorkOrderRowError(err)) return { job: null, liveVersion: undefined, missing: true }
     console.warn('[liveSource] Live source read failed; falling back to snapshot:', err)
     return { job, liveVersion: undefined }
   }

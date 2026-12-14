@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { WorkOrdersRecords } from './WorkOrdersRecords'
 import { DEFAULT_ACTIVE_STATUS_FILTERS } from './workOrderNormalize.js'
@@ -149,6 +149,51 @@ describe('WorkOrdersRecords characterization', () => {
 
       expect(confirm).toHaveBeenCalledTimes(1)
       expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 5')
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('BUG-052: warns before overwriting the sheet from a filtered subset in show-deleted mode', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      const active1 = { ...job, id: 'active-1', Job_ID: 'JOB-A1', IsDeleted: false }
+      const active2 = { ...job, id: 'active-2', Job_ID: 'JOB-A2', IsDeleted: false }
+      const deleted1 = { ...job, id: 'deleted-1', Job_ID: 'JOB-D1', IsDeleted: true }
+      const deleted2 = { ...job, id: 'deleted-2', Job_ID: 'JOB-D2', IsDeleted: true }
+      renderTab({
+        showDeleted: true,
+        filteredJobs: [deleted1],
+        allJobs: [active1, active2, deleted1, deleted2],
+        yearCounts: { ALL: 2 },
+        typeCounts: { ALL: 2 },
+      })
+
+      fireEvent.click(screen.getByText('อัปเดต Sheet'))
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 4')
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('BUG-052: does not warn when the full sheet is sent', async () => {
+    const confirm = vi.spyOn(window, 'confirm')
+    try {
+      const active1 = { ...job, id: 'active-1', Job_ID: 'JOB-A1', IsDeleted: false }
+      const active2 = { ...job, id: 'active-2', Job_ID: 'JOB-A2', IsDeleted: false }
+      renderTab({
+        filteredJobs: [active1, active2],
+        allJobs: [active1, active2],
+        yearCounts: { ALL: 2 },
+        typeCounts: { ALL: 2 },
+      })
+
+      fireEvent.click(screen.getByText('อัปเดต Sheet'))
+      await waitFor(() => expect(screen.getByText('อัปเดต Sheet')).toBeInTheDocument())
+
+      expect(confirm).not.toHaveBeenCalled()
     } finally {
       confirm.mockRestore()
     }

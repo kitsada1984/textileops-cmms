@@ -19,8 +19,7 @@ import { getWorkOrderStatusMeta, haveSameTechnicians, parseAssignedTechList, res
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, isReopenTransition, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
-import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
-import { isMissingRowError } from '../../utils/inventory'
+import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
@@ -1396,7 +1395,7 @@ export async function saveEditJob({
     // A row deleted by another device (during or right after the live read)
     // must show the deleted-row message and refresh/close, not the generic
     // save error or a conflict prompt for a record that no longer exists.
-    const deletedRow = err?.code === 'WORK_ORDER_DELETED' || isMissingRowError(err)
+    const deletedRow = err?.code === 'WORK_ORDER_DELETED' || isMissingWorkOrderRowError(err)
     let failedRollbacks = []
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed.

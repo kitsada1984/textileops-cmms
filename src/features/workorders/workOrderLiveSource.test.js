@@ -48,6 +48,19 @@ describe('BUG-023: readLiveSourceJobResult distinguishes deleted rows from trans
   })
 })
 
+describe('BUG-053: transport 404 is not a deleted row', () => {
+  it('falls back to the snapshot for a plain "404 Not Found" transport error', async () => {
+    const job = { id: 'wo-live-404', Job_ID: 'JOB-LIVE-404' }
+    const err = Object.assign(new Error('404 Not Found'), { status: 404 })
+    const workOrderApi = { get: vi.fn().mockRejectedValue(err) }
+
+    const res = await readLiveSourceJobResult({ job, workOrderApi })
+
+    expect(res).toEqual({ job, liveVersion: undefined })
+    expect(res.missing).toBeUndefined()
+  })
+})
+
 describe('BUG-037: a null live read is a deleted row, not a snapshot fallback', () => {
   it('reports missing when get resolves null', async () => {
     const job = { id: 'wo-live-null', Job_ID: 'JOB-LIVE-NULL' }

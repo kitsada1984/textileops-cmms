@@ -236,4 +236,35 @@ describe('useEntity optimistic save rollback', () => {
 
     expect(result.current.data).toEqual(rows)
   })
+
+  it('BUG-051: remove updates dataRef so a failed reload and failed save cannot resurrect the deleted row', async () => {
+    const initialRows = [
+      { id: '1', name: 'Deleted Machine', status: 'RUNNING' },
+      { id: '2', name: 'Other Machine', status: 'IDLE' },
+    ]
+    const api = {
+      list: vi.fn()
+        .mockResolvedValueOnce(initialRows)
+        .mockRejectedValueOnce(new Error('reload failed')),
+      update: vi.fn().mockRejectedValue(new Error('save failed')),
+      create: vi.fn(),
+      delete: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.remove('1')
+    })
+    expect(result.current.data.map((r) => r.id)).toEqual(['2'])
+
+    await expect(
+      act(async () => {
+        await result.current.save({ id: '2', name: 'Edited Machine', status: 'IDLE' })
+      })
+    ).rejects.toThrow('save failed')
+
+    expect(result.current.data.map((r) => r.id)).toEqual(['2'])
+  })
 })

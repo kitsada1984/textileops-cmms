@@ -146,6 +146,9 @@ export function WorkOrdersRecords({
   }
 
   const effectiveTotal = yearCounts?.ALL ?? typeCounts?.ALL ?? allJobs?.length ?? filteredJobs.length
+  // The sheet overwrite confirm compares against the full sheet set, which
+  // must not follow the deleted-visibility mode (BUG-052).
+  const fullSheetTotal = Array.isArray(allJobs) && allJobs.length > 0 ? allJobs.length : effectiveTotal
   return (
     <div className="space-y-3">
       {/* ── Utility Action Buttons (เปิดใบสั่งงาน, พิมพ์รายงาน, อัปเดต Sheet) ── */}
@@ -188,8 +191,8 @@ export function WorkOrdersRecords({
             columns={exportConfig.columns}
             rows={filteredJobs}
             // The sheet is fully replaced by `rows`; compare against the
-            // unfiltered visible total so a filtered subset still warns.
-            totalCount={effectiveTotal}
+            // unfiltered full-sheet total so a filtered subset still warns.
+            totalCount={fullSheetTotal}
             valueGetters={exportConfig.valueGetters}
             className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
           />

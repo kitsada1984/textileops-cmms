@@ -1,11 +1,10 @@
 import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartValue } from './workOrderInterruptions.js'
-import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
 import { resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
-import { isMissingRowError } from '../../utils/inventory'
 import { notifyLineInterruptionAssigned } from '../../utils/line.js'
 import {
   approveRepairRequest,
@@ -130,7 +129,7 @@ async function readLiveTargetJob({ targetJob, workOrderApi }) {
   } catch (err) {
     // A deleted target is not a transient failure: there is nothing to update,
     // and falling back to the snapshot would try to resurrect a missing row.
-    if (isMissingRowError(err)) return null
+    if (isMissingWorkOrderRowError(err)) return null
     console.warn('[interruption] Live target read failed; falling back to snapshot:', err)
     return targetJob
   }
@@ -727,7 +726,7 @@ async function releaseInterruptionTargets({
           // type/format error; when list() already succeeded authoritatively,
           // that probe must not downgrade the missing classification.
           const ignoreProbeFailure = listChecked && targetKeyIsReqNo
-          if (!isMissingRowError(err) && !ignoreProbeFailure) byIdFailed = true
+          if (!isMissingWorkOrderRowError(err) && !ignoreProbeFailure) byIdFailed = true
           console.warn('[releaseInterruptionTargets] Target repair request read by id failed:', err)
         }
       }

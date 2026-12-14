@@ -713,6 +713,60 @@ describe('decodeWorkOrderFromDb daily-log tag precedence (BUG-001)', () => {
   })
 })
 
+describe('BUG-050: brace-leading non-JSON Comment keeps daily-log tag/tombstone', () => {
+  const columnLogs = [{ id: 'DLOG-COL', date: '2026-12-01', details: 'จากคอลัมน์' }]
+  const tagLogs = [{ id: 'DLOG-TAG', date: '2026-12-02', details: 'จากแท็ก' }]
+
+  it('reads a valid daily tag from a brace-leading non-JSON comment over a stale column', () => {
+    const decoded = decodeWorkOrderFromDb({
+      id: 'wo-bug-050-1',
+      Comment: `{machine} broken\n<!--DAILY_LOGS:${JSON.stringify(tagLogs)}-->`,
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(JSON.parse(decoded.DailyLogs)).toEqual(tagLogs)
+    expect(JSON.parse(decoded.daily_logs)).toEqual(tagLogs)
+    expect(decoded.Comment).toBe('{machine} broken')
+  })
+
+  it('writes an empty tag tombstone when deleting the last log on a brace-leading non-JSON comment', () => {
+    const dbRow = {
+      id: 'wo-bug-050-2',
+      Comment: `{machine} broken\n<!--DAILY_LOGS:${JSON.stringify(tagLogs)}-->`,
+      DailyLogs: JSON.stringify(tagLogs),
+      daily_logs: JSON.stringify(tagLogs),
+    }
+    const decoded = decodeWorkOrderFromDb(dbRow)
+    const encoded = encodeWorkOrderForDb({ ...decoded, DailyLogs: '[]', daily_logs: '[]' })
+
+    expect(encoded.Comment).toBe('{machine} broken\n<!--DAILY_LOGS:[]-->')
+
+    const reloaded = decodeWorkOrderFromDb({
+      id: dbRow.id,
+      Comment: encoded.Comment,
+      DailyLogs: dbRow.DailyLogs,
+      daily_logs: dbRow.daily_logs,
+    })
+    expect(JSON.parse(reloaded.DailyLogs)).toEqual([])
+    expect(JSON.parse(reloaded.daily_logs)).toEqual([])
+  })
+
+  it('leaves the valid JSON Comment daily_logs path unchanged', () => {
+    const jsonLogs = [{ id: 'DLOG-JSON', date: '2026-12-04', details: 'จาก JSON' }]
+    const comment = JSON.stringify({ synced_from_repair: true, daily_logs: jsonLogs })
+    const decoded = decodeWorkOrderFromDb({
+      id: 'wo-bug-050-3',
+      Comment: comment,
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(decoded.Comment).toBe(comment)
+    expect(JSON.parse(decoded.DailyLogs)).toEqual(jsonLogs)
+  })
+})
+
 describe('BUG-043: a cancelled row never emits completion meta', () => {
   it('drops stale completed_by/duration meta and keeps the cancellation reason', () => {
     const encoded = encodeWorkOrderForDb({

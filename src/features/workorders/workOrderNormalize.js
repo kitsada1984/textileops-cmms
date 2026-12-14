@@ -269,9 +269,15 @@ export function syncCommentDailyLogs(rawComment, updatedLogs) {
 
 export function getJobDailyLogs(job = {}) {
   if (!job) return []
+  const comment = job.Comment || job.comment || ''
+  if (typeof comment === 'string') {
+    // A valid daily-log tag is the live store and wins over a stale column
+    // (including on a brace-leading non-JSON comment — BUG-050).
+    const tagged = extractDailyLogsFromTag(comment)
+    if (Array.isArray(tagged)) return tagged
+  }
   const raw = job.DailyLogs || job.daily_logs || job.dailyLogs
   if (!raw) {
-    const comment = job.Comment || job.comment || ''
     if (typeof comment === 'string') {
       if (comment.trim().startsWith('{') && comment.includes('daily_logs')) {
         try {
@@ -279,8 +285,6 @@ export function getJobDailyLogs(job = {}) {
           if (Array.isArray(parsed.daily_logs)) return parsed.daily_logs
         } catch {}
       }
-      const tagged = extractDailyLogsFromTag(comment)
-      if (Array.isArray(tagged)) return tagged
     }
     return []
   }
@@ -354,13 +358,30 @@ export function normalizeWorkOrderRow(r) {
   const parsedStatusHistory = parseStatusHistory(r)
   const parsedInterruptions = parseInterruptionLogs(r)
   const woMeta = parseWoMeta(r)
-  const taggedDailyLogs = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+  // Always try the tag first: a brace-leading comment that is not valid JSON
+  // is plain text and its tag is the live daily-log store (BUG-050).
+  const taggedDailyLogs = typeof rawComment === 'string'
     ? extractDailyLogsFromTag(rawComment)
     : null
-  const comment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+  let jsonDailyLogs = null
+  let isJsonComment = false
+  if (typeof rawComment === 'string' && rawComment.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawComment)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        isJsonComment = true
+        if (Array.isArray(parsed.daily_logs)) jsonDailyLogs = parsed.daily_logs
+      }
+    } catch {}
+  }
+  const comment = typeof rawComment === 'string' && !isJsonComment
     ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
-  const rawDailyLogs = r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || taggedDailyLogs || null
+  const rawDailyLogs = (Array.isArray(taggedDailyLogs)
+    ? taggedDailyLogs
+    : (Array.isArray(jsonDailyLogs)
+        ? jsonDailyLogs
+        : (r.DailyLogs || r.daily_logs || r['Daily Logs'] || r.dailyLogs || null))) || null
   const normalizedDailyLogs = typeof rawDailyLogs === 'object' && rawDailyLogs !== null ? JSON.stringify(rawDailyLogs) : (rawDailyLogs || '')
   const isoStartTime = typeof r.StartTime === 'string' && r.StartTime.includes('T') ? r.StartTime : ''
   const isoEndTime = typeof r.EndTime === 'string' && r.EndTime.includes('T') ? r.EndTime : ''

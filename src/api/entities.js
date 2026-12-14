@@ -231,7 +231,6 @@ function encodeEmptyDailyLogsTombstone(comment) {
         return JSON.stringify({ ...parsed, daily_logs: [] })
       }
     } catch {}
-    return comment
   }
   const baseText = stripDailyLogsTag(str)
   return baseText ? `${baseText}\n<!--DAILY_LOGS:[]-->` : '<!--DAILY_LOGS:[]-->'
@@ -348,20 +347,26 @@ export function decodeWorkOrderFromDb(row = {}) {
   const interruptionLogs = parseInterruptionLogs(row)
   const woMeta = parseWoMeta(row)
   const rawComment = row.Comment
-  const taggedDailyLogs = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+  // Always try the tag first: a brace-leading comment that is not valid JSON
+  // is plain text and its tag is the live daily-log store (BUG-050).
+  const taggedDailyLogs = typeof rawComment === 'string'
     ? extractDailyLogsFromTag(rawComment)
     : null
   // A JSON comment keeps `daily_logs` inside the payload (the legacy tab still
   // writes it, and an empty array is the delete tombstone). An array there is
   // authoritative over the stale column, including `[]`.
   let jsonDailyLogs = null
+  let isJsonComment = false
   if (typeof rawComment === 'string' && rawComment.trim().startsWith('{')) {
     try {
       const parsed = JSON.parse(rawComment)
-      if (Array.isArray(parsed?.daily_logs)) jsonDailyLogs = parsed.daily_logs
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        isJsonComment = true
+        if (Array.isArray(parsed.daily_logs)) jsonDailyLogs = parsed.daily_logs
+      }
     } catch {}
   }
-  const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
+  const cleanComment = typeof rawComment === 'string' && !isJsonComment
     ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
 

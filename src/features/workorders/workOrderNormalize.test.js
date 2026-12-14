@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeWorkOrderRow, getWorkOrderDetails, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList, isDeletedRecord, syncCommentDailyLogs } from './workOrderNormalize'
+import { normalizeWorkOrderRow, getWorkOrderDetails, getJobDailyLogs, hasAssignedTechnicians, getWorkOrderStatusMeta, parseAssignedTechList, isDeletedRecord, syncCommentDailyLogs } from './workOrderNormalize'
 
 // Characterization tests: lock the legacy-alias normalization exactly as
 // the in-component version behaved (moved verbatim, params only).
@@ -235,5 +235,33 @@ describe('isDeletedRecord & syncCommentDailyLogs', () => {
       Comment: rawComment,
     })
     expect(fallbackRow.CreatedBy).toBe('ผู้สร้างจากเมตา')
+  })
+})
+
+describe('BUG-050: brace-leading non-JSON Comment daily-log tag', () => {
+  const columnLogs = [{ id: 'DLOG-COL', date: '2026-12-01', details: 'จากคอลัมน์' }]
+  const tagLogs = [{ id: 'DLOG-TAG', date: '2026-12-02', details: 'จากแท็ก' }]
+  const comment = `{machine} broken\n<!--DAILY_LOGS:${JSON.stringify(tagLogs)}-->`
+
+  it('normalizeWorkOrderRow reads the daily tag and strips it from Comment over a stale column', () => {
+    const row = normalizeWorkOrderRow({
+      id: 'wo-norm-050-1',
+      Job_ID: 'JOB-050-1',
+      Comment: comment,
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(JSON.parse(row.DailyLogs)).toEqual(tagLogs)
+    expect(JSON.parse(row.daily_logs)).toEqual(tagLogs)
+    expect(row.Comment).toBe('{machine} broken')
+  })
+
+  it('getJobDailyLogs prefers a valid daily tag over a stale column', () => {
+    expect(getJobDailyLogs({
+      Comment: comment,
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })).toEqual(tagLogs)
   })
 })
