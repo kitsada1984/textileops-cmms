@@ -9,6 +9,7 @@ export default function GoogleSheetSyncButton({
   rows,
   valueGetters,
   totalCount,
+  forceConfirm = false,
   className = 'btn-outline',
 }) {
   const toast = useToast()
@@ -16,10 +17,16 @@ export default function GoogleSheetSyncButton({
 
   const onClick = async () => {
     // The sheet is fully replaced by the rows we send — warn before pushing a
-    // filtered/searched subset over the complete data set.
-    if (Number.isFinite(totalCount) && rows.length < totalCount) {
+    // filtered/searched subset over the complete data set. `forceConfirm` covers
+    // selections that are not the complete non-deleted export even when their
+    // row count is not smaller than that export (e.g. show-deleted mode).
+    const subsetByCount = Number.isFinite(totalCount) && rows.length < totalCount
+    if (forceConfirm || subsetByCount) {
+      const countText = subsetByCount
+        ? `ด้วยข้อมูลที่แสดงอยู่ ${rows.length} จาก ${totalCount} รายการ`
+        : `ด้วยข้อมูลที่แสดงอยู่ ${rows.length} รายการ`
       const ok = window.confirm(
-        `กำลังอัปเดตชีท "${sheetName}" ด้วยข้อมูลที่แสดงอยู่ ${rows.length} จาก ${totalCount} รายการ\n` +
+        `กำลังอัปเดตชีท "${sheetName}" ${countText}\n` +
         '(มีคำค้นหรือตัวกรองทำงานอยู่ — ชีทจะถูกเขียนทับด้วยเฉพาะรายการที่แสดง)\n\nต้องการดำเนินการต่อหรือไม่?'
       )
       if (!ok) return

@@ -56,3 +56,31 @@ export function createWorkOrderConflictError() {
   err.code = 'RECORD_CONFLICT'
   return err
 }
+
+
+// BUG-075: shared post-live-read deleted-row handling for work-order write
+// catches. A strict row-level missing error is decisive; a CAS RECORD_CONFLICT
+// only counts as a deletion when a fresh probe confirms the row is gone. Emits
+// the Thai deleted-row warning and lets the caller close/clear its stale modal.
+export async function handleDeletedWorkOrderWriteError({
+  err,
+  job,
+  workOrderApi,
+  toast,
+  onDeleted = null,
+  probeConflict = true,
+} = {}) {
+  if (!err) return false
+  let deleted = err?.code === 'WORK_ORDER_DELETED' || isMissingWorkOrderRowError(err)
+  if (!deleted && probeConflict && err?.code === 'RECORD_CONFLICT' && workOrderApi && typeof workOrderApi.get === 'function') {
+    const probe = await readLiveSourceJobResult({ job, workOrderApi })
+    deleted = Boolean(probe.missing)
+  }
+  if (!deleted) return false
+  toast?.warning?.(
+    'ใบสั่งงานถูกลบไปแล้ว',
+    'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล'
+  )
+  if (typeof onDeleted === 'function') onDeleted()
+  return true
+}

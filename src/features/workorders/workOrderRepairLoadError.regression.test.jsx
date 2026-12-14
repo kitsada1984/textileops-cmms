@@ -60,6 +60,8 @@ vi.mock('../../api/entities', async (importOriginal) => {
     ...orig,
     WorkOrderAPI: { ...orig.WorkOrderAPI, get: vi.fn() },
     TechnicianAPI: { ...orig.TechnicianAPI, list: vi.fn().mockResolvedValue([]) },
+    KpiSettingsAPI: { ...orig.KpiSettingsAPI, list: vi.fn().mockResolvedValue([]) },
+    UserAPI: { ...orig.UserAPI, list: vi.fn().mockResolvedValue([]) },
     RepairRequestAPI: { ...orig.RepairRequestAPI, list: (...args) => mocks.repairList(...args) },
     MachineAPI: { ...orig.MachineAPI, list: vi.fn().mockResolvedValue([]) },
     CylinderAPI: { ...orig.CylinderAPI, list: vi.fn().mockResolvedValue([]) },

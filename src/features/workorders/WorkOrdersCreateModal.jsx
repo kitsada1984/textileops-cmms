@@ -41,6 +41,8 @@ export function WorkOrdersCreateModal({
   isWaitingTech = false,
   setIsWaitingTech = () => {},
   setSelectedTechs = null,
+  techLoadError = null,
+  onRetryTechLoad = null,
 }) {
   const lastAutoRef = useRef({ mc: '', design: '' })
   const [pendingSubmitConfirm, setPendingSubmitConfirm] = useState(false)
@@ -353,7 +355,23 @@ export function WorkOrdersCreateModal({
                     </div>
                   )}
 
-                  {!isWaitingTech && getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
+                  {techLoadError ? (
+                    <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300 font-semibold">
+                      <span className="flex items-center gap-2">
+                        <AlertTriangle size={15} className="shrink-0 text-rose-500 dark:text-rose-400" />
+                        <span>โหลดรายชื่อช่างไม่สำเร็จ: {typeof techLoadError === 'string' ? techLoadError : 'กรุณาลองใหม่'} — ยังไม่สามารถตรวจสอบช่างว่างได้</span>
+                      </span>
+                      {typeof onRetryTechLoad === 'function' && (
+                        <button
+                          type="button"
+                          onClick={onRetryTechLoad}
+                          className="btn-outline px-2 py-1 text-[11px] shrink-0 cursor-pointer"
+                        >
+                          ลองโหลดใหม่
+                        </button>
+                      )}
+                    </div>
+                  ) : !isWaitingTech && getAvailableTechniciansCount(technicians, techAvailabilityMap) === 0 && (
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200 font-semibold">
                       <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
                       <span>ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่ ไม่มีช่างว่างในขณะนี้ (เลือกเปิดแบบ "รอช่าง" หรือย้ายช่างจากงานเดิมผ่านปุ่มแทรกงาน)</span>

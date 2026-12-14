@@ -3941,3 +3941,72 @@ describe('Work Orders interruptions Round 5 fixes (BUG-056..063)', () => {
     expect(savedLog.duration_hours).toBe(0)
   })
 })
+
+
+// BUG-075 remainder: post-live-read deleted rows on interruption writes map to
+// the Thai deleted-row warning and clear the stale modal job.
+describe('BUG-075 remainder: interruption write catches map deleted rows', () => {
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('start: maps a post-live-read missing-row source save error to the deleted-row warning and clears the job', async () => {
+    const live = { ...job, id: 'job-075-start', Status: 'IN_PROGRESS', updated_at: 'U1' }
+    const d = deps({
+      interruptionJob: { ...live },
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: [] })
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenLastCalledWith(null)
+  })
+
+  it('addManual: maps a post-live-read missing-row save error to the deleted-row warning and clears the job', async () => {
+    const live = { ...job, id: 'job-075-add', Status: 'IN_PROGRESS', updated_at: 'U1', StartTimestamp: new Date(Date.now() - 3600_000).toISOString() }
+    const d = deps({
+      interruptionJob: { ...live },
+      interruptionTaskName: 'งานแทรกย้อนหลัง',
+      interruptionManualMins: '30',
+      interruptionManualNotes: '',
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await addManualInterruption(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenLastCalledWith(null)
+  })
+
+  it('delete: maps a post-live-read missing-row save error to the deleted-row warning and clears the job', async () => {
+    const live = {
+      ...job, id: 'job-075-delint', Status: 'IN_PROGRESS', updated_at: 'U1',
+      Interruption_Logs: [{ id: 'INT-075', task_name: 'งานแทรก', is_active: false }],
+    }
+    const d = deps({
+      interruptionJob: { ...live },
+      canDelete: true,
+      logId: 'INT-075',
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await deleteInterruption(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenLastCalledWith(null)
+  })
+})

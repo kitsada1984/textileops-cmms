@@ -153,3 +153,16 @@ describe('BUG-048: CANCELLED row cannot select COMPLETED', () => {
     expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
   })
 })
+
+
+describe('BUG-072: daily-log modal shows the unknown-repair-list notice', () => {
+  it('warns when the repair list failed to load', () => {
+    renderModal({ repairsLoaded: false, repairsError: 'network down' })
+    expect(screen.getByText(/โหลดรายการใบแจ้งซ่อมไม่ครบ/)).toBeInTheDocument()
+  })
+
+  it('does not warn when the repair list loaded', () => {
+    renderModal({ repairsLoaded: true, repairsError: null })
+    expect(screen.queryByText(/โหลดรายการใบแจ้งซ่อมไม่ครบ/)).not.toBeInTheDocument()
+  })
+})

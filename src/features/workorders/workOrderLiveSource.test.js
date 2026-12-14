@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { readLiveSourceJobResult } from './workOrderLiveSource'
+import { readLiveSourceJobResult, handleDeletedWorkOrderWriteError } from './workOrderLiveSource'
 
 // BUG-023: a live read that fails because the row was deleted must be reported
 // as `missing` so the write paths abort instead of saving the render snapshot
@@ -88,5 +88,66 @@ describe('BUG-037: a null live read is a deleted row, not a snapshot fallback', 
     const res = await readLiveSourceJobResult({ job, workOrderApi: { get: vi.fn().mockResolvedValue(null) } })
 
     expect(res).toEqual({ job: null, liveVersion: undefined, missing: true })
+  })
+})
+
+
+describe('BUG-075: shared deleted-row write catch helper', () => {
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('maps a strict missing-row save error to the deleted-row warning and closes the stale modal', async () => {
+    const toast = { warning: vi.fn() }
+    const onDeleted = vi.fn()
+    const handled = await handleDeletedWorkOrderWriteError({
+      err: missingRow(),
+      job: { id: 'wo-1' },
+      workOrderApi: { get: vi.fn() },
+      toast,
+      onDeleted,
+    })
+
+    expect(handled).toBe(true)
+    expect(toast.warning).toHaveBeenCalledWith(
+      'ใบสั่งงานถูกลบไปแล้ว',
+      'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล'
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+  })
+
+  it('maps RECORD_CONFLICT to deleted only when the fresh probe shows the row is gone', async () => {
+    const conflict = () => Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    const toast = { warning: vi.fn() }
+    const onDeleted = vi.fn()
+    const handled = await handleDeletedWorkOrderWriteError({
+      err: conflict(),
+      job: { id: 'wo-1' },
+      workOrderApi: { get: vi.fn().mockRejectedValue(missingRow()) },
+      toast,
+      onDeleted,
+    })
+
+    expect(handled).toBe(true)
+    expect(toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a conflict as a conflict when the probe finds the live row', async () => {
+    const conflict = () => Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    const toast = { warning: vi.fn() }
+    const onDeleted = vi.fn()
+    const handled = await handleDeletedWorkOrderWriteError({
+      err: conflict(),
+      job: { id: 'wo-1' },
+      workOrderApi: { get: vi.fn().mockResolvedValue({ id: 'wo-1' }) },
+      toast,
+      onDeleted,
+    })
+
+    expect(handled).toBe(false)
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(onDeleted).not.toHaveBeenCalled()
   })
 })

@@ -4,6 +4,7 @@ import { buildTechFromUser } from './WorkOrders.jsx'
 import { isAdminUser } from './workOrderNormalize.js'
 import { syncTechToNotifications } from './workOrderTechSync.js'
 import { validateTechnicianName } from '../../utils/technicianName'
+import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors'
 
 // Technician management + initial data load moved verbatim out of the
 // WorkOrders component. Every free variable of the original closure is an
@@ -179,11 +180,47 @@ export async function deleteTech({
   }
 }
 
-// Was `const loadTechsAndSettings = async () => {...}`.
+// BUG-083: load failures for technicians/KPI/users/cylinders used to be
+// swallowed by Promise.allSettled. Each rejection is now reported in the shared
+// banner store with a retry; a failed technician refresh keeps the current list
+// and never overwrites localStorage with an empty fallback.
+export const TECH_LOAD_ERROR_KEYS = {
+  technicians: 'workorders_technicians',
+  kpi: 'workorders_kpi_settings',
+  users: 'workorders_users',
+  cylinders: 'workorders_cylinders',
+}
+
 export async function loadTechData({
   setTechLoading, setSystemUsers, setCylinders, setTechnicians,
   setKpiTargets, setDraftKpi, defaultKpiTargets, defaultTechs,
+  currentTechnicians = [], setTechLoadError = null,
+  retry = null, errorTokens = {},
 }) {
+  const retryFn = typeof retry === 'function'
+    ? retry
+    : () => loadTechData({
+        setTechLoading, setSystemUsers, setCylinders, setTechnicians,
+        setKpiTargets, setDraftKpi, defaultKpiTargets, defaultTechs,
+        currentTechnicians, setTechLoadError, errorTokens,
+      })
+  const tokenFor = (key) => {
+    if (!errorTokens[key]) errorTokens[key] = {}
+    return errorTokens[key]
+  }
+  const reportFailure = (key, label, reason, fallbackMessage) => {
+    const message = reason?.message || fallbackMessage
+    reportDataLoadError(TECH_LOAD_ERROR_KEYS[key], {
+      token: tokenFor(key),
+      label,
+      message,
+      retry: retryFn,
+    })
+    return message
+  }
+  const clearFailure = (key) => {
+    clearDataLoadError(TECH_LOAD_ERROR_KEYS[key], errorTokens[key])
+  }
   setTechLoading(true)
   try {
     const [techRes, kpiRes, usersRes, cylRes] = await Promise.allSettled([
@@ -195,11 +232,20 @@ export async function loadTechData({
 
     if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value)) {
       setSystemUsers(usersRes.value)
+      clearFailure('users')
+    } else if (usersRes.status === 'rejected') {
+      reportFailure('users', 'ผู้ใช้งาน', usersRes.reason, 'โหลดรายการผู้ใช้ไม่สำเร็จ')
     }
 
     if (cylRes.status === 'fulfilled' && Array.isArray(cylRes.value) && cylRes.value.length > 0) {
       setCylinders(cylRes.value)
+      clearFailure('cylinders')
     } else {
+      if (cylRes.status === 'rejected') {
+        reportFailure('cylinders', 'ข้อมูล Cylinder', cylRes.reason, 'โหลดรายการ Cylinder ไม่สำเร็จ')
+      } else {
+        clearFailure('cylinders')
+      }
       const stored =
         typeof localStorage !== 'undefined'
           ? localStorage.getItem('textileops_tbl_cylinders') || localStorage.getItem('txops_tbl_cylinders')
@@ -216,30 +262,44 @@ export async function loadTechData({
 
     if (techRes.status === 'fulfilled' && Array.isArray(techRes.value)) {
       setTechnicians(techRes.value)
+      clearFailure('technicians')
+      if (typeof setTechLoadError === 'function') setTechLoadError(null)
     } else {
-      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('txops_tbl_technicians') : null
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored)
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setTechnicians(parsed)
-          } else {
-            setTechnicians(defaultTechs)
-            localStorage.setItem('txops_tbl_technicians', JSON.stringify(defaultTechs))
-          }
-        } catch {
-          setTechnicians(defaultTechs)
-          localStorage.setItem('txops_tbl_technicians', JSON.stringify(defaultTechs))
-        }
+      const techRejected = techRes.status === 'rejected'
+      if (techRejected) {
+        const message = reportFailure('technicians', 'รายชื่อช่าง', techRes.reason, 'โหลดรายชื่อช่างไม่สำเร็จ')
+        if (typeof setTechLoadError === 'function') setTechLoadError(message)
       } else {
-        setTechnicians(defaultTechs)
-        try { localStorage.setItem('txops_tbl_technicians', JSON.stringify(defaultTechs)) } catch {}
+        clearFailure('technicians')
+        if (typeof setTechLoadError === 'function') setTechLoadError(null)
+      }
+      const hasCurrentTechs = Array.isArray(currentTechnicians) && currentTechnicians.length > 0
+      if (!hasCurrentTechs) {
+        const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('txops_tbl_technicians') : null
+        let resolvedFromCache = false
+        if (stored) {
+          try {
+            const parsed = JSON.parse(stored)
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setTechnicians(parsed)
+              resolvedFromCache = true
+            }
+          } catch {}
+        }
+        if (!resolvedFromCache) {
+          setTechnicians(defaultTechs)
+          // A rejected API call must not overwrite the cached registry with [].
+          if (!techRejected) {
+            try { localStorage.setItem('txops_tbl_technicians', JSON.stringify(defaultTechs)) } catch {}
+          }
+        }
       }
     }
 
     const map = { ...defaultKpiTargets }
     let hasKpiUpdate = false
     if (kpiRes.status === 'fulfilled' && Array.isArray(kpiRes.value)) {
+      clearFailure('kpi')
       hasKpiUpdate = true
       kpiRes.value.forEach((item) => {
         if (item.Key === 'kpi_target_repair') {
@@ -259,6 +319,10 @@ export async function loadTechData({
           if (Number.isFinite(v) && v > 0) map.SETUP = v
         }
       })
+    } else if (kpiRes.status === 'rejected') {
+      reportFailure('kpi', 'ค่าเป้าหมาย KPI', kpiRes.reason, 'โหลดค่าเป้าหมาย KPI ไม่สำเร็จ')
+    } else {
+      clearFailure('kpi')
     }
     if ((!hasKpiUpdate || (Array.isArray(kpiRes.value) && kpiRes.value.length === 0)) && typeof localStorage !== 'undefined') {
       try {

@@ -1703,3 +1703,33 @@ describe('BUG-064: create-from-interruption exempts the source linked repair', (
     expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.any(String))
   })
 })
+
+describe('BUG-076: duplicate-ID retry reads WO_ID from decoded rows', () => {
+  it('generateJobId advances past a decoded {id, WO_ID} row', () => {
+    const current = generateJobId([])
+    const next = generateJobId([{ id: 'uuid-row-1', WO_ID: current }])
+
+    expect(next).not.toBe(current)
+    const prefix = current.slice(0, -4)
+    const nextSeq = String(Number(current.slice(-4)) + 1).padStart(4, '0')
+    expect(next).toBe(`${prefix}${nextSeq}`)
+  })
+
+  it('start retry against a decoded fresh list generates a new Job ID', async () => {
+    const d = startDeps()
+    const firstId = generateJobId([])
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ id: 'uuid-row-1', WO_ID: firstId }]) }
+    d.saveJob
+      .mockRejectedValueOnce(new Error('UNIQUE constraint failed: workorders.WO_ID'))
+      .mockResolvedValueOnce({})
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(2)
+    const first = d.saveJob.mock.calls[0][0]
+    const second = d.saveJob.mock.calls[1][0]
+    expect(first.Job_ID).toBe(firstId)
+    expect(second.Job_ID).not.toBe(firstId)
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+})

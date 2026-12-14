@@ -453,3 +453,31 @@ describe('BUG-054: trimmed registry names in create modal', () => {
     expect(screen.getByText('เลือกแล้ว: 0 คน')).toBeInTheDocument()
   })
 })
+
+
+describe('BUG-083: create modal distinguishes technician load failure from all-busy', () => {
+  it('shows the load-failed warning with retry instead of the all-busy warning', () => {
+    const onRetryTechLoad = vi.fn()
+    renderModal({
+      technicians: [],
+      techAvailabilityMap: {},
+      techLoadError: 'โหลดรายชื่อช่างไม่สำเร็จ',
+      onRetryTechLoad,
+    })
+
+    expect(screen.queryByText(/ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่/)).not.toBeInTheDocument()
+    expect(screen.getByText(/โหลดรายชื่อช่างไม่สำเร็จ/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /ลองโหลดใหม่/ }))
+    expect(onRetryTechLoad).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps showing the all-busy warning when the technician load succeeded', () => {
+    renderModal({
+      technicians: [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }],
+      techAvailabilityMap: { ช่างหนึ่ง: { isBusy: true, machineMc: 'MC-01' } },
+      techLoadError: null,
+    })
+
+    expect(screen.getByText(/ช่างทุกคนกำลังปฏิบัติงานเข้าเครื่องจักรอยู่/)).toBeInTheDocument()
+  })
+})

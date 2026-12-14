@@ -6,7 +6,7 @@ import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOr
 import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
 
 // Daily-progress modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], canEdit = true, canDelete = true, canEditDate = true, user = null }) {
+export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDailyLogModalOpen, dailyLogDate, setDailyLogDate, dailyLogDetails, setDailyLogDetails, dailyLogHours, setDailyLogHours, dailyLogStatus, setDailyLogStatus, dailyLogTechs, setDailyLogTechs, dailyLogSubmitting, cancellingJobSubmitting, handleSaveDailyLog, handleDeleteDailyLog, openCancelJobConfirm, technicians, allJobs, repairRequests = [], repairsLoaded = null, repairsError = null, canEdit = true, canDelete = true, canEditDate = true, user = null }) {
   return (
     <>
       {dailyLogModalOpen && dailyLogJob && (() => {
@@ -205,6 +205,11 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                     <label className="label text-[11px] mb-0">ช่างที่ปฏิบัติงานในวันนี้</label>
                     <span className="text-[10px] text-slate-400">คลิกเลือกหรือยกเลิก</span>
                   </div>
+                  {(repairsError || repairsLoaded === false) && (
+                    <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-[11px] text-rose-700 dark:text-rose-300 font-medium">
+                      โหลดรายการใบแจ้งซ่อมไม่ครบ ระบบจะตรวจสอบช่างไม่ว่างไม่ได้ และจะไม่บันทึกการเพิ่มช่างใหม่จนกว่าจะโหลดสำเร็จ
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                     {(() => {
                       const linkedRepair = (repairRequests || []).find((r) =>

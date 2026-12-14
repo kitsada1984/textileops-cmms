@@ -1,5 +1,5 @@
 import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartValue, resolveClampedInterruptionInterval } from './workOrderInterruptions.js'
-import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError, handleDeletedWorkOrderWriteError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle, resolvePendingRepairTarget } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
@@ -581,6 +581,16 @@ export async function startInterruption({
         toast.warning('ตรวจสอบสถานะงานแทรก', 'งานแทรกอาจเริ่มไปแล้ว กรุณาตรวจสอบ')
       }
     }
+    if (!sourceSaved) {
+      const handledDeleted = await handleDeletedWorkOrderWriteError({
+        err,
+        job: sourceJob || interruptionJob,
+        workOrderApi,
+        toast,
+        onDeleted: () => setInterruptionJob(null),
+      })
+      if (handledDeleted) return
+    }
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
   } finally {
     inFlightInterruptionOps.delete(lockKey)
@@ -1115,6 +1125,7 @@ export async function stopInterruption({
   inFlightInterruptionOps.add(lockKey)
   let sourceJob = interruptionJob
   let sourceSaved = false
+  let sourceRetryConflictExhausted = false
   let savedSource = null
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
@@ -1296,6 +1307,7 @@ export async function stopInterruption({
           setInterruptionJob(null)
           return
         }
+        sourceRetryConflictExhausted = true
         throw createWorkOrderConflictError()
       }
       const freshBuilt = buildStoppedSourceJob({
@@ -1379,6 +1391,7 @@ export async function stopInterruption({
             warnCompensationFailure({ toast, pulledList })
           }
         }
+        sourceRetryConflictExhausted = true
         throw createWorkOrderConflictError()
       }
     }
@@ -1411,6 +1424,17 @@ export async function stopInterruption({
       toast.success(actionNotice, `กลับสู่เวลาทำงานหลัก${techNotice}${minsText}`)
     }
   } catch (err) {
+    if (!sourceSaved) {
+      const handledDeleted = await handleDeletedWorkOrderWriteError({
+        err,
+        job: sourceJob || interruptionJob,
+        workOrderApi,
+        toast,
+        onDeleted: () => setInterruptionJob(null),
+        probeConflict: !sourceRetryConflictExhausted,
+      })
+      if (handledDeleted) return
+    }
     if (sourceSaved) {
       // Roll the source back through the version our own save produced, so an
       // edit made after it cannot be clobbered by this compensation.
@@ -1552,6 +1576,14 @@ export async function addManualInterruption({
       break
     }
   } catch (err) {
+    const handledDeleted = await handleDeletedWorkOrderWriteError({
+      err,
+      job: interruptionJob,
+      workOrderApi,
+      toast,
+      onDeleted: () => setInterruptionJob(null),
+    })
+    if (handledDeleted) return
     toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
   } finally {
     inFlightInterruptionOps.delete(lockKey)
@@ -1647,6 +1679,14 @@ export async function deleteInterruption({
       : ''
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)
   } catch (err) {
+    const handledDeleted = await handleDeletedWorkOrderWriteError({
+      err,
+      job: interruptionJob,
+      workOrderApi,
+      toast,
+      onDeleted: () => setInterruptionJob(null),
+    })
+    if (handledDeleted) return
     toast.error('ลบไม่สำเร็จ', err.message)
   } finally {
     inFlightInterruptionOps.delete(lockKey)

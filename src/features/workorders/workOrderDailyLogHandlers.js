@@ -3,11 +3,13 @@ import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, haveSameTec
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, isReopenTransition, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
-import { combineDateTimeInput, buildCompletionDurationFields, toTimeInputValue, mergeLiveTechnicianList } from './workOrderEdit.js'
+import { combineDateTimeInput, buildCompletionDurationFields, toDateInputValue, toTimeInputValue, mergeLiveTechnicianList } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
-import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
+import { readLiveSourceJobResult, createWorkOrderConflictError, handleDeletedWorkOrderWriteError } from './workOrderLiveSource.js'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
+import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
+import { resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
 
 const inFlightDailyLogDeletes = new Set()
 const inFlightJobCancels = new Set()
@@ -35,13 +37,58 @@ export function resolveDailyLogJob(allJobs, dailyLogJob) {
 // Captures the completion fields that reopening clears, so deleting the log
 // that reopened the job can restore them instead of leaving a COMPLETED row
 // with no end time/duration.
+function resolveCompletionEndInstant(snapshot = {}) {
+  const endTimestamp = String(snapshot.EndTimestamp || '').trim()
+  if (endTimestamp) return endTimestamp
+  const dateEnd = String(snapshot.DateEnd || '').trim()
+  if (dateEnd) {
+    if (dateEnd.includes('T')) return dateEnd
+    return combineDateTimeInput(dateEnd, snapshot.EndTime) || dateEnd
+  }
+  if (typeof snapshot.EndTime === 'string' && snapshot.EndTime.includes('T')) return snapshot.EndTime
+  const combined = combineDateTimeInput(snapshot.EndDate, snapshot.EndTime)
+  if (combined) return combined
+  return String(snapshot.EndDate || '').trim()
+}
+
+// BUG-074: decoded D1 rows only carry DateEnd/EndTime (EndTimestamp/EndDate are
+// UI-only). Normalize any completion evidence into the canonical end fields so
+// both capture and restore agree on what a real completion looks like.
+function normalizeCompletionSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null
+  const hasEvidence = Boolean(
+    String(snapshot.EndTimestamp || '').trim() ||
+    String(snapshot.EndDate || '').trim() ||
+    String(snapshot.DateEnd || '').trim() ||
+    String(snapshot.EndTime || '').trim()
+  )
+  if (!hasEvidence) return null
+  const normalized = { ...snapshot }
+  const endInstant = resolveCompletionEndInstant(snapshot)
+  if (endInstant) {
+    normalized.EndTimestamp = endInstant
+    if (!normalized.DateEnd) normalized.DateEnd = endInstant
+  }
+  if (!normalized.EndDate) {
+    const dateSource = normalized.DateEnd || normalized.EndTimestamp ||
+      (String(normalized.EndTime || '').includes('T') ? normalized.EndTime : '')
+    const derivedDate = toDateInputValue(dateSource)
+    if (derivedDate) normalized.EndDate = derivedDate
+  }
+  if (!normalized.EndTime && (normalized.EndTimestamp || normalized.DateEnd)) {
+    const derivedTime = toTimeInputValue(normalized.EndTimestamp || normalized.DateEnd)
+    if (derivedTime) normalized.EndTime = derivedTime
+  }
+  return normalized
+}
+
 function captureCompletionSnapshot(job = {}) {
   if (!job) return null
   const snapshot = {}
   for (const key of Object.keys(REOPEN_CLEAR_FIELDS)) {
     if (job[key] !== undefined) snapshot[key] = job[key]
   }
-  return snapshot
+  return normalizeCompletionSnapshot(snapshot)
 }
 
 // True only when this save moves the job into COMPLETED. A save on an already
@@ -186,7 +233,8 @@ export async function saveDailyLog({
   allJobs, saveJob, setDailyLogSubmitting, setDailyLogModalOpen, setDailyLogJob,
   toast, user, cylinders, dailyLogSubmitting,
   canEdit = true,
-  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairsError = null, technicians = [],
+  repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
 }) {
   if (!canEdit || dailyLogSubmitting || !dailyLogJob) return
@@ -195,13 +243,13 @@ export async function saveDailyLog({
     return
   }
   const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  let liveJob = snapshotJob
   setDailyLogSubmitting(true)
   try {
     // Build and save from the live row so a log appended from another device
     // while this modal was open is merged, not overwritten by the snapshot.
     // liveVersion stays undefined unless a live row was actually read, so a
     // failed read keeps the old absolute-save path.
-    let liveJob = snapshotJob
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
@@ -251,12 +299,51 @@ export async function saveDailyLog({
           return
         }
       }
+      // BUG-072: guard effective/newly assigned technicians with the same fresh
+      // availability map used by edits (excluding this WO and its linked RR).
+      const effectiveTechs = parseAssignedTechList(payload.Technicians || payload.Tech || '')
+      const liveTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
+      const addedTechs = effectiveTechs.filter((name) => !liveTechs.includes(name))
+      const guardTechs = nextMeta.value === 'IN_PROGRESS' && effectiveTechs.length > 0
+        ? effectiveTechs
+        : addedTechs
+      if (guardTechs.length > 0) {
+        const liveJobId = liveJob?.id || liveJob?.WO_ID || liveJob?.wo_id || liveJob?.Job_ID || liveJob?.['Job ID'] || null
+        const availability = buildTechnicianAvailabilityMap({
+          technicians,
+          allJobs,
+          repairRequests,
+          currentJobId: liveJobId,
+          currentRepairId: resolveLinkedRepairRequestId(liveJob, repairRequests),
+        })
+        const availabilityWarning = resolveTechnicianAvailabilityWarning({
+          techNames: guardTechs,
+          availability,
+          repairsLoaded,
+          repairsError,
+        })
+        if (availabilityWarning) {
+          toast.warning(availabilityWarning.title, availabilityWarning.message)
+          return
+        }
+      }
 
       try {
         await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
+          const handledDeleted = await handleDeletedWorkOrderWriteError({
+            err,
+            job: liveJob,
+            workOrderApi,
+            toast,
+            onDeleted: () => {
+              setDailyLogModalOpen(false)
+              setDailyLogJob(null)
+            },
+          })
+          if (handledDeleted) return
           toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
           return
         }
@@ -308,7 +395,19 @@ export async function saveDailyLog({
       break
     }
   } catch (err) {
-    toast.error('บันทึกความคืบหน้าไม่สำเร็จ', err.message)
+    const handledDeleted = await handleDeletedWorkOrderWriteError({
+      err,
+      job: liveJob || snapshotJob,
+      workOrderApi,
+      toast,
+      onDeleted: () => {
+        setDailyLogModalOpen(false)
+        setDailyLogJob(null)
+      },
+    })
+    if (!handledDeleted) {
+      toast.error('บันทึกความคืบหน้าไม่สำเร็จ', err.message)
+    }
   } finally {
     setDailyLogSubmitting(false)
   }
@@ -333,14 +432,14 @@ export async function confirmCancelJob({
   }
 
   inFlightJobCancels.add(cancelLockKey)
+  const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  let currentJob = snapshotJob
   setCancellingJobSubmitting(true)
   try {
     // Cancel against the live row so an edit made while this modal was open is
     // kept, and guard the write with the live version. liveVersion stays
     // undefined unless a live row was actually read, so a failed read keeps the
     // old absolute-save path.
-    const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
-    let currentJob = snapshotJob
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
@@ -418,7 +517,20 @@ export async function confirmCancelJob({
     setDailyLogModalOpen(false)
     setDailyLogJob(null)
   } catch (err) {
-    toast.error('ยกเลิกใบสั่งงานไม่สำเร็จ', err?.message || String(err || ''))
+    const handledDeleted = await handleDeletedWorkOrderWriteError({
+      err,
+      job: currentJob || dailyLogJob,
+      workOrderApi,
+      toast,
+      onDeleted: () => {
+        setCancelJobModalOpen(false)
+        setDailyLogModalOpen(false)
+        setDailyLogJob(null)
+      },
+    })
+    if (!handledDeleted) {
+      toast.error('ยกเลิกใบสั่งงานไม่สำเร็จ', err?.message || String(err || ''))
+    }
   } finally {
     inFlightJobCancels.delete(cancelLockKey)
     setCancellingJobSubmitting(false)
@@ -475,11 +587,8 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
   const restoredTechs = isLatestEntry && logTechsStillCurrent && Array.isArray(deletedEntry?.previousTechs)
     ? deletedEntry.previousTechs
     : null
-  const restoredCompletion = isLatestEntry &&
-    logTechsStillCurrent &&
-    deletedEntry?.previousCompletion &&
-    (deletedEntry.previousCompletion.EndTimestamp || deletedEntry.previousCompletion.EndDate)
-    ? deletedEntry.previousCompletion
+  const restoredCompletion = isLatestEntry && logTechsStillCurrent
+    ? normalizeCompletionSnapshot(deletedEntry?.previousCompletion)
     : null
   const effectiveNextTechs = restoredTechs !== null ? restoredTechs : parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
   // When the live technicians drifted away from what the log produced, the
@@ -536,12 +645,14 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
 export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
   saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders = [],
+  setDailyLogStatus = null, setDailyLogTechs = null,
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
 }) {
   if (!dailyLogJob || !canDelete) return
   if (logId === undefined || logId === null || logId === '') return
   const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  let liveJob = snapshotJob
   const lockKey = String(snapshotJob.id || snapshotJob.Job_ID || snapshotJob.WO_ID || 'job')
   if (inFlightDailyLogDeletes.has(lockKey)) return
   inFlightDailyLogDeletes.add(lockKey)
@@ -550,7 +661,6 @@ export async function deleteDailyLog({
     // this list was stale is kept, and only the requested entry is removed.
     // liveVersion stays undefined unless a live row was actually read, so a
     // failed read keeps the old absolute-save path.
-    let liveJob = snapshotJob
     let liveVersion = undefined
     if (workOrderApi) {
       const liveRead = await readLiveSourceJobResult({ job: snapshotJob, workOrderApi })
@@ -576,6 +686,17 @@ export async function deleteDailyLog({
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
+          const handledDeleted = await handleDeletedWorkOrderWriteError({
+            err,
+            job: liveJob,
+            workOrderApi,
+            toast,
+            onDeleted: () => {
+              setDailyLogModalOpen?.(false)
+              setDailyLogJob(null)
+            },
+          })
+          if (handledDeleted) return
           toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
           return
         }
@@ -600,6 +721,14 @@ export async function deleteDailyLog({
         continue
       }
       setDailyLogJob(payload)
+      // BUG-073: the open modal must follow the restored row so the next save
+      // does not re-apply the pre-delete status/technician snapshot.
+      if (typeof setDailyLogStatus === 'function') {
+        setDailyLogStatus(getWorkOrderStatusMeta(payload.Status || payload.status).value)
+      }
+      if (typeof setDailyLogTechs === 'function') {
+        setDailyLogTechs(parseAssignedTechList(payload.Technicians || payload.Tech || ''))
+      }
       if (String(payload.JobType || liveJob?.JobType || '').toUpperCase() === 'PM') {
         syncPMWorkOrderToMonthlySchedule(payload, cylinders).catch((e) => {
           console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
@@ -619,7 +748,19 @@ export async function deleteDailyLog({
       break
     }
   } catch (err) {
-    toast.error('ลบรายการไม่สำเร็จ', err.message)
+    const handledDeleted = await handleDeletedWorkOrderWriteError({
+      err,
+      job: liveJob || snapshotJob,
+      workOrderApi,
+      toast,
+      onDeleted: () => {
+        setDailyLogModalOpen?.(false)
+        setDailyLogJob(null)
+      },
+    })
+    if (!handledDeleted) {
+      toast.error('ลบรายการไม่สำเร็จ', err.message)
+    }
   } finally {
     inFlightDailyLogDeletes.delete(lockKey)
   }

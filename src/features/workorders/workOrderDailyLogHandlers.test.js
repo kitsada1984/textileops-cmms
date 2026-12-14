@@ -1375,3 +1375,417 @@ describe('BUG-055: cancelling an already-cancelled row is a no-op', () => {
     expect(live.CancellationReason).toBe('เหตุผลเดิม')
   })
 })
+
+// BUG-074: decoded D1 rows expose DateEnd/EndTime (EndTimestamp/EndDate are
+// UI-only and stripped), so a reopen log captured from them must still restore
+// COMPLETED with canonical completion stamps.
+describe('BUG-074: reopen-log delete restores completion from decoded DateEnd/EndTime rows', () => {
+  it('captures canonical completion evidence and restores COMPLETED after deleting the reopen log', async () => {
+    const decodedCompleted = {
+      id: 'job-dec-074',
+      Job_ID: 'JOB-DEC-074',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartDate: '2026-12-01',
+      StartTime: '08:00:00',
+      StartTimestamp: '2026-12-01T01:00:00.000Z',
+      DateEnd: '2026-12-02T10:00:00.000Z',
+      EndTime: '17:00:00',
+      WorkingDurationText: '1 วัน',
+      WorkingHoursDecimal: 12,
+      Duration: 12,
+      CompletedBy: 'ช่างเอ',
+    }
+    const reopen = deps({
+      dailyLogJob: decodedCompleted,
+      allJobs: [decodedCompleted],
+      dailyLogDetails: 'กลับมาแก้ไขต่อ',
+      dailyLogDate: '2026-12-03',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await saveDailyLog(reopen)
+
+    const afterReopen = reopen.saveJob.mock.calls[0][0]
+    const logs = JSON.parse(afterReopen.DailyLogs)
+    expect(logs[0].previousCompletion).toBeTruthy()
+    expect(logs[0].previousCompletion.EndTimestamp).toBe('2026-12-02T10:00:00.000Z')
+    expect(logs[0].previousCompletion.DateEnd).toBe('2026-12-02T10:00:00.000Z')
+    expect(logs[0].previousCompletion.EndDate).toBe('2026-12-02')
+
+    const del = deps({
+      canDelete: true,
+      logId: logs[0].id,
+      dailyLogJob: afterReopen,
+      allJobs: [afterReopen],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await deleteDailyLog(del)
+
+    const afterDelete = del.saveJob.mock.calls[0][0]
+    expect(afterDelete.Status).toBe('COMPLETED')
+    expect(afterDelete.EndTimestamp).toBe('2026-12-02T10:00:00.000Z')
+    expect(afterDelete.DateEnd).toBe('2026-12-02T10:00:00.000Z')
+    expect(afterDelete.EndDate).toBe('2026-12-02')
+    expect(afterDelete.EndTime).toBe('17:00:00')
+    expect(afterDelete.WorkingHoursDecimal).toBe(12)
+    expect(afterDelete.Duration).toBe(12)
+    expect(afterDelete.CompletedBy).toBe('ช่างเอ')
+  })
+})
+
+// BUG-073: deleting a daily log must resync the open modal's status/techs so
+// the next save does not re-apply the stale pre-delete snapshot.
+describe('BUG-073: deleting a completion log resyncs modal status/techs', () => {
+  it('next plain-note save stays IN_PROGRESS and uses the restored technicians', async () => {
+    const completionLog = {
+      id: 'DL-COMP-073',
+      date: '2026-12-02',
+      timestamp: '2026-12-02T09:00:00.000Z',
+      status: 'COMPLETED',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างเอ'],
+      techs: ['ช่างบี'],
+      details: 'ปิดงาน',
+    }
+    const completedJob = {
+      id: 'job-073',
+      Job_ID: 'JOB-073',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างบี',
+      StartDate: '2026-12-01',
+      StartTimestamp: '2026-12-01T01:00:00.000Z',
+      EndDate: '2026-12-02',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-02T10:00:00.000Z',
+      DateEnd: '2026-12-02T10:00:00.000Z',
+      WorkingHoursDecimal: 12,
+      Duration: 12,
+      CompletedBy: 'ช่างบี',
+      DailyLogs: JSON.stringify([completionLog]),
+    }
+    let jobState = completedJob
+    let statusState = 'COMPLETED'
+    let techsState = ['ช่างบี']
+    const deleteSave = vi.fn().mockResolvedValue({})
+
+    await deleteDailyLog(deps({
+      canDelete: true,
+      logId: 'DL-COMP-073',
+      dailyLogJob: completedJob,
+      allJobs: [completedJob],
+      saveJob: deleteSave,
+      setDailyLogJob: (v) => { jobState = v },
+      setDailyLogStatus: (v) => { statusState = v },
+      setDailyLogTechs: (v) => { techsState = v },
+      setDailyLogModalOpen: vi.fn(),
+      cylinders: [],
+    }))
+
+    const afterDelete = deleteSave.mock.calls[0][0]
+    expect(afterDelete.Status).toBe('IN_PROGRESS')
+    expect(afterDelete.Technicians).toBe('ช่างเอ')
+    expect(statusState).toBe('IN_PROGRESS')
+    expect(techsState).toEqual(['ช่างเอ'])
+
+    const nextSave = vi.fn().mockResolvedValue({})
+    await saveDailyLog(deps({
+      dailyLogJob: jobState,
+      allJobs: [jobState],
+      dailyLogDetails: 'บันทึกความคืบหน้าปกติ',
+      dailyLogDate: '2026-12-03',
+      dailyLogStatus: statusState,
+      dailyLogHours: '',
+      dailyLogTechs: techsState,
+      saveJob: nextSave,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    }))
+
+    expect(nextSave).toHaveBeenCalledTimes(1)
+    const nextPayload = nextSave.mock.calls[0][0]
+    expect(nextPayload.Status).toBe('IN_PROGRESS')
+    expect(nextPayload.EndTimestamp).toBe('')
+    expect(nextPayload.CompletedBy).toBe('')
+    expect(nextPayload.Technicians).toBe('ช่างเอ')
+    expect(nextPayload.Tech).toBe('ช่างเอ')
+  })
+})
+
+// BUG-072: daily-log saves must run the same availability/unknown-repair guard
+// as edits and quick status changes before saving.
+describe('BUG-072: daily-log save availability and unknown-repair guard', () => {
+  const techs = [
+    { id: 't1', Name: 'ช่างA', Status: 'ACTIVE' },
+    { id: 't2', Name: 'ช่างB', Status: 'ACTIVE' },
+  ]
+  const saveDeps = (over = {}) => deps({
+    dailyLogDetails: 'อัปเดตความคืบหน้า',
+    dailyLogDate: '2026-12-14',
+    dailyLogHours: '',
+    setDailyLogSubmitting: vi.fn(),
+    setDailyLogModalOpen: vi.fn(),
+    setDailyLogJob: vi.fn(),
+    cylinders: [],
+    technicians: techs,
+    ...over,
+  })
+
+  it('blocks a newly added technician while the repair list is unknown', async () => {
+    const active = { id: 'job-072a', Job_ID: 'JOB-072A', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA', 'ช่างB'],
+      repairsLoaded: false,
+      repairRequests: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'โหลดข้อมูลงานซ่อมไม่ครบ',
+      'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่'
+    )
+    expect(d.setDailyLogSubmitting).toHaveBeenLastCalledWith(false)
+  })
+
+  it('blocks a newly added technician when the repair list failed to load (repairsError)', async () => {
+    const active = { id: 'job-072b', Job_ID: 'JOB-072B', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA', 'ช่างB'],
+      repairsLoaded: true,
+      repairsError: 'network down',
+      repairRequests: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'โหลดข้อมูลงานซ่อมไม่ครบ',
+      'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่'
+    )
+  })
+
+  it('blocks a WAITING_PARTS -> IN_PROGRESS transition for existing technicians while the repair list is unknown', async () => {
+    const waiting = { id: 'job-072t', Job_ID: 'JOB-072T', Status: 'WAITING_PARTS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: waiting,
+      allJobs: [waiting],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      repairsLoaded: false,
+      repairRequests: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'โหลดข้อมูลงานซ่อมไม่ครบ',
+      'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่'
+    )
+  })
+
+  it('blocks a busy technician added by the daily log', async () => {
+    const active = { id: 'job-072c', Job_ID: 'JOB-072C', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const busy = {
+      id: 'job-072-other',
+      Job_ID: 'JOB-072-OTHER',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างB',
+      MC: 'MC-99',
+    }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active, busy],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA', 'ช่างB'],
+      repairsLoaded: true,
+      repairRequests: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('ช่างB'))
+  })
+
+  it('saves when the effective technicians are free (and ignores the linked repair request lock)', async () => {
+    const active = {
+      id: 'job-072d',
+      Job_ID: 'JOB-072D',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-072', req_id: 'rr-072' }),
+    }
+    const linkedRepair = {
+      id: 'rr-072',
+      request_no: 'RR-072',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างA',
+      machine_mc: 'MC-72',
+    }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA', 'ช่างB'],
+      repairsLoaded: true,
+      repairRequests: [linkedRepair],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    const payload = d.saveJob.mock.calls[0][0]
+    expect(payload.Status).toBe('IN_PROGRESS')
+    expect(payload.Technicians).toBe('ช่างA, ช่างB')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+
+// BUG-075 remainder: post-live-read deleted row on daily-log writes and cancel
+// must show the Thai deleted-row warning and close the stale modal.
+describe('BUG-075: deleted work order during daily-log save/delete and cancel', () => {
+  const missingRow = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('saveDailyLog maps a post-live-read missing-row save error to the deleted-row warning and closes the modal', async () => {
+    const live = { id: 'job-075-save', Job_ID: 'JOB-075-SAVE', Status: 'IN_PROGRESS', Technicians: 'ช่างA', updated_at: 'U1' }
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+    const d = deps({
+      dailyLogJob: { ...live },
+      allJobs: [live],
+      dailyLogDetails: 'ทำงานต่อ',
+      dailyLogDate: '2026-12-14',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างA'],
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen,
+      setDailyLogJob,
+      cylinders: [],
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+      repairsLoaded: true,
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+
+  it('saveDailyLog maps a second conflict whose probe shows the row is gone to the deleted-row warning and closes the modal', async () => {
+    const live = { id: 'job-075-conflict', Job_ID: 'JOB-075-CONFLICT', Status: 'IN_PROGRESS', Technicians: 'ช่างA', updated_at: 'U1' }
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+    const saveJob = vi.fn().mockRejectedValue(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    const d = deps({
+      dailyLogJob: { ...live },
+      allJobs: [live],
+      dailyLogDetails: 'ทำงานต่อ',
+      dailyLogDate: '2026-12-14',
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างA'],
+      saveJob,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen,
+      setDailyLogJob,
+      cylinders: [],
+      workOrderApi: {
+        get: vi.fn()
+          .mockResolvedValueOnce(live)
+          .mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+          .mockRejectedValueOnce(missingRow()),
+      },
+      repairsLoaded: true,
+    })
+
+    await saveDailyLog(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+
+  it('confirmCancelJob maps a post-live-read missing-row save error to the deleted-row warning and closes both modals', async () => {
+    const live = { id: 'job-075-cancel', Job_ID: 'JOB-075-CANCEL', Status: 'IN_PROGRESS', Technicians: 'ช่างA', updated_at: 'U1' }
+    const setCancelJobModalOpen = vi.fn()
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+    const d = deps({
+      dailyLogJob: { ...live },
+      allJobs: [live],
+      cancelJobReason: 'งานซ้ำ',
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      setCancellingJobSubmitting: vi.fn(),
+      setCancelJobModalOpen,
+      setDailyLogModalOpen,
+      setDailyLogJob,
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await confirmCancelJob(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(setCancelJobModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+
+  it('deleteDailyLog maps a post-live-read missing-row save error to the deleted-row warning and closes the modal', async () => {
+    const live = {
+      id: 'job-075-delete', Job_ID: 'JOB-075-DELETE', Status: 'IN_PROGRESS', Technicians: 'ช่างA',
+      updated_at: 'U1', DailyLogs: JSON.stringify([{ id: 'DL-075', details: 'x' }]),
+    }
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+    const d = deps({
+      dailyLogJob: { ...live },
+      allJobs: [live],
+      canDelete: true,
+      logId: 'DL-075',
+      saveJob: vi.fn().mockRejectedValue(missingRow()),
+      setDailyLogModalOpen,
+      setDailyLogJob,
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+})

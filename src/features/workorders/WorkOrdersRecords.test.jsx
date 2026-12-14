@@ -178,6 +178,28 @@ describe('WorkOrdersRecords characterization', () => {
     }
   })
 
+  it('BUG-077: warns before overwriting the sheet in show-deleted mode when deleted rows >= active rows', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      const active1 = { ...job, id: 'active-1', Job_ID: 'JOB-A1', IsDeleted: false }
+      const deleted1 = { ...job, id: 'deleted-1', Job_ID: 'JOB-D1', IsDeleted: true }
+      const deleted2 = { ...job, id: 'deleted-2', Job_ID: 'JOB-D2', IsDeleted: true }
+      renderTab({
+        showDeleted: true,
+        filteredJobs: [deleted1, deleted2],
+        allJobs: [active1, deleted1, deleted2],
+        yearCounts: { ALL: 2 },
+        typeCounts: { ALL: 2 },
+      })
+
+      fireEvent.click(screen.getByText('อัปเดต Sheet'))
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
   it('BUG-052: warns before overwriting the sheet from a normal-mode filtered subset', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     try {

@@ -2418,7 +2418,7 @@ export function generateJobId(existingJobs = []) {
 
   let countToday = 1
   existingJobs.forEach((job) => {
-    const id = String(job.Job_ID || job['Job ID'] || job.job_id || job.id || '')
+    const id = String(job.Job_ID || job['Job ID'] || job.job_id || job.WO_ID || job.wo_id || job.id || '')
     if (id.startsWith(datePrefix)) {
       const parts = id.split('-')
       if (parts.length >= 3) {

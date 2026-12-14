@@ -47,6 +47,16 @@ describe('GoogleSheetSyncButton', () => {
     confirm.mockRestore()
   })
 
+  it('BUG-077: asks before overwriting when forceConfirm is set even with equal counts', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    setup({ rows: [{ Serial_NOW: 'A1' }, { Serial_NOW: 'A2' }], totalCount: 2, forceConfirm: true })
+    fireEvent.click(screen.getByRole('button'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(syncRowsToGoogleSheet).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
   it('cancels the sync when the filtered warning is declined', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     setup({ totalCount: 122 })

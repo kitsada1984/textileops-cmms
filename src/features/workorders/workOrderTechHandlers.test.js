@@ -16,6 +16,7 @@ import {
   drilldownByCause,
 } from './workOrderTechHandlers'
 import { syncTechToNotifications } from './workOrderTechSync.js'
+import { getDataLoadErrors, resetDataLoadErrors } from '../../stores/dataLoadErrors.js'
 
 // Behavior locks: the moved tech handlers must act exactly as the
 // in-component versions did — same guards, payloads, setter sequences.
@@ -270,5 +271,108 @@ describe('workOrderTechHandlers behavior', () => {
     // empty fulfilled KPI list keeps defaults
     expect(d.setKpiTargets).toHaveBeenCalledWith({ REPAIR: 1 })
     localStorage.removeItem('txops_tbl_technicians')
+  })
+})
+
+
+describe('BUG-083: loadTechData surfaces failures and preserves technicians', () => {
+  beforeEach(() => {
+    resetDataLoadErrors()
+    localStorage.clear()
+  })
+
+  const baseDeps = (over = {}) => ({
+    setTechLoading: vi.fn(), setSystemUsers: vi.fn(), setCylinders: vi.fn(),
+    setTechnicians: vi.fn(), setKpiTargets: vi.fn(), setDraftKpi: vi.fn(),
+    defaultKpiTargets: { REPAIR: 1 }, defaultTechs: [],
+    ...over,
+  })
+
+  it('reports a rejected TechnicianAPI without cache, preserves the current list, and never writes [] to storage', async () => {
+    TechnicianAPI.list = vi.fn().mockRejectedValue(new Error('tech down'))
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([])
+    const setTechLoadError = vi.fn()
+    const current = [{ id: 't-existing', Name: 'ช่างเดิม' }]
+    const d = baseDeps({ currentTechnicians: current, setTechLoadError })
+
+    await loadTechData(d)
+
+    const techErr = getDataLoadErrors().find((e) => e.key === 'workorders_technicians')
+    expect(techErr).toMatchObject({
+      label: 'รายชื่อช่าง',
+      message: 'tech down',
+    })
+    expect(typeof techErr.retry).toBe('function')
+    expect(d.setTechnicians).not.toHaveBeenCalled()
+    expect(localStorage.getItem('txops_tbl_technicians')).toBeNull()
+    expect(setTechLoadError).toHaveBeenCalledWith('tech down')
+  })
+
+  it('reports a rejected TechnicianAPI with cache, uses the cached list, and does not overwrite storage', async () => {
+    TechnicianAPI.list = vi.fn().mockRejectedValue(new Error('tech down'))
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([])
+    const cached = [{ id: 'local-1' }]
+    localStorage.setItem('txops_tbl_technicians', JSON.stringify(cached))
+    const setTechLoadError = vi.fn()
+    const d = baseDeps({ setTechLoadError })
+
+    await loadTechData(d)
+
+    expect(getDataLoadErrors().find((e) => e.key === 'workorders_technicians')).toBeTruthy()
+    expect(d.setTechnicians).toHaveBeenCalledWith(cached)
+    expect(JSON.parse(localStorage.getItem('txops_tbl_technicians'))).toEqual(cached)
+    expect(setTechLoadError).toHaveBeenCalledWith('tech down')
+  })
+
+  it('reports KPI/user/cylinder rejections and clears them on a successful retry', async () => {
+    TechnicianAPI.list = vi.fn().mockResolvedValue([{ id: 't1' }])
+    KpiSettingsAPI.list = vi.fn().mockRejectedValue(new Error('kpi down'))
+    UserAPI.list = vi.fn().mockRejectedValue(new Error('users down'))
+    CylinderAPI.list = vi.fn().mockRejectedValue(new Error('cyl down'))
+    const setTechLoadError = vi.fn()
+    const d = baseDeps({ setTechLoadError })
+
+    await loadTechData(d)
+
+    const keys = getDataLoadErrors().map((e) => e.key)
+    expect(keys).toEqual(expect.arrayContaining([
+      'workorders_kpi_settings',
+      'workorders_users',
+      'workorders_cylinders',
+    ]))
+    expect(setTechLoadError).toHaveBeenCalledWith(null)
+
+    TechnicianAPI.list = vi.fn().mockResolvedValue([{ id: 't2' }])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([{ Key: 'kpi_target_repair', Value: '2' }])
+    UserAPI.list = vi.fn().mockResolvedValue([{ id: 'u1' }])
+    CylinderAPI.list = vi.fn().mockResolvedValue([{ NewMC: 'MC-1' }])
+    await loadTechData(d)
+
+    expect(getDataLoadErrors()).toHaveLength(0)
+    expect(d.setTechnicians).toHaveBeenLastCalledWith([{ id: 't2' }])
+  })
+
+  it('exposes a retry that re-runs the load and clears the technician error on success', async () => {
+    TechnicianAPI.list = vi.fn()
+      .mockRejectedValueOnce(new Error('tech down'))
+      .mockResolvedValueOnce([{ id: 't2' }])
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([])
+    const setTechLoadError = vi.fn()
+    const d = baseDeps({ setTechLoadError })
+
+    await loadTechData(d)
+    const retry = getDataLoadErrors().find((e) => e.key === 'workorders_technicians').retry
+    await retry()
+
+    expect(TechnicianAPI.list).toHaveBeenCalledTimes(2)
+    expect(getDataLoadErrors().find((e) => e.key === 'workorders_technicians')).toBeUndefined()
+    expect(d.setTechnicians).toHaveBeenLastCalledWith([{ id: 't2' }])
+    expect(setTechLoadError).toHaveBeenLastCalledWith(null)
   })
 })
