@@ -843,15 +843,24 @@ export default function SpareParts({ defaultTab = 'parts' }) {
             })
           )
         } catch (txnErr) {
-          await rollbackSparePartMutation({
-            sparePartApi: SparePartAPI,
-            stockTxnApi: StockTxnAPI,
-            previousPart: isEdit ? existingBeforeSave : null,
-            appliedQty: isEdit ? afterQty : null,
-            createdPartId: !isEdit ? (savedPart?.id || savedPart?._id || null) : null,
-          }).catch(() => {})
+          let rollbackOk = true
+          try {
+            const rollback = await rollbackSparePartMutation({
+              sparePartApi: SparePartAPI,
+              stockTxnApi: StockTxnAPI,
+              previousPart: isEdit ? existingBeforeSave : null,
+              appliedQty: isEdit ? afterQty : null,
+              createdPartId: !isEdit ? (savedPart?.id || savedPart?._id || null) : null,
+            })
+            rollbackOk = rollback?.ok !== false
+          } catch {
+            rollbackOk = false
+          }
           await load().catch(() => {})
-          throw new Error(`บันทึกประวัติสต็อกไม่สำเร็จ (คืนยอดเดิมแล้ว): ${txnErr?.message || txnErr}`, { cause: txnErr })
+          const message = rollbackOk
+            ? `บันทึกประวัติสต็อกไม่สำเร็จ (คืนยอดเดิมแล้ว): ${txnErr?.message || txnErr}`
+            : `บันทึกประวัติสต็อกไม่สำเร็จ และคืนยอดอัตโนมัติไม่สำเร็จ กรุณาตรวจสอบยอดคงเหลือของอะไหล่: ${txnErr?.message || txnErr}`
+          throw new Error(message, { cause: txnErr })
         }
       }
 

@@ -371,7 +371,7 @@ export async function rollbackSparePartMutation({
   if (createdTxnId) {
     operations.push({ kind: 'createTxn', id: createdTxnId })
   }
-  await rollbackInventoryOperations({ sparePartApi, stockTxnApi, operations })
+  return rollbackInventoryOperations({ sparePartApi, stockTxnApi, operations })
 }
 
 

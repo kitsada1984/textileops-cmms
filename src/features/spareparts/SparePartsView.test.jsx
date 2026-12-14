@@ -12,9 +12,10 @@ const seedParts = [
   { id: 'p3', Part_Code: 'SP-003', Part_Name_EN: 'Belt X-01', Part_Name: 'สายพาน X-01', Stock_Qty: 3, Min_Qty: 1, Unit_Price: 5500, ImageUrl: 'https://drive.google.com/file/d/abc', Remark: 'ของแท้ เบิกศูนย์\nImageUrl: https://drive.google.com/file/d/abc' },
 ]
 
-const { saveMock, toastWarningMock } = vi.hoisted(() => ({
+const { saveMock, toastWarningMock, toastErrorMock } = vi.hoisted(() => ({
   saveMock: vi.fn(),
   toastWarningMock: vi.fn(),
+  toastErrorMock: vi.fn(),
 }))
 
 vi.mock('../../api/entities', async (importOriginal) => {
@@ -48,7 +49,7 @@ vi.mock('../../contexts/LanguageContext', () => ({
 vi.mock('../../components/ui/Toast', () => ({
   useToast: () => ({
     success: vi.fn(),
-    error: vi.fn(),
+    error: toastErrorMock,
     warning: toastWarningMock,
     info: vi.fn(),
   }),
@@ -62,7 +63,7 @@ vi.mock('../../hooks/useEntity', () => ({
   default: () => ({
     data: seedParts,
     loading: false,
-    load: vi.fn(),
+    load: vi.fn().mockResolvedValue([]),
     save: saveMock,
     remove: vi.fn(),
   }),
@@ -81,6 +82,7 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
 describe('SpareParts characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    toastErrorMock.mockReset()
     SparePartAPI.get.mockResolvedValue(seedParts[0])
     window.print = vi.fn()
   })
@@ -201,6 +203,29 @@ describe('SpareParts characterization', () => {
       }))
     })
     casSpy.mockRestore()
+  })
+
+  it('does not claim the stock was restored when the compensation fails', async () => {
+    SparePartAPI.get
+      .mockResolvedValueOnce({ ...seedParts[0], Stock_Qty: 10 })
+      .mockResolvedValue(null)
+    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('คืนยอดอัตโนมัติไม่สำเร็จ')
+      )
+    })
+    expect(toastErrorMock.mock.calls.flat().join(' ')).not.toContain('คืนยอดเดิมแล้ว')
   })
 
   it('preserves live stock and logs no ADJUST when only name/remark changed', async () => {

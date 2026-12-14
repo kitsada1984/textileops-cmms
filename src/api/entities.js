@@ -2908,21 +2908,34 @@ export const SpareNeedleRequestAPI = {
         .order('created_at', { ascending: false })
       if (!error && Array.isArray(data)) {
         const normalized = data.map((row) => normalizeSpareNeedleRequest(row))
-        // Sync any PREPARED requests that passed 24 hours back to DB as COMPLETED in background
-        data.forEach((rawRow, idx) => {
-          if (rawRow?.status === 'PREPARED' && normalized[idx]?.status === 'COMPLETED') {
-            Promise.resolve(
-              db
+        // Persist the 24h auto-complete. d1Client resolves `{ error }`, so the
+        // result must be inspected; CAS on the row version when available so a
+        // concurrent real acknowledgement is not reverted.
+        const expired = data
+          .map((rawRow, idx) => ({ rawRow, norm: normalized[idx] }))
+          .filter(({ rawRow, norm }) => rawRow?.status === 'PREPARED' && norm?.status === 'COMPLETED')
+        if (expired.length > 0) {
+          try {
+            const results = await Promise.all(expired.map(({ rawRow, norm }) => {
+              let q = db
                 .from('spare_needle_requests')
                 .update({
                   status: 'COMPLETED',
-                  acknowledged_at: normalized[idx].acknowledged_at,
+                  acknowledged_at: norm.acknowledged_at,
                   updated_at: new Date().toISOString(),
                 })
-                .eq('id', normalized[idx].id)
-            ).catch(() => {})
+                .eq('id', norm.id)
+              if (rawRow?.updated_at) q = q.eq('updated_at', rawRow.updated_at)
+              return q
+            }))
+            const failed = results.filter((res) => res?.error)
+            if (failed.length > 0) {
+              console.warn('[SpareNeedleRequestAPI] 24h auto-complete warning:', failed[0].error)
+            }
+          } catch (autoErr) {
+            console.warn('[SpareNeedleRequestAPI] 24h auto-complete warning:', autoErr)
           }
-        })
+        }
         try { localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(normalized)) } catch {}
         return normalized
       }
@@ -2941,7 +2954,9 @@ export const SpareNeedleRequestAPI = {
       (rawRow, idx) => rawRow?.status === 'PREPARED' && normalizedFallback[idx]?.status === 'COMPLETED'
     )
     if (hadExpired) {
-      SpareNeedleRequestAPI.saveAll(normalizedFallback).catch(() => {})
+      await SpareNeedleRequestAPI.saveAll(normalizedFallback).catch((autoErr) => {
+        console.warn('[SpareNeedleRequestAPI] 24h auto-complete mirror warning:', autoErr)
+      })
     }
     return normalizedFallback
   },

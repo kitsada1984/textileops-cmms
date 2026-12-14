@@ -71,6 +71,33 @@ describe('System Configuration Repository & Seam', () => {
     expect(localStorage.getItem('txops_tbl_technicians')).toBe(JSON.stringify(mockData))
   })
 
+  it('does not insert a duplicate legacy SYS_* row when the mirror read fails', async () => {
+    const insertSpy = vi.fn()
+    const updateSpy = vi.fn()
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return { upsert: vi.fn().mockResolvedValue({ data: null, error: null }) }
+      }
+      if (table === 'workorders') {
+        return {
+          select: () => ({
+            eq: () => ({
+              limit: () => Promise.resolve({ data: null, error: { message: 'timeout' } }),
+            }),
+          }),
+          insert: insertSpy,
+          update: updateSpy,
+        }
+      }
+      return {}
+    })
+
+    await saveSystemConfig('unit_test_key', { a: 1 }, { legacyWorkOrderId: 'SYS_UNIT_TEST' })
+
+    expect(insertSpy).not.toHaveBeenCalled()
+    expect(updateSpy).not.toHaveBeenCalled()
+  })
+
   it('falls back to legacy workorders.Comment if appconfigs is empty, and caches to localStorage', async () => {
     const legacyData = [{ no: 1, item: 'กลม cylinder', std: '0.03' }]
 

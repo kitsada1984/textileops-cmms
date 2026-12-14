@@ -167,28 +167,41 @@ export async function getSystemConfig(configKey, options = {}) {
  */
 async function mirrorLegacyConfigRow(legacyWorkOrderId, serialized) {
   try {
-    const { data: existing } = await db
+    const { data: existing, error: readError } = await db
       .from('workorders')
       .select('id')
       .eq('WO_ID', legacyWorkOrderId)
       .limit(1)
 
+    // D1 resolves `{ error }` instead of throwing; a failed read must not be
+    // mistaken for "row absent" (it would insert a duplicate SYS_* row).
+    if (readError) {
+      console.warn(`[SystemConfig] Legacy read warning for ${legacyWorkOrderId}:`, readError)
+      return
+    }
+
     if (existing && existing.length > 0) {
-      await db
+      const { error: updateError } = await db
         .from('workorders')
         .update({
           Comment: serialized,
           updated_at: new Date().toISOString(),
         })
         .eq('id', existing[0].id)
+      if (updateError) {
+        console.warn(`[SystemConfig] Legacy update warning for ${legacyWorkOrderId}:`, updateError)
+      }
     } else {
-      await db.from('workorders').insert({
+      const { error: insertError } = await db.from('workorders').insert({
         MC: '__SYSTEM__',
         Problem: '__SYS_CONFIG__',
         WO_ID: legacyWorkOrderId,
         Comment: serialized,
         Status: 'COMPLETED',
       })
+      if (insertError) {
+        console.warn(`[SystemConfig] Legacy insert warning for ${legacyWorkOrderId}:`, insertError)
+      }
     }
   } catch (legacyErr) {
     console.warn(`[SystemConfig] Legacy sync warning for ${legacyWorkOrderId}:`, legacyErr)

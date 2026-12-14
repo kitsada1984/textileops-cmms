@@ -130,6 +130,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
+  // Set when the receive-claim heartbeat reports the lock was lost (TTL passed
+  // or another user claimed the PO); the receive must abort before the save.
+  const claimLostRef = useRef(false)
   useEffect(() => {
     uploadGenRef.current += 1
     setUploadingImage(false)
@@ -1342,6 +1345,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const poId = receiveItem.id || receiveItem._id
     let claimHeld = false
     let renewTimer = null
+    claimLostRef.current = false
     try {
       // Claim the PO before reading/applying anything: a second tab/device must
       // not be able to apply stock for the same PO concurrently.
@@ -1350,7 +1354,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         claimHeld = Boolean(claim?.claimed)
         if (claimHeld && typeof PurchaseOrderAPI?.renewReceive === 'function') {
           renewTimer = setInterval(() => {
-            PurchaseOrderAPI.renewReceive(poId).catch(() => {})
+            PurchaseOrderAPI.renewReceive(poId)
+              .then((renewed) => {
+                if (renewed && renewed.renewed === false) claimLostRef.current = true
+              })
+              .catch(() => {})
           }, 2 * 60 * 1000)
         }
       }
@@ -1406,6 +1414,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
       })
 
+      if (claimLostRef.current) {
+        throw Object.assign(
+          new Error('การล็อกใบสั่งซื้อหมดอายุระหว่างรับสินค้า กรุณาโหลดใหม่แล้วทำรายการอีกครั้ง'),
+          { code: 'PO_CLAIM_LOST' }
+        )
+      }
       // The claim prevents other claim-holders, but the Batch-8 metadata-only
       // bypass can still move the version; CAS so it is never overwritten.
       await saveWithColumnFallback(
