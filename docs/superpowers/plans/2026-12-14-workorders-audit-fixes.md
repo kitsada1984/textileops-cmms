@@ -7,7 +7,23 @@ Principles: minimal diff, no refactor/rename, one shared helper per rule, regres
 that fails before / passes after, no test weakening, no business-rule change without the
 approval listed below.
 
-## Approval gates (need your decision)
+## Approved decisions (2026-12-14)
+
+- **G1:** tag wins whenever a valid `<!--DAILY_LOGS:-->` tag exists; the first save on a
+  column-only row seeds a tag from the column + new entries.
+- **G2:** allow cancellation from the existing surfaces but always require a reason; quick
+  status routes CANCELLED to the reason modal; CANCELLED is removed from the create/edit
+  status selects (cancellation stays available from the table quick status and the daily-log
+  cancel modal); cancel closes active interruption logs; cancelling a COMPLETED row is
+  allowed but clears completion metrics; reopening from CANCELLED clears them too.
+- **G3:** block and explain — approve requires `target_req_id`; create/quick-status block a
+  busy technician or an unknown repair list.
+- **G4:** rollback the just-created work order when the interruption link fails; keep the
+  source log active so the user retries the flow.
+- **G5:** shared fixes allowed (`repairLifecycle.js`, `useEntity.js`).
+- **G6:** add a cancelled card/line to the printed report.
+
+## Original approval gates (record)
 
 | # | Bugs | Decision | Options | Recommendation |
 |---|---|---|---|---|
@@ -42,7 +58,7 @@ Everything else is a pure defect fix (no business-rule change) and proceeds with
 | 008 | Table action gate lacks `!isCompleted`; manual add has no finished guard. | hide action vs allow with recompute | Hide on completed (match card) + reject manual add on finished rows. | Card gate test already exists; add a row-cell test. |
 | 010 | UI state is set after the source save; later failure rollback + state restore share a try whose catch only warns. | re-read live row vs force-refresh | Re-read the live source on rollback failure, move `setInterruptionJob` out of the try, warn "อาจเริ่มไปแล้ว". | Same rollback shape in stop/delete interruption. |
 | 011 | Target RR resolves only from the page list / list(); unresolved id returns not-released and the success toast fires. | getById fallback vs skip | Resolve by `target_req_id` (`getById`), and mark skipped/warn when still unresolved. | Stop's target WO branch already uses a live read. |
-| 013 | Link helper swallows failures; caller clears the pending link. | G4 | G4-A: retry once + persist pending link for the next mount. | `linkInterruptionTargetJob` is the only link path. |
+| 013 | Link helper swallows failures; caller clears the pending link. | G4 | G4-B: on a failed link, delete the just-created WO, keep the source log active, and abort with a clear retry message. | `linkInterruptionTargetJob` is the only link path. |
 | 017 | Manual minutes validate only `>0`. | clamp vs reject | Reject with a warning when `mins > elapsed` (and require finite/positive). | Completion duration math already clips shift minutes; do not change it. |
 | 032 | Seeding effect depends on live technicians, not only open/job id. | split effect vs dirty ref | Re-seed only on modal open/job identity; keep user ticks when the live list changes. | Check the daily-log modal's equivalent effect. |
 
@@ -51,7 +67,7 @@ Everything else is a pure defect fix (no business-rule change) and proceeds with
 | Bug | Why chain (root) | Options | Chosen / impact | Same pattern |
 |---|---|---|---|---|
 | 004 | `needsDurationCalc` is effectively always true for completed rows (`datesChanged` from `DateStart`), so editing a comment recomputes and overwrites `Duration`. | gate on actual date change vs preserve stored duration | Recompute only on a real completion transition or when the start/end values actually changed; otherwise keep the stored `Duration`/text. | `recomputeDurationForEdit` and the completion path share `buildCompletionDurationFields`; add a legacy-row test. |
-| 005/025 | Reopen is keyed on `isCompleted` only; cancel-after-complete keeps stamps; a stale cancel re-reads only the version. | G2 | G2-A: reject cancelling a completed row; reopen from CANCELLED (or COMPLETED) clears metrics via `isFinishedStatusValue`. | Quick status, edit, daily log all use the same reopen helper; consolidate the predicate. |
+| 005/025 | Reopen is keyed on `isCompleted` only; cancel-after-complete keeps stamps; a stale cancel re-reads only the version. | G2 | G2-B: cancelling a completed row is allowed but clears completion metrics; reopen from CANCELLED/COMPLETED clears metrics via `isFinishedStatusValue`. | Quick status, edit, daily log all use the same reopen helper; consolidate the predicate. |
 | 006 | Cancel never closes active interruption logs. | G2 | G2-A: close at the cancel timestamp and include them. | Completion already closes; reuse `closeActiveInterruptionsAt`. |
 | 009 | Edit always writes technicians from the modal snapshot; live merge ignores them. | live adoption + delta vs always-live | Dirty tracking: if `editTechs` equals the snapshot, keep the live list; otherwise apply the user's add/remove delta to the live list. Preserve intentional removal (existing test). | Daily-log handler already has `haveSameTechnicians`; extract/reuse. |
 | 014 | Rollback failures are console-only; RR rollback notifies even on failure. | aggregate warning vs silent | Aggregate failed restores into one warning; only call `onRepairChanged` after a successful rollback. | Transfer release path has the same structure. |
