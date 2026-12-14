@@ -858,6 +858,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
         const cycleDays = matchingPlan ? resolvePMCycleDays(matchingPlan, 90) : 90
         const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
+        // What the plan row actually ends up with, for the audit entry.
+        let writtenNextPmDate = nextPmDate
+        let writtenLocation = payload.location || matchingPlan?.Location || ''
 
         if (matchingPlan) {
           const planId = matchingPlan.id || matchingPlan._id
@@ -912,6 +915,8 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
                   await PMPlanAPI.update(planId, planUpdate)
                 }
                 saved = true
+                writtenNextPmDate = nextPmDate
+                writtenLocation = planUpdate.Location || ''
               } catch (pmUpdateErr) {
                 if (pmUpdateErr?.code === 'PM_PLAN_CONFLICT' && attempt === 0) {
                   const fresh = await PMPlanAPI.get(planId).catch(() => null)
@@ -927,6 +932,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
                 if (/Location/i.test(String(pmUpdateErr?.message || ''))) {
                   const { Location: _ignored, ...withoutLocation } = planUpdate
                   await PMPlanAPI.update(planId, withoutLocation)
+                  writtenLocation = currentPlan.Location || ''
                   saved = true
                   break
                 }
@@ -964,9 +970,9 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             NewValue: JSON.stringify({
               Machine_MC: targetMc,
               Machine_KI: targetSerialClean,
-              Location: payload.location || matchingPlan?.Location || '',
+              Location: writtenLocation,
               Last_PM_Date: lastPmDate,
-              Next_PM_Date: nextPmDate,
+              Next_PM_Date: writtenNextPmDate,
               DocNo: payload.doc_no,
             }),
             User: user?.full_name || user?.username || techName || 'system',
