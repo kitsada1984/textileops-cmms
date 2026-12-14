@@ -406,7 +406,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(payload.WorkingHoursDecimal).toBe(0.7)
   })
 
-  it('save: keeps an existing end time when re-stamping a completed row', async () => {
+  it('save: keeps an existing end time on a documentary append to a completed row', async () => {
     const legacyCompleted = {
       id: 'job-legacy-endtime',
       Job_ID: 'JOB-LEGACY-END',

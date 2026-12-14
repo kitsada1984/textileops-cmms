@@ -48,10 +48,11 @@ function captureCompletionSnapshot(job = {}) {
   return snapshot
 }
 
-// One "fresh completion" predicate shared by the completion patch builder and
-// the end-before-start guard so the two can never disagree.
-export function isFreshCompletion(currentMeta, nextMeta, currentJob) {
-  return Boolean(nextMeta?.isCompleted) && (!currentMeta?.isCompleted || !currentJob?.EndDate)
+// True only when this save moves the job into COMPLETED. A save on an already
+// completed row is a documentary append (the live row may lack the UI-only
+// EndDate), so it must never re-stamp completion fields or durations.
+export function isFreshCompletion(currentMeta, nextMeta) {
+  return Boolean(nextMeta?.isCompleted) && !currentMeta?.isCompleted
 }
 
 function buildDailyLogSavePayload({
@@ -106,7 +107,7 @@ function buildDailyLogSavePayload({
   // its completion stamps or durations. The live read never restores the
   // UI-only EndDate and the modal defaults the log date to today, so recomputing
   // here would replace the real duration with start→today.
-  const shouldStampCompletion = Boolean(nextMeta?.isCompleted) && !currentMeta?.isCompleted
+  const shouldStampCompletion = isFreshCompletion(currentMeta, nextMeta)
   let completionPatch = {}
   if (shouldStampCompletion) {
     const now = new Date()
