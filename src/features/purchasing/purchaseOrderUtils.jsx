@@ -871,14 +871,26 @@ export function stripHiddenNoteMeta(note = '') {
   const text = String(note || '')
   const lines = text.split('\n')
   const hasMarker = lines.some((line) => line.trim().startsWith(PO_META_NOTE_PREFIX))
+  const meta = hasMarker ? parsePOMetaFromNote(text) : null
   return lines
     .filter((line) => {
       const trimmed = line.trim()
       if (trimmed.startsWith(PO_META_NOTE_PREFIX)) return false
-      // With the JSON marker present, a legacy-looking line is user text: keep
-      // it instead of hiding (and later deleting) what the user actually typed.
-      if (hasMarker) return true
-      return !HIDDEN_NOTE_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+      const prefix = HIDDEN_NOTE_PREFIXES.find((candidate) => trimmed.startsWith(candidate))
+      if (!prefix) return true
+      if (!hasMarker) return false
+      // With the JSON marker present, keep genuine user text but still hide a
+      // machine line an older client appended after the marker (it is current
+      // metadata, not a note). Machine lines either repeat the marker value or
+      // have a machine-written shape (URL / number / JSON / code).
+      const metaKey = LEGACY_PREFIX_TO_META_KEY[prefix]
+      const value = trimmed.slice(prefix.length).trim()
+      if (meta && metaKey && Object.hasOwn(meta, metaKey)) {
+        const metaValue = meta[metaKey]
+        if (metaValue !== null && metaValue !== undefined && String(metaValue).trim() === value) return false
+      }
+      const shape = LEGACY_META_VALUE_SHAPES[metaKey]
+      return !(shape && value && shape(value))
     })
     .join('\n')
     .trim()

@@ -1,7 +1,12 @@
 import { getPartStockStatus, getSignedStockDelta } from './inventory'
 import { normalizeRepairRecord } from '../modules/repair/repairNormalizer'
 import { computeCounterDiff } from './counterDiff'
-import { parsePOItems, calculatePOTotals } from '../features/purchasing/purchaseOrderUtils.jsx'
+import {
+  parsePOItems,
+  calculatePOTotals,
+  getPOImageUrl,
+  extractHiddenNoteValue,
+} from '../features/purchasing/purchaseOrderUtils.jsx'
 
 const REPAIR_STATUS_EXPORT_LABELS = {
   PENDING: 'รอดำเนินการ',
@@ -320,15 +325,15 @@ export const SHEET_EXPORTS = [
       Order_Date: (row) => row.Order_Date || row.PO_Date || '',
       Category: (row) => {
         const items = parsePOItems(row)
-        return row.Category || items.map((it) => it.Category).filter(Boolean).join(', ') || extractMetaLine(row.Note, 'Category:')
+        return row.Category || items.map((it) => it.Category).filter(Boolean).join(', ') || extractHiddenNoteValue(row.Note, 'Category:')
       },
       Part_Code: (row) => {
         const items = parsePOItems(row)
-        return items.map((it) => it.Part_Code).filter(Boolean).join(', ') || row.Part_Code || extractMetaLine(row.Note, 'PartCode:')
+        return items.map((it) => it.Part_Code).filter(Boolean).join(', ') || row.Part_Code || extractHiddenNoteValue(row.Note, 'PartCode:')
       },
       Part_Name_EN: (row) => {
         const items = parsePOItems(row)
-        return items.map((it) => it.Part_Name_EN).filter(Boolean).join(', ') || row.Part_Name_EN || extractMetaLine(row.Note, 'PartName:')
+        return items.map((it) => it.Part_Name_EN).filter(Boolean).join(', ') || row.Part_Name_EN || extractHiddenNoteValue(row.Note, 'PartName:')
       },
       Qty: (row) => {
         const items = parsePOItems(row)
@@ -338,7 +343,7 @@ export const SHEET_EXPORTS = [
         const items = parsePOItems(row)
         return items.length ? calculatePOTotals(items).totalAmount : (row.Total_Amount || 0)
       },
-      ImageUrl: (row) => imageFromNote(row, 'Note'),
+      ImageUrl: (row) => getPOImageUrl(row),
       Note: (row) => stripMetaLine(row.Note),
     },
   },

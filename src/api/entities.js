@@ -1502,7 +1502,14 @@ async function mergeLegacyNeedleSets(tableRows) {
       // the result must be inspected: a failed upsert may not write the marker,
       // or the blob rows would never be migrated again.
       const { error } = await db.from('needle_sets').upsert(
-        blobOnly.map((row) => buildNeedleSetRow(normalizeNeedleSet(row))),
+        blobOnly.map((row) => {
+          const payload = buildNeedleSetRow(normalizeNeedleSet(row))
+          // Keep the blob's version token: a caller that CASes on the version
+          // it read from the blob must still match right after this migration.
+          const version = row?.updated_at || row?.Updated_At || row?.updatedAt
+          if (version) payload.updated_at = version
+          return payload
+        }),
         { onConflict: 'id' }
       )
       if (error) throw error

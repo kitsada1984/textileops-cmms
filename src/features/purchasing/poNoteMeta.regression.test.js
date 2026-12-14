@@ -62,6 +62,16 @@ describe('PO note metadata marker', () => {
     expect(getPOImageUrl({ Note: note })).toBe('')
   })
 
+  it('hides machine metadata an older client appended after the marker', () => {
+    const marker = appendPOMetaToNote('', {
+      imageUrl: 'https://img.test/a.jpg',
+      category: 'สายพาน',
+    })
+    const mixed = `${marker}\nImageUrl: https://img.test/a.jpg\nCategory: สายพาน\nInventoryAppliedItems: {"SP-001":4}`
+
+    expect(stripHiddenNoteMeta(mixed)).toBe('')
+  })
+
   it('keeps a user line that looks like a legacy image note when the value differs', () => {
     const note = appendPOMetaToNote('ImageUrl: see the printed label', {
       imageUrl: 'https://img.test/new.jpg',

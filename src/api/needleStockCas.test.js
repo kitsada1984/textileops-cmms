@@ -129,6 +129,27 @@ describe('NeedleSetAPI.updateStockCas', () => {
     expect(updated.quantity).toBe(5)
   })
 
+  it('keeps a grade-only save working when its blob row is migrated under the same version', async () => {
+    mocks.systemConfigStore.needle_sets = [
+      { id: 'NS-7', Set_ID: 'NS-7', Quantity: 5, Grade: 'เกรด B', updated_at: 'V1' },
+    ]
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-7',
+      nextQty: null,
+      fields: { id: 'NS-7', grade: 'เกรด A' },
+      expectedUpdatedAt: 'V1',
+    })
+
+    expect(updated.grade).toBe('เกรด A')
+    // The migrated row carries the blob version, so the retry's CAS matched.
+    const lastWrite = mocks.updateCalls[mocks.updateCalls.length - 1]
+    expect(lastWrite.filters).toEqual([
+      { column: 'id', value: 'NS-7' },
+      { column: 'updated_at', value: 'V1' },
+    ])
+  })
+
   it('rejects a blob-only row whose failed migration leaves the unguarded mirror as its only store', async () => {
     // The guarded table write misses on the empty table, and with the legacy
     // migration's upsert failing the visible blob row stays blob-only. The blob

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SHEET_EXPORTS } from './sheetExportConfigs'
+import { appendPOMetaToNote } from '../features/purchasing/purchaseOrderUtils.jsx'
 
 const purchaseOrders = SHEET_EXPORTS.find((config) => config.key === 'purchaseorders')
 const stockTransactions = SHEET_EXPORTS.find((config) => config.key === 'stocktransactions')
@@ -15,6 +16,23 @@ describe('sheet export hidden metadata', () => {
     ].join('\n')
 
     expect(purchaseOrders.valueGetters.Note({ Note: note })).toBe('ผู้ขายส่งของครบ')
+  })
+
+  it('reads PO image/category/part fallbacks from the JSON marker, not just legacy lines', () => {
+    const row = {
+      Note: appendPOMetaToNote('ผู้ขายส่งของครบ', {
+        imageUrl: 'https://img.test/a.jpg',
+        category: 'สายพาน',
+        partCode: 'SP-001',
+        partName: 'Timing Belt 5M',
+      }),
+    }
+
+    expect(purchaseOrders.valueGetters.ImageUrl(row)).toBe('https://img.test/a.jpg')
+    expect(purchaseOrders.valueGetters.Category(row)).toBe('สายพาน')
+    expect(purchaseOrders.valueGetters.Part_Code(row)).toBe('SP-001')
+    expect(purchaseOrders.valueGetters.Part_Name_EN(row)).toBe('Timing Belt 5M')
+    expect(purchaseOrders.valueGetters.Note(row)).toBe('ผู้ขายส่งของครบ')
   })
 
   it('exports Qty_Change with a consistent sign for both atomic and legacy ISSUE rows', () => {
