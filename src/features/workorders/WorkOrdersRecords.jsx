@@ -187,7 +187,9 @@ export function WorkOrdersRecords({
             sheetName={exportConfig.sheetName}
             columns={exportConfig.columns}
             rows={filteredJobs}
-            totalCount={filteredJobs.length}
+            // The sheet is fully replaced by `rows`; compare against the
+            // unfiltered visible total so a filtered subset still warns.
+            totalCount={effectiveTotal}
             valueGetters={exportConfig.valueGetters}
             className="btn-outline text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-medium shadow-2xs hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all cursor-pointer"
           />

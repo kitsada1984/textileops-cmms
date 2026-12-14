@@ -139,4 +139,18 @@ describe('WorkOrdersRecords characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /เครื่องจักร/i }))
     expect(h.toggleCauseFilter).toHaveBeenCalledWith('เครื่องจักร')
   })
+
+  it('BUG-002: warns before overwriting the sheet from a filtered subset (unfiltered total)', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      renderTab({ filteredJobs: [job], yearCounts: { ALL: 5, 2026: 5 } })
+
+      fireEvent.click(screen.getByText('อัปเดต Sheet'))
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(String(confirm.mock.calls[0][0])).toContain('1 จาก 5')
+    } finally {
+      confirm.mockRestore()
+    }
+  })
 })
