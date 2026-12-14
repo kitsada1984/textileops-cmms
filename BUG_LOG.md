@@ -436,3 +436,10 @@ Re-hunt after the 23 Round-4 fixes: 5 finders → 4 verifiers. **28 confirmed, 0
 - Recurrence rule triggered: BUG-036 and BUG-044 classes reappeared on multiple paths in Round 5 (3 each); BUG-022, BUG-026, BUG-035, BUG-042, BUG-049, BUG-052 also reappeared.
 - BUG-081 requires a server-side technician claim/constraint (schema/API change) to guarantee cross-device 1-tech-1-machine; requires approval.
 - BUG-079 cross-device reverse-sync needs a shared repair-sync decision (fail-closed / live WO re-read).
+
+### Round 5 decisions (2026-12-15)
+
+- **BUG-081:** approved a server-side technician claim/constraint to guarantee cross-device
+  1-tech-1-machine; client-side guards remain as first-line defense.
+- **BUG-065/079/080:** shared repair module fixes approved.
+- Round 4 (23 bugs) merged and deployed from `3d9d8ca`; CI run in progress at decision time.
