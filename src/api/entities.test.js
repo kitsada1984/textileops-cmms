@@ -552,3 +552,83 @@ describe('encodeWorkOrderForDb & decodeWorkOrderFromDb WO_META round-trip', () =
     expect(decoded.LostDurationHours).toBe(0.5)
   })
 })
+
+describe('decodeWorkOrderFromDb daily-log tag precedence (BUG-001)', () => {
+  const columnLogs = [{ id: 'DLOG-COL', date: '2026-12-01', details: 'จากคอลัมน์' }]
+  const tagLogs = [{ id: 'DLOG-TAG', date: '2026-12-02', details: 'จากแท็ก' }]
+
+  function plainCommentWithTag(logs) {
+    return `มอเตอร์ร้อนผิดปกติ\n<!--DAILY_LOGS:${JSON.stringify(logs)}-->`
+  }
+
+  it('hydrates the tag logs when the stale DailyLogs column also has entries', () => {
+    const decoded = decodeWorkOrderFromDb({
+      id: 'wo-bug-001-1',
+      WO_ID: 'JOB-20261201-0001',
+      Comment: plainCommentWithTag(tagLogs),
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(JSON.parse(decoded.DailyLogs)).toEqual(tagLogs)
+    expect(JSON.parse(decoded.daily_logs)).toEqual(tagLogs)
+  })
+
+  it('keeps a delete deleted: an empty tag wins over a non-empty column', () => {
+    const decoded = decodeWorkOrderFromDb({
+      id: 'wo-bug-001-2',
+      WO_ID: 'JOB-20261201-0002',
+      Comment: plainCommentWithTag([]),
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(JSON.parse(decoded.DailyLogs)).toEqual([])
+    expect(JSON.parse(decoded.daily_logs)).toEqual([])
+  })
+
+  it('still reads a column-only row with no tag from the column', () => {
+    const decoded = decodeWorkOrderFromDb({
+      id: 'wo-bug-001-3',
+      WO_ID: 'JOB-20261201-0003',
+      Comment: 'มอเตอร์ร้อนผิดปกติ',
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    })
+
+    expect(JSON.parse(decoded.DailyLogs)).toEqual(columnLogs)
+    expect(JSON.parse(decoded.daily_logs)).toEqual(columnLogs)
+  })
+
+  it('seeds the tag from the column on the first save of a column-only row', () => {
+    const dbRow = {
+      id: 'wo-bug-001-4',
+      WO_ID: 'JOB-20261201-0004',
+      Comment: 'มอเตอร์ร้อนผิดปกติ',
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    }
+    const decoded = decodeWorkOrderFromDb(dbRow)
+    const nextLogs = [...JSON.parse(decoded.DailyLogs), { id: 'DLOG-NEW', date: '2026-12-03', details: 'ใหม่' }]
+
+    const encoded = encodeWorkOrderForDb({
+      ...decoded,
+      DailyLogs: JSON.stringify(nextLogs),
+      daily_logs: JSON.stringify(nextLogs),
+    })
+    expect(encoded.Comment).toContain('<!--DAILY_LOGS:')
+    expect(encoded).not.toHaveProperty('DailyLogs')
+    expect(encoded).not.toHaveProperty('daily_logs')
+
+    // Simulate the DB keeping its stale column while the Comment tag carries the save.
+    const reloaded = decodeWorkOrderFromDb({
+      id: dbRow.id,
+      WO_ID: dbRow.WO_ID,
+      Comment: encoded.Comment,
+      DailyLogs: dbRow.DailyLogs,
+      daily_logs: dbRow.daily_logs,
+    })
+
+    expect(JSON.parse(reloaded.DailyLogs).map((log) => log.id)).toEqual(['DLOG-COL', 'DLOG-NEW'])
+  })
+})

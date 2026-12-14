@@ -326,8 +326,11 @@ export function decodeWorkOrderFromDb(row = {}) {
   const resolvedOffShiftHours = row.OffShiftDurationHours ?? woMeta?.off_shift_hours
   const resolvedSundayHours = row.SundayDurationHours ?? woMeta?.sunday_hours
   const resolvedLostHours = row.LostDurationHours ?? woMeta?.lost_hours
-  const hasExistingDailyLogs = Boolean(row.DailyLogs || row.daily_logs || row.dailyLogs)
-  const hydratedDailyLogsJson = !hasExistingDailyLogs && Array.isArray(taggedDailyLogs) && taggedDailyLogs.length > 0
+  // The tag is the live store: `DailyLogs` is stripped from every write, so a
+  // non-empty column is a frozen snapshot. When a valid tag exists it wins —
+  // including a valid empty `[]` tag, so a delete stays deleted. A column-only
+  // row (no tag) still reads from the column and seeds a tag on its next save.
+  const hydratedDailyLogsJson = Array.isArray(taggedDailyLogs)
     ? JSON.stringify(taggedDailyLogs)
     : null
 
