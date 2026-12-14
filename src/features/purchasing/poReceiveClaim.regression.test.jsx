@@ -115,6 +115,15 @@ vi.mock('../../hooks/useWebBuilderMenu', () => ({
   useFieldOptions: (route, field, fallback) => fallback,
 }))
 
+async function openQuickReceiveOnly() {
+  render(
+    <MemoryRouter>
+      <Purchasing />
+    </MemoryRouter>
+  )
+  fireEvent.click(await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)'))
+}
+
 async function openQuickReceiveAndConfirm() {
   render(
     <MemoryRouter>
@@ -357,6 +366,54 @@ describe('PO receive claim lock', () => {
       )
     })
     expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('CASes the quick-receive PO save against the post-claim version', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' }),
+        { expectedUpdatedAt: 'V1' }
+      )
+    })
+  })
+
+  it('cancels the receive and warns when the PO changed after the claim', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    mockState.save.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ใบสั่งซื้อถูกแก้ไขระหว่างรับสินค้า',
+        expect.stringContaining('ถูกคืนกลับ')
+      )
+    })
+  })
+
+  it('cancel claims before reading and CASes the cancel save', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    PurchaseOrderAPI.get.mockClear()
+
+    await openQuickReceiveOnly()
+    fireEvent.click(await screen.findByText('ยกเลิกใบสั่งซื้อ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันยกเลิกใบสั่งซื้อนี้/ }))
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim', Status: 'CANCELLED' }),
+        { expectedUpdatedAt: 'V1' }
+      )
+    })
+    const claimOrder = mockState.claimReceive.mock.invocationCallOrder[0]
+    const getOrder = PurchaseOrderAPI.get.mock.invocationCallOrder[0]
+    expect(claimOrder).toBeLessThan(getOrder)
   })
 
   it('rolls back the first line when a later line hits a stock-CAS 409', async () => {

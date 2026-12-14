@@ -1399,7 +1399,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
       })
 
-      await saveWithColumnFallback(payload)
+      // The claim prevents other claim-holders, but the Batch-8 metadata-only
+      // bypass can still move the version; CAS so it is never overwritten.
+      await saveWithColumnFallback(
+        payload,
+        livePO.updated_at ? { expectedUpdatedAt: livePO.updated_at } : {}
+      )
 
       const isComplete = syncedForm.Status === 'RECEIVED'
       toast.success(
@@ -1438,6 +1443,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         })
         await loadParts().catch(() => {})
       }
+      if (e?.code === 'RECORD_CONFLICT') {
+        toast.warning(
+          'ใบสั่งซื้อถูกแก้ไขระหว่างรับสินค้า',
+          'ยอดสต็อกที่รับไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วทำรายการอีกครั้ง'
+        )
+        await load().catch(() => {})
+        return
+      }
       toast.error('เกิดข้อผิดพลาดในการรับสินค้า', e.message)
     } finally {
       if (renewTimer) clearInterval(renewTimer)
@@ -1461,6 +1474,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     let claimHeld = false
     try {
       const cancelId = cancelPOItem.id || cancelPOItem._id
+      // Claim before reading: a receipt landing between the read and the save
+      // would be invisible to the reversal computed from the stale row.
+      if (canEdit) claimHeld = await claimPOForWrite(cancelId)
       const liveCancelPO = await resolveLivePO(cancelId, cancelPOItem)
       if (!liveCancelPO) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
@@ -1475,7 +1491,6 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load()
         return
       }
-      if (canEdit) claimHeld = await claimPOForWrite(cancelId)
       const todayStr = format(new Date(), 'yyyy-MM-dd')
       const cancelPayloadBase = buildCancelPOPayload({
         po: liveCancelPO,
@@ -1485,7 +1500,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const syncedCancelForm = await syncInventoryOnStatusChange(cancelPayloadBase, liveCancelPO, null, rollbackOps)
       const payload = buildPurchasePayload(syncedCancelForm)
 
-      await saveWithColumnFallback(payload)
+      await saveWithColumnFallback(
+        payload,
+        liveCancelPO.updated_at ? { expectedUpdatedAt: liveCancelPO.updated_at } : {}
+      )
 
       toast.success(
         'ยกเลิกใบสั่งซื้อสำเร็จ',
@@ -1511,6 +1529,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           operations: rollbackOps,
         })
         await loadParts().catch(() => {})
+      }
+      if (e?.code === 'RECORD_CONFLICT') {
+        toast.warning(
+          'ใบสั่งซื้อถูกแก้ไขระหว่างยกเลิก',
+          'ยอดที่ตัดไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วลองอีกครั้ง'
+        )
+        await load().catch(() => {})
+        return
       }
       toast.error('เกิดข้อผิดพลาดในการยกเลิกใบสั่งซื้อ', e.message)
     } finally {
