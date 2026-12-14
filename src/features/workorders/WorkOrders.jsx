@@ -13,7 +13,7 @@ import {
 } from './workOrderNormalize.js'
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
-import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, togglePersistedOpen, getJobYear } from './workOrderFilters.js'
+import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, getJobYear } from './workOrderFilters.js'
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
@@ -337,6 +337,9 @@ export function getUnregisteredLineUsers(systemUsers = [], technicians = []) {
 
 const DEFAULT_TECHS = []
 
+// Legacy key names kept for the value locks in WorkOrders.test.js. The filter
+// accordion is owned by WorkOrdersRecords, which persists its own open state
+// under `gemma_wo_filter_open`; no parent state writes these keys anymore.
 export const WO_FILTER_STORAGE_KEYS = {
   TYPE_OPEN: 'textileops_wo_filter_type_open',
   STATUS_OPEN: 'textileops_wo_filter_status_open',
@@ -430,46 +433,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [dateTo, setDateTo] = useState('')
   const [sort, setSort] = useState({ key: 'Date', dir: 'desc' })
   const [showDeleted, setShowDeleted] = useState(false)
-
-  // Collapsible Filter Panels with localStorage persistence
-  const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem(WO_FILTER_STORAGE_KEYS.TYPE_OPEN)
-      return saved !== null ? saved === 'true' : true
-    } catch {
-      return true
-    }
-  })
-
-  const [isStatusFilterOpen, setIsStatusFilterOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem(WO_FILTER_STORAGE_KEYS.STATUS_OPEN)
-      return saved !== null ? saved === 'true' : true
-    } catch {
-      return true
-    }
-  })
-
-  const [isCauseFilterOpen, setIsCauseFilterOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem(WO_FILTER_STORAGE_KEYS.CAUSE_OPEN)
-      return saved !== null ? saved === 'true' : true
-    } catch {
-      return true
-    }
-  })
-
-  const toggleTypeFilterOpen = () => {
-    setIsTypeFilterOpen((prev) => togglePersistedOpen(prev, WO_FILTER_STORAGE_KEYS.TYPE_OPEN))
-  }
-
-  const toggleStatusFilterOpen = () => {
-    setIsStatusFilterOpen((prev) => togglePersistedOpen(prev, WO_FILTER_STORAGE_KEYS.STATUS_OPEN))
-  }
-
-  const toggleCauseFilterOpen = () => {
-    setIsCauseFilterOpen((prev) => togglePersistedOpen(prev, WO_FILTER_STORAGE_KEYS.CAUSE_OPEN))
-  }
 
   // Multi-select toggle helpers for Job Type and Status Cards
   const toggleTypeFilter = (val) => {
@@ -824,6 +787,18 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       })
     return Array.from(yearSet).sort((a, b) => b.localeCompare(a))
   }, [allJobs, showDeleted])
+
+  // A selected year that is no longer visible must not keep the list filtered
+  // to zero (e.g. after switching the deleted-row visibility). Skip the initial
+  // empty load so a deep-linked selection is not wiped before data arrives.
+  useEffect(() => {
+    if (availableYears.length === 0) return
+    setSelectedYears((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev
+      const next = prev.filter((yr) => yr === 'ALL' || availableYears.includes(yr))
+      return next.length === prev.length ? prev : next
+    })
+  }, [availableYears])
 
   const yearCounts = useMemo(() => {
     const counts = { ALL: 0 }
@@ -1509,11 +1484,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           allJobs={allJobs}
           showDeleted={showDeleted}
           setShowDeleted={setShowDeleted}
-          isFilterOpen={isTypeFilterOpen}
-          onToggleFilterOpen={toggleTypeFilterOpen}
-          toggleTypeFilterOpen={toggleTypeFilterOpen}
-          toggleStatusFilterOpen={toggleStatusFilterOpen}
-          toggleCauseFilterOpen={toggleCauseFilterOpen}
           toggleTypeFilter={toggleTypeFilter}
           toggleStatusFilter={toggleStatusFilter}
           toggleCauseFilter={toggleCauseFilter}

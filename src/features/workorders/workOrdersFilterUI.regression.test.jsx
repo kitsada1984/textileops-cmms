@@ -85,18 +85,27 @@ describe('Work Orders filter accordion / year pills (BUG-028, BUG-031)', () => {
     mocks.jobs = []
   })
 
-  it('BUG-028: the filter accordion follows the parent open state and toggle handler', () => {
-    renderWorkOrders()
+  it('BUG-028: the filter accordion is owned by the records tab and persists its own state', () => {
+    const { unmount } = renderWorkOrders()
 
     const toggle = screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })
-    // Parent default is open; before the wire-up the child fell back to its own
-    // localStorage key (unset -> closed) and ignored the parent entirely.
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    // Pre-fix visible behavior: closed on first load (local key unset).
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
 
     fireEvent.click(toggle)
 
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(window.localStorage.getItem('textileops_wo_filter_type_open')).toBe('false')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(window.localStorage.getItem('gemma_wo_filter_open')).toBe('true')
+    // The dead parent panel keys are never written.
+    expect(window.localStorage.getItem('textileops_wo_filter_type_open')).toBeNull()
+    expect(window.localStorage.getItem('textileops_wo_filter_status_open')).toBeNull()
+    expect(window.localStorage.getItem('textileops_wo_filter_cause_open')).toBeNull()
+
+    unmount()
+    renderWorkOrders()
+
+    // The records tab restores its own persisted open state on the next mount.
+    expect(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ })).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('BUG-031: year pills exclude years that only exist on deleted rows', () => {
@@ -128,5 +137,41 @@ describe('Work Orders filter accordion / year pills (BUG-028, BUG-031)', () => {
 
     expect(screen.getByRole('button', { name: /^2026/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^2025/ })).not.toBeInTheDocument()
+  })
+
+  it('prunes a selected year that is no longer visible instead of showing zero rows', () => {
+    mocks.jobs = [
+      {
+        id: 'wo-active-2026',
+        Job_ID: 'JOB-20260301-0001',
+        MC: 'MC-01',
+        Status: 'IN_PROGRESS',
+        JobType: 'REPAIR',
+        StartDate: '2026-03-01',
+        IsDeleted: false,
+      },
+      {
+        id: 'wo-deleted-2025',
+        Job_ID: 'JOB-20250301-0001',
+        MC: 'MC-02',
+        Status: 'IN_PROGRESS',
+        JobType: 'REPAIR',
+        StartDate: '2025-03-01',
+        IsDeleted: true,
+      },
+    ]
+    window.localStorage.setItem('gemma_wo_filter_open', 'true')
+    renderWorkOrders()
+
+    fireEvent.click(screen.getByRole('button', { name: /^2026/ }))
+    expect(screen.getByText('JOB-20260301-0001')).toBeInTheDocument()
+    expect(screen.queryByText('JOB-20250301-0001')).not.toBeInTheDocument()
+
+    // Switching to the deleted rows removes the 2026 pill; the stale selection
+    // must be pruned rather than leaving the list filtered to zero.
+    fireEvent.click(screen.getByRole('checkbox', { name: /รายการที่ลบ/ }))
+
+    expect(screen.queryByText('ไม่พบรายการใบสั่งงาน')).not.toBeInTheDocument()
+    expect(screen.getByText('JOB-20250301-0001')).toBeInTheDocument()
   })
 })
