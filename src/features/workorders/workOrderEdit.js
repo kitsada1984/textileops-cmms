@@ -1058,7 +1058,7 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
 // Human label for one released source, used in the aggregated rollback warning.
 function rollbackSourceLabel(transfer) {
   const job = transfer?.sourceJob
-  return job?.Job_ID || job?.['Job ID'] || job?.WO_ID || job?.id || ''
+  return job?.Job_ID || job?.['Job ID'] || job?.WO_ID || job?.id || 'ไม่ทราบรหัส'
 }
 
 function rollbackRepairLabel(repair) {
@@ -1097,19 +1097,28 @@ async function rollbackReleasedTransfers({
       ...(origProb !== undefined ? { problem_description: origProb } : {}),
       updated_at: new Date().toISOString(),
     }
+    let rolledBack = false
     try {
       await (updateRepairFn || updateRepairRequest)(repairTargetId, origPatch, {
         skipNotification: true,
         expectedUpdatedAt: tr.releasedVersion,
       })
-      // Notify only for a rollback that actually landed; a failed write leaves
-      // the repair on its released (WAITING_TECH / empty-tech) state.
-      if (typeof onRepairChanged === 'function') {
-        onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
-      }
+      rolledBack = true
     } catch (rollbackErr) {
       console.warn('[WorkOrders] Rollback released source repair failed:', rollbackErr)
       failedRollbacks.push(rollbackRepairLabel(rollbackRepair))
+    }
+    // Notify only for a rollback that actually landed; a failed write leaves the
+    // repair on its released (WAITING_TECH / empty-tech) state. Deliberately
+    // outside the write's try: a throwing UI callback is not a failed rollback
+    // write and must never raise the "restore failed" warning. It also gets its
+    // own guard so this helper keeps its "never throws" contract.
+    if (rolledBack && typeof onRepairChanged === 'function') {
+      try {
+        onRepairChanged({ type: 'update', record: rollbackRepair, woSyncAction: 'none' })
+      } catch (notifyErr) {
+        console.warn('[WorkOrders] Repair list notify after rollback failed:', notifyErr)
+      }
     }
   }
   return failedRollbacks

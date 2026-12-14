@@ -2187,4 +2187,93 @@ describe('BUG-014: edit-with-transfer rollback failures are surfaced', () => {
     expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', expect.any(String))
     warnSpy.mockRestore()
   })
+
+  it('does not report a throwing repair-list callback as a failed rollback write', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const sourceRepair = { id: 88, request_no: 'RR202611-088', status: 'IN_PROGRESS', technician_name: 'X' }
+    const liveRepair = { ...sourceRepair, updated_at: 'R0' }
+    const targetWo = { id: 'wo-dst-rb-notify', Job_ID: 'JOB-DST-RB-NOTIFY', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+
+    const saveJob = vi.fn().mockRejectedValue(new Error('target save failed'))
+    const updateRepairFn = vi.fn()
+      .mockResolvedValueOnce({ data: { ...liveRepair, updated_at: 'R1' } }) // release
+      .mockResolvedValueOnce({ data: { ...liveRepair, updated_at: 'R2' } }) // rollback
+    const syncRepairWoFn = vi.fn().mockResolvedValue({ action: 'none' })
+    // The first notification (release) succeeds; the rollback notification throws.
+    const onRepairChanged = vi.fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementation(() => { throw new Error('ui callback boom') })
+    const repairRequestApi = { get: vi.fn().mockResolvedValue(liveRepair) }
+    const workOrderApi = { get: vi.fn().mockResolvedValue({ ...targetWo, updated_at: 'U1' }) }
+    const ui = handlers()
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['X'],
+      user,
+      saveJob,
+      ...ui,
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        X: { isBusy: true, source: 'REPAIR', jobId: 88, jobRecord: sourceRepair },
+      },
+      allJobs: [targetWo],
+      repairRequests: [sourceRepair],
+      workOrderApi,
+      repairRequestApi,
+      updateRepairFn,
+      syncRepairWoFn,
+      onRepairChanged,
+    })
+
+    // The rollback write itself succeeded (release + rollback) and notified twice;
+    // the callback's throw must not be misreported as a failed restore.
+    expect(updateRepairFn).toHaveBeenCalledTimes(2)
+    expect(onRepairChanged).toHaveBeenCalledTimes(2)
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('ไม่สามารถแก้ไขใบสั่งงานได้', 'target save failed')
+    expect(ui.setEditSubmitting).toHaveBeenLastCalledWith(false)
+    warnSpy.mockRestore()
+  })
+
+  it('names an unidentified source as ไม่ทราบรหัส in the rollback warning', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    // A source record without any identity column still owns the technician; the
+    // rollback label must not render as an empty name.
+    const sourceWo = { MC: 'SA-301', Status: 'IN_PROGRESS', Technicians: 'A' }
+    const targetWo = { id: 'wo-dst-nolabel', Job_ID: 'JOB-DST-NOLABEL', MC: 'SA-302', Status: 'IN_PROGRESS', Technicians: '' }
+    let call = 0
+    const saveJob = vi.fn().mockImplementation(() => {
+      call += 1
+      if (call === 1) return Promise.resolve({ updated_at: 'S1' })        // source release
+      if (call === 2) return Promise.reject(new Error('target save failed')) // target edit
+      return Promise.reject(new Error('rollback down'))                   // rollback
+    })
+    const workOrderApi = { get: vi.fn().mockResolvedValue({ ...targetWo, updated_at: 'U1' }) }
+
+    await saveEditJob({
+      editJob: { ...targetWo, Comment: 'ย้ายช่าง', Status: 'IN_PROGRESS' },
+      editTechs: ['A'],
+      user,
+      saveJob,
+      ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({ ok: true, sentCount: 0, recipientsText: '' }),
+      cylinders: [], toast, editSubmitting: false,
+      techAvailabilityMap: {
+        A: { isBusy: true, machineMc: 'SA-301', source: 'WORK_ORDER', jobId: 'unresolved-src', jobRecord: sourceWo },
+      },
+      allJobs: [targetWo],
+      workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(toast.warning).toHaveBeenCalledWith(
+      'คืนช่างกลับงานต้นทางไม่สำเร็จ',
+      expect.stringContaining('ไม่ทราบรหัส')
+    )
+    warnSpy.mockRestore()
+  })
 })
