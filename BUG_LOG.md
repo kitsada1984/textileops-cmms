@@ -316,3 +316,53 @@ Tests: BUG-022 (serialization, key isolation, rejected-task continuation in
 `repairLifecycle.test.js`), BUG-023 (`workOrderLiveSource.test.js`, `saveEditJob` abort + race,
 daily-log/interruption aborts, `useEntity` rollback) — each RED before the fix.
 Review: pending. Full suite green (3118 tests); lint 0 errors; build clean.
+
+---
+
+## Round 4 re-hunt registry (2026-12-14)
+
+Re-hunt after the 32 fixes: 5 finders → 4 verifiers. **23 confirmed, 2 refuted** (I8, P4).
+Classifications are relative to this log: `ซ้ำ-กลับมา` = a previously fixed bug's class
+reappeared on another path; `ผลข้างเคียง` = introduced/left by a Round-3 fix.
+
+| ID | Type | Severity | Symptom | Root cause | Fix | Files | Seen |
+|---|---|---|---|---|---|---|---|
+| BUG-033 | ซ้ำ-กลับมา (BUG-018) | high | Interruption selector shows/stores raw trailing-space names; `deductTechnicians`/`restoreTechnicians` miss them → release no-ops, tech on two records with success toast. | Selector uses `t.Name` raw; pulled lists are raw while target reads are trimmed. | Trim at the selector and normalize both sides in deduct/restore; store parsed `pulled_techs`. | InterruptionTechSelector.jsx, workOrderInterruptionHandlers.js | 1 |
+| BUG-034 | ผลข้างเคียง (BUG-003) | medium | Repair-only release sets `released:true` but `targetSnapshot` is null; a source-save failure cannot compensate the RR → tech on neither. | Compensation only captures a WO target snapshot. | Capture the pre-release RR row+version and compensate via the repair API; warn on failure. | workOrderInterruptionHandlers.js | 1 |
+| BUG-035 | ผลข้างเคียง (BUG-003) | high | Concurrent stop: winner returns techs to source; loser's conflict path re-adds them to the target → double assignment. | Compensation runs even when the fresh source shows the entry already stopped by the winner. | Compensate only when the fresh source lacks the pulled techs / the entry is still active; otherwise skip. | workOrderInterruptionHandlers.js | 1 |
+| BUG-036 | ผลข้างเคียง (BUG-011) | medium | A provably deleted RR target sets `skipped`, suppressing the source-tech restore and success toast; tech on neither record. | `TARGET_NOT_FOUND` is folded into the transient `skipped` flag. | Separate `targetMissing` from `skipped`; allow source restore when the target is provably gone. | workOrderInterruptionHandlers.js | 1 |
+| BUG-037 | ผลข้างเคียง (BUG-013) | medium | A deleted source row throws on the bare `get()`, falls back to the stale snapshot, CAS conflicts → deletes the just-created WO. | Link helper does not use `readLiveSourceJobResult`/missing detection. | Treat missing source/log as `{ok:true, skipped:true}`; only roll back on a real link-write failure. | workOrderSubmitHandlers.js | 1 |
+| BUG-038 | ซ้ำ-กลับมา (BUG-011) | medium | `target_req_id` may be a `request_no`; by-id lookup misses → TARGET_NOT_FOUND although the RR exists → wrong skip/compensation. | Resolver only queries `id`. | Resolve by id **or** request_no (list fallback); classify missing only when both miss. | workOrderInterruptionHandlers.js | 1 |
+| BUG-039 | ใหม่ | medium | Target WO absent from `allJobs` resolves to no target with no skip reason → success toast and source restore while the target keeps the techs. | No by-id fetch / no `woSkipped` when the snapshot misses. | Fetch the target WO by id; if unresolved, set skipped/reason so no false success. | workOrderInterruptionHandlers.js | 1 |
+| BUG-040 | ใหม่ | medium | Interruption fallback selector ignores availability; a busy tech can be pulled to a target without release. | Availability map is not passed to the interruption modal/start. | Pass the map, filter/disable busy techs, and block start for a busy selection. | WorkOrdersInterruptionModal.jsx, InterruptionTechSelector.jsx, workOrderInterruptionHandlers.js | 1 |
+| BUG-041 | ใหม่ | medium | Link accepts a log already stopped/deleted; the created WO keeps pulled techs while the source already restored them. | Only the log id is checked, not `isStoppedInterruptionLog`/active. | Require an active, unlinked log; otherwise treat as link failure (G4 rollback/warn). | workOrderSubmitHandlers.js | 1 |
+| BUG-042 | ใหม่ | low | Closing an active interruption at a back-dated completion before its start writes `end_time < start_time`, duration 0, inverted UI. | `closeActiveInterruptionsAt` stamps unconditionally. | Clamp `end_time` to the log start (or skip closing) when the completion is earlier. | workOrderInterruptions.js | 1 |
+| BUG-043 | ผลข้างเคียง (BUG-005/025) | medium | A stale edit opened on COMPLETED writes completion metrics back onto a row another device cancelled. | The completion-copy guard skips cleared keys (`undefined`) and `isFinishedStatusValue(CANCELLED)` is true; no explicit "live cancelled → clear" branch. | If the live/merged status is CANCELLED and the snapshot was completed, apply `REOPEN_CLEAR_FIELDS`; never emit completion meta for CANCELLED. | workOrderEdit.js, api/entities.js | 1 |
+| BUG-044 | ซ้ำ-กลับมา (BUG-012) | medium | Edit save bypasses the unknown-repair-list guard; it assigns a tech who is active on an RR. | Only create/quick status call `resolveTechnicianAvailabilityWarning`; edit passes `repairsLoaded` but never uses it. | Pass `repairsError` and block technician-assigning edit saves when the list is unknown. | workOrderEdit.js, WorkOrders.jsx | 1 |
+| BUG-045 | ซ้ำ-กลับมา (BUG-008) | medium | Manual back-dated interruption lands on a row another device just completed (stale snapshot guard only). | No finished re-check after the live read. | Re-check `isFinishedStatusValue` after every live read and abort with a warning. | workOrderInterruptionHandlers.js | 1 |
+| BUG-046 | ใหม่ (product decision) | medium | A daily-log technician edit replaces the whole list and drops a concurrent addition. | `effectiveTechs = userEditedTechs ? selectedTechs : liveTechs`. | Approved: delta merge on the live list (same as edit modal); update the test-locked replacement intentionally. | workOrderDailyLogHandlers.js | 1 |
+| BUG-047 | ผลข้างเคียง (BUG-021) | low | `resolveMergedTechnicianStatus` flips WAITING_TECH→IN_PROGRESS after history merge; saved history ends with an open WAITING_TECH segment. | Status changed without closing/appending the timeline. | When the resolver flips, close/append the history entry with the same timestamp. | workOrderEdit.js | 1 |
+| BUG-048 | ใหม่ (product decision) | medium | CANCELLED row can be set to COMPLETED from the dropdown/daily log; completion spans the cancelled interval and drops the cancel reason. | No cancelled→completed guard; `isFreshCompletion` treats CANCELLED as fresh. | Approved: block COMPLETED on CANCELLED; require reopen first. | workOrderSubmitHandlers.js, WorkOrdersDailyLogModal.jsx, WorkOrdersEditModal.jsx | 1 |
+| BUG-049 | ซ้ำ-กลับมา (BUG-023) | low | Quick status and complete show a generic conflict/raw missing error for a deleted row instead of "ถูกลบไปแล้ว". | They use a bare live-read fallback, not the missing-row signal. | Use `readLiveSourceJobResult`/strict missing detection; warn and close/clear. | workOrderSubmitHandlers.js | 1 |
+| BUG-050 | ผลข้างเคียง (BUG-001) | medium | A Comment starting with `{` but not valid JSON loses its daily-log tag on decode; deletes write no tombstone. | Both decoders skip tag extraction for any brace-leading Comment; tombstone helper returns unchanged on JSON parse failure. | Always try the tag (then JSON); write the `[]` tombstone for brace non-JSON; prefer the tag in getJobDailyLogs. | api/entities.js, workOrderNormalize.js | 1 |
+| BUG-051 | ผลข้างเคียง (BUG-023) | low | `useEntity.remove` updates state but not `dataRef`; a failed post-delete reload lets a later failed save re-add the ghost. | `remove` uses `setData`, not `commitData`. | Use `commitData` in `remove` so ref/state cannot diverge. | hooks/useEntity.js | 1 |
+| BUG-052 | ซ้ำ-กลับมา (BUG-002) | medium | In "show deleted" mode `effectiveTotal` equals the deleted-only count, so the sheet overwrite confirm is dead again. | Total follows the current visibility mode, not the full sheet set. | Pass the full sheet total (independent of `showDeleted`) for the confirm. | WorkOrdersRecords.jsx, WorkOrders.jsx | 1 |
+| BUG-053 | ผลข้างเคียง (BUG-023) | low | A transport 404 ("404 Not Found") is classified as a deleted row; the edit modal closes and discards input. | `isMissingRowError`'s message regex matches any 404; `readLiveSourceJobResult` trusts it. | Use a strict row-level predicate (PGRST116 / row-not-found text) in WO paths; keep transient 404s as errors. | workOrderLiveSource.js, workOrderEdit.js | 1 |
+| BUG-054 | ซ้ำ-กลับมา (BUG-018) | low | Create modal compares raw registry names; a prefilled trimmed tech shows unchecked and duplicates on click. | BUG-018 fixed edit/daily-log only; create still uses raw `tech.Name`. | Compare/toggle trimmed names; normalize `selectedTechs` in `startJob`. | WorkOrdersCreateModal.jsx, workOrderSubmitHandlers.js | 1 |
+| BUG-055 | ใหม่ | low | A second stale cancel dialog appends a duplicate cancel log and overwrites the reason. | `confirmCancelJob` has no already-CANCELLED no-op. | After the live read, no-op + info when the row is already CANCELLED. | workOrderDailyLogHandlers.js | 1 |
+
+### Round 4 decisions
+
+- **BUG-046:** delta merge (preserve concurrent technician additions) — approved.
+- **BUG-048:** block `CANCELLED → COMPLETED`; require reopen first — approved.
+
+### Round 4 refuted
+
+- I8 (second active interruption): the modal renders stop-only while an active log exists; concurrent starts are serialized by CAS. No fix.
+- P4 (SQLite timestamp UTC/local divergence): no app writer produces that shape in the duration/SLA path. No fix.
+
+### Round 4 fix tasks
+
+- Task 6: BUG-033–042 (interruptions).
+- Task 7: BUG-043–049, 054, 055 (edit/status/create/cancel).
+- Task 8: BUG-050–053 (persistence/export/shared).
