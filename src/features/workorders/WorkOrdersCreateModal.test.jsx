@@ -332,4 +332,68 @@ describe('WorkOrdersCreateModal characterization', () => {
     fireEvent.click(screen.getByText('ยืนยันบันทึกต่อ'))
     expect(handleStartJob).toHaveBeenCalledTimes(1)
   })
+
+  it('BUG-020: a stale confirm flag does not block submits after the KI alert clears', () => {
+    // The alert comes from the live KI index, so it can disappear while the box
+    // is open (realtime refresh). The flag must not block the form forever.
+    const alertIndex = buildKiHistoryIndex([
+      { Job_ID: 'JOB-1', MC: 'DA-306M', KI: '1819', Design: 'JACQUARD-01', StartTimestamp: '2026-10-01T08:00:00Z' },
+    ], [])
+    const matchedIndex = buildKiHistoryIndex([
+      { Job_ID: 'JOB-1', MC: 'DA-999M', KI: '1819', Design: 'JACQUARD-01', StartTimestamp: '2026-10-01T08:00:00Z' },
+    ], [])
+    const handleStartJob = vi.fn()
+
+    function Wrapper({ index }) {
+      const [mc, setMc] = useState('DA-999M')
+      const [ki, setKi] = useState('')
+      const [design, setDesign] = useState('')
+      return (
+        <WorkOrdersCreateModal
+          createModalOpen
+          setCreateModalOpen={vi.fn()}
+          handleStartJob={handleStartJob}
+          submittingStart={false}
+          mc={mc}
+          setMc={setMc}
+          ki={ki}
+          setKi={setKi}
+          design={design}
+          setDesign={setDesign}
+          jobType="REPAIR"
+          setJobType={vi.fn()}
+          status="IN_PROGRESS"
+          setStatus={vi.fn()}
+          problemCause=""
+          setProblemCause={vi.fn()}
+          rollNo=""
+          setRollNo={vi.fn()}
+          comment=""
+          setComment={vi.fn()}
+          selectedTechs={[]}
+          toggleTechSelection={vi.fn()}
+          technicians={[]}
+          inUseMachines={[]}
+          matchedActiveMachine={null}
+          user={{ username: 'admin' }}
+          kiHistoryIndex={index}
+        />
+      )
+    }
+
+    const { rerender } = render(<Wrapper index={alertIndex} />)
+    fireEvent.change(screen.getByPlaceholderText('เช่น KI-9012'), { target: { value: '1819' } })
+
+    fireEvent.submit(screen.getByText('ยืนยันเปิดใบสั่งงาน (เริ่มงาน)').closest('button').closest('form'))
+    expect(handleStartJob).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    // The live index now agrees with the typed M/C + Design: the box unmounts
+    // but `pendingSubmitConfirm` is still set.
+    rerender(<Wrapper index={matchedIndex} />)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    fireEvent.submit(screen.getByText('ยืนยันเปิดใบสั่งงาน (เริ่มงาน)').closest('button').closest('form'))
+    expect(handleStartJob).toHaveBeenCalledTimes(1)
+  })
 })

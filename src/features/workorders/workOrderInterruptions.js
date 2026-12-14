@@ -19,9 +19,13 @@ export const REOPEN_CLEAR_FIELDS = {
   WorkingHoursDecimal: null,
   Duration: null,
   GrossDurationHours: null,
+  GrossDurationText: '',
   OffShiftDurationHours: null,
+  OffShiftDurationText: '',
   SundayDurationHours: null,
+  SundayDurationText: '',
   LostDurationHours: null,
+  LostDurationText: '',
   CompletedBy: '',
 }
 

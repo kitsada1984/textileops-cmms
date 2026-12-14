@@ -1018,7 +1018,9 @@ describe('Work Orders availability & reopen guards (BUG-005, 012, 015, 016, 024)
       EndDate: '2026-11-10', EndTime: '17:00:00', EndTimestamp: '2026-11-10T10:00:00.000Z',
       DateEnd: '2026-11-10T10:00:00.000Z', WorkingDurationText: '2 วัน',
       WorkingHoursDecimal: 16, Duration: 16, GrossDurationHours: 20,
-      OffShiftDurationHours: 1, SundayDurationHours: 0, LostDurationHours: 3, CompletedBy: 'ช่างเอ',
+      GrossDurationText: '2 วัน 4 ชม.', OffShiftDurationHours: 1, OffShiftDurationText: '1 ชม.',
+      SundayDurationHours: 0, SundayDurationText: '0 ชม.', LostDurationHours: 3, LostDurationText: '3 ชม.',
+      CompletedBy: 'ช่างเอ',
     }
 
     await quickStatusChange({
@@ -1032,6 +1034,9 @@ describe('Work Orders availability & reopen guards (BUG-005, 012, 015, 016, 024)
     expect(saved.Status).toBe('IN_PROGRESS')
     for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
       expect(saved[key]).toEqual(cleared)
+    }
+    for (const key of ['GrossDurationText', 'OffShiftDurationText', 'SundayDurationText', 'LostDurationText']) {
+      expect(saved[key]).toBe('')
     }
   })
 

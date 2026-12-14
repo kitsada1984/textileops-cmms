@@ -1161,9 +1161,13 @@ describe('BUG-005: a cancelled row reopened from the daily log drops its complet
       WorkingHoursDecimal: 8,
       Duration: 8,
       GrossDurationHours: 9,
+      GrossDurationText: '1 วัน 1 ชม.',
       OffShiftDurationHours: 0,
+      OffShiftDurationText: '0 ชม.',
       SundayDurationHours: 0,
+      SundayDurationText: '0 ชม.',
       LostDurationHours: 1,
+      LostDurationText: '1 ชม.',
       CompletedBy: 'ช่างเอก',
     }
     const ok = deps({
@@ -1185,6 +1189,9 @@ describe('BUG-005: a cancelled row reopened from the daily log drops its complet
     expect(payload.Status).toBe('IN_PROGRESS')
     for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
       expect(payload[key]).toEqual(cleared)
+    }
+    for (const key of ['GrossDurationText', 'OffShiftDurationText', 'SundayDurationText', 'LostDurationText']) {
+      expect(payload[key]).toBe('')
     }
   })
 })

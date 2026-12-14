@@ -2295,9 +2295,13 @@ describe('BUG-005: reopening a cancelled row clears its completion output', () =
         WorkingHoursDecimal: 36,
         Duration: 36,
         GrossDurationHours: 40,
+        GrossDurationText: '5 วัน',
         OffShiftDurationHours: 2,
+        OffShiftDurationText: '2 ชม.',
         SundayDurationHours: 0,
+        SundayDurationText: '0 ชม.',
         LostDurationHours: 2,
+        LostDurationText: '2 ชม.',
         CompletedBy: 'ช่างเอ',
       },
       ['ช่างเอ'],
@@ -2307,6 +2311,9 @@ describe('BUG-005: reopening a cancelled row clears its completion output', () =
     expect(p.Status).toBe('IN_PROGRESS')
     for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
       expect(p[key]).toEqual(cleared)
+    }
+    for (const key of ['GrossDurationText', 'OffShiftDurationText', 'SundayDurationText', 'LostDurationText']) {
+      expect(p[key]).toBe('')
     }
   })
 

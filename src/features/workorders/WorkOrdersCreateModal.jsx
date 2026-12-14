@@ -121,9 +121,11 @@ export function WorkOrdersCreateModal({
   }
 
   const handleFormSubmit = (e) => {
-    // BUG-020: while the KI confirm box is open, a second form submit must not
-    // be treated as the confirmation. Only the box's own buttons decide.
-    if (pendingSubmitConfirm) {
+    // BUG-020: while the KI confirm box is actually open, a second form submit
+    // must not be treated as the confirmation. Only the box's own buttons decide.
+    // If the live KI index resolves the alert, the box unmounts: clear the stale
+    // flag and let the submit through instead of blocking forever.
+    if (pendingSubmitConfirm && kiIntegrity.hasAlert) {
       e?.preventDefault?.()
       return
     }
@@ -447,7 +449,7 @@ export function WorkOrdersCreateModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingStart || pendingSubmitConfirm}
+                  disabled={submittingStart || (pendingSubmitConfirm && kiIntegrity.hasAlert)}
                   className="btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/20"
                 >
                   <Send size={14} />
