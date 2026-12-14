@@ -853,6 +853,8 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
         const parsedLastPm = parseValidDate(payload.doc_date) || new Date()
         const lastPmDate = format(parsedLastPm, 'yyyy-MM-dd')
+        // Snapshot values for the no-plan auto-create and the audit log; the
+        // matching-plan retry recomputes its own from the CAS base.
         const cycleDays = matchingPlan ? resolvePMCycleDays(matchingPlan, 90) : 90
         const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
         const techName = payload.mechanic || (matchingPlan ? matchingPlan.Assigned_Tech : '') || ''
@@ -872,19 +874,23 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             shouldOverrideLastPMWithCenterCheck(currentLastDate, lastPmDate) ||
             (currentLastDate === lastPmDate && !livePlan.Next_PM_Date)
           if (shouldAdvance) {
-            const cleanRemark = String(livePlan.Remark || '')
-              .split('\n')
-              .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
-              .join('\n')
-              .trim()
-            const updatedRemark = [
-              cleanRemark,
-              `เช็คศูนย์ล่าสุด: ${payload.doc_no} (${payload.status || 'PASS'}) เมื่อ ${lastPmDate}`,
-            ].filter(Boolean).join('\n')
-
             let currentPlan = livePlan
             let saved = false
             for (let attempt = 0; attempt < 2 && !saved; attempt += 1) {
+              // Rebuild the fields this write owns from the plan it is about to
+              // CAS, so a retry keeps a concurrent frequency/remark/tech edit.
+              const cycleDays = resolvePMCycleDays(currentPlan, 90)
+              const nextPmDate = format(addDays(parsedLastPm, cycleDays), 'yyyy-MM-dd')
+              const techName = payload.mechanic || currentPlan.Assigned_Tech || ''
+              const cleanRemark = String(currentPlan.Remark || '')
+                .split('\n')
+                .filter((line) => !line.trim().startsWith('เช็คศูนย์ล่าสุด:'))
+                .join('\n')
+                .trim()
+              const updatedRemark = [
+                cleanRemark,
+                `เช็คศูนย์ล่าสุด: ${payload.doc_no} (${payload.status || 'PASS'}) เมื่อ ${lastPmDate}`,
+              ].filter(Boolean).join('\n')
               const planUpdate = {
                 Last_PM_Date: lastPmDate,
                 Next_PM_Date: nextPmDate,

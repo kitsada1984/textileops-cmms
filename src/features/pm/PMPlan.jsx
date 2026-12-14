@@ -64,6 +64,7 @@ import {
   withPmEffectiveStatus,
   matchesPmStatusFilter,
   stripSyntheticPMFields,
+  isMissingPmTableError,
 } from './pmHelpers.jsx'
 import { PMTabNav } from './pmTabNav.jsx'
 import PMPlanActionButtons from './PMPlanActionButtons.jsx'
@@ -402,11 +403,17 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     while (true) {
       try {
         if (options.expectedUpdatedAt) {
-          await PMPlanAPI.updateCas(id, nextPayload, {
-            expectedUpdatedAt: options.expectedUpdatedAt,
-            conflictCode: 'PM_PLAN_CONFLICT',
-            conflictMessage: 'แผน PM ถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาโหลดใหม่',
-          })
+          try {
+            await PMPlanAPI.updateCas(id, nextPayload, {
+              expectedUpdatedAt: options.expectedUpdatedAt,
+              conflictCode: 'PM_PLAN_CONFLICT',
+              conflictMessage: 'แผน PM ถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาโหลดใหม่',
+            })
+          } catch (casErr) {
+            // Local-only deployments have no pmplans table; keep the mirror path.
+            if (!isMissingPmTableError(casErr)) throw casErr
+            await PMPlanAPI.update(id, nextPayload)
+          }
         } else {
           await PMPlanAPI.update(id, nextPayload)
         }
@@ -651,15 +658,23 @@ export default function PMPlan({ defaultTab = 'plan' }) {
               `เช็คศูนย์ล่าสุด: ${latestCC.doc_no} (${latestCC.status}) เมื่อ ${latestCC.doc_date}`,
             ].filter(Boolean).join('\n')
 
-            await updatePMWithLocationFallback(planId, {
-              Last_PM_Date: latestCC.doc_date,
-              Next_PM_Date: computedNextDate,
-              Assigned_Tech: latestCC.mechanic || livePlan.Assigned_Tech || 'ช.หนึ่ง',
-              Remark: appendPMImageMeta(updatedRemark, getPMImageUrl(livePlan)),
-              Status: 'COMPLETED',
-              Location: latestCC.location || livePlan.Location || '',
-              updated_at: new Date().toISOString(),
-            })
+            try {
+              await updatePMWithLocationFallback(planId, {
+                Last_PM_Date: latestCC.doc_date,
+                Next_PM_Date: computedNextDate,
+                Assigned_Tech: latestCC.mechanic || livePlan.Assigned_Tech || 'ช.หนึ่ง',
+                Remark: appendPMImageMeta(updatedRemark, getPMImageUrl(livePlan)),
+                Status: 'COMPLETED',
+                Location: latestCC.location || livePlan.Location || '',
+                updated_at: new Date().toISOString(),
+              }, livePlan.updated_at ? { expectedUpdatedAt: livePlan.updated_at } : {})
+            } catch (planSyncErr) {
+              if (planSyncErr?.code === 'PM_PLAN_CONFLICT') {
+                console.warn('[PMPlan] center-check backfill skipped a concurrently edited plan:', planId)
+                continue
+              }
+              throw planSyncErr
+            }
 
             // Log to AuditLog
             try {
@@ -1135,6 +1150,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     try {
       await save(toSave, options)
     } catch (error) {
+      if (options.expectedUpdatedAt && isMissingPmTableError(error)) {
+        // Local-only deployment: no pmplans table to CAS, keep the mirror write.
+        return await save(toSave)
+      }
       if (getMissingPMColumn(error) === 'Location') {
         toSave = omitKeys(toSave, ['Location'])
         return await saveWithImageFallback(toSave, options)

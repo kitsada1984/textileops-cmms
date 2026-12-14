@@ -86,6 +86,18 @@ export function selectPMGroupsForSync(pmBySerial = new Map(), cylinders = []) {
     .map(([, group]) => group)
 }
 
+/**
+ * True only when the provider says the table itself is absent (not a column or
+ * a transient error), so a local-mirror fallback is legitimate.
+ */
+export function isMissingPmTableError(err) {
+  if (!err) return false
+  if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
+  return /no such table|could not find the table|relation .* does not exist|failed to parse url/i.test(
+    String(err.message || err)
+  )
+}
+
 export function getPMLogSnapshot(row = {}) {
   const snapshot = { ...row, Remark: stripImageUrlMeta(row.Remark) }
   Object.keys(snapshot).forEach((key) => {

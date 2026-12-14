@@ -74,6 +74,7 @@ import {
   scheduleSyncQueue,
   saveScheduleItems,
   createScheduleReadFailedError,
+  isMissingScheduleTableError,
   mergeExplicitScheduleSave,
 } from './monthlyScheduleSync'
 import {
@@ -352,10 +353,7 @@ async function loadWorkOrdersForScheduleSync() {
   try {
     wos = await WorkOrderAPI.list()
   } catch (err) {
-    const missingTable = err?.status === 404 ||
-      err?.code === '42P01' || err?.code === 'PGRST205' ||
-      /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(String(err?.message || err))
-    if (!missingTable) throw createScheduleReadFailedError()
+    if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
   }
   if (!Array.isArray(wos) || wos.length === 0) {
     try {

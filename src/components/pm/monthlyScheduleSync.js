@@ -162,10 +162,14 @@ export async function loadSyncMachines(machines, loadFallback) {
   return effectiveMachines
 }
 
-function isMissingTableReadError(err) {
+/**
+ * True only when the provider says the table itself is absent (not a column or
+ * a transient error), so a local-mirror fallback is legitimate.
+ */
+export function isMissingScheduleTableError(err) {
   if (!err) return false
   if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
-  return /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(
+  return /no such table|could not find the table|relation .* does not exist|failed to parse url/i.test(
     String(err.message || err)
   )
 }
@@ -179,7 +183,7 @@ export async function loadSyncWorkOrders(workOrder) {
     // Only a genuinely absent table may fall back to the local mirror. A
     // transient read failure must abort the sync: computing the month from the
     // stale cache would persist an older progress state as success.
-    if (!isMissingTableReadError(err)) throw createScheduleReadFailedError()
+    if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
     allWos = []
   }
   if (!Array.isArray(allWos) || allWos.length === 0) {
@@ -321,8 +325,13 @@ export async function loadRemainingWorkOrders(deletedWorkOrder) {
   // 3b. Fetch all WorkOrders excluding the deleted one
   let allWos = []
   try {
-    allWos = await WorkOrderAPI.list().catch(() => [])
-  } catch {}
+    allWos = await WorkOrderAPI.list()
+  } catch (err) {
+    // A transient read must abort: the stale mirror could resurrect the deleted
+    // work order (or an older status) into the monthly plan.
+    if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
+    allWos = []
+  }
   if (!Array.isArray(allWos) || allWos.length === 0) {
     try {
       const raw = typeof localStorage !== 'undefined' ? (localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')) : null

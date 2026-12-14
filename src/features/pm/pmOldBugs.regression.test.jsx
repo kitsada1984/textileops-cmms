@@ -151,6 +151,30 @@ describe('PMPlan, CenterCheck & NeedleCondition OLD bugs (#8, #21, #22)', () => 
     expect(secondCallPayload.ImageUrl).toBeUndefined()
   })
 
+  it('bulk sync CASes each existing plan and skips a concurrently edited row', async () => {
+    mockState.pmPlans[0].updated_at = 'V1'
+    PMPlanAPI.updateCas = vi.fn().mockRejectedValueOnce(
+      Object.assign(new Error('แผน PM ถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'PM_PLAN_CONFLICT' })
+    )
+
+    render(<PMPlan defaultTab="plan" />)
+    fireEvent.click(await screen.findByRole('button', { name: /อัพเดตแผน PM/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันอัพเดต \+ เพิ่ม Log PM/ }))
+
+    await waitFor(() => {
+      expect(PMPlanAPI.updateCas).toHaveBeenCalledWith(
+        'pm-1',
+        expect.any(Object),
+        expect.objectContaining({ expectedUpdatedAt: 'V1' })
+      )
+    })
+    expect(mockToast.success).toHaveBeenCalledWith(
+      'อัพเดตแผน PM สำเร็จ',
+      expect.stringContaining('ข้ามรายการที่ถูกแก้ไขพร้อมกัน 1')
+    )
+    delete mockState.pmPlans[0].updated_at
+  })
+
   it('#21: CenterCheck clamps NaN days_since_last to 0 when initialPreset.prev_doc_date is invalid', async () => {
     render(
       <CenterCheck
