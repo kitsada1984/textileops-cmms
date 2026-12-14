@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import PMPlan from './PMPlan'
+import { PMPlanAPI } from '../../api/entities'
 
 // Characterization tests (plan Task 3): lock the plan tab behavior before
 // splitting the main component. Cylinders are seeded via localStorage
@@ -56,12 +57,14 @@ vi.mock('../../hooks/usePagePerms', () => ({
   default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
 }))
 
+const { savePlanMock } = vi.hoisted(() => ({ savePlanMock: vi.fn() }))
+
 vi.mock('../../hooks/useEntity', () => ({
   default: (api) => ({
     data: api && api.__kind === 'pmplan' ? seedPlans : [],
     loading: false,
     load: vi.fn(),
-    save: vi.fn(),
+    save: savePlanMock,
     remove: vi.fn(),
   }),
 }))
@@ -73,6 +76,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
     PMPlanAPI: {
       ...(orig.PMPlanAPI || {}),
       __kind: 'pmplan',
+      get: vi.fn(),
     },
   }
 })
@@ -106,6 +110,7 @@ vi.mock('../../components/pm/PMMonthlyScheduleView', () => ({
 describe('PMPlan characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    savePlanMock.mockResolvedValue({})
     window.print = vi.fn()
     localStorage.setItem('textileops_tbl_cylinders', JSON.stringify(seedCylinders))
     localStorage.setItem('gemma_pm_plan_filter_open', 'true')
@@ -185,6 +190,22 @@ describe('PMPlan characterization', () => {
     fireEvent.click(screen.getAllByTitle('ดูเอกสาร PDF และพิมพ์')[0])
 
     expect(await screen.findAllByText(/พิมพ์เอกสาร \/ บันทึก PDF/)).not.toHaveLength(0)
+  })
+
+  it('quick cycle CASes the save on the live plan version', async () => {
+    PMPlanAPI.get.mockResolvedValueOnce({ ...seedPlans[0], updated_at: 'V1' })
+
+    render(<PMPlan />)
+
+    const select = await screen.findByTitle('คลิกเพื่อเลือกปรับรอบ PM ทันที')
+    fireEvent.change(select, { target: { value: '60' } })
+
+    await waitFor(() => {
+      expect(savePlanMock).toHaveBeenCalledWith(
+        expect.objectContaining({ Frequency_Value: 60 }),
+        { expectedUpdatedAt: 'V1' }
+      )
+    })
   })
 
   it('opens the image preview modal from the plan thumbnail', async () => {

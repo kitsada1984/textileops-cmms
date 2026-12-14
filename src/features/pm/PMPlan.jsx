@@ -396,12 +396,20 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }))
   }
 
-  const updatePMWithLocationFallback = async (id, payload) => {
+  const updatePMWithLocationFallback = async (id, payload, options = {}) => {
     let nextPayload = { ...payload }
     const removedCols = []
     while (true) {
       try {
-        await PMPlanAPI.update(id, nextPayload)
+        if (options.expectedUpdatedAt) {
+          await PMPlanAPI.updateCas(id, nextPayload, {
+            expectedUpdatedAt: options.expectedUpdatedAt,
+            conflictCode: 'PM_PLAN_CONFLICT',
+            conflictMessage: 'แผน PM ถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาโหลดใหม่',
+          })
+        } else {
+          await PMPlanAPI.update(id, nextPayload)
+        }
         return
       } catch (error) {
         const missingCol = getMissingPMColumn(error)
@@ -440,6 +448,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       let inserted = 0
       let checked = 0
       let removedDuplicates = 0
+      let skipped = 0
 
       for (const { keeper, duplicates } of selectPMGroupsForSync(pmBySerialLocal, syncCylinderSource)) {
         if (!canDelete) break
@@ -497,7 +506,20 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             String(stripImageUrlMeta(existing.Remark) || '') !== effectiveRemarkText
 
           if (changed && canEdit) {
-            await updatePMWithLocationFallback(existing.id || existing._id, nextPayload)
+            try {
+              await updatePMWithLocationFallback(existing.id || existing._id, nextPayload, {
+                expectedUpdatedAt: existing.updated_at,
+              })
+            } catch (syncErr) {
+              if (syncErr?.code === 'PM_PLAN_CONFLICT') {
+                // Another device changed this plan after the list snapshot;
+                // skip it and let the operator rerun the backfill.
+                skipped += 1
+                console.warn('[PMPlan] bulk sync skipped a concurrently edited plan:', serialOld)
+                continue
+              }
+              throw syncErr
+            }
             await createPMLog({
               actionType: 'UPDATE_PLAN',
               serialOld,
@@ -547,9 +569,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       setSyncModal(false)
       toast.success(
         'อัพเดตแผน PM สำเร็จ',
-        `เพิ่ม ${inserted}, อัพเดต ${updated}, ตรวจแล้ว ${checked}, ลบซ้ำ ${removedDuplicates}`
+        `เพิ่ม ${inserted}, อัปเดต ${updated}, ตรวจแล้ว ${checked}, ลบซ้ำ ${removedDuplicates}` +
+        (skipped > 0 ? `, ข้ามรายการที่ถูกแก้ไขพร้อมกัน ${skipped}` : '')
       )
-      return { updated, inserted, checked, removedDuplicates }
+      return { updated, inserted, checked, removedDuplicates, skipped }
     } catch (e) {
       toast.error('อัพเดตแผน PM ไม่สำเร็จ', e.message)
       throw e
@@ -1030,21 +1053,40 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       // replayed payload cannot roll Last/Next PM dates or Status back to the
       // stale table snapshot.
       const livePlan = await fetchLivePMPlan(row.id || row._id)
-      const baseRow = livePlan || row
-      const baseDate = parseValidDate(baseRow.Last_PM_Date) || startOfDay(new Date())
-      const newNextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
-
+      const buildCycle = (base) => {
+        const baseDate = parseValidDate(base.Last_PM_Date) || startOfDay(new Date())
+        const nextDate = format(addDays(baseDate, newDays), 'yyyy-MM-dd')
+        return {
+          nextDate,
+          payload: stripSyntheticPMFields({
+            ...base,
+            Frequency_Type: 'CALENDAR',
+            Frequency_Value: newDays,
+            PM_Type: 'RUNTIME',
+            Next_PM_Date: nextDate,
+            Remark: appendPMImageMeta(base.Remark, getPMImageUrl(base)),
+          }),
+          version: base.updated_at,
+        }
+      }
+      let cycle = buildCycle(livePlan || row)
       const oldRow = row
-      const payload = stripSyntheticPMFields({
-        ...baseRow,
-        Frequency_Type: 'CALENDAR',
-        Frequency_Value: newDays,
-        PM_Type: 'RUNTIME',
-        Next_PM_Date: newNextDate,
-        Remark: appendPMImageMeta(baseRow.Remark, getPMImageUrl(baseRow)),
-      })
-
-      await saveWithImageFallback(payload)
+      const retryCycle = async () => {
+        // One fresh-read retry: the frequency edit only owns the cycle fields,
+        // so re-applying it to the live row keeps a concurrent completion.
+        const fresh = await fetchLivePMPlan(row.id || row._id)
+        if (!fresh) return false
+        cycle = buildCycle(fresh)
+        await saveWithImageFallback(cycle.payload, cycle.version ? { expectedUpdatedAt: cycle.version } : {})
+        return true
+      }
+      try {
+        await saveWithImageFallback(cycle.payload, cycle.version ? { expectedUpdatedAt: cycle.version } : {})
+      } catch (cycleErr) {
+        if (cycleErr?.code !== 'RECORD_CONFLICT' || !(await retryCycle())) throw cycleErr
+      }
+      const newNextDate = cycle.nextDate
+      const payload = cycle.payload
       await createPMLog({
         actionType: 'EDIT_PLAN',
         serialOld: payload.Machine_KI,
@@ -1088,21 +1130,21 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     }
   }
 
-  const saveWithImageFallback = async (payload) => {
+  const saveWithImageFallback = async (payload, options = {}) => {
     let toSave = payload
     try {
-      await save(toSave)
+      await save(toSave, options)
     } catch (error) {
       if (getMissingPMColumn(error) === 'Location') {
         toSave = omitKeys(toSave, ['Location'])
-        return await saveWithImageFallback(toSave)
+        return await saveWithImageFallback(toSave, options)
       }
       if (getMissingPMColumn(error) === 'ImageUrl') {
         toSave = {
           ...omitKeys(toSave, ['ImageUrl']),
           Remark: appendPMImageMeta(toSave.Remark, toSave.ImageUrl),
         }
-        return await saveWithImageFallback(toSave)
+        return await saveWithImageFallback(toSave, options)
       }
       throw error
     }
@@ -1131,12 +1173,14 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       const sourceLocation = String(cyl?.Location || form.Location || '').trim()
       const oldRow = data.find((row) => (row.id || row._id) === (form.id || form._id)) || null
       const cleanForm = stripSyntheticPMFields(form)
+      let liveVersion
 
       if (isEdit) {
         // Re-read live dates/status so a save from a long-open modal cannot
         // move a concurrently updated plan backwards.
         const livePlan = await fetchLivePMPlan(form.id || form._id)
         if (livePlan) {
+          liveVersion = livePlan.updated_at
           const initial = editInitialRef.current || {}
           const lastDateDirty = String(form.Last_PM_Date || '') !== String(initial.Last_PM_Date || '')
           const nextDateDirty = String(form.Next_PM_Date || '') !== String(initial.Next_PM_Date || '')
@@ -1170,7 +1214,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
         Frequency_Value: cycleDays,
         Remark: appendPMImageMeta(cleanForm.Remark, cleanForm.ImageUrl),
       })
-      await saveWithImageFallback(payload)
+      await saveWithImageFallback(payload, liveVersion ? { expectedUpdatedAt: liveVersion } : {})
       await createPMLog({
         actionType: 'EDIT_PLAN',
         serialOld: payload.Machine_KI,

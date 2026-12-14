@@ -882,23 +882,48 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
               `เช็คศูนย์ล่าสุด: ${payload.doc_no} (${payload.status || 'PASS'}) เมื่อ ${lastPmDate}`,
             ].filter(Boolean).join('\n')
 
-            const planUpdate = {
-              Last_PM_Date: lastPmDate,
-              Next_PM_Date: nextPmDate,
-              Assigned_Tech: techName,
-              Status: 'COMPLETED',
-              Type: machineType,
-              Remark: updatedRemark,
-              Location: payload.location || livePlan.Location || '',
-              updated_at: new Date().toISOString(),
-            }
-            try {
-              await PMPlanAPI.update(planId, planUpdate)
-            } catch (pmUpdateErr) {
-              if (/Location/i.test(String(pmUpdateErr?.message || ''))) {
-                const { Location: _ignored, ...withoutLocation } = planUpdate
-                await PMPlanAPI.update(planId, withoutLocation)
-              } else {
+            let currentPlan = livePlan
+            let saved = false
+            for (let attempt = 0; attempt < 2 && !saved; attempt += 1) {
+              const planUpdate = {
+                Last_PM_Date: lastPmDate,
+                Next_PM_Date: nextPmDate,
+                Assigned_Tech: techName,
+                Status: 'COMPLETED',
+                Type: machineType,
+                Remark: updatedRemark,
+                Location: payload.location || currentPlan.Location || '',
+                updated_at: new Date().toISOString(),
+              }
+              try {
+                if (currentPlan.updated_at) {
+                  await PMPlanAPI.updateCas(planId, planUpdate, {
+                    expectedUpdatedAt: currentPlan.updated_at,
+                    conflictCode: 'PM_PLAN_CONFLICT',
+                    conflictMessage: 'แผน PM ถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาโหลดใหม่',
+                  })
+                } else {
+                  await PMPlanAPI.update(planId, planUpdate)
+                }
+                saved = true
+              } catch (pmUpdateErr) {
+                if (pmUpdateErr?.code === 'PM_PLAN_CONFLICT' && attempt === 0) {
+                  const fresh = await PMPlanAPI.get(planId).catch(() => null)
+                  if (!fresh) throw pmUpdateErr
+                  const freshLast = String(fresh.Last_PM_Date || '').slice(0, 10)
+                  const stillNeeded =
+                    shouldOverrideLastPMWithCenterCheck(freshLast, lastPmDate) ||
+                    (freshLast === lastPmDate && !fresh.Next_PM_Date)
+                  if (!stillNeeded) { saved = true; break }
+                  currentPlan = fresh
+                  continue
+                }
+                if (/Location/i.test(String(pmUpdateErr?.message || ''))) {
+                  const { Location: _ignored, ...withoutLocation } = planUpdate
+                  await PMPlanAPI.update(planId, withoutLocation)
+                  saved = true
+                  break
+                }
                 throw pmUpdateErr
               }
             }
