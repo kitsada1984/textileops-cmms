@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Purchasing from './Purchasing'
 import {
   appendPOMetaToNote,
+  getPOAppliedItems,
   allocatePOAppliedQtyByKey,
   isSamePOPartIdentity,
   resolvePOAppliedKeyReconciliation,
@@ -143,8 +144,7 @@ describe('PO partial receive re-key on warehouse change', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
     const payload = mockState.save.mock.calls[0][0]
     expect(payload).toEqual(expect.objectContaining({ Status: 'ORDERED' }))
-    expect(payload.Note).toContain('"SP-001::GMK3":4')
-    expect(payload.Note).not.toContain('"SP-001::Store"')
+    expect(getPOAppliedItems({ Note: payload.Note })).toEqual({ 'SP-001::GMK3': 4 })
     expect(mockToast.success).toHaveBeenCalled()
   })
 

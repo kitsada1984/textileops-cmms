@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Purchasing from './Purchasing'
 import { SparePartAPI } from '../../api/entities'
-import { appendPOMetaToNote } from './purchaseOrderUtils.jsx'
+import { appendPOMetaToNote, getPOAppliedItems } from './purchaseOrderUtils.jsx'
 
 // Regression (B12): two PO lines with the same Part_Code + Location_Store share
 // one applied-quantity key. The quick-receive table must keep one checkbox per
@@ -156,7 +156,7 @@ describe('PO duplicate line quick receive', () => {
       expect(mockState.save).toHaveBeenCalledWith(
         expect.objectContaining({ Status: 'ORDERED' })
       )
-      expect(savedNoteFromLastSave()).toContain('"SP-001::Store":5')
+      expect(getPOAppliedItems({ Note: savedNoteFromLastSave() })).toEqual({ 'SP-001::Store': 5 })
     })
     expect(mockToast.success).toHaveBeenCalledWith(
       'รับสินค้าเข้าสต็อกบางส่วนแล้ว',
@@ -188,7 +188,7 @@ describe('PO duplicate line quick receive', () => {
       expect(mockState.save).toHaveBeenCalledWith(
         expect.objectContaining({ Status: 'RECEIVED' })
       )
-      expect(savedNoteFromLastSave()).toContain('"SP-001::Store":10')
+      expect(getPOAppliedItems({ Note: savedNoteFromLastSave() })).toEqual({ 'SP-001::Store': 10 })
     })
   })
 })

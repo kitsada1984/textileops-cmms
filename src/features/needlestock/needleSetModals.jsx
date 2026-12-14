@@ -711,13 +711,17 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       }
 
       const targetSetId = currentSet.id || currentSet.setId
-      await NeedleSetAPI.updateStockCas({
+      const liveUpdatedAt = latestSet.updated_at || latestSet.Updated_At || undefined
+      const savedSet = await NeedleSetAPI.updateStockCas({
         id: targetSetId,
         expectedQty: liveQty,
         // Grade/condition-only edits keep whatever quantity the stock ledger
         // holds right now; only an edited quantity is guarded (and rewritten).
         nextQty: quantityEdited ? resolvedQty : null,
         fields: updatedSet,
+        // ...but the metadata still needs a version guard, or a concurrent
+        // grade/remark edit is silently overwritten with this modal's snapshot.
+        expectedUpdatedAt: quantityEdited ? undefined : liveUpdatedAt,
       })
       try {
         await NeedleHistoryAPI.create(newLog)
@@ -730,6 +734,8 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
           expectedQty: resolvedQty,
           nextQty: quantityEdited ? liveQty : null,
           fields: latestSet,
+          // Undo the metadata only if nobody else edited it after this save.
+          expectedUpdatedAt: quantityEdited ? undefined : (savedSet?.updated_at || undefined),
         }).catch(() => {})
         throw histErr
       }

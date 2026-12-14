@@ -1,5 +1,7 @@
 // Device-adaptive page container moved verbatim from AppInner.
 // Routes render via children to avoid a PageRoutes import cycle.
+import { DataLoadErrorBanner } from './components/common/DataLoadErrorBanner'
+
 export function AppContent({ device, simulatorMode, children }) {
   return (
     <>
@@ -12,6 +14,7 @@ export function AppContent({ device, simulatorMode, children }) {
               }}
             >
               <div className="flex-1 p-3 sm:p-4 space-y-4 mobile-content-area overflow-x-hidden">
+                <DataLoadErrorBanner />
                 {children}
               </div>
             </div>
@@ -25,12 +28,14 @@ export function AppContent({ device, simulatorMode, children }) {
               }}
             >
               <div className="flex-1 p-3 sm:p-4 space-y-4 tablet-content-area overflow-x-hidden">
+                <DataLoadErrorBanner />
                 {children}
               </div>
             </div>
           </div>
         ) : (
           <main className="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-24 lg:pb-6 overflow-x-hidden">
+            <DataLoadErrorBanner />
             {children}
           </main>
         )}

@@ -181,7 +181,15 @@ export async function createRepairRequest(rawPayload, options = {}) {
     })
   }
 
-  return { ok: true, data: normalized, effectivePayload }
+  // The D1 insert path silently renumbers a duplicate `request_no` (the B7
+  // contract). Report it so the UI can tell the user their number changed.
+  const requestedRequestNo = String(rawPayload.request_no || '').trim()
+  const savedRequestNo = String(insertedData?.request_no || normalized.request_no || '').trim()
+  const requestNoReplaced = Boolean(
+    requestedRequestNo && savedRequestNo && requestedRequestNo !== savedRequestNo
+  )
+
+  return { ok: true, data: normalized, effectivePayload, requestNoReplaced, requestedRequestNo }
 }
 
 async function readLiveRepairHistoryRow(idField, id) {

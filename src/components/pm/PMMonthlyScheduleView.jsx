@@ -702,6 +702,9 @@ export default function PMMonthlyScheduleView({
   // Storage state
   const [allSchedules, setAllSchedules] = useState({})
   const [loadingSchedule, setLoadingSchedule] = useState(false)
+  // The annual summary must not present unread months as a real zero.
+  const [annualPrefetchFailed, setAnnualPrefetchFailed] = useState(false)
+  const [annualPrefetchRetry, setAnnualPrefetchRetry] = useState(0)
   const [savingSchedule, setSavingSchedule] = useState(false)
 
 
@@ -863,7 +866,12 @@ export default function PMMonthlyScheduleView({
     ;(async () => {
       try {
         const list = await AppConfigAPI.list()
-        if (cancelled || !Array.isArray(list)) return
+        if (cancelled) return
+        if (!Array.isArray(list)) {
+          setAnnualPrefetchFailed(true)
+          return
+        }
+        setAnnualPrefetchFailed(false)
         const prefix = `pm_monthly_schedule_${selectedYear}-`
         const incoming = {}
         for (const row of list) {
@@ -885,11 +893,13 @@ export default function PMMonthlyScheduleView({
           return next
         })
       } catch {
-        // Read failure: keep the months already known, no user-facing error.
+        // Keep the months already known, but say that the missing ones are
+        // unknown rather than zero.
+        if (!cancelled) setAnnualPrefetchFailed(true)
       }
     })()
     return () => { cancelled = true }
-  }, [viewMode, selectedYear])
+  }, [viewMode, selectedYear, annualPrefetchRetry])
 
   // Raw and resolved current items for the selected month
   const rawCurrentItems = useMemo(() => {
@@ -1972,7 +1982,7 @@ export default function PMMonthlyScheduleView({
 
       {/* ── VIEW 2: ANNUAL 12-MONTH SUMMARY (แดชบอร์ดสรุปภาพรวมทั้งปี) ─ */}
       {viewMode === 'annual' && (
-          <MonthlyAnnualView annualSummary={annualSummary} selectedYear={selectedYear} setSelectedYear={setSelectedYear} setSelectedMonth={setSelectedMonth} setViewMode={setViewMode} currentMonth={currentMonth} currentYear={currentYear} />
+          <MonthlyAnnualView annualSummary={annualSummary} selectedYear={selectedYear} setSelectedYear={setSelectedYear} setSelectedMonth={setSelectedMonth} setViewMode={setViewMode} currentMonth={currentMonth} currentYear={currentYear} prefetchFailed={annualPrefetchFailed} onRetryPrefetch={() => setAnnualPrefetchRetry((n) => n + 1)} />
       )}
 
       <MonthlyUpdateModal updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} selectedItem={selectedItem} actualForm={actualForm} setActualForm={setActualForm} handleSaveActual={handleSaveActual} daysPerMachine={daysPerMachine} isAdmin={isAdmin} onResetAutoDate={handleResetAutoDate} />

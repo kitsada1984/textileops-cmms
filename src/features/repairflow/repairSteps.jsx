@@ -36,6 +36,7 @@ import { WORK_ORDER_STATUS_OPTIONS } from '../workorders/workOrderNormalize.js'
 import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff } from '../workorders/workOrderPermissions.js'
 import { closeActiveInterruptionsAt, getJobInterruptions } from '../workorders/workOrderInterruptions.js'
 import { useAuth } from '../../contexts/AuthContext'
+import { useToast } from '../../components/ui/Toast'
 import { buildTechnicianAvailabilityMap } from '../workorders/workOrderTechAvailability.js'
 import { buildKiHistoryIndex, evaluateKiIntegrity, resolveKiAutofillUpdate } from '../workorders/kiHistoryLookup.js'
 import {
@@ -274,6 +275,7 @@ export function StepHeader({ activeStep, title, subtitle }) {
 
 /* ── Step 1: Report (แจ้งซ่อม) ────────────────────────────────────────────── */
 export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
+  const toast = useToast()
   const [design, setDesign] = useState(cylinder?.Design || '')
   const [ki, setKi] = useState(cylinder?.KI !== undefined && cylinder?.KI !== null ? String(cylinder.KI) : '')
   const [rollNo, setRollNo] = useState('')
@@ -464,7 +466,13 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
               Location: cylinder?.Location || machine?.Location,
             }
           : cylinder
-      const { data } = await createRepairRequest(insertPayload, { cylinder: effectiveCylinder })
+      const { data, requestNoReplaced, requestedRequestNo } = await createRepairRequest(insertPayload, { cylinder: effectiveCylinder })
+      if (requestNoReplaced) {
+        toast.info(
+          'ระบบเปลี่ยนเลขที่ใบแจ้งซ่อม',
+          `เลขที่ ${requestedRequestNo} ถูกใช้แล้ว จึงออกเลขใหม่ ${data?.request_no || ''} ให้อัตโนมัติ`
+        )
+      }
 
       onSubmitted(data)
     } catch (e) {

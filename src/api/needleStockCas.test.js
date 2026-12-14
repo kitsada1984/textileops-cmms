@@ -185,6 +185,40 @@ describe('NeedleSetAPI.updateStockCas', () => {
     expect(mocks.updateCalls[0].payload).not.toHaveProperty('Quantity')
   })
 
+  it('guards a grade-only save with the row version it read', async () => {
+    mocks.tableRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5, updated_at: 'V1' }]
+
+    const updated = await NeedleSetAPI.updateStockCas({
+      id: 'NS-1',
+      nextQty: null,
+      fields: { id: 'NS-1', grade: 'เกรด A' },
+      expectedUpdatedAt: 'V1',
+    })
+
+    expect(mocks.updateCalls[0].filters).toEqual([
+      { column: 'id', value: 'NS-1' },
+      { column: 'updated_at', value: 'V1' },
+    ])
+    expect(updated.updated_at).toBe(mocks.updateCalls[0].payload.updated_at)
+    expect(updated.updated_at).not.toBe('V1')
+  })
+
+  it('rejects a grade-only save whose row version moved concurrently', async () => {
+    mocks.tableRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5, updated_at: 'V2' }]
+    mocks.probeRow = { id: 'NS-1' }
+
+    const err = await NeedleSetAPI.updateStockCas({
+      id: 'NS-1',
+      nextQty: null,
+      fields: { id: 'NS-1', grade: 'เกรด A' },
+      expectedUpdatedAt: 'V1',
+    }).catch((e) => e)
+
+    expect(err.code).toBe('NEEDLE_STOCK_CONFLICT')
+    expect(err.message).toContain('ข้อมูลชุดเข็มถูกแก้ไข')
+    expect(mocks.tableRows[0].Grade ?? mocks.tableRows[0].grade).toBeUndefined()
+  })
+
   it('does not write a stale Status on a grade-only save and reports the live status', async () => {
     mocks.matchedRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 200, Status: 'พร้อมใช้งาน' }]
 

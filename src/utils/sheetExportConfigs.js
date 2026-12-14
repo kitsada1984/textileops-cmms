@@ -20,6 +20,7 @@ const REPAIR_STATUS_EXPORT_LABELS = {
 const col = (key, label) => ({ key, label })
 
 const HIDDEN_META_PREFIXES = [
+  'PO_META:',
   'ImageUrl:',
   'CoverImageUrl:',
   'AppImageUrl:',

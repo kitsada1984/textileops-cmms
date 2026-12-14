@@ -1715,7 +1715,7 @@ export const NeedleSetAPI = {
   // Compare-and-set stock write: the update only lands when the row still holds
   // the quantity the caller read, so two devices issuing stock concurrently can
   // never both win (the loser must re-read instead of overwriting).
-  updateStockCas: async ({ id, expectedQty, nextQty, fields = {} } = {}) => {
+  updateStockCas: async ({ id, expectedQty, nextQty, fields = {}, expectedUpdatedAt } = {}) => {
     // `nextQty == null` means "leave the live Quantity alone" (a grade/condition
     // edit): guarding Quantity there would reject a legitimate edit just
     // because a colleague issued needles meanwhile.
@@ -1738,13 +1738,22 @@ export const NeedleSetAPI = {
     }
     const touchedRow = (res) => (Array.isArray(res?.data) ? res.data.length > 0 : Boolean(res?.data))
     const conflictError = () => {
-      const err = new Error('สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบยอดล่าสุดแล้วทำรายการใหม่')
+      const err = new Error(
+        preserveStock
+          ? 'ข้อมูลชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบข้อมูลล่าสุดแล้วทำรายการใหม่'
+          : 'สต็อกชุดเข็มถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก กรุณาตรวจสอบยอดล่าสุดแล้วทำรายการใหม่'
+      )
       err.code = 'NEEDLE_STOCK_CONFLICT'
       return err
     }
+    // A grade/condition-only save does not touch Quantity, but it still rewrites
+    // the metadata: guard on the row version the caller read so a concurrent
+    // grade/remark edit is not silently reverted.
+    const versionFilter = preserveStock && expectedUpdatedAt ? String(expectedUpdatedAt) : ''
     let updatedRow = null
     const runGuarded = async (column) => {
-      const base = db.from('needle_sets').update(payload).eq(column, targetId)
+      let base = db.from('needle_sets').update(payload).eq(column, targetId)
+      if (versionFilter) base = base.eq('updated_at', versionFilter)
       const q = preserveStock ? base : base.eq('Quantity', expected)
       const res = typeof q?.select === 'function' ? await q.select() : await q
       if (!updatedRow && touchedRow(res)) updatedRow = Array.isArray(res.data) ? res.data[0] : res.data
@@ -1839,6 +1848,11 @@ export const NeedleSetAPI = {
       }
       if (liveStatus !== undefined && liveStatus !== null && String(liveStatus).trim() !== '') {
         resultNorm = { ...resultNorm, status: liveStatus, Status: liveStatus }
+      }
+      // The caller's undo needs the version this write published.
+      const liveUpdatedAt = updatedRow?.updated_at
+      if (liveUpdatedAt) {
+        resultNorm = { ...resultNorm, updated_at: liveUpdatedAt, updatedAt: liveUpdatedAt }
       }
     }
     // A mirror failure must never undo a CONFIRMED save: when the guarded table

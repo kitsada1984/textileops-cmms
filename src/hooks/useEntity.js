@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRealtimeTables, triggerLocalTableChange } from '../api/realtimeSync'
+import { reportDataLoadError, clearDataLoadError, entityLabel } from '../stores/dataLoadErrors'
 
 export default function useEntity(api) {
   const [data,    setData]    = useState([])
@@ -8,6 +9,13 @@ export default function useEntity(api) {
   const isMountedRef = useRef(true)
   const dataRef = useRef([])
   const loadSeqRef = useRef(0)
+  const errorTokenRef = useRef({})
+  const lastFiltersRef = useRef({})
+  const loadRef = useRef(null)
+  const entityKey =
+    api?.tableName ||
+    (Array.isArray(api?.realtimeTables) && api.realtimeTables.length > 0 ? api.realtimeTables[0] : '') ||
+    'unknown'
 
   const commitData = useCallback((nextRows) => {
     const safeRows = Array.isArray(nextRows) ? nextRows : []
@@ -24,19 +32,40 @@ export default function useEntity(api) {
       queryFilters = rest
     }
 
+    lastFiltersRef.current = queryFilters
     if (!isSilent) setLoading(true)
     setError(null)
     try {
       const res = await api.list(queryFilters)
       if (isMountedRef.current && reqSeq === loadSeqRef.current) {
         commitData(Array.isArray(res) ? res : res.data || res.items || [])
+        clearDataLoadError(entityKey, errorTokenRef.current)
       }
     } catch(e) {
-      if (isMountedRef.current && reqSeq === loadSeqRef.current) setError(e.message)
+      if (isMountedRef.current && reqSeq === loadSeqRef.current) {
+        setError(e.message)
+        // A failed read must never look like a genuinely empty list: publish it
+        // to the persistent banner (with a retry that reuses the same filters).
+        reportDataLoadError(entityKey, {
+          token: errorTokenRef.current,
+          label: entityLabel(entityKey),
+          message: e?.message || String(e || ''),
+          retry: () => loadRef.current?.(lastFiltersRef.current),
+        })
+      }
     } finally {
       if (isMountedRef.current && reqSeq === loadSeqRef.current) setLoading(false)
     }
-  }, [api, commitData])
+  }, [api, commitData, entityKey])
+
+  useEffect(() => {
+    loadRef.current = load
+  }, [load])
+
+  useEffect(
+    () => () => clearDataLoadError(entityKey, errorTokenRef.current),
+    [entityKey]
+  )
 
   const realtimeTables = api?.realtimeTables || (api?.tableName ? [api.tableName] : [])
 

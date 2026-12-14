@@ -1,9 +1,27 @@
 import { BarChart3, CheckCircle2, Play, Clock } from 'lucide-react'
 
 // Annual summary hub content moved verbatim from PMMonthlyScheduleView (props only).
-export function MonthlyAnnualView({ annualSummary, selectedYear, setSelectedYear, setSelectedMonth, setViewMode, currentMonth, currentYear }) {
+export function MonthlyAnnualView({ annualSummary, selectedYear, setSelectedYear, setSelectedMonth, setViewMode, currentMonth, currentYear, prefetchFailed = false, onRetryPrefetch }) {
   return (
         <div className="space-y-6">
+          {prefetchFailed && (
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span>
+                โหลดข้อมูลแผน PM ทั้งปีไม่สำเร็จ — เดือนที่ยังไม่ได้เปิดอาจแสดงเป็น 0
+                จึงไม่ควรใช้ตัวเลขสรุปนี้ตัดสินใจ
+              </span>
+              {typeof onRetryPrefetch === 'function' && (
+                <button
+                  type="button"
+                  onClick={onRetryPrefetch}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
+                >
+                  ลองใหม่
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Annual KPI Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="card p-5 border border-slate-200 dark:border-slate-800 shadow-xs">

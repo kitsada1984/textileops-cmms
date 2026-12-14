@@ -587,6 +587,12 @@ export default function RepairRequests({
         const matchingCyl = cylMap[serialForSave] || cylinders.find((c) => c.Serial_NOW === serialForSave || c.Serial_OLD === serialForSave)
         const res = await createRepairRequest(payload, { cylinder: matchingCyl })
         savedRecord = res.data
+        if (res.requestNoReplaced) {
+          toast.info(
+            'ระบบเปลี่ยนเลขที่ใบแจ้งซ่อม',
+            `เลขที่ ${res.requestedRequestNo} ถูกใช้แล้ว จึงออกเลขใหม่ ${savedRecord?.request_no || ''} ให้อัตโนมัติ`
+          )
+        }
         await load()
       }
 

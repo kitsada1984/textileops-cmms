@@ -5,6 +5,7 @@ import {
   buildStockMovementPartNameOptions,
   findMatchingSparePart,
 } from '../../utils/stockMovementMC'
+import { parsePOMetaFromNote } from './purchaseOrderUtils.jsx'
 import {
   createEmptyPOItem,
   parsePOItems,
@@ -209,8 +210,10 @@ describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
       expect(typeof payload.Items).toBe('string')
       const parsedItems = JSON.parse(payload.Items)
       expect(parsedItems).toHaveLength(2)
-      expect(payload.Note).toContain('PartCode: SP-001')
-      expect(payload.Note).toContain('Category: สายพาน')
+      expect(parsePOMetaFromNote(payload.Note)).toMatchObject({
+        partCode: 'SP-001',
+        category: 'สายพาน',
+      })
     })
 
     it('getPOAppliedItems retrieves applied inventory mapping or falls back to legacy', () => {

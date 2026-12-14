@@ -1,10 +1,41 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import useEntity from './useEntity'
+import { getDataLoadErrors, resetDataLoadErrors } from '../stores/dataLoadErrors'
 
 describe('useEntity optimistic save rollback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetDataLoadErrors()
+  })
+
+  it('publishes a failed list read and clears it after a successful retry', async () => {
+    const api = {
+      tableName: 'workorders',
+      list: vi.fn().mockRejectedValueOnce(new Error('network down')).mockResolvedValue([]),
+      update: vi.fn(),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+
+    await waitFor(() => expect(result.current.error).toBe('network down'))
+    expect(getDataLoadErrors()).toEqual([
+      expect.objectContaining({
+        key: 'workorders',
+        label: 'ใบสั่งงาน',
+        message: 'network down',
+        retry: expect.any(Function),
+      }),
+    ])
+
+    await act(async () => {
+      await result.current.load()
+    })
+
+    expect(result.current.error).toBeNull()
+    expect(getDataLoadErrors()).toHaveLength(0)
   })
 
   it('reverts optimistic state and rethrows when api.update fails', async () => {

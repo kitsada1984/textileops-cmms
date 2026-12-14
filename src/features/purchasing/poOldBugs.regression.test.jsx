@@ -5,6 +5,7 @@ import Purchasing from './Purchasing'
 import {
   buildQuickReceivePayload,
   appendPOMetaToNote,
+  getPOAppliedItems,
   getItemAppliedInfo,
   isPOItemFullyApplied,
 } from './purchaseOrderUtils.jsx'
@@ -135,11 +136,8 @@ describe('Purchasing OLD bugs #15 & #16 regressions', () => {
         expect.objectContaining({ Stock_Qty: 14 })
       )
     })
-    expect(mockState.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        Note: expect.stringContaining('"SP-01::GMK1":4'),
-      })
-    )
+    const savedPayload = mockState.save.mock.calls.at(-1)[0]
+    expect(getPOAppliedItems({ Note: savedPayload.Note })).toEqual({ 'SP-01::GMK1': 4 })
   })
 
   it('#16a: buildQuickReceivePayload does not cross-match bare Part_Code key against a different warehouse key', () => {

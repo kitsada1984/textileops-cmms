@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import QuickSparePartPurchaseModal, { persistQuickPurchaseOrder } from './QuickSparePartPurchaseModal'
 import { PurchaseOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
+import { getPOAppliedItems } from '../../features/purchasing/purchaseOrderUtils.jsx'
 
 const { mockToast, mockAuth } = vi.hoisted(() => ({
   mockToast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -190,12 +191,9 @@ describe('QuickSparePartPurchaseModal', () => {
       performedBy: 'Kitsada Buyer',
     })
 
-    expect(PurchaseOrderAPI.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        Status: 'RECEIVED',
-        Note: expect.stringContaining('"SP-001::GMK3":3'),
-      })
-    )
+    const payload = PurchaseOrderAPI.create.mock.calls.at(-1)[0]
+    expect(payload.Status).toBe('RECEIVED')
+    expect(getPOAppliedItems({ Note: payload.Note })).toEqual({ 'SP-001::GMK3': 3 })
   })
 
   it('rolls back auto-created part, stock update, and StockTxn if PurchaseOrderAPI.create rejects', async () => {

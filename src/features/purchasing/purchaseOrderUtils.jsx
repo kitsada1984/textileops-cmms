@@ -53,6 +53,10 @@ const APPLIED_QTY_NOTE_PREFIX = 'InventoryAppliedQty:'
 const APPLIED_PART_NOTE_PREFIX = 'InventoryAppliedPartCode:'
 export const APPLIED_ITEMS_NOTE_PREFIX = 'InventoryAppliedItems:'
 export const PO_RECEIVE_KEY_PREFIX = 'PO_RECEIVE:'
+// New writes store the hidden metadata as one JSON line. The legacy `Key: value`
+// lines stay readable, but a user's note line that merely starts with one of
+// those labels is no longer treated as metadata and silently deleted.
+export const PO_META_NOTE_PREFIX = 'PO_META:'
 const PO_NUMERIC_FIELDS = ['Qty', 'UnitPrice', 'Total_Amount']
 const HIDDEN_NOTE_PREFIXES = [
   IMAGE_NOTE_PREFIX,
@@ -63,6 +67,15 @@ const HIDDEN_NOTE_PREFIXES = [
   APPLIED_PART_NOTE_PREFIX,
   APPLIED_ITEMS_NOTE_PREFIX,
 ]
+const LEGACY_PREFIX_TO_META_KEY = {
+  [IMAGE_NOTE_PREFIX]: 'imageUrl',
+  [CATEGORY_NOTE_PREFIX]: 'category',
+  [PART_CODE_NOTE_PREFIX]: 'partCode',
+  [PART_NAME_NOTE_PREFIX]: 'partName',
+  [APPLIED_QTY_NOTE_PREFIX]: 'appliedQty',
+  [APPLIED_PART_NOTE_PREFIX]: 'appliedPartCode',
+  [APPLIED_ITEMS_NOTE_PREFIX]: 'appliedItems',
+}
 export const PURCHASE_IMAGE_FOLDER = 'จัดซื้อ'
 
 export function createEmptyPOItem(overrides = {}) {
@@ -811,40 +824,149 @@ export function getColumnWidthStyle(col) {
   return { width: col.width, minWidth: col.width }
 }
 
+/** Parses the JSON metadata line this app writes; null for a legacy/user note. */
+export function parsePOMetaFromNote(note = '') {
+  const lines = String(note || '').split('\n')
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const trimmed = lines[i].trim()
+    if (!trimmed.startsWith(PO_META_NOTE_PREFIX)) continue
+    try {
+      const parsed = JSON.parse(trimmed.slice(PO_META_NOTE_PREFIX.length).trim())
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    } catch {
+      // Not our marker; keep looking for an earlier valid one.
+    }
+  }
+  return null
+}
+
+/** Index of the last line with `prefix`, or -1. */
+function lastLineIndexOf(lines, prefix) {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].trim().startsWith(prefix)) return i
+  }
+  return -1
+}
+
 export function extractHiddenNoteValue(note = '', prefix = '') {
-  const line = String(note || '').split('\n').find((item) => item.trim().startsWith(prefix))
-  return line?.trim().slice(prefix.length).trim() || ''
+  const lines = String(note || '').split('\n')
+  const legacyIndex = lastLineIndexOf(lines, prefix)
+  const legacyValue = legacyIndex >= 0 ? lines[legacyIndex].trim().slice(prefix.length).trim() : ''
+  const metaKey = LEGACY_PREFIX_TO_META_KEY[prefix]
+  if (!metaKey) return legacyValue
+  const metaIndex = lastLineIndexOf(lines, PO_META_NOTE_PREFIX)
+  const meta = metaIndex >= 0 ? parsePOMetaFromNote(lines.slice(metaIndex).join('\n')) : null
+  // Only a marker that appears after the legacy line represents the newer
+  // state. A legacy line appended after the marker (a mixed-version client) is
+  // newer and wins. An explicit null in a newer marker means "cleared" and must
+  // not fall back to an older note line.
+  if (meta && metaIndex > legacyIndex && Object.hasOwn(meta, metaKey)) {
+    const value = meta[metaKey]
+    return value === undefined || value === null ? '' : String(value)
+  }
+  return legacyValue
 }
 
 export function stripHiddenNoteMeta(note = '') {
-  return String(note || '')
-    .split('\n')
-    .filter((line) => !HIDDEN_NOTE_PREFIXES.some((prefix) => line.trim().startsWith(prefix)))
+  const text = String(note || '')
+  const lines = text.split('\n')
+  const hasMarker = lines.some((line) => line.trim().startsWith(PO_META_NOTE_PREFIX))
+  return lines
+    .filter((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith(PO_META_NOTE_PREFIX)) return false
+      // With the JSON marker present, a legacy-looking line is user text: keep
+      // it instead of hiding (and later deleting) what the user actually typed.
+      if (hasMarker) return true
+      return !HIDDEN_NOTE_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+    })
     .join('\n')
     .trim()
 }
 
-export function appendPOMetaToNote(note = '', {
-  imageUrl = '',
-  category = '',
-  partCode = '',
-  partName = '',
-  appliedQty,
-  appliedPartCode = '',
-  appliedItems = '',
-} = {}) {
-  const cleanNote = stripHiddenNoteMeta(note)
-  const appliedQtyText = appliedQty !== undefined && appliedQty !== null ? String(toNumber(appliedQty)) : ''
-  return [
-    cleanNote,
-    imageUrl ? `${IMAGE_NOTE_PREFIX} ${imageUrl}` : '',
-    category ? `${CATEGORY_NOTE_PREFIX} ${category}` : '',
-    partCode ? `${PART_CODE_NOTE_PREFIX} ${partCode}` : '',
-    partName ? `${PART_NAME_NOTE_PREFIX} ${partName}` : '',
-    appliedQtyText ? `${APPLIED_QTY_NOTE_PREFIX} ${appliedQtyText}` : '',
-    appliedPartCode ? `${APPLIED_PART_NOTE_PREFIX} ${appliedPartCode}` : '',
-    appliedItems ? `${APPLIED_ITEMS_NOTE_PREFIX} ${appliedItems}` : '',
-  ].filter(Boolean).join('\n')
+// How a legacy `Key: value` line looks when this app (not the user) wrote it.
+// Used only when the caller cleared a field, to migrate the old line away
+// without deleting a note line the user typed with the same label.
+const LEGACY_META_VALUE_SHAPES = {
+  imageUrl: (value) => /^(https?:\/\/|data:image\/|\/)/i.test(value),
+  appliedQty: (value) => /^-?\d+(\.\d+)?$/.test(value),
+  appliedItems: (value) => {
+    try {
+      const parsed = JSON.parse(value)
+      return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed)
+    } catch {
+      return false
+    }
+  },
+  partCode: (value) => /^[A-Za-z0-9._\-/]{1,80}$/.test(value),
+  appliedPartCode: (value) => /^[A-Za-z0-9._\-/]{1,80}$/.test(value),
+  category: () => false,
+  partName: () => false,
+}
+
+/**
+ * Removes the metadata lines this append owns: the JSON marker always, and a
+ * legacy `Key: value` line only when its value matches what the caller provided
+ * (migration), or looks machine-written when the field was cleared. A note line
+ * the user typed with a reserved-looking label is preserved.
+ */
+function stripOwnedPOMetaLines(note = '', ownedValues = new Map()) {
+  return String(note || '')
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith(PO_META_NOTE_PREFIX)) return false
+      const prefix = HIDDEN_NOTE_PREFIXES.find((candidate) => trimmed.startsWith(candidate))
+      if (!prefix) return true
+      const metaKey = LEGACY_PREFIX_TO_META_KEY[prefix]
+      if (!metaKey || !ownedValues.has(metaKey)) return true
+      const value = trimmed.slice(prefix.length).trim()
+      const expected = ownedValues.get(metaKey)
+      if (expected !== null && expected !== undefined && String(expected) !== '') {
+        return value !== String(expected).trim()
+      }
+      const shape = LEGACY_META_VALUE_SHAPES[metaKey]
+      return !(shape && shape(value))
+    })
+    .join('\n')
+    .trim()
+}
+
+export function appendPOMetaToNote(note = '', options = {}) {
+  const {
+    imageUrl = '',
+    category = '',
+    partCode = '',
+    partName = '',
+    appliedQty,
+    appliedPartCode = '',
+    appliedItems = '',
+  } = options || {}
+  const providedKeys = Object.keys(options || {})
+  const meta = {}
+  const ownedValues = new Map()
+  const setMeta = (key, value) => {
+    ownedValues.set(key, value)
+    if (value === undefined || value === null || String(value).trim() === '') {
+      // Explicit null: a cleared field must not fall back to an old note line.
+      meta[key] = null
+    } else {
+      meta[key] = String(value)
+    }
+  }
+  if (providedKeys.includes('imageUrl')) setMeta('imageUrl', imageUrl)
+  if (providedKeys.includes('category')) setMeta('category', category)
+  if (providedKeys.includes('partCode')) setMeta('partCode', partCode)
+  if (providedKeys.includes('partName')) setMeta('partName', partName)
+  if (providedKeys.includes('appliedQty')) {
+    setMeta('appliedQty', appliedQty !== undefined && appliedQty !== null ? String(toNumber(appliedQty)) : '')
+  }
+  if (providedKeys.includes('appliedPartCode')) setMeta('appliedPartCode', appliedPartCode)
+  if (providedKeys.includes('appliedItems')) setMeta('appliedItems', appliedItems)
+  const cleanNote = stripOwnedPOMetaLines(note, ownedValues)
+  const hasValue = Object.values(meta).some((value) => value !== null)
+  if (!hasValue) return cleanNote
+  return [cleanNote, `${PO_META_NOTE_PREFIX}${JSON.stringify(meta)}`].filter(Boolean).join('\n')
 }
 
 export function getPOImageUrl(row) {

@@ -1680,6 +1680,24 @@ describe('Annual PM summary — prefetch the twelve month rows', () => {
     const febRow = screen.getByText('กุมภาพันธ์').closest('tr')
     expect(within(febRow).getAllByRole('cell')[2]).toHaveTextContent(/^1$/)
   })
+
+  it('warns instead of presenting unread months as zero when the prefetch fails', async () => {
+    AppConfigAPI.list.mockRejectedValue(new Error('network down'))
+
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+    fireEvent.click(screen.getByRole('button', { name: /สรุปภาพรวมทั้งปี/ }))
+
+    expect(
+      await screen.findByText(/โหลดข้อมูลแผน PM ทั้งปีไม่สำเร็จ/)
+    ).toBeInTheDocument()
+
+    // The retry re-runs the prefetch and clears the warning once it succeeds.
+    AppConfigAPI.list.mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/โหลดข้อมูลแผน PM ทั้งปีไม่สำเร็จ/)).not.toBeInTheDocument()
+    )
+  })
 })
 
 describe('UI auto-sync refetches work orders on the conflict retry', () => {

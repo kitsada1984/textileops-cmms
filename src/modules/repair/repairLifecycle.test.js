@@ -194,6 +194,55 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     sessionStorage.setItem('textileops_db_provider', 'supabase')
   })
 
+  it('reports a server-side request_no renumber instead of hiding it', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({
+      data: {
+        id: 301,
+        request_no: 'RR202612-0002',
+        problem_description: 'เข็มหัก',
+        status: 'PENDING',
+      },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+    const mockInsert = vi.fn().mockReturnValue({ select: mockSelect })
+    supabase.from.mockReturnValue({ insert: mockInsert })
+
+    const res = await createRepairRequest(
+      {
+        request_no: 'RR202612-0001',
+        problem_description: 'เข็มหัก',
+        repair_type: 'COMPLEX',
+      },
+      { skipNotification: true }
+    )
+
+    expect(res.requestNoReplaced).toBe(true)
+    expect(res.requestedRequestNo).toBe('RR202612-0001')
+    expect(res.data.request_no).toBe('RR202612-0002')
+  })
+
+  it('does not report a renumber when the server kept the requested number', async () => {
+    const mockSingle = vi.fn().mockResolvedValue({
+      data: { id: 302, request_no: 'RR202612-0003', problem_description: 'เข็มหัก', status: 'PENDING' },
+      error: null,
+    })
+    const mockSelect = vi.fn().mockReturnValue({ single: mockSingle })
+    const mockInsert = vi.fn().mockReturnValue({ select: mockSelect })
+    supabase.from.mockReturnValue({ insert: mockInsert })
+
+    const res = await createRepairRequest(
+      {
+        request_no: 'RR202612-0003',
+        problem_description: 'เข็มหัก',
+        repair_type: 'COMPLEX',
+      },
+      { skipNotification: true }
+    )
+
+    expect(res.requestNoReplaced).toBe(false)
+  })
+
   it('createRepairRequest handles missing column retry successfully', async () => {
     let callCount = 0
     const mockSingle = vi.fn().mockImplementation(() => {
