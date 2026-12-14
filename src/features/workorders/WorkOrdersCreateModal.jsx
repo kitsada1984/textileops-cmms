@@ -362,9 +362,12 @@ export function WorkOrdersCreateModal({
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 max-h-48 overflow-y-auto">
                     {technicians.filter(isActiveTechnician).map((tech, idx) => {
-                      const isChecked = selectedTechs.includes(tech.Name)
+                      // BUG-054: the assigned list is trimmed; compare/toggle the
+                      // trimmed registry name so a prefilled tech renders checked.
+                      const cleanName = String(tech.Name || '').trim()
+                      const isChecked = selectedTechs.includes(cleanName)
                       const isAdm = isAdminUser(user)
-                      const badge = getTechnicianBadgeInfo(tech.Name, techAvailabilityMap, {
+                      const badge = getTechnicianBadgeInfo(cleanName, techAvailabilityMap, {
                         isAdmin: isAdm,
                         currentAssignedTechs: selectedTechs,
                       })
@@ -376,7 +379,7 @@ export function WorkOrdersCreateModal({
                           type="button"
                           disabled={disabled}
                           onClick={() => {
-                            if (!disabled) handleSelectTech(tech.Name)
+                            if (!disabled) handleSelectTech(cleanName)
                           }}
                           className={`flex flex-col items-start gap-1 p-2 rounded-xl text-left text-xs font-semibold transition-all border ${
                             disabled
@@ -385,7 +388,7 @@ export function WorkOrdersCreateModal({
                                 ? 'bg-blue-500/15 border-blue-500 text-blue-600 dark:text-blue-400 shadow-xs cursor-pointer'
                                 : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 cursor-pointer'
                           }`}
-                          title={disabled ? `ช่าง ${tech.Name} ${badge.label}` : ''}
+                          title={disabled ? `ช่าง ${cleanName} ${badge.label}` : ''}
                         >
                           <div className="flex items-center gap-2 w-full">
                             <div
@@ -397,7 +400,7 @@ export function WorkOrdersCreateModal({
                             >
                               {isChecked && <Check size={11} strokeWidth={3} />}
                             </div>
-                            <span className="truncate">{tech.Name}</span>
+                            <span className="truncate">{cleanName}</span>
                           </div>
                           {badge.isBusy && (
                             <span

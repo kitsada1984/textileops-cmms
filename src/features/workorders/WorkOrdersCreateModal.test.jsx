@@ -397,3 +397,59 @@ describe('WorkOrdersCreateModal characterization', () => {
     expect(handleStartJob).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('BUG-054: trimmed registry names in create modal', () => {
+  it('renders a trimmed prefill checked and toggles it off without duplicating', () => {
+    const toggleSpy = vi.fn()
+    function Wrapper() {
+      const [selected, setSelected] = useState(['ช.ต๋อง'])
+      return (
+        <WorkOrdersCreateModal
+          createModalOpen
+          setCreateModalOpen={vi.fn()}
+          handleStartJob={vi.fn()}
+          submittingStart={false}
+          mc="GK1-01"
+          setMc={vi.fn()}
+          ki=""
+          setKi={vi.fn()}
+          design=""
+          setDesign={vi.fn()}
+          jobType="REPAIR"
+          setJobType={vi.fn()}
+          status="IN_PROGRESS"
+          setStatus={vi.fn()}
+          problemCause=""
+          setProblemCause={vi.fn()}
+          rollNo=""
+          setRollNo={vi.fn()}
+          comment=""
+          setComment={vi.fn()}
+          selectedTechs={selected}
+          toggleTechSelection={(name) => {
+            toggleSpy(name)
+            setSelected((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]))
+          }}
+          technicians={[{ id: 't1', Name: 'ช.ต๋อง ', Status: 'ACTIVE' }]}
+          inUseMachines={[]}
+          matchedActiveMachine={null}
+          user={{ username: 'admin', role: 'admin' }}
+          isWaitingTech={false}
+          setIsWaitingTech={vi.fn()}
+          setSelectedTechs={setSelected}
+        />
+      )
+    }
+
+    render(<Wrapper />)
+
+    const btn = screen.getByText('ช.ต๋อง').closest('button')
+    expect(btn).not.toBeDisabled()
+    expect(btn.className).toContain('border-blue-500')
+
+    fireEvent.click(btn)
+    expect(toggleSpy).toHaveBeenCalledWith('ช.ต๋อง')
+    expect(btn.className).not.toContain('border-blue-500')
+    expect(screen.getByText('เลือกแล้ว: 0 คน')).toBeInTheDocument()
+  })
+})

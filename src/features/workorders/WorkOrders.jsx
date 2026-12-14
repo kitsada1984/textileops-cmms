@@ -1395,7 +1395,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await saveEditJob({
       editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
       technicians, systemUsers, notifyFn: notifyLineWorkOrderAssigned, cylinders, toast, editSubmitting,
-      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairsError, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       techAvailabilityMap: editTechAvailabilityMap, allJobs, workOrderApi: WorkOrderAPI,
     })
   }

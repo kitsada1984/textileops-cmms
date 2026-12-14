@@ -17,6 +17,7 @@ import {
   NeedleSetAPI,
   NeedleHistoryAPI,
 } from './entities'
+import { parseWoMeta } from '../modules/repair'
 
 describe('CenterCheck Entities & Helpers', () => {
   it('has default checklist items for Single (10) and Double (12) Jersey', () => {
@@ -709,5 +710,38 @@ describe('decodeWorkOrderFromDb daily-log tag precedence (BUG-001)', () => {
     })
     expect(JSON.parse(reloaded.DailyLogs)).toEqual([])
     expect(JSON.parse(reloaded.daily_logs)).toEqual([])
+  })
+})
+
+describe('BUG-043: a cancelled row never emits completion meta', () => {
+  it('drops stale completed_by/duration meta and keeps the cancellation reason', () => {
+    const encoded = encodeWorkOrderForDb({
+      Job_ID: 'JOB-CANCEL-META-043',
+      Status: 'CANCELLED',
+      CancellationReason: 'ลูกค้ายกเลิกผลิต',
+      CompletedBy: 'ช่างบี',
+      WorkingDurationText: '2 วัน',
+      WorkingHoursDecimal: 16,
+      GrossDurationHours: 18,
+      OffShiftDurationHours: 1,
+      SundayDurationHours: 0,
+      LostDurationHours: 2,
+    })
+
+    const meta = parseWoMeta(encoded) || {}
+    expect(meta.cancellation_reason).toBe('ลูกค้ายกเลิกผลิต')
+    expect(meta.completed_by).toBeUndefined()
+    expect(meta.working_duration_text).toBeUndefined()
+    expect(meta.working_hours_decimal).toBeUndefined()
+    expect(meta.gross_hours).toBeUndefined()
+    expect(meta.off_shift_hours).toBeUndefined()
+    expect(meta.sunday_hours).toBeUndefined()
+    expect(meta.lost_hours).toBeUndefined()
+
+    const decoded = decodeWorkOrderFromDb({ id: 'd1-c043', Status: 'CANCELLED', Comment: encoded.Comment })
+    expect(decoded.CancellationReason).toBe('ลูกค้ายกเลิกผลิต')
+    expect(decoded.CompletedBy).toBeUndefined()
+    expect(decoded.WorkingDurationText).toBeUndefined()
+    expect(decoded.WorkingHoursDecimal).toBeUndefined()
   })
 })

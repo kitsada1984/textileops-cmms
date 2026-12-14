@@ -1486,3 +1486,112 @@ describe('Work Orders interruption link Round 4 fixes (BUG-037, BUG-041)', () =>
     expect(d.toast.error).not.toHaveBeenCalled()
   })
 })
+
+// BUG-048 (approved): block CANCELLED -> COMPLETED; require reopen first.
+describe('BUG-048: CANCELLED -> COMPLETED is blocked', () => {
+  it('quick status warns and does not open the complete modal', async () => {
+    const t = toast()
+    const openCompleteModal = vi.fn()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = { id: 'wo-can-q', Job_ID: 'JOB-CAN-Q', Status: 'CANCELLED', Technicians: 'ช่างเอ' }
+
+    await quickStatusChange({
+      job, nextStatusCode: 'COMPLETED', canEdit: true, openCompleteModal,
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [job], repairsLoaded: true,
+    })
+
+    expect(openCompleteModal).not.toHaveBeenCalled()
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    expect(t.success).not.toHaveBeenCalled()
+  })
+
+  it('completeJob aborts when the live row is CANCELLED', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const setCompleteModalOpen = vi.fn()
+    const setCompJob = vi.fn()
+    const job = {
+      id: 'wo-can-comp', Job_ID: 'JOB-CAN-COMP', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T01:00:00.000Z', StartDate: '2026-12-01', JobType: 'REPAIR',
+    }
+    const live = { ...job, Status: 'CANCELLED', updated_at: 'U2' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+
+    await completeJob({
+      compSubmitting: false, compJob: job, compEndDate: '2026-12-02', compEndTime: '10:00',
+      compCalcDuration: null, saveJob, setCompSubmitting: vi.fn(), setCompleteModalOpen, setCompJob,
+      toast: t, user: { username: 'admin', role: 'admin' }, cylinders: [], workOrderApi, allJobs: [job],
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    expect(t.success).not.toHaveBeenCalled()
+  })
+})
+
+// BUG-049: quick status and complete must surface the deleted-row message and
+// never save the stale snapshot.
+describe('BUG-049: deleted row handling on quick status and complete', () => {
+  const missing = () => Object.assign(
+    new Error('JSON object requested, multiple (or no) rows returned'),
+    { code: 'PGRST116' }
+  )
+
+  it('quick status warns the row was deleted and does not save', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = { id: 'wo-del-q', Job_ID: 'JOB-DEL-Q', Status: 'WAITING_PARTS', Technicians: 'ช่างเอ' }
+    const workOrderApi = { get: vi.fn().mockRejectedValue(missing()) }
+
+    await quickStatusChange({
+      job, nextStatusCode: 'IN_PROGRESS', canEdit: true, openCompleteModal: vi.fn(),
+      saveJob, toast: t, user: { username: 'admin' }, cylinders: [],
+      allJobs: [job], repairsLoaded: true, workOrderApi,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(t.success).not.toHaveBeenCalled()
+  })
+
+  it('complete warns the row was deleted, closes the modal, and does not save', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const setCompleteModalOpen = vi.fn()
+    const setCompJob = vi.fn()
+    const job = {
+      id: 'wo-del-comp', Job_ID: 'JOB-DEL-COMP', Status: 'IN_PROGRESS', Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-12-01T01:00:00.000Z', StartDate: '2026-12-01', JobType: 'REPAIR',
+    }
+    const workOrderApi = { get: vi.fn().mockRejectedValue(missing()) }
+
+    await completeJob({
+      compSubmitting: false, compJob: job, compEndDate: '2026-12-02', compEndTime: '10:00',
+      compCalcDuration: null, saveJob, setCompSubmitting: vi.fn(), setCompleteModalOpen, setCompJob,
+      toast: t, user: { username: 'admin', role: 'admin' }, cylinders: [], workOrderApi,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(setCompleteModalOpen).toHaveBeenCalledWith(false)
+    expect(setCompJob).toHaveBeenCalledWith(null)
+    expect(t.success).not.toHaveBeenCalled()
+  })
+})
+
+// BUG-054: create normalizes selected technicians before writing payload/history.
+describe('BUG-054: create payload normalizes trimmed technician names', () => {
+  it('writes one trimmed name to Technicians, Tech, and status history', async () => {
+    const d = startDeps({ selectedTechs: ['ช.ต๋อง ', 'ช.ต๋อง'] })
+
+    await startJob(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    const payload = d.saveJob.mock.calls[0][0]
+    expect(payload.Technicians).toBe('ช.ต๋อง')
+    expect(payload.Tech).toBe('ช.ต๋อง')
+    expect(payload.StatusHistory[0].techs).toBe('ช.ต๋อง')
+  })
+})

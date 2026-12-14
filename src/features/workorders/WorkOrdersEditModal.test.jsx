@@ -149,3 +149,13 @@ describe('WorkOrdersEditModal characterization', () => {
     )
   })
 })
+
+describe('BUG-048: CANCELLED row cannot select COMPLETED', () => {
+  it('offers no COMPLETED option on a cancelled row', () => {
+    renderModal({ editJob: { ...editJob, Status: 'CANCELLED' } })
+
+    expect(screen.queryByRole('option', { name: /เสร็จสิ้น/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /ยกเลิก/ })).toHaveAttribute('disabled')
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
+  })
+})

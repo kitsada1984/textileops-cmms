@@ -3,7 +3,7 @@ import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, haveSameTec
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, isReopenTransition, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
-import { combineDateTimeInput, buildCompletionDurationFields, toTimeInputValue } from './workOrderEdit.js'
+import { combineDateTimeInput, buildCompletionDurationFields, toTimeInputValue, mergeLiveTechnicianList } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
@@ -48,7 +48,9 @@ function captureCompletionSnapshot(job = {}) {
 // completed row is a documentary append (the live row may lack the UI-only
 // EndDate), so it must never re-stamp completion fields or durations.
 export function isFreshCompletion(currentMeta, nextMeta) {
-  return Boolean(nextMeta?.isCompleted) && !currentMeta?.isCompleted
+  // BUG-048: CANCELLED -> COMPLETED is blocked; a cancelled row must be
+  // reopened to an active status before it can complete.
+  return Boolean(nextMeta?.isCompleted) && !currentMeta?.isCompleted && !currentMeta?.isCancelled
 }
 
 function buildDailyLogSavePayload({
@@ -67,8 +69,18 @@ function buildDailyLogSavePayload({
   const selectedTechs = Array.isArray(dailyLogTechs)
     ? parseAssignedTechList(dailyLogTechs)
     : liveTechs
-  const userEditedTechs = Array.isArray(dailyLogTechs) && !haveSameTechnicians(selectedTechs, snapshotTechs)
-  const effectiveTechs = userEditedTechs ? selectedTechs : liveTechs
+  // BUG-046 (approved): apply the user's add/remove delta on the live list,
+  // keeping technicians another device assigned while the modal was open.
+  const mergedTechJob = {
+    Technicians: selectedTechs.join(', '),
+    Tech: selectedTechs.join(', '),
+  }
+  mergeLiveTechnicianList(
+    mergedTechJob,
+    { Technicians: snapshotTechs.join(', '), Tech: snapshotTechs.join(', ') },
+    { Technicians: liveTechs.join(', '), Tech: liveTechs.join(', ') }
+  )
+  const effectiveTechs = parseAssignedTechList(mergedTechJob.Technicians)
 
   const snapshotMeta = dailyLogJob ? getWorkOrderStatusMeta(dailyLogJob.Status) : currentMeta
   const requestedMetaRaw = getWorkOrderStatusMeta(
@@ -219,6 +231,12 @@ export async function saveDailyLog({
       const { payload, currentMeta, nextMeta, willStampCompletion } = buildDailyLogSavePayload({
         currentJob: liveJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
       })
+      // BUG-048: a cancelled row must be reopened to an active status before it
+      // can be completed (a stale or scripted status payload is blocked here).
+      if (nextMeta.value === 'COMPLETED' && currentMeta.isCancelled) {
+        toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+        return
+      }
       // Only a save that actually (re)stamps completion needs the completion
       // right; a documentary log append on a finished row does not.
       if (willStampCompletion && !canUserCompleteJob(liveJob, user)) {
@@ -337,6 +355,16 @@ export async function confirmCancelJob({
       }
       currentJob = liveRead.job
       liveVersion = liveRead.liveVersion
+    }
+
+    // BUG-055: a second/stale cancel dialog must not append another cancel log
+    // or overwrite the existing cancellation reason.
+    if (getWorkOrderStatusMeta(currentJob.Status || currentJob.status).isCancelled) {
+      toast.info('ใบสั่งงานนี้ถูกยกเลิกแล้ว', 'รายการนี้ถูกยกเลิกไปแล้ว ไม่สามารถยกเลิกซ้ำได้')
+      setCancelJobModalOpen(false)
+      setDailyLogModalOpen(false)
+      setDailyLogJob(null)
+      return
     }
 
     const userName = user?.full_name || user?.line_display_name || user?.username || user?.Name || 'ช่างผู้ใช้งาน'

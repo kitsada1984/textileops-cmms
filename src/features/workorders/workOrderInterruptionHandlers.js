@@ -1382,6 +1382,11 @@ export async function addManualInterruption({
       setInterruptionJob(null)
       return
     }
+    // BUG-045: another device may have completed/cancelled the row after the
+    // modal snapshot was taken; re-check the fresh live row before writing.
+    if (isFinishedStatusValue(result.job?.Status || result.job?.status)) {
+      return toast.warning('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const currentLogs = getJobInterruptions(result.job)
       const updatedLogs = [...currentLogs, newEntry]
@@ -1402,6 +1407,10 @@ export async function addManualInterruption({
           toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
           setInterruptionJob(null)
           return
+        }
+        // BUG-045: the conflict re-read may reveal a completed/cancelled row.
+        if (isFinishedStatusValue(result.job?.Status || result.job?.status)) {
+          return toast.warning('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
         }
         if (!result.liveVersion) {
           // The re-read failed (or the row carries no version): retrying would

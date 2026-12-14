@@ -21,6 +21,7 @@ import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { isMissingRowError } from '../../utils/inventory'
+import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
@@ -916,7 +917,7 @@ function mergeStatusHistory(liveHistory, payloadHistory) {
 // - User-edited list: apply only the add/remove delta on top of the live list,
 //   keeping the names the user never saw.
 // Both legacy keys are kept in sync (`Technicians` + `Tech`).
-function mergeLiveTechnicianList(merged, snapshotJob, liveJob) {
+export function mergeLiveTechnicianList(merged, snapshotJob, liveJob) {
   const snapshotTechs = parseAssignedTechList(snapshotJob?.Technicians || snapshotJob?.Tech || '')
   const payloadTechs = parseAssignedTechList(merged.Technicians || merged.Tech || '')
   const liveTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
@@ -943,7 +944,14 @@ function resolveMergedTechnicianStatus(merged) {
   if (canonicalizeTimelineStatus(merged.Status) !== 'WAITING_TECH') return merged
   const techs = parseAssignedTechList(merged.Technicians || merged.Tech || '')
   if (techs.length === 0) return merged
-  merged.Status = resolveAutoWaitingStatus({ currentStatus: merged.Status, technicians: techs })
+  const nextStatus = resolveAutoWaitingStatus({ currentStatus: merged.Status, technicians: techs })
+  merged.Status = nextStatus
+  // BUG-047: the derived flip must also close the open WAITING_TECH segment
+  // and append the IN_PROGRESS entry at the same instant.
+  merged.StatusHistory = appendStatusHistoryEntry(parseStatusHistory(merged), nextStatus, {
+    nowIso: new Date().toISOString(),
+    techNames: techs,
+  })
   return merged
 }
 
@@ -1044,7 +1052,12 @@ export function mergeLiveStatusFields(payload, snapshotJob, liveJob) {
   // active row (AGENTS.md §2.6). Clear the completion output explicitly.
   const snapshotFinished = isFinishedStatusValue(snapshotStatus || snapshotJob?.status)
   const liveFinished = isFinishedStatusValue(liveJob.Status || liveJob.status)
-  if (snapshotFinished && !liveFinished) {
+  // BUG-043: a COMPLETED snapshot saved onto a row another device cancelled
+  // must not write the stale completion metrics/snapshot fields back. Apply
+  // the explicit clear (cancellation keeps only its reason).
+  const snapshotCompleted = getWorkOrderStatusMeta(snapshotStatus || snapshotJob?.status).isCompleted
+  const mergedCancelled = getWorkOrderStatusMeta(merged.Status).isCancelled
+  if ((snapshotFinished && !liveFinished) || (snapshotCompleted && mergedCancelled)) {
     Object.assign(merged, REOPEN_CLEAR_FIELDS)
   }
 
@@ -1138,7 +1151,7 @@ async function rollbackReleasedTransfers({
 export async function saveEditJob({
   editJob, editTechs, user, saveJob, setEditSubmitting, setEditModalOpen, setEditJob,
   technicians, systemUsers, notifyFn, cylinders, toast, editSubmitting,
-  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairsError = null, repairRequestApi = null, onRepairChanged = null,
   techAvailabilityMap = {}, allJobs = [], workOrderApi = null,
   updateRepairFn = updateRepairRequest, syncRepairWoFn = syncRepairWorkOrderRecord,
 }) {
@@ -1199,6 +1212,34 @@ export async function saveEditJob({
       }
     }
 
+    // Save the modal payload with the live row's version so a concurrent CAS'd
+    // write cannot be silently replaced. liveVersion stays undefined when there
+    // is no API or the live read fails, keeping the old absolute-save path.
+    // A conflict aborts without retrying; the catch below surfaces the Thai
+    // conflict message and rolls back any released source transfers.
+    const { job: liveJob, liveVersion, missing: liveMissing } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
+    // The row was deleted while the modal was open: saving the snapshot would
+    // recreate it. Go through the catch so the user gets the deleted-row
+    // message instead of a raw error.
+    if (liveMissing) {
+      throw Object.assign(new Error('ใบสั่งงานนี้ถูกลบไปแล้ว'), { code: 'WORK_ORDER_DELETED' })
+    }
+    // BUG-048: a cancelled row can only be completed after reopening it to an
+    // active status first. A stale COMPLETED snapshot left untouched is not a
+    // completion attempt: mergeLiveStatusFields adopts the live CANCELLED row
+    // and clears its completion output (BUG-043).
+    const parkedCompletedSnapshot =
+      getWorkOrderStatusMeta(editJob._prevStatus || editJob.Status).isCompleted &&
+      editJob.statusTouched !== true
+    if (
+      isCompleted &&
+      getWorkOrderStatusMeta(liveJob?.Status || liveJob?.status).isCancelled &&
+      !parkedCompletedSnapshot
+    ) {
+      toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+      return
+    }
+
     const isCancelled = payload.Status === 'CANCELLED' || payload.Status === 'ยกเลิก'
     const shouldTransferBusyTechs = !isCompleted && !isCancelled && payload.Status !== 'WAITING_TECH'
     const { workOrderTransfers, repairTransfers } = shouldTransferBusyTechs
@@ -1210,6 +1251,42 @@ export async function saveEditJob({
           repairRequests,
         })
       : { workOrderTransfers: [], repairTransfers: [] }
+
+    // BUG-044: re-check newly added technicians against the fresh availability
+    // map (exclude the current WO/linked RR). A failed/unknown repair list or a
+    // busy tech that this save is not transferring blocks the edit.
+    const guardAddedTechs = resolveNewlyAddedTechs(liveJob, editTechs)
+    if (guardAddedTechs.length > 0) {
+      const liveJobId = liveJob?.id || liveJob?.WO_ID || liveJob?.wo_id || liveJob?.Job_ID || liveJob?.['Job ID'] || null
+      const linkedRepair = (Array.isArray(repairRequests) ? repairRequests : []).find((r) =>
+        r && isWorkOrderLinkedToRepair(liveJob, { reqNo: r.request_no, reqId: r.id ?? r._id })
+      )
+      const meta = liveJob?._rawRepairCommentMeta || null
+      const linkedRepairId =
+        linkedRepair?.id ?? linkedRepair?.request_no ?? meta?.req_id ?? meta?.reqId ?? meta?.request_id ?? meta?.request_no ?? null
+      const freshAvailability = buildTechnicianAvailabilityMap({
+        technicians,
+        allJobs,
+        repairRequests,
+        currentJobId: liveJobId,
+        currentRepairId: linkedRepairId,
+      })
+      const plannedSourceIds = [
+        ...workOrderTransfers.map((tr) => tr.sourceJob?.id ?? tr.sourceJob?.WO_ID ?? tr.sourceJob?.wo_id ?? tr.sourceJob?.Job_ID ?? tr.sourceJob?.['Job ID']),
+        ...repairTransfers.map((tr) => tr.sourceRepair?.id ?? tr.sourceRepair?._id ?? tr.sourceRepair?.request_no),
+      ]
+      const availabilityWarning = resolveTechnicianAvailabilityWarning({
+        techNames: guardAddedTechs,
+        availability: freshAvailability,
+        repairsLoaded,
+        repairsError,
+        ignoreBusyJobIds: plannedSourceIds,
+      })
+      if (availabilityWarning) {
+        toast.warning(availabilityWarning.title, availabilityWarning.message)
+        return
+      }
+    }
 
     if (workOrderTransfers.length > 0 || repairTransfers.length > 0) {
       await releaseTransferredSources({
@@ -1234,19 +1311,6 @@ export async function saveEditJob({
     }
 
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)
-
-    // Save the modal payload with the live row's version so a concurrent CAS'd
-    // write cannot be silently replaced. liveVersion stays undefined when there
-    // is no API or the live read fails, keeping the old absolute-save path.
-    // A conflict aborts without retrying; the catch below surfaces the Thai
-    // conflict message and rolls back any released source transfers.
-    const { job: liveJob, liveVersion, missing: liveMissing } = await readLiveSourceJobResult({ job: editJob, workOrderApi })
-    // The row was deleted while the modal was open: saving the snapshot would
-    // recreate it. Go through the catch so already-released sources are rolled
-    // back and the user gets the deleted-row message instead of a raw error.
-    if (liveMissing) {
-      throw Object.assign(new Error('ใบสั่งงานนี้ถูกลบไปแล้ว'), { code: 'WORK_ORDER_DELETED' })
-    }
     // The payload is a full-row spread of the modal-open snapshot, so an
     // append-only collection (interruption log or daily log) written by another
     // device while the modal was open would be silently erased once the stale

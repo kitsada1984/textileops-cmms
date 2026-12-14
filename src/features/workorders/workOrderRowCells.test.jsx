@@ -312,3 +312,25 @@ describe('workOrderRowCells characterization', () => {
     expect(screen.getByText(/⏸️ หยุดเวลา \(รอช่าง\)/)).toBeInTheDocument()
   })
 })
+
+describe('BUG-048: quick status dropdown on a CANCELLED row', () => {
+  it('does not offer COMPLETED in the table status select', () => {
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <WorkOrderStatusCell
+              job={{ ...job, Status: 'CANCELLED' }}
+              statusMeta={{ value: 'CANCELLED', label: 'ยกเลิก', badgeClass: 'badge-gray', isCancelled: true }}
+              canEdit
+              handleQuickStatusChange={vi.fn()}
+            />
+          </tr>
+        </tbody>
+      </table>
+    )
+
+    expect(screen.queryByRole('option', { name: /เสร็จสิ้น/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /ยกเลิก/ })).toBeInTheDocument()
+  })
+})

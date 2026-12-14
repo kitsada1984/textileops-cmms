@@ -143,21 +143,24 @@ export async function startJob({
   if (!mc.trim()) { toast.error('กรุณาระบุรหัสเครื่อง (M/C)'); return }
   if (!ki.trim()) { toast.error('กรุณาระบุรหัสงาน (KI)'); return }
 
+  // BUG-054: normalize the selected names before any validation, payload,
+  // status history, or notification write (trailing-space duplicates).
+  const assignedTechs = parseAssignedTechList(selectedTechs)
   const waitingTech = Boolean(isWaitingTech || status === 'WAITING_TECH')
-  if (selectedTechs.length === 0 && !waitingTech) {
+  if (assignedTechs.length === 0 && !waitingTech) {
     toast.error('กรุณาเลือกช่างผู้ปฏิบัติงานอย่างน้อย 1 คน หรือติ๊ก "รอช่าง"')
     return
   }
-  if (status === 'COMPLETED' && user && !canUserCompleteJob({ Technicians: selectedTechs.join(', ') }, user)) {
-    toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice({ Technicians: selectedTechs.join(', ') }, user))
+  if (status === 'COMPLETED' && user && !canUserCompleteJob({ Technicians: assignedTechs.join(', ') }, user)) {
+    toast.error('ไม่มีสิทธิ์จบงาน', getCompletionPermissionNotice({ Technicians: assignedTechs.join(', ') }, user))
     return
   }
   // BUG-024: the selection-time busy check goes stale while the form stays
   // open. Re-check the live map before creating; an unknown repair list blocks
   // too (BUG-012) instead of assuming every technician is free.
-  if (selectedTechs.length > 0) {
+  if (assignedTechs.length > 0) {
     const availabilityWarning = resolveTechnicianAvailabilityWarning({
-      techNames: selectedTechs,
+      techNames: assignedTechs,
       availability: buildTechnicianAvailabilityMap({ allJobs, repairRequests, currentJobId: null }),
       repairsLoaded,
       repairsError,
@@ -181,12 +184,12 @@ export async function startJob({
     const detailText = comment.trim() || 'เปิดใบสั่งงาน'
     const effectiveStatus = resolveAutoWaitingStatus({
       currentStatus: status,
-      technicians: selectedTechs,
-      wasExplicitWaiting: waitingTech && selectedTechs.length === 0,
+      technicians: assignedTechs,
+      wasExplicitWaiting: waitingTech && assignedTechs.length === 0,
     })
     const statusHistory = appendStatusHistoryEntry([], effectiveStatus, {
       nowIso: startTimestamp,
-      techNames: selectedTechs,
+      techNames: assignedTechs,
     })
 
     const createdByName = user?.username || user?.full_name || 'ช่างประจำกะ'
@@ -203,7 +206,7 @@ export async function startJob({
       roll_no: rollNo.trim(),
       JobType: jobType,
       ProblemCause: problemCause || '',
-      Technicians: selectedTechs.join(', '),
+      Technicians: assignedTechs.join(', '),
       Comment: detailText,
       Details: detailText,
       details: detailText,
@@ -227,7 +230,7 @@ export async function startJob({
       // Legacy compatibility columns
       WO_ID: jobId,
       DateStart: startTimestamp,
-      Tech: selectedTechs.join(', '),
+      Tech: assignedTechs.join(', '),
       Problem: detailText,
       Detail: detailText,
       Priority: 'MEDIUM',
@@ -311,7 +314,7 @@ export async function startJob({
 
     // Notify assigned technicians via LINE (Non-blocking async background)
     try {
-      notifyLineWorkOrderAssigned(payload, selectedTechs, { technicians, systemUsers })
+      notifyLineWorkOrderAssigned(payload, assignedTechs, { technicians, systemUsers })
         .then((res) => {
           if (res?.ok && res.sentCount > 0) {
             toast.success('แจ้งเตือน LINE สำเร็จ 📲', `ส่งไปยัง ${res.recipientsText}`)
@@ -388,14 +391,21 @@ async function completeJobUnlocked({
   const snapshotCompJob = (Array.isArray(allJobs) && targetId
     ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
     : null) || compJob
-  let latestCompJob = snapshotCompJob
-  if (workOrderApi?.get && targetId) {
-    try {
-      latestCompJob = (await workOrderApi.get(targetId)) || latestCompJob
-    } catch {
-      // Keep the snapshot on a transient read failure; completion must still
-      // work offline.
-    }
+  // BUG-049: use the shared strict live reader so a deleted row is reported
+  // instead of falling back to the snapshot and recreating it.
+  const liveRead = await readLiveSourceJobResult({ job: snapshotCompJob, workOrderApi })
+  if (liveRead.missing) {
+    toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+    setCompleteModalOpen(false)
+    setCompJob(null)
+    return
+  }
+  const latestCompJob = liveRead.job || snapshotCompJob
+  // BUG-048: a cancelled row must be reopened to an active status before it
+  // can be completed.
+  if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCancelled) {
+    toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    return
   }
   if (!canUserCompleteJob(latestCompJob, user)) {
     toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(latestCompJob, user))
@@ -527,20 +537,22 @@ export async function quickStatusChange({
   workOrderApi = null,
 }) {
   if (!job || !canEdit) return
-  let liveJob = job
-  if (workOrderApi?.get) {
-    const liveId = job.id || job._id || job.Job_ID || job.WO_ID
-    if (liveId) {
-      try {
-        liveJob = (await workOrderApi.get(liveId)) || job
-      } catch {
-        liveJob = job
-      }
-    }
+  // BUG-049: use the shared strict live reader; a deleted row warns and aborts.
+  const liveRead = await readLiveSourceJobResult({ job, workOrderApi })
+  if (liveRead.missing) {
+    toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+    return
   }
+  const liveJob = liveRead.job || job
   const nextMeta = getWorkOrderStatusMeta(nextStatusCode)
   const currentMeta = getWorkOrderStatusMeta(liveJob.Status)
   if (nextMeta.value === currentMeta.value) return
+
+  // BUG-048: block CANCELLED -> COMPLETED (reopen to active first).
+  if (nextMeta.isCompleted && currentMeta.isCancelled) {
+    toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    return
+  }
 
   if (nextMeta.isCompleted && !currentMeta.isCompleted) {
     if (!canUserCompleteJob(liveJob, user)) {

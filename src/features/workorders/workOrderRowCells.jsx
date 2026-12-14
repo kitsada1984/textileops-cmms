@@ -90,7 +90,9 @@ export function WorkOrderStatusCell({ job, statusMeta, canEdit, handleQuickStatu
                               title="คลิกเพื่อเปลี่ยนสถานะใบสั่งงาน"
                               aria-label="สถานะใบสั่งงาน"
                             >
-                              {WORK_ORDER_STATUS_OPTIONS.map((opt) => (
+                              {WORK_ORDER_STATUS_OPTIONS
+                                .filter((opt) => !(statusMeta?.isCancelled && opt.value === 'COMPLETED'))
+                                .map((opt) => (
                                 <option
                                   key={opt.value}
                                   value={opt.value}

@@ -97,8 +97,11 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
   const [durationPreview, setDurationPreview] = useState(null)
   // CANCELLED is not a selectable status (it needs the reason modal); a row that
   // is already cancelled still renders its current value, disabled.
+  // BUG-048: a cancelled row must be reopened before it can be completed.
   const statusIsCancelled = getWorkOrderStatusMeta(editJob?.Status).isCancelled
-  const statusOptions = statusIsCancelled ? WORK_ORDER_STATUS_OPTIONS : WORK_ORDER_STATUS_SELECT_OPTIONS
+  const statusOptions = statusIsCancelled
+    ? WORK_ORDER_STATUS_OPTIONS.filter((opt) => opt.value !== 'COMPLETED')
+    : WORK_ORDER_STATUS_SELECT_OPTIONS
 
   useEffect(() => {
     setDurationPreview(null)

@@ -2411,3 +2411,206 @@ describe('BUG-023: editing a deleted work order', () => {
     expect(handlers.setEditModalOpen).toHaveBeenCalledWith(false)
   })
 })
+
+// BUG-043: a stale edit opened on COMPLETED must not copy completion metrics
+// back onto a row another device cancelled.
+describe('BUG-043: stale completed edit onto a cancelled row', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const handlers = () => ({
+    setEditSubmitting: vi.fn(),
+    setEditModalOpen: vi.fn(),
+    setEditJob: vi.fn(),
+  })
+
+  it('saves CANCELLED with no completion/duration fields or meta on a comment-only save', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = {
+      id: 'wo-edit-cancel', Job_ID: 'JOB-EDIT-CANCEL', Status: 'COMPLETED', _prevStatus: 'COMPLETED',
+      statusTouched: false, Comment: 'ปิดงานเดิม', Technicians: 'ช่างเอ', updated_at: 'STALE',
+      CompletedBy: 'ช่างเก่า', WorkingDurationText: '3 วัน', WorkingHoursDecimal: 24,
+      Duration: 24, GrossDurationHours: 26, GrossDurationText: '3 วัน 2 ชม.',
+      OffShiftDurationHours: 1, OffShiftDurationText: '1 ชม.',
+      SundayDurationHours: 2, SundayDurationText: '2 ชม.',
+      LostDurationHours: 3, LostDurationText: '3 ชม.',
+      EndDate: '2026-12-10', EndTime: '17:00', EndTimestamp: '2026-12-10T10:00:00.000Z',
+      DateEnd: '2026-12-10T10:00:00.000Z',
+    }
+    const liveJob = {
+      id: 'wo-edit-cancel', Job_ID: 'JOB-EDIT-CANCEL', Status: 'CANCELLED',
+      Comment: 'ปิดงานเดิม', Technicians: 'ช่างเอ', updated_at: 'U2',
+      CancellationReason: 'ลูกค้ายกเลิกแผนผลิต',
+      StatusHistory: [
+        { status: 'IN_PROGRESS', start_at: 'S1', end_at: 'S2' },
+        { status: 'COMPLETED', start_at: 'S2', end_at: 'S2' },
+        { status: 'CANCELLED', start_at: 'S3', end_at: 'S3' },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('CANCELLED')
+    expect(saved.CancellationReason).toBe('ลูกค้ายกเลิกแผนผลิต')
+    for (const [key, cleared] of Object.entries(REOPEN_CLEAR_FIELDS)) {
+      expect(saved[key]).toEqual(cleared)
+    }
+    const meta = parseWoMeta(encodeWorkOrderForDb(saved)) || {}
+    expect(meta.cancellation_reason).toBe('ลูกค้ายกเลิกแผนผลิต')
+    expect(meta.completed_by).toBeUndefined()
+    expect(meta.working_duration_text).toBeUndefined()
+    expect(meta.working_hours_decimal).toBeUndefined()
+    expect(meta.gross_hours).toBeUndefined()
+    expect(meta.off_shift_hours).toBeUndefined()
+    expect(meta.sunday_hours).toBeUndefined()
+    expect(meta.lost_hours).toBeUndefined()
+    expect(toast.success).toHaveBeenCalled()
+  })
+})
+
+// BUG-044: the edit save must use the shared availability warning with a fresh
+// map (and honor the unknown-repair-list state).
+describe('BUG-044: edit save availability guard', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const handlers = () => ({
+    setEditSubmitting: vi.fn(),
+    setEditModalOpen: vi.fn(),
+    setEditJob: vi.fn(),
+  })
+  const baseEdit = () => ({
+    id: 'wo-edit-044', Job_ID: 'JOB-EDIT-044', Status: 'IN_PROGRESS',
+    _prevStatus: 'IN_PROGRESS', Comment: 'ซ่อมมอเตอร์', Technicians: '',
+  })
+
+  it('blocks a newly added technician when the repair list is unknown', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = baseEdit()
+    const liveJob = { ...editJob, updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+      allJobs: [editJob], repairRequests: [], repairsLoaded: true, repairsError: 'network down',
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('โหลดข้อมูลงานซ่อมไม่ครบ', 'ยังโหลดข้อมูลงานซ่อมไม่ครบ กรุณาลองใหม่')
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('blocks a newly added technician busy elsewhere using the fresh availability map', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = baseEdit()
+    const liveJob = { ...editJob, updated_at: 'U1' }
+    const busyJob = {
+      id: 'wo-busy-044', Job_ID: 'JOB-BUSY-044', Status: 'IN_PROGRESS',
+      Technicians: 'ช่างเอ', MC: 'MC-99',
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+      allJobs: [editJob, busyJob], repairRequests: [], repairsLoaded: true,
+      // Render-time map may be stale/empty; the fresh map must still find it.
+      techAvailabilityMap: {},
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('MC-99'))
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('saves when the repair list is known and the newly added technician is free', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const editJob = baseEdit()
+    const liveJob = { ...editJob, updated_at: 'U1' }
+    const otherJob = {
+      id: 'wo-other-044', Job_ID: 'JOB-OTHER-044', Status: 'IN_PROGRESS',
+      Technicians: 'ช่างบี', MC: 'MC-01',
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+      allJobs: [editJob, otherJob], repairRequests: [], repairsLoaded: true,
+    })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ Status: 'IN_PROGRESS', Technicians: 'ช่างเอ' })
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalled()
+  })
+})
+
+// BUG-047: resolveMergedTechnicianStatus flips WAITING_TECH -> IN_PROGRESS but
+// used to leave the open WAITING_TECH timeline segment unclosed.
+describe('BUG-047: technician status flip closes the open history segment', () => {
+  it('closes WAITING_TECH and appends IN_PROGRESS with the same timestamp', () => {
+    const merged = mergeLiveStatusFields(
+      {
+        Status: 'WAITING_TECH', Technicians: '', Tech: '',
+        StatusHistory: [{ status: 'WAITING_TECH', start_at: '2026-12-14T01:00:00.000Z', end_at: null }],
+      },
+      { _prevStatus: 'IN_PROGRESS', Technicians: 'A', Tech: 'A' },
+      {
+        Status: 'IN_PROGRESS', Technicians: 'A, B', Tech: 'A, B',
+        StatusHistory: [{ status: 'IN_PROGRESS', start_at: '2026-12-14T00:00:00.000Z', end_at: null }],
+      }
+    )
+
+    expect(merged.Status).toBe('IN_PROGRESS')
+    expect(merged.Technicians).toBe('B')
+    const last = merged.StatusHistory[merged.StatusHistory.length - 1]
+    expect(last.status).toBe('IN_PROGRESS')
+    expect(last.end_at).toBeNull()
+    const waiting = merged.StatusHistory.find((entry) => entry.status === 'WAITING_TECH')
+    expect(waiting.end_at).toBeTruthy()
+    expect(waiting.end_at).toBe(last.start_at)
+  })
+})
+
+// BUG-048: edit save must refuse COMPLETED on a CANCELLED row.
+describe('BUG-048: edit save cannot complete a cancelled row', () => {
+  const user = { username: 'admin', full_name: 'Admin' }
+  const handlers = () => ({
+    setEditSubmitting: vi.fn(),
+    setEditModalOpen: vi.fn(),
+    setEditJob: vi.fn(),
+  })
+
+  it('warns with the reopen-first message and does not save', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const liveJob = {
+      id: 'wo-can-048', Job_ID: 'JOB-CAN-048', Status: 'CANCELLED',
+      Comment: 'ยกเลิกแล้ว', Technicians: 'ช่างเอ', updated_at: 'U2',
+    }
+    const editJob = { ...liveJob, Status: 'COMPLETED', _prevStatus: 'CANCELLED', statusTouched: true }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveJob) }
+
+    await saveEditJob({
+      editJob, editTechs: ['ช่างเอ'], user, saveJob, ...handlers(),
+      technicians: [], systemUsers: [], notifyFn: vi.fn().mockResolvedValue({}),
+      cylinders: [], toast, editSubmitting: false, workOrderApi,
+    })
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+})

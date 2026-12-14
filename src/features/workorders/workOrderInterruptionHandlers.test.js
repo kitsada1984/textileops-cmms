@@ -3365,3 +3365,57 @@ describe('Work Orders interruptions Task 6 review fixes', () => {
     expect(d.toast.success).toHaveBeenCalled()
   })
 })
+
+describe('BUG-045: manual interruption on a row completed by another device', () => {
+  it('aborts with the finished warning when the live row is already COMPLETED', async () => {
+    const live = { id: 'job-1', Job_ID: 'JOB-001', Status: 'COMPLETED', updated_at: 'U2', Interruption_Logs: [] }
+    const d = deps({
+      interruptionJob: { ...job, Status: 'IN_PROGRESS', Interruption_Logs: [] },
+      canEdit: true,
+      interruptionTaskName: 'งานแทรกย้อนหลัง',
+      interruptionManualMins: '30',
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob: vi.fn().mockResolvedValue({}),
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('aborts with the finished warning when the conflict retry re-read finds COMPLETED', async () => {
+    const live1 = { id: 'job-1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', updated_at: 'U1', Interruption_Logs: '[]' }
+    const live2 = { id: 'job-1', Job_ID: 'JOB-001', Status: 'COMPLETED', updated_at: 'U2', Interruption_Logs: '[]' }
+    const saveJob = vi.fn().mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const d = deps({
+      interruptionJob: { ...job, Status: 'IN_PROGRESS', Interruption_Logs: '[]' },
+      canEdit: true,
+      interruptionTaskName: 'งานแทรกย้อนหลัง',
+      interruptionManualMins: '30',
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi: { get: vi.fn().mockResolvedValueOnce(live1).mockResolvedValueOnce(live2) },
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await addManualInterruption(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+})

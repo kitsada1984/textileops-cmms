@@ -154,7 +154,9 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     else delete next.created_by
   }
 
-  const isReopenedClear = item.CompletedBy === '' || (!isCompleted && !isCancelled && item.WorkingDurationText === '')
+  // BUG-043: a CANCELLED row never carries completion/duration meta (a stale
+  // edit may still have spread them onto the item); keep only its reason.
+  const isReopenedClear = isCancelled || item.CompletedBy === '' || (!isCompleted && !isCancelled && item.WorkingDurationText === '')
   if (isReopenedClear) {
     delete next.completed_by
     delete next.working_duration_text
@@ -164,9 +166,10 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     delete next.sunday_hours
     delete next.lost_hours
     // Cancelling a COMPLETED row clears its completion but still owns the
-    // reason; only an item without a reason drops the stored one.
+    // reason; only an item without a reason drops the stored one (a CANCELLED
+    // row keeps an existing reason when the field is omitted from the item).
     if (cancellationReason) next.cancellation_reason = cancellationReason
-    else delete next.cancellation_reason
+    else if (!isCancelled) delete next.cancellation_reason
   } else {
     if (item.CompletedBy) next.completed_by = String(item.CompletedBy).trim()
     if (item.WorkingDurationText) next.working_duration_text = String(item.WorkingDurationText)

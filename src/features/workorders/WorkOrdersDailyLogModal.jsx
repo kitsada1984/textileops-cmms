@@ -21,8 +21,9 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
         const jobStatusMeta = getWorkOrderStatusMeta(currentJob.Status)
         // CANCELLED is not a selectable status here (the cancel button owns the
         // reason modal); an already-cancelled row still shows its value, disabled.
+        // BUG-048: a cancelled row must be reopened before it can be completed.
         const statusOptions = jobStatusMeta.isCancelled
-          ? WORK_ORDER_STATUS_OPTIONS
+          ? WORK_ORDER_STATUS_OPTIONS.filter((opt) => opt.value !== 'COMPLETED')
           : WORK_ORDER_STATUS_SELECT_OPTIONS
         const currentDetails = getWorkOrderDetails(currentJob)
         const jobIdDisplay = currentJob.Job_ID || currentJob['Job ID'] || currentJob.WO_ID

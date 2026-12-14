@@ -342,7 +342,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(entry.previousStatus).toBe('WAITING_PARTS')
   })
 
-  it('save: still applies explicitly edited status/technicians over the live job', async () => {
+  it('save: still applies explicitly edited status/technicians over the live job (delta merge, BUG-046)', async () => {
     const snapshot = { id: 'job-1', Job_ID: 'JOB-001', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const live = { id: 'job-1', Job_ID: 'JOB-001', Status: 'WAITING_PARTS', Technicians: 'ช่างB' }
     const ok = deps({
@@ -361,8 +361,9 @@ describe('workOrderDailyLogHandlers behavior', () => {
     await saveDailyLog(ok)
     const payload = ok.saveJob.mock.calls[0][0]
     expect(payload.Status).toBe('WAITING_DYE_TEST')
-    expect(payload.Technicians).toBe('ช่างC')
-    expect(payload.Tech).toBe('ช่างC')
+    // Approved delta merge: the user removed A and added C; live-added B survives.
+    expect(payload.Technicians).toBe('ช่างB, ช่างC')
+    expect(payload.Tech).toBe('ช่างB, ช่างC')
   })
 
   it('save: clears EndDate and EndTimestamp when reopening a COMPLETED job back to active', async () => {
@@ -1227,5 +1228,150 @@ describe('BUG-023: daily-log writes abort on a deleted work order', () => {
     )
     expect(d.setDailyLogModalOpen).toHaveBeenCalledWith(false)
     expect(d.setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+})
+
+// BUG-046 (approved): a daily-log technician edit applies only the user's
+// add/remove delta on the live list instead of replacing the whole list.
+describe('BUG-046: daily-log technician edits merge as a delta', () => {
+  const saveDeps = (over = {}) => deps({
+    dailyLogDetails: 'อัปเดตงาน',
+    dailyLogDate: '2026-12-14',
+    dailyLogHours: '',
+    setDailyLogSubmitting: vi.fn(),
+    setDailyLogModalOpen: vi.fn(),
+    setDailyLogJob: vi.fn(),
+    cylinders: [],
+    ...over,
+  })
+
+  it('keeps a technician another device added while the user adds another', async () => {
+    const snapshot = { id: 'job-046a', Job_ID: 'JOB-046A', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { ...snapshot, Technicians: 'ช่างA, ช่างC' }
+    const ok = saveDeps({
+      dailyLogJob: snapshot, allJobs: [live],
+      dailyLogStatus: 'IN_PROGRESS', dailyLogTechs: ['ช่างA', 'ช่างB'],
+    })
+
+    await saveDailyLog(ok)
+
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Technicians).toBe('ช่างA, ช่างC, ช่างB')
+    expect(payload.Tech).toBe('ช่างA, ช่างC, ช่างB')
+    expect(JSON.parse(payload.DailyLogs)[0].techs).toEqual(['ช่างA', 'ช่างC', 'ช่างB'])
+  })
+
+  it('removes only the snapshot technician the user removed, keeping live names', async () => {
+    const snapshot = { id: 'job-046b', Job_ID: 'JOB-046B', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { ...snapshot, Technicians: 'ช่างA, ช่างC' }
+    const ok = saveDeps({
+      dailyLogJob: snapshot, allJobs: [live],
+      dailyLogStatus: 'IN_PROGRESS', dailyLogTechs: [],
+    })
+
+    await saveDailyLog(ok)
+
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Technicians).toBe('ช่างC')
+    expect(payload.Tech).toBe('ช่างC')
+  })
+
+  it('keeps the live list untouched when the user did not edit technicians', async () => {
+    const snapshot = { id: 'job-046c', Job_ID: 'JOB-046C', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { ...snapshot, Technicians: 'ช่างA, ช่างC' }
+    const ok = saveDeps({
+      dailyLogJob: snapshot, allJobs: [live],
+      dailyLogStatus: 'IN_PROGRESS', dailyLogTechs: ['ช่างA'],
+    })
+
+    await saveDailyLog(ok)
+
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Technicians).toBe('ช่างA, ช่างC')
+  })
+
+  it('resolves WAITING_TECH -> IN_PROGRESS from the merged technician list', async () => {
+    const snapshot = { id: 'job-046d', Job_ID: 'JOB-046D', Status: 'WAITING_TECH', Technicians: '' }
+    const live = { ...snapshot }
+    const ok = saveDeps({
+      dailyLogJob: snapshot, allJobs: [live],
+      dailyLogStatus: 'WAITING_TECH', dailyLogTechs: ['ช่างB'],
+    })
+
+    await saveDailyLog(ok)
+
+    const payload = ok.saveJob.mock.calls[0][0]
+    expect(payload.Technicians).toBe('ช่างB')
+    expect(payload.Status).toBe('IN_PROGRESS')
+  })
+})
+
+// BUG-048: a daily-log save must not complete a CANCELLED row.
+describe('BUG-048: daily-log save cannot complete a cancelled row', () => {
+  it('warns with the reopen-first message and does not save', async () => {
+    const cancelled = {
+      id: 'job-can-048', Job_ID: 'JOB-CAN-048', Status: 'CANCELLED',
+      Technicians: 'ช่างA', CancellationReason: 'ลูกค้ายกเลิก',
+    }
+    const d = deps({
+      dailyLogJob: cancelled,
+      allJobs: [cancelled],
+      dailyLogDetails: 'พยายามจบงานที่ยกเลิกแล้ว',
+      dailyLogDate: '2026-12-14',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+})
+
+// BUG-055: a stale second cancel dialog must not duplicate the cancel log or
+// overwrite the existing cancellation reason.
+describe('BUG-055: cancelling an already-cancelled row is a no-op', () => {
+  it('shows an info toast, closes, and does not save a second cancel log', async () => {
+    const existingLogs = [
+      { id: 'DLOG-CANCEL-1', date: '2026-12-13', status: 'CANCELLED', details: '[ยกเลิกใบสั่งงาน]: เหตุผลเดิม' },
+    ]
+    const live = {
+      id: 'job-can-055', Job_ID: 'JOB-CAN-055', Status: 'CANCELLED',
+      CancellationReason: 'เหตุผลเดิม',
+      DailyLogs: JSON.stringify(existingLogs),
+    }
+    const snapshot = { id: 'job-can-055', Job_ID: 'JOB-CAN-055', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const setCancelJobModalOpen = vi.fn()
+    const setDailyLogModalOpen = vi.fn()
+    const setDailyLogJob = vi.fn()
+    const d = deps({
+      dailyLogJob: snapshot,
+      allJobs: [snapshot],
+      cancelJobReason: 'เหตุผลใหม่',
+      saveJob,
+      setCancellingJobSubmitting: vi.fn(),
+      setCancelJobModalOpen,
+      setDailyLogModalOpen,
+      setDailyLogJob,
+      workOrderApi: { get: vi.fn().mockResolvedValue(live) },
+    })
+
+    await confirmCancelJob(d)
+
+    expect(saveJob).not.toHaveBeenCalled()
+    expect(d.toast.info).toHaveBeenCalled()
+    expect(setCancelJobModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
+    expect(setDailyLogJob).toHaveBeenCalledWith(null)
+    expect(JSON.parse(live.DailyLogs)).toHaveLength(1)
+    expect(live.CancellationReason).toBe('เหตุผลเดิม')
   })
 })
