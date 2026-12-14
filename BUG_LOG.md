@@ -160,14 +160,85 @@ Comparison uses symptom + file/function + root cause, not only error text.
 
 ## Bug registry
 
+All confirmed bugs are **ใหม่ (new)** — this is the first entry for each in this log. Refuted candidates are listed in the round log, not here.
+
 | ID | Type | Severity | Status | Symptom | Root cause | Fix | Files | Seen |
 |---|---|---|---|---|---|---|---|---|
-| _(none yet)_ | | | | | | | | |
+| BUG-001 | ใหม่ | critical | open | Daily logs on rows with a non-empty `DailyLogs` column are ignored: new entries disappear, deletes resurrect, cancel log never shows. | `decodeWorkOrderFromDb` prefers the column and drops the `<!--DAILY_LOGS:-->` tag; `DailyLogs` is stripped from every write (`WORK_ORDER_UI_ONLY_FIELDS`), so the column can never update and the tag is unreadable. | Merge column + tag by entry id (tag authoritative when present) and keep the migration/backfill shape; regression test with both stores. | api/entities.js, features/workorders/workOrderNormalize.js, workOrderDailyLogHandlers.js, WorkOrders.jsx | 1 |
+| BUG-002 | ใหม่ | high | open | "อัปเดต Sheet" replaces the whole Jobs sheet with the filtered subset and never asks for confirmation. | `WorkOrdersRecords` passes `totalCount={filteredJobs.length}`; `GoogleSheetSyncButton` only warns when `rows.length < totalCount` (always false). | Pass the unfiltered visible total (`effectiveTotal`). | features/workorders/WorkOrdersRecords.jsx | 1 |
+| BUG-003 | ใหม่ | high | open | Stopping an interruption can remove pulled technicians from the target while the source save fails, leaving them on neither record with only a generic error. | Target release runs first; the non-conflict source-save failure rethrows before `sourceSaved` is set and no branch compensates the target. | Compensate the released target on any source-save failure (bounded) and warn when compensation fails. | features/workorders/workOrderInterruptionHandlers.js | 1 |
+| BUG-004 | ใหม่ | high | open | Editing a legacy COMPLETED work order rewrites its stored `Duration`/duration text on a comment-only save. | `needsDurationCalc` is effectively always true for completed rows (`datesChanged` from `DateStart`), so `buildCompletionDurationFields` overwrites the historical `Duration`; no "dates actually changed" gate. | Recompute only on a real completion transition or actual start/end change; preserve the stored `Duration`/text otherwise. | features/workorders/workOrderEdit.js | 1 |
+| BUG-005 | ใหม่ | high | open | Reopening from CANCELLED keeps completion stamps (`EndTimestamp`, durations, `CompletedBy`), freezing SLA/duration/print for an active job. | Reopen checks only `currentMeta.isCompleted`; a cancelled row that was completed first keeps the stamps, and `REOPEN_CLEAR_FIELDS` never runs. | Key reopen clearing on "was finished" (`isFinishedStatusValue`) in quick status, edit, and daily-log paths. | workOrderSubmitHandlers.js, workOrderEdit.js, workOrderDailyLogHandlers.js, api/entities.js | 1 |
+| BUG-006 | ใหม่ | high | open | Cancelling a job leaves active interruption logs open; after reopening, lost time accrues across the cancelled interval and cannot be stopped. | Cancel writes only status/history/daily log; unlike completion it never closes active `Interruption_Logs`, and the action is hidden on cancelled rows. | Close active interruptions at the cancellation timestamp and include them in the cancel payload. | workOrderDailyLogHandlers.js, WorkOrders.jsx | 1 |
+| BUG-007 | ใหม่ | high | open | Interruption modal can approve an unrelated PENDING repair request that only matches the machine. | `linkedReq` falls back to any non-completed repair with the same `machine_mc`; the approve CTA/handler uses that fallback, contradicting the routing rule that a machine match is never a repair target. | Require an explicit `target_req_id` for the approve action; keep machine matching for display only. | features/workorders/WorkOrdersInterruptionModal.jsx | 1 |
+| BUG-008 | ใหม่ | high | open | Desktop table allows back-dated manual interruptions on COMPLETED rows; stored completion duration/lost fields stay stale. | Row action gate lacks `!isCompleted` (card has it) and `addManualInterruption` has no finished-status guard/recompute. | Hide the action on completed rows and reject manual adds on finished rows. | workOrderRowCells.jsx, workOrderInterruptionHandlers.js, WorkOrdersInterruptionModal.jsx | 1 |
+| BUG-009 | ใหม่ | high | open | An edit save silently removes technicians another device added while the modal was open. | `buildEditJobPayload` always writes `Technicians`/`Tech` from the modal snapshot; the live merge copies status/history but never the technician list, and the CAS matches the freshly re-read version. | Adopt live technicians when the modal list is untouched (dirty tracking) and apply the user's add/remove delta otherwise. | features/workorders/workOrderEdit.js | 1 |
+| BUG-010 | ใหม่ | medium | open | A failed interruption start rollback leaves the modal/UI showing a running interruption after a "failed" toast; retry can append a second active log. | `setInterruptionJob(updatedJob)` happens after the source save; on later failure the rollback and the state restore share a try block whose catch only warns. | Re-read/adopt the live source on rollback failure, move the state restore out of the try, and warn distinctly. | workOrderInterruptionHandlers.js | 1 |
+| BUG-011 | ใหม่ | medium | open | Stop reports success while the pulled technician remains on the target repair request when the RR list cannot resolve `target_req_id`. | `releaseInterruptionTargets` resolves only from the page list / a failing `list()`; unresolved ids return `{released:false, skipped:false}` and the success toast still fires. | Resolve the target by id (`getById`) and mark the release skipped/warned when it cannot be resolved. | workOrderInterruptionHandlers.js | 1 |
+| BUG-012 | ใหม่ | medium | open | A failed repair-request list quietly disables the 1-tech-1-machine guard (availability map sees everyone as free). | `loadRepairRequests` only console.warns; `repairRequests` stays empty and no load-error state is surfaced. | Report the load failure (banner/retry) and block/treat availability as unknown until the list loads. | WorkOrders.jsx | 1 |
+| BUG-013 | ใหม่ | medium | open | A failed link between a newly created work order and its interruption log is toasted then dropped, leaving the log unlinked and a later stop double-assigning the technicians. | `linkInterruptionTargetJob` catches/returns without signalling; `startJob` clears `pendingInterruptionLink` unconditionally. | Retry the link once from a fresh source read; on failure keep the pending link and warn, or roll back the create. | workOrderSubmitHandlers.js | 1 |
+| BUG-014 | ใหม่ | medium | open | Edit-with-transfer rollback failures are invisible; a technician can end up on neither the source nor the edited job with only a generic error. | Released sources are restored with console-only catches; the RR rollback also notifies the UI even when its write rejected. | Aggregate rollback failures and show one warning; only notify on a successful rollback. | workOrderEdit.js | 1 |
+| BUG-015 | ใหม่ | medium | open | Reopening a COMPLETED job as IN_PROGRESS bypasses the no-technician/busy-technician checks. | The IN_PROGRESS guard is gated by `!currentMeta.isCompleted`; completed→IN_PROGRESS skips both. | Apply the guard to any transition into IN_PROGRESS. | workOrderSubmitHandlers.js | 1 |
+| BUG-016 | ใหม่ | medium | open | Double-clicking "ยืนยันจบงาน" performs two completions (duplicate success/conflict toasts, duplicate PM/repair syncs). | The `compSubmitting` guard is checked before `setCompSubmitting(true)`, which happens after the live read await; no module-level lock. | Acquire an in-flight lock before the first await and release it in `finally`. | workOrderSubmitHandlers.js | 1 |
+| BUG-017 | ใหม่ | medium | open | Manual back-dated interruption minutes are accepted beyond the job's elapsed time, producing lost hours greater than gross. | `addManualInterruption` validates only `mins > 0`; the input's min is not enforced because save is a plain button. | Clamp/reject minutes against the job's elapsed time with a warning. | workOrderInterruptionHandlers.js | 1 |
+| BUG-018 | ใหม่ | medium | open | Trailing-space technician registry names look unselected and get duplicated on click; an assigned tech cannot be removed. | Seed names have trailing spaces; `parseAssignedTechList` trims but modal checkboxes/toggles compare raw `t.Name`, so the trimmed assignment never matches. | Trim and dedupe at the shared boundary (`parseAssignedTechList`) and compare trimmed names in both modals. | workOrderNormalize.js, WorkOrdersEditModal.jsx, WorkOrdersDailyLogModal.jsx, WorkOrders.jsx | 1 |
+| BUG-019 | ใหม่ | medium | open | CANCELLED can be saved from the table status dropdown, edit modal, and create modal with no reason, no confirm, and no cancel daily-log entry. | Only `confirmCancelJob` writes the reason + log; the other paths write `Status: CANCELLED` directly. | Route every cancel transition through the reason/confirm path, or remove CANCELLED from the non-cancel status selects. | workOrderSubmitHandlers.js, WorkOrdersEditModal.jsx, WorkOrdersCreateModal.jsx, workOrderRowCells.jsx | 1 |
+| BUG-020 | ใหม่ | medium | open | The KI-integrity 2-step confirmation is bypassed by submitting the create form a second time while the confirm box is open. | `handleFormSubmit` treats the open `pendingSubmitConfirm` as "confirmed" on the next submit; the footer button stays enabled. | Ignore form submits while the KI confirm box is open. | WorkOrdersCreateModal.jsx | 1 |
+| BUG-021 | ใหม่ | medium | open | A legacy/Thai live status is misread as a concurrent change and overrides the technician status flip, leaving IN_PROGRESS with no techs. | `liveStatusChanged` compares raw `liveJob.Status` against canonical `_prevStatus`. | Canonicalize both sides before comparing and write the canonical value. | workOrderEdit.js | 1 |
+| BUG-022 | ใหม่ | medium | open | Repair reverse-sync retries with the stale work-order snapshot and can re-complete a repair that a newer reopen changed. | `buildPatch` derives status/technicians/durations from the caller's snapshot; the retry re-reads only the repair. | Pass the work-order version and abort/adopt when the live repair is newer; or serialize syncs per repair. | modules/repair/repairLifecycle.js (shared with repair menu) | 1 |
+| BUG-023 | ใหม่ | medium | open | Saving an edit for a work order another device deleted produces a raw missing-row error and can re-insert a ghost row. | `readLiveSourceJobResult` swallows every read error; the rollback re-adds the row when it vanished from the live list. | Detect `isMissingRowError`, abort with a deleted-row message, and avoid re-adding a row that is no longer present. | workOrderLiveSource.js, workOrderEdit.js, hooks/useEntity.js (shared) | 1 |
+| BUG-024 | ใหม่ | medium | open | Create writes the selected technicians without a live availability re-check; a technician can end up on two machines. | `startJob` only checks "≥1 tech"; the busy check exists only at selection time and in quick status. | Re-check availability before create (and/or enforce server-side). | workOrderSubmitHandlers.js | 1 |
+| BUG-025 | ใหม่ | medium | open | A cancel confirmed from a stale dialog overwrites a concurrent completion; cancelling a completed row keeps completion stamps and downgrades the linked repair. | `confirmCancelJob` re-reads only for the version; no live-status guard, and `buildCancelJobPayload` spreads completion fields. | Reject cancelling a row that became COMPLETED (or require an explicit reopen), and clear completion fields when cancelling a completed row. | workOrderDailyLogHandlers.js, WorkOrders.jsx | 1 |
+| BUG-026 | ใหม่ | low | open | Two concurrent creates can mint the same `JOB-…` code; the unique `WO_ID` index rejects the loser with a raw DB error and no retry. | `generateJobId` scans the client list; the create path has no uniqueness retry. | Retry once on the unique-`WO_ID` violation from a fresh list and map it to a Thai conflict message. | api/entities.js, workOrderSubmitHandlers.js | 1 |
+| BUG-027 | ใหม่ | low | open | Deleting a repair-linked WO can leave the linked repair request alive while reporting full success. | `cascadeDeleteLinkedRepairs` swallows per-repair failures and `confirmAndRemoveJob` always toasts success; a failed repair list resolves to `[]`. | Return failures from the cascade and show a partial-failure warning. | workOrderEdit.js | 1 |
+| BUG-028 | ใหม่ | low | open | The filter accordion's parent state/handlers are dead; a legacy persisted open preference is ignored. | `WorkOrders` passes `isTypeFilterOpen`/`toggleTypeFilterOpen` while `WorkOrdersRecords` reads `isFilterOpen`/`onToggleFilterOpen`. | Wire the existing props or remove the dead state and keys. | WorkOrders.jsx, WorkOrdersRecords.jsx | 1 |
+| BUG-029 | ใหม่ | low | open | The printed report KPI has no cancelled bucket: total includes cancelled rows but the three category counts do not. | `total = items.length`; the loop skips CANCELLED and renders no cancelled card. | Add a cancelled card/line or label the other cards as "excluding cancelled". | components/workorder/WorkOrdersReportModal.jsx | 1 |
+| BUG-030 | ใหม่ | low | open | Negative daily-log hours are accepted and displayed (`-2 ชม.`). | `hours: dailyLogHours ? parseFloat(dailyLogHours) : null` has no finite/≥0 guard and the min attribute is never enforced. | Guard negative/non-finite hours in the handler. | workOrderDailyLogHandlers.js, WorkOrdersDailyLogModal.jsx | 1 |
+| BUG-031 | ใหม่ | low | open | Year filter pills include years that only exist on deleted rows (0-count pill, empty result). | `availableYears` is built without the `showDeleted` visibility filter while `yearCounts` applies it. | Build `availableYears` from the same visibility-filtered set. | WorkOrders.jsx | 1 |
+| BUG-032 | ใหม่ | low | open | A realtime technician change wipes the supervisor's unsaved technician selection in the interruption modal. | The seeding effect depends on live `Technicians`/`Tech`, not only modal-open/job identity; no dirty guard. | Re-seed only on open/job switch or merge the live list without dropping user ticks. | WorkOrdersInterruptionModal.jsx | 1 |
 
----
+### Candidate → verdict map (round 1)
+
+| Candidate | Bug ID | Verdict |
+|---|---|---|
+| A1 | BUG-001 | confirmed |
+| A2 | BUG-002 | confirmed |
+| A3 | BUG-026 | confirmed (severity low: unique index exists) |
+| A4 | BUG-027 | confirmed (low/medium) |
+| A5 | BUG-028 | confirmed |
+| A6 | BUG-029 | confirmed |
+| B1 | BUG-003 | confirmed |
+| B2 | BUG-010 | confirmed (severity medium) |
+| B3 | BUG-011 | confirmed |
+| B4 | BUG-012 | confirmed |
+| B5 | BUG-014 | confirmed (low/medium) |
+| B6 | — | refuted |
+| B7 | BUG-013 | confirmed |
+| C1 | BUG-004 | confirmed |
+| C2 | BUG-015 | confirmed (severity medium) |
+| C3 | BUG-016 | confirmed |
+| C4 | BUG-017 | confirmed |
+| C5 | BUG-018 | confirmed |
+| C6 | BUG-030 | confirmed |
+| C7 | — | refuted |
+| C8 | — | refuted |
+| D1 | BUG-019 | confirmed (severity medium) |
+| D2 | BUG-005 | confirmed |
+| D3 | BUG-006 | confirmed |
+| D4 | BUG-007 | confirmed |
+| D5 | BUG-008 | confirmed |
+| D6 | BUG-020 | confirmed |
+| D7 | BUG-021 | confirmed |
+| D8 | BUG-031 | confirmed |
+| E1 | BUG-009 | confirmed |
+| E2 | BUG-022 | confirmed |
+| E3 | BUG-023 | confirmed |
+| E4 | BUG-024 | confirmed |
+| E5 | BUG-025 | confirmed |
+| E6 | BUG-032 | confirmed |
 
 ## Round log
 
-| Round | Date | Finders | Candidates | Confirmed | Refuted | Fixed |
-|---|---|---|---|---|---|---|
-| 1 | 2026-12-14 | logic / error / edge / concurrency / API | pending | | | |
+| Round | Date | Finders | Candidates | Deduped | Confirmed | Refuted | Fixed |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-14 | logic / error / edge / concurrency / API | 48 | 35 | 32 | 3 (B6, C7, C8) | 0 |
