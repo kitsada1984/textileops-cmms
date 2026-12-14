@@ -68,12 +68,18 @@ async function linkInterruptionTargetJob({
     }
   }
   if (!sourceJob) {
-    return { ok: false, error: new Error('ไม่พบใบสั่งงานต้นทางของงานแทรก') }
+    // The source row vanished (or was never visible to this client). This is
+    // not a failed link write: the interruption no longer exists, so deleting
+    // the freshly created WO would only create/delete a row on every submit.
+    // Skip the link, let the caller clear it, and keep the create successful.
+    console.warn('[startJob] Interruption source row not found; skipping the link:', sourceRef)
+    return { ok: true, skipped: true }
   }
 
   const sourceLogs = getJobInterruptions(sourceJob)
   if (!sourceLogs.some((entry) => entry && entry.id === logId)) {
-    return { ok: false, error: new Error('ไม่พบรายการงานแทรกต้นทาง') }
+    console.warn('[startJob] Interruption log not found on the source; skipping the link:', logId)
+    return { ok: true, skipped: true }
   }
   const linkedLogs = sourceLogs.map((entry) =>
     entry && entry.id === logId ? { ...entry, target_job_id: targetJobId } : entry

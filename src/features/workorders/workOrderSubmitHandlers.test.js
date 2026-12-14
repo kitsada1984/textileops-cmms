@@ -1052,6 +1052,45 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(d.setCreateModalOpen).not.toHaveBeenCalled()
     expect(d.setPendingInterruptionLink).not.toHaveBeenCalled()
   })
+
+  it('start: skips the link without deleting the created work order when the source row or log is gone', async () => {
+    const cases = [
+      {
+        label: 'missing source',
+        allJobs: [],
+        liveSource: null,
+      },
+      {
+        label: 'missing log',
+        allJobs: [{ id: 'src-gone', Job_ID: 'JOB-SRC-GONE', Interruption_Logs: [] }],
+        liveSource: { id: 'src-gone', Job_ID: 'JOB-SRC-GONE', Interruption_Logs: [] },
+      },
+    ]
+
+    await Promise.all(cases.map(async (testCase) => {
+      const saveJob = vi.fn().mockResolvedValue({ id: `wo-new-${testCase.label}`, Job_ID: 'JOB-NEW-SKIP' })
+      const removeJob = vi.fn()
+      const d = startDeps({
+        allJobs: testCase.allJobs,
+        workOrderApi: { get: vi.fn().mockResolvedValue(testCase.liveSource) },
+        saveJob,
+        removeJob,
+        pendingInterruptionLink: { pulledFromJobId: 'src-gone', interruptionLogId: 'INT-GONE' },
+        setPendingInterruptionLink: vi.fn(),
+      })
+
+      await startJob(d)
+
+      // No delete, no retry loop: the create stays successful and the stale
+      // pending link is cleared.
+      expect(removeJob).not.toHaveBeenCalled()
+      expect(saveJob).toHaveBeenCalledTimes(1)
+      expect(d.toast.success).toHaveBeenCalled()
+      expect(d.toast.error).not.toHaveBeenCalled()
+      expect(d.setPendingInterruptionLink).toHaveBeenCalledWith(null)
+      expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
+    }))
+  })
 })
 
 describe('Work Orders availability & reopen guards (BUG-005, 012, 015, 016, 024)', () => {

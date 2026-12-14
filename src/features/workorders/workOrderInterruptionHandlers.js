@@ -610,7 +610,10 @@ async function releaseInterruptionTargets({
     // BUG-011: the page list (or a failed list()) may not carry the recorded
     // target. Resolve `target_req_id` by id before declaring the release done;
     // an unresolved target means the technician may still be on it, so the
-    // caller must warn instead of claiming a successful stop.
+    // caller must warn instead of claiming a successful stop. A definitely
+    // missing row is distinct from a transient read failure: only the former
+    // proves no leg still holds the technicians.
+    let unresolvedReason = 'TARGET_READ_FAILED'
     if (!matchedReq) {
       const readById =
         typeof repairRequestApi?.getById === 'function'
@@ -621,7 +624,9 @@ async function releaseInterruptionTargets({
       if (readById) {
         try {
           matchedReq = (await readById(targetReqId)) || null
+          if (!matchedReq) unresolvedReason = 'TARGET_NOT_FOUND'
         } catch (err) {
+          unresolvedReason = isMissingRowError(err) ? 'TARGET_NOT_FOUND' : 'TARGET_READ_FAILED'
           console.warn('[releaseInterruptionTargets] Target repair request read by id failed:', err)
         }
       }
@@ -630,9 +635,9 @@ async function releaseInterruptionTargets({
     if (!matchedReq) {
       repairSkipped = true
       if (reason !== 'RECORD_CONFLICT') {
-        reason = reason || 'TARGET_NOT_FOUND'
+        reason = reason || unresolvedReason
       }
-      console.warn('[releaseInterruptionTargets] Target repair request not found:', targetReqId)
+      console.warn('[releaseInterruptionTargets] Target repair request unresolved:', targetReqId, unresolvedReason)
     }
     if (matchedReq && isOpenRepairStatus(reqStatus)) {
       const reqTechs = parseAssignedTechList(matchedReq.technician_name || '')
@@ -916,6 +921,12 @@ export async function stopInterruption({
     // put the pulled technicians back on the target, or they end up on neither
     // record. Mirrors the conflict branches' compensation and names the
     // affected technicians when the compensation itself fails.
+    // A `TARGET_NOT_FOUND` skip proves the repair leg no longer exists, so the
+    // released WO leg can be compensated; a transient read/write skip may still
+    // hold the technicians and must not be compensated (no double assignment).
+    const canCompensateFailedSourceSave =
+      releasedForThisStop &&
+      (!releaseResult.skipped || releaseResult.reason === 'TARGET_NOT_FOUND')
     const compensateAfterFailedSourceSave = async () => {
       const compensated = await compensateTargetRelease({
         targetSnapshot: releaseResult.targetSnapshot,
@@ -934,7 +945,7 @@ export async function stopInterruption({
       sourceSaveSucceeded = true
     } catch (err) {
       if (err?.code !== 'RECORD_CONFLICT') {
-        if (releasedForThisStop && !releaseResult.skipped) {
+        if (canCompensateFailedSourceSave) {
           await compensateAfterFailedSourceSave()
         }
         throw err
@@ -1015,7 +1026,7 @@ export async function stopInterruption({
         if (retryErr?.code !== 'RECORD_CONFLICT') {
           // A plain failure on the retried source save still leaves the target
           // released; compensate before surfacing the error (BUG-003).
-          if (releasedForThisStop && !releaseResult.skipped) {
+          if (canCompensateFailedSourceSave) {
             await compensateAfterFailedSourceSave()
           }
           throw retryErr

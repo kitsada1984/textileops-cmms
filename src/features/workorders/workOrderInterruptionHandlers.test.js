@@ -2706,7 +2706,7 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
   })
 
   it('BUG-008: rejects a manual interruption on a finished work order', async () => {
-    for (const status of ['COMPLETED', 'CANCELLED']) {
+    await Promise.all(['COMPLETED', 'CANCELLED'].map(async (status) => {
       const d = deps({
         interruptionJob: { ...job, id: `job-${status}`, Job_ID: `JOB-${status}`, Status: status },
         interruptionTaskName: 'งานแทรกย้อนหลัง',
@@ -2722,7 +2722,7 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
       expect(d.toast.warning).toHaveBeenCalledWith('ไม่สามารถบันทึกงานแทรกย้อนหลังได้', 'ใบสั่งงานนี้จบงานหรือถูกยกเลิกแล้ว')
       expect(d.saveJob).not.toHaveBeenCalled()
       expect(d.setInterruptionJob).not.toHaveBeenCalled()
-    }
+    }))
   })
 
   it('BUG-017: rejects manual minutes beyond the job elapsed time', async () => {
@@ -2762,5 +2762,54 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
 
     expect(d.saveJob).toHaveBeenCalledTimes(1)
     expect(d.saveJob.mock.calls[0][0].Interruption_Logs[0].duration_minutes).toBe(5)
+  })
+
+  // Review follow-up: a definitely-missing repair target proves the repair leg
+  // no longer holds the technicians, so the released WO leg must be compensated
+  // on a plain source-save failure even though the release is marked skipped.
+  it('BUG-003 review: compensates the WO leg when the repair target is a missing row', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const missingRow = Object.assign(new Error('missing'), { code: 'PGRST116' })
+    const repairRequestApi = { getById: vi.fn().mockRejectedValue(missingRow) }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // WO target release
+      .mockRejectedValueOnce(new Error('network down'))       // source save (plain)
+      .mockResolvedValueOnce({})                              // compensation
+    const workOrderApi = { get: vi.fn(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target], repairRequests: [], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(repairRequestApi.getById).toHaveBeenCalledWith('rr-both')
+    expect(saveJob).toHaveBeenCalledTimes(3)
+    expect(saveJob.mock.calls[2][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-003 review: does not compensate the WO leg when the repair-target read fails transiently', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const repairRequestApi = { getById: vi.fn().mockRejectedValue(new Error('network down')) }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // WO target release
+      .mockRejectedValueOnce(new Error('network down'))       // source save (plain)
+    const workOrderApi = { get: vi.fn(async (id) => (id === 'J1' ? live : target)) }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target], repairRequests: [], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    // The repair leg may still hold the technicians: no WO compensation save.
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
+    expect(d.toast.success).not.toHaveBeenCalled()
   })
 })
