@@ -205,6 +205,24 @@ function parseDailyLogsArray(raw) {
   return null
 }
 
+// An explicit empty daily-log array is a delete tombstone. `DailyLogs` is
+// stripped on write, so the comment must carry the empty state itself or the
+// stale column would resurrect the deleted logs on the next reload.
+function encodeEmptyDailyLogsTombstone(comment) {
+  const str = typeof comment === 'string' ? comment : ''
+  if (str.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(str)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return JSON.stringify({ ...parsed, daily_logs: [] })
+      }
+    } catch {}
+    return comment
+  }
+  const baseText = stripDailyLogsTag(str)
+  return baseText ? `${baseText}\n<!--DAILY_LOGS:[]-->` : '<!--DAILY_LOGS:[]-->'
+}
+
 const WORK_ORDER_UI_ONLY_FIELDS = new Set([
   'Job_ID',
   'Technicians',
@@ -277,6 +295,13 @@ export function encodeWorkOrderForDb(item = {}) {
       commentModified = true
     }
   }
+  if (Array.isArray(dailyLogsArr) && dailyLogsArr.length === 0) {
+    const nextWithTombstone = encodeEmptyDailyLogsTombstone(encodedComment)
+    if (nextWithTombstone !== encodedComment) {
+      encodedComment = nextWithTombstone
+      commentModified = true
+    }
+  }
 
   const woMeta = buildWoMetaFromItem(item, encodedComment)
   const hadExistingWoMeta = Boolean(parseWoMeta({ Comment: encodedComment }))
@@ -312,6 +337,16 @@ export function decodeWorkOrderFromDb(row = {}) {
   const taggedDailyLogs = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
     ? extractDailyLogsFromTag(rawComment)
     : null
+  // A JSON comment keeps `daily_logs` inside the payload (the legacy tab still
+  // writes it, and an empty array is the delete tombstone). An array there is
+  // authoritative over the stale column, including `[]`.
+  let jsonDailyLogs = null
+  if (typeof rawComment === 'string' && rawComment.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawComment)
+      if (Array.isArray(parsed?.daily_logs)) jsonDailyLogs = parsed.daily_logs
+    } catch {}
+  }
   const cleanComment = typeof rawComment === 'string' && !rawComment.trim().startsWith('{')
     ? stripDailyLogsTag(stripWoMetaTag(stripInterruptionLogsTag(stripStatusHistTag(rawComment))))
     : rawComment
@@ -330,9 +365,10 @@ export function decodeWorkOrderFromDb(row = {}) {
   // non-empty column is a frozen snapshot. When a valid tag exists it wins —
   // including a valid empty `[]` tag, so a delete stays deleted. A column-only
   // row (no tag) still reads from the column and seeds a tag on its next save.
-  const hydratedDailyLogsJson = Array.isArray(taggedDailyLogs)
-    ? JSON.stringify(taggedDailyLogs)
-    : null
+  const commentDailyLogs = Array.isArray(taggedDailyLogs)
+    ? taggedDailyLogs
+    : (Array.isArray(jsonDailyLogs) ? jsonDailyLogs : null)
+  const hydratedDailyLogsJson = commentDailyLogs ? JSON.stringify(commentDailyLogs) : null
 
   return {
     ...row,

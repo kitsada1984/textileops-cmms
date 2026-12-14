@@ -631,4 +631,54 @@ describe('decodeWorkOrderFromDb daily-log tag precedence (BUG-001)', () => {
 
     expect(JSON.parse(reloaded.DailyLogs).map((log) => log.id)).toEqual(['DLOG-COL', 'DLOG-NEW'])
   })
+
+  it('roundtrip: deleting the last log on a plain-text row writes an empty tag', () => {
+    const dbRow = {
+      id: 'wo-bug-001-5',
+      WO_ID: 'JOB-20261201-0005',
+      Comment: 'มอเตอร์ร้อนผิดปกติ',
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    }
+    const decoded = decodeWorkOrderFromDb(dbRow)
+
+    const encoded = encodeWorkOrderForDb({ ...decoded, DailyLogs: '[]', daily_logs: '[]' })
+    expect(encoded.Comment).toContain('<!--DAILY_LOGS:[]-->')
+
+    const reloaded = decodeWorkOrderFromDb({
+      id: dbRow.id,
+      WO_ID: dbRow.WO_ID,
+      Comment: encoded.Comment,
+      DailyLogs: dbRow.DailyLogs,
+      daily_logs: dbRow.daily_logs,
+    })
+    expect(JSON.parse(reloaded.DailyLogs)).toEqual([])
+    expect(JSON.parse(reloaded.daily_logs)).toEqual([])
+  })
+
+  it('roundtrip: deleting the last log on a JSON row keeps a daily_logs:[] tombstone', () => {
+    const jsonLogs = [{ id: 'DLOG-JSON', date: '2026-12-04', details: 'จาก JSON' }]
+    const dbRow = {
+      id: 'wo-bug-001-6',
+      WO_ID: 'WO-RR-202612-001',
+      Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR-202612-001', daily_logs: jsonLogs }),
+      DailyLogs: JSON.stringify(columnLogs),
+      daily_logs: JSON.stringify(columnLogs),
+    }
+    const decoded = decodeWorkOrderFromDb(dbRow)
+    expect(JSON.parse(decoded.DailyLogs)).toEqual(jsonLogs)
+
+    const encoded = encodeWorkOrderForDb({ ...decoded, DailyLogs: '[]', daily_logs: '[]' })
+    expect(JSON.parse(encoded.Comment).daily_logs).toEqual([])
+
+    const reloaded = decodeWorkOrderFromDb({
+      id: dbRow.id,
+      WO_ID: dbRow.WO_ID,
+      Comment: encoded.Comment,
+      DailyLogs: dbRow.DailyLogs,
+      daily_logs: dbRow.daily_logs,
+    })
+    expect(JSON.parse(reloaded.DailyLogs)).toEqual([])
+    expect(JSON.parse(reloaded.daily_logs)).toEqual([])
+  })
 })
