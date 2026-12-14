@@ -429,6 +429,49 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(saveMock.mock.calls[0][0].EndTime).toBe('17:00:00')
   })
 
+  it('save: does not zero a completed row whose EndTime is an ISO stamp', async () => {
+    const completedIso = {
+      id: 'job-iso-end',
+      Job_ID: 'JOB-ISO-END',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartTimestamp: '2026-11-30T01:00:00.000Z',
+      // The app stores an ISO timestamp here (repair sync / edit modal), not HH:mm:ss.
+      EndTime: '2026-12-01T05:00:00.000Z',
+      CompletedBy: 'ช่างเอ',
+      Duration: 4,
+      WorkingHoursDecimal: 4,
+      GrossDurationHours: 4,
+      SundayDurationHours: 0,
+      LostDurationHours: 0,
+    }
+    const saveMock = vi.fn().mockResolvedValue({})
+    const d = deps({
+      dailyLogJob: completedIso,
+      allJobs: [completedIso],
+      dailyLogDetails: 'บันทึกเพิ่มเติม',
+      dailyLogDate: '2026-12-02',
+      dailyLogStatus: 'COMPLETED',
+      dailyLogHours: '',
+      dailyLogTechs: ['ช่างเอ'],
+      saveJob: saveMock,
+      setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(saveMock).toHaveBeenCalledTimes(1)
+    const payload = saveMock.mock.calls[0][0]
+    // Documentary append: the real duration must survive.
+    expect(payload.WorkingHoursDecimal).toBe(4)
+    expect(payload.Duration).toBe(4)
+    expect(payload.GrossDurationHours).toBe(4)
+    expect(payload.EndTime).toBe('2026-12-01T05:00:00.000Z')
+  })
+
   it('save: writes the full completion duration set for a daily-log completion', async () => {
     const active = {
       id: 'job-duration-set',

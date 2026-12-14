@@ -3,7 +3,7 @@ import { getJobDailyLogs, getLatestDailyLog, getWorkOrderStatusMeta, parseAssign
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsAt, resolveWorkOrderStartValue, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
-import { combineDateTimeInput, buildCompletionDurationFields } from './workOrderEdit.js'
+import { combineDateTimeInput, buildCompletionDurationFields, toTimeInputValue } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
@@ -102,12 +102,19 @@ function buildDailyLogSavePayload({
     recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }
   const updatedLogs = [...existingLogs, newEntry]
+  // A completed row that already carries an end stamp only gets a documentary
+  // log append: re-stamping/recomputing would overwrite real durations (the
+  // live read never restores the UI-only EndDate, so isFreshCompletion is true).
+  const hasExistingEnd = Boolean(currentJob.EndTimestamp || currentJob.DateEnd || currentJob.EndTime)
+  const shouldStampCompletion = isFreshCompletion(currentMeta, nextMeta, currentJob) &&
+    !(currentMeta.isCompleted && hasExistingEnd)
   let completionPatch = {}
-  if (isFreshCompletion(currentMeta, nextMeta, currentJob)) {
+  if (shouldStampCompletion) {
     const now = new Date()
     const endDate = dailyLogDate || format(now, 'yyyy-MM-dd')
-    // Preserve an existing end time instead of replacing it with the save clock.
-    const endTime = currentJob.EndTime || format(now, 'HH:mm:ss')
+    const endTime = toTimeInputValue(currentJob.EndTime) ||
+      toTimeInputValue(currentJob.EndTimestamp) ||
+      format(now, 'HH:mm:ss')
     const effectiveEndIso = currentJob.EndTimestamp || currentJob.DateEnd || combineDateTimeInput(endDate, endTime) || nowIso
     const existingInterruptions = getJobInterruptions(currentJob)
     const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, effectiveEndIso)
@@ -138,6 +145,7 @@ function buildDailyLogSavePayload({
   return {
     currentMeta,
     nextMeta,
+    willStampCompletion: shouldStampCompletion,
     payload: {
       ...currentJob,
       ...(isReopening ? REOPEN_CLEAR_FIELDS : {}),
@@ -184,18 +192,16 @@ export async function saveDailyLog({
       liveVersion = liveRead.liveVersion
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const { payload, currentMeta, nextMeta } = buildDailyLogSavePayload({
+      const { payload, currentMeta, nextMeta, willStampCompletion } = buildDailyLogSavePayload({
         currentJob: liveJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,
       })
-      // Use the same predicate as the completion patch: a legacy COMPLETED row
-      // with no EndDate is also (re)stamped and needs the completion right.
-      if (isFreshCompletion(currentMeta, nextMeta, liveJob) && !canUserCompleteJob(liveJob, user)) {
+      // Only a save that actually (re)stamps completion needs the completion
+      // right; a documentary log append on a finished row does not.
+      if (willStampCompletion && !canUserCompleteJob(liveJob, user)) {
         toast.warning?.('ไม่มีสิทธิ์ปิดงาน', getCompletionPermissionNotice(liveJob, user))
         return
       }
-      // Only a fresh completion is validated; a log added to an already
-      // completed job keeps its legacy dates untouched.
-      if (isFreshCompletion(currentMeta, nextMeta, liveJob)) {
+      if (willStampCompletion) {
         const startValue = resolveWorkOrderStartValue(liveJob)
         const endValue = payload.EndTimestamp || payload.DateEnd
         if (shouldRejectEndBeforeStart(startValue, endValue)) {

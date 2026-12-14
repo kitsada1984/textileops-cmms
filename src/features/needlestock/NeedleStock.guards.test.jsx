@@ -311,6 +311,9 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalled())
     expect(NeedleSetAPI.updateStockCas).toHaveBeenCalledTimes(2)               // refund + rollback
     expect(NeedleSetAPI.updateStockCas.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 60, nextQty: 50 }))
+    // A successful rollback removes the marker so a retry refunds again.
+    const deleted = NeedleHistoryAPI.deleteManyByIds.mock.calls.flatMap(([ids]) => ids || [])
+    expect(deleted.some((id) => String(id).startsWith('LOG-RETURN-SPARE'))).toBe(true)
   })
 
   it('keeps the RETURN_SPARE marker when the refund rollback fails', async () => {

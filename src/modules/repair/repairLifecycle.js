@@ -647,7 +647,8 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const computedDuration = durationHoursBetween(startIso, endIso)
   // Prefer the repair's own duration, then the actual start→end span, and only
   // then the WO comment mirror (which may hold a stale pause measurement).
-  const rawNetHours = savedRecord.net_working_hours ?? (Number.isFinite(computedDuration) ? computedDuration : existingMeta?.net_working_hours ?? 0)
+  // durationHoursBetween floors at 0.25, so 0 is the "unknown" sentinel.
+  const rawNetHours = savedRecord.net_working_hours ?? (computedDuration > 0 ? computedDuration : existingMeta?.net_working_hours ?? 0)
   const durationHours = targetStatus === 'COMPLETED' ? (Number.isFinite(Number(rawNetHours)) ? Number(rawNetHours) : 0) : 0
   const detail = savedRecord.repair_details || fallback.repair_details || existingMeta?.detail || existingWo?.Detail || ''
 

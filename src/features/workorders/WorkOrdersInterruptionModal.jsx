@@ -39,6 +39,7 @@ export function WorkOrdersInterruptionModal({
   user = null,
   onRepairChanged = null,
   onCloseModal = null,
+  toast,
 }) {
   const [activeTab, setActiveTab] = useState('presets')
   const [localRepairRequests, setLocalRepairRequests] = useState([])
@@ -104,6 +105,15 @@ export function WorkOrdersInterruptionModal({
       onRepairChanged?.({ type: 'update', record: updatedReq, woSyncAction: woSyncRes?.action || 'none' })
     } catch (err) {
       console.warn('Manual approve error:', err)
+      try {
+        const isConflict = err?.code === 'RECORD_CONFLICT' || /เปลี่ยนไปแล้ว/.test(String(err?.message || ''))
+        toast?.warning?.(
+          'อนุมัติไม่สำเร็จ',
+          isConflict
+            ? 'ใบแจ้งซ่อมนี้ถูกดำเนินการโดยผู้ใช้อื่นแล้ว กรุณาโหลดใหม่'
+            : (err?.message || 'เกิดข้อผิดพลาด')
+        )
+      } catch {}
     } finally {
       setApprovingId(null)
     }
