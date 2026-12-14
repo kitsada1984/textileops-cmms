@@ -425,6 +425,69 @@ describe('PO receive claim lock', () => {
     expect(claimOrder).toBeLessThan(getOrder)
   })
 
+  it('aborts a receive when the row has no version and no claim was held', async () => {
+    mockState.orders = [{ ...seedOrders[0] }] // legacy row, no updated_at
+    mockState.claimReceive.mockResolvedValueOnce({ claimed: false, supported: false })
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ไม่พบเวอร์ชันของใบสั่งซื้อ',
+        expect.stringContaining('ไม่ได้ล็อกการรับสินค้า')
+      )
+    })
+    expect(mockState.save).not.toHaveBeenCalled()
+    expect(SparePartAPI.update).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('allows an unversioned receive when the claim is held', async () => {
+    mockState.orders = [{ ...seedOrders[0] }]
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' })
+      )
+    })
+  })
+
+  it('aborts a cancel when the row has no version and no claim was held', async () => {
+    mockState.orders = [{ ...seedOrders[0] }]
+    mockState.claimReceive.mockResolvedValueOnce({ claimed: false, supported: false })
+
+    await openQuickReceiveOnly()
+    fireEvent.click(await screen.findByText('ยกเลิกใบสั่งซื้อ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันยกเลิกใบสั่งซื้อนี้/ }))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ไม่พบเวอร์ชันของใบสั่งซื้อ',
+        expect.stringContaining('ไม่ได้ล็อกการรับสินค้า')
+      )
+    })
+    expect(mockState.save).not.toHaveBeenCalled()
+  })
+
+  it('warns to check stock manually when the conflict rollback cannot land', async () => {
+    mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    SparePartAPI.get.mockResolvedValueOnce(null)
+    mockState.save.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+
+    await openQuickReceiveAndConfirm()
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ใบสั่งซื้อถูกแก้ไขระหว่างรับสินค้า',
+        expect.stringContaining('คืนยอดสต็อกอัตโนมัติไม่สำเร็จ')
+      )
+    })
+  })
+
   it('rolls back the stock it cut when the cancel save conflicts', async () => {
     mockState.orders = [{
       ...seedOrders[0],

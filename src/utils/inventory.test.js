@@ -277,6 +277,27 @@ describe('Stock safety & ledger helpers', () => {
     expect(retry).toMatchObject({ expectedStock: 20, nextStock: 16 })
   })
 
+  it('reports why a compensation could not be applied', async () => {
+    const missing = await rollbackInventoryOperations({
+      sparePartApi: { get: async () => null },
+      stockTxnApi: null,
+      operations: [{ kind: 'updatePart', id: 'sp-1', previousPart: { Stock_Qty: 8 }, appliedQty: 12 }],
+    })
+    expect(missing.ok).toBe(false)
+    expect(missing.failures[0]).toMatchObject({ reason: 'missing-live-row' })
+
+    const changed = await rollbackInventoryOperations({
+      sparePartApi: {
+        get: async () => ({ id: 'sp-1', Stock_Qty: 15, Min_Qty: 2 }),
+        update: async () => { throw new Error('must not write') },
+      },
+      stockTxnApi: null,
+      operations: [{ kind: 'updatePart', id: 'sp-1', previousPart: { Stock_Qty: 8 }, appliedQty: 12 }],
+    })
+    expect(changed.ok).toBe(false)
+    expect(changed.failures[0]).toMatchObject({ reason: 'live-row-changed' })
+  })
+
   it('skips the part restore when the applied quantity was not recorded', async () => {
     const sparePartApi = {
       get: async (id) => ({ id, Stock_Qty: 12 }),
