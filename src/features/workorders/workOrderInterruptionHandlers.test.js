@@ -340,11 +340,53 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await expect(addManualInterruption(d)).resolves.toBeUndefined()
 
     expect(saveJob).toHaveBeenCalledTimes(2)
-    expect(workOrderApi.get).toHaveBeenCalledTimes(2)
+    expect(workOrderApi.get).toHaveBeenCalledTimes(3)
     expect(d.toast.warning).toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
     expect(d.toast.error).not.toHaveBeenCalled()
     expect(d.toast.success).not.toHaveBeenCalled()
     expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setShowManualAdd).not.toHaveBeenCalled()
+  })
+
+  it('addManual: maps a second conflict whose probe shows the row is gone to the deleted-row warning and clears the job', async () => {
+    const live1 = { id: 'J1', updated_at: 'U1', Interruption_Logs: '[]' }
+    const live2 = { id: 'J1', updated_at: 'U2', Interruption_Logs: JSON.stringify([{ id: 'I1' }]) }
+    const missingRow = () => Object.assign(
+      new Error('JSON object requested, multiple (or no) rows returned'),
+      { code: 'PGRST116' }
+    )
+    const saveJob = vi.fn().mockRejectedValue(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
+    const workOrderApi = {
+      get: vi.fn()
+        .mockResolvedValueOnce(live1)
+        .mockResolvedValueOnce(live2)
+        .mockRejectedValueOnce(missingRow()),
+    }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: '[]' },
+      canEdit: true,
+      interruptionTaskName: 'ไปขึ้นด้าย',
+      interruptionManualMins: 30,
+      interruptionManualNotes: '',
+      selectedTechs: [],
+      noTechRemaining: false,
+      saveJob,
+      workOrderApi,
+      setInterruptionTaskName: vi.fn(),
+      setInterruptionManualMins: vi.fn(),
+      setInterruptionManualNotes: vi.fn(),
+      setShowManualAdd: vi.fn(),
+    })
+
+    await expect(addManualInterruption(d)).resolves.toBeUndefined()
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(workOrderApi.get).toHaveBeenCalledTimes(3)
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.warning).not.toHaveBeenCalledWith('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(null)
     expect(d.setShowManualAdd).not.toHaveBeenCalled()
   })
 
@@ -1888,7 +1930,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({ ...relive, updated_at: 'U4' })                     // source save #2 (retry)
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = {
-      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))),
     }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
@@ -1923,7 +1965,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({})                                                   // compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = {
-      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))),
     }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
@@ -1935,6 +1977,41 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(saveJob.mock.calls[3][1]).toEqual({ expectedUpdatedAt: 'T2' })
     expect(d.toast.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
     expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('stop: maps a double source conflict whose probe shows the row is gone to the deleted-row warning and clears the job', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]),
+    }
+    const relive = { ...live, updated_at: 'U3' }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const missingRow = () => Object.assign(
+      new Error('JSON object requested, multiple (or no) rows returned'),
+      { code: 'PGRST116' }
+    )
+    const conflict = () => Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // target release (first)
+      .mockRejectedValueOnce(conflict())                      // source save #1
+      .mockRejectedValueOnce(conflict())                      // source save #2 (retry)
+      .mockResolvedValueOnce({})                              // compensation
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = {
+      get: vi.fn((id) => {
+        if (id === 'T1') return Promise.resolve(target)
+        return sourceReads.length > 0 ? sourceReads.shift() : Promise.reject(missingRow())
+      }),
+    }
+    const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(d.toast.warning).toHaveBeenCalledWith('ใบสั่งงานถูกลบไปแล้ว', expect.stringContaining('ถูกลบ'))
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(null)
   })
 
   it('stop: does not retry from a stale snapshot when the post-conflict re-read returns no version', async () => {
@@ -1953,7 +2030,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({})                                                   // compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(freshNoVersion)]
     const workOrderApi = {
-      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))),
     }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
@@ -1991,7 +2068,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({ ...target, updated_at: 'W1' })                                     // WO release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
     const sourceReads = [Promise.resolve(live), Promise.resolve(freshNoVersion)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -2127,7 +2204,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({})                                                                   // compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
     const workOrderApi = {
-      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())),
+      get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))),
     }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
@@ -2196,7 +2273,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({ ...target, updated_at: 'T2' })                                     // target release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
@@ -2237,7 +2314,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
       .mockResolvedValueOnce({ ...target, updated_at: 'T3' })                                     // target compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { ...job, id: 'J1', Interruption_Logs: [original] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, returnTechsToJob: true })
@@ -2281,7 +2358,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
       .mockRejectedValueOnce(new Error('compensation CAS rejected'))                              // compensation fails
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { ...job, id: 'J1', Interruption_Logs: [original] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, returnTechsToJob: true })
@@ -2322,7 +2399,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
       .mockResolvedValueOnce({ ...relive, updated_at: 'U4' })                                     // source save #2 (retry)
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn(() => sourceReads.shift()) }
+    const workOrderApi = { get: vi.fn(() => sourceReads.shift() || Promise.resolve(live)) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -2419,7 +2496,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #2
       .mockRejectedValueOnce(new Error('compensation CAS rejected'))                              // compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
@@ -2455,7 +2532,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({ ...target, updated_at: 'W1' })                                     // WO release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -2497,7 +2574,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockResolvedValueOnce({ ...target, updated_at: 'W1' })                                     // WO release (first)
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -2540,7 +2617,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #1
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))  // source save #2
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -2622,7 +2699,7 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
       .mockRejectedValueOnce(new Error('target save failed'))  // target save
       .mockRejectedValueOnce(new Error('rollback failed'))     // source rollback
     const sourceReads = [Promise.resolve(source), Promise.resolve(liveAfterStart)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Status: 'IN_PROGRESS', Technicians: 'ช่างA', Interruption_Logs: [] },
       saveJob,
@@ -2860,7 +2937,7 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
       .mockRejectedValueOnce(conflict())                      // source save #2 (retry)
       .mockResolvedValueOnce({})                              // compensation
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({
       interruptionJob: { id: 'J1', Interruption_Logs: [] },
       saveJob,
@@ -3030,7 +3107,7 @@ describe('Work Orders interruptions Round 4 fixes (BUG-033, 034, 035, 036, 038, 
       .mockResolvedValueOnce({ ...target, updated_at: 'T2' })
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
@@ -3060,7 +3137,7 @@ describe('Work Orders interruptions Round 4 fixes (BUG-033, 034, 035, 036, 038, 
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
       .mockResolvedValueOnce({})
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
@@ -3458,7 +3535,7 @@ describe('Work Orders interruptions Round 5 fixes (BUG-056..063)', () => {
       .mockResolvedValueOnce({ ...target, Technicians: '', updated_at: 'T2' })
       .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }))
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: false })
@@ -3493,7 +3570,7 @@ describe('Work Orders interruptions Round 5 fixes (BUG-056..063)', () => {
       .mockRejectedValueOnce(new Error('network down'))
       .mockResolvedValueOnce({ ...target, updated_at: 'T3' })
     const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
-    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift() || Promise.resolve(live))) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })

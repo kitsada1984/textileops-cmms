@@ -68,11 +68,10 @@ export async function handleDeletedWorkOrderWriteError({
   workOrderApi,
   toast,
   onDeleted = null,
-  probeConflict = true,
 } = {}) {
   if (!err) return false
   let deleted = err?.code === 'WORK_ORDER_DELETED' || isMissingWorkOrderRowError(err)
-  if (!deleted && probeConflict && err?.code === 'RECORD_CONFLICT' && workOrderApi && typeof workOrderApi.get === 'function') {
+  if (!deleted && err?.code === 'RECORD_CONFLICT' && workOrderApi && typeof workOrderApi.get === 'function') {
     const probe = await readLiveSourceJobResult({ job, workOrderApi })
     deleted = Boolean(probe.missing)
   }

@@ -1125,7 +1125,6 @@ export async function stopInterruption({
   inFlightInterruptionOps.add(lockKey)
   let sourceJob = interruptionJob
   let sourceSaved = false
-  let sourceRetryConflictExhausted = false
   let savedSource = null
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
@@ -1307,7 +1306,6 @@ export async function stopInterruption({
           setInterruptionJob(null)
           return
         }
-        sourceRetryConflictExhausted = true
         throw createWorkOrderConflictError()
       }
       const freshBuilt = buildStoppedSourceJob({
@@ -1391,7 +1389,6 @@ export async function stopInterruption({
             warnCompensationFailure({ toast, pulledList })
           }
         }
-        sourceRetryConflictExhausted = true
         throw createWorkOrderConflictError()
       }
     }
@@ -1431,7 +1428,6 @@ export async function stopInterruption({
         workOrderApi,
         toast,
         onDeleted: () => setInterruptionJob(null),
-        probeConflict: !sourceRetryConflictExhausted,
       })
       if (handledDeleted) return
     }
@@ -1542,6 +1538,14 @@ export async function addManualInterruption({
       } catch (err) {
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
+          const handledDeleted = await handleDeletedWorkOrderWriteError({
+            err,
+            job: result.job,
+            workOrderApi,
+            toast,
+            onDeleted: () => setInterruptionJob(null),
+          })
+          if (handledDeleted) return
           toast.warning('งานนี้ถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาตรวจสอบข้อมูลล่าสุดแล้วลองใหม่')
           return
         }
