@@ -7,8 +7,10 @@ import {
   normalizeEndTimeString,
   resolveWorkOrderStartValue,
   isReopenTransition,
+  isStoppedInterruptionLog,
   REOPEN_CLEAR_FIELDS,
 } from './workOrderInterruptions.js'
+import { readLiveSourceJobResult } from './workOrderLiveSource.js'
 import { shouldRejectEndBeforeStart, WORK_ORDER_END_START_TOLERANCE_MS } from '../../utils/safeDate.js'
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
@@ -57,16 +59,20 @@ async function linkInterruptionTargetJob({
       String(j?.WO_ID ?? '') === String(sourceRef)
   ) || null
 
-  let sourceJob = snapshot
-  if (typeof workOrderApi?.get === 'function') {
-    const liveId = snapshot?.id || sourceRef
-    try {
-      const live = await workOrderApi.get(liveId)
-      if (live) sourceJob = live
-    } catch (err) {
-      console.warn('[startJob] Live interruption source read failed; using snapshot:', err)
-    }
+  const liveRead = await readLiveSourceJobResult({
+    job: snapshot || { id: sourceRef },
+    workOrderApi,
+  })
+  if (liveRead.missing) {
+    // BUG-037: the source row was deleted while the create modal was open. A
+    // bare get() swallowed PGRST116 and fell back to the stale snapshot, whose
+    // CAS then failed and triggered the G4 delete of the just-created WO.
+    // Treat a missing source as a no-op link: keep the create and clear the
+    // pending link.
+    console.warn('[startJob] Interruption source row deleted; skipping the link:', sourceRef)
+    return { ok: true, skipped: true }
   }
+  const sourceJob = liveRead.job
   if (!sourceJob) {
     // The source row vanished (or was never visible to this client). This is
     // not a failed link write: the interruption no longer exists, so deleting
@@ -77,9 +83,33 @@ async function linkInterruptionTargetJob({
   }
 
   const sourceLogs = getJobInterruptions(sourceJob)
-  if (!sourceLogs.some((entry) => entry && entry.id === logId)) {
+  const sourceLog = sourceLogs.find((entry) => entry && entry.id === logId) || null
+  if (!sourceLog) {
+    // BUG-041: when the source log was deleted while the create modal was open
+    // and the source already restored its pulled technicians, keeping the
+    // create unlinked would leave them on the new WO as well. That is a real
+    // link failure (G4 rollback). A plain vanished log with no restored techs
+    // stays the BUG-037 no-op so the create is not deleted on every submit.
+    const snapshotLog = getJobInterruptions(snapshot).find((entry) => entry && entry.id === logId) || null
+    const pulled = parseAssignedTechList(snapshotLog?.pulled_techs || snapshotLog?.technicians || [])
+    const liveTechs = parseAssignedTechList(
+      sourceJob.Technicians !== undefined ? sourceJob.Technicians : sourceJob.Tech
+    )
+    if (pulled.length > 0 && pulled.some((name) => liveTechs.includes(name))) {
+      return { ok: false, error: new Error('งานแทรกนี้ถูกลบและคืนช่างเข้างานเดิมแล้ว ไม่สามารถเชื่อมโยงได้') }
+    }
     console.warn('[startJob] Interruption log not found on the source; skipping the link:', logId)
     return { ok: true, skipped: true }
+  }
+  if (isStoppedInterruptionLog(sourceLog)) {
+    // BUG-041: the source log was stopped while the create modal was open and
+    // the technicians may already have been restored there. Linking now would
+    // keep the pulled technicians on the new WO too, so treat it as a real
+    // link failure (G4 rollback + warning).
+    return { ok: false, error: new Error('งานแทรกนี้ถูกหยุดไปแล้ว ไม่สามารถเชื่อมโยงได้') }
+  }
+  if (sourceLog.target_job_id) {
+    return { ok: false, error: new Error('งานแทรกนี้ถูกเชื่อมโยงไปแล้ว ไม่สามารถเชื่อมโยงซ้ำได้') }
   }
   const linkedLogs = sourceLogs.map((entry) =>
     entry && entry.id === logId ? { ...entry, target_job_id: targetJobId } : entry
@@ -261,6 +291,12 @@ export async function startJob({
           `ยกเลิกใบสั่งงาน ${jobId} แล้ว กรุณาเริ่มงานแทรกอีกครั้ง${linkError ? ` (${linkError})` : ''}`
         )
         return
+      }
+      if (linkResult?.skipped) {
+        toast.info(
+          'ไม่พบรายการงานแทรกต้นทาง',
+          'สร้างใบสั่งงานแล้ว แต่ไม่ได้เชื่อมโยงกับงานแทรก (รายการต้นทางอาจถูกลบไปแล้ว)'
+        )
       }
       setPendingInterruptionLink?.(null)
     }

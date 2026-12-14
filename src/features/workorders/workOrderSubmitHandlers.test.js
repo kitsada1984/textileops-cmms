@@ -1317,3 +1317,172 @@ describe('Work Orders availability & reopen guards (BUG-005, 012, 015, 016, 024)
     expect(d.toast.warning).not.toHaveBeenCalled()
   })
 })
+
+// Round 4 (Task 6): interruption link handles deleted sources and stopped logs.
+describe('Work Orders interruption link Round 4 fixes (BUG-037, BUG-041)', () => {
+  it('BUG-037: keeps the created WO when the snapshot-present source was deleted', async () => {
+    const staleSource = {
+      id: 'src-deleted',
+      Job_ID: 'JOB-SRC-D',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      updated_at: 'U0',
+      Interruption_Logs: [
+        { id: 'INT-DEL', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const missing = Object.assign(
+      new Error('JSON object requested, multiple (or no) rows returned'),
+      { code: 'PGRST116' }
+    )
+    const workOrderApi = { get: vi.fn().mockRejectedValue(missing) }
+    const saveJob = vi.fn().mockResolvedValueOnce({ id: 'wo-new-del', Job_ID: 'JOB-NEW-DEL' })
+    const removeJob = vi.fn()
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      saveJob,
+      removeJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-deleted', interruptionLogId: 'INT-DEL' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('src-deleted')
+    expect(removeJob).not.toHaveBeenCalled()
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.info).toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.setPendingInterruptionLink).toHaveBeenCalledWith(null)
+    expect(d.setCreateModalOpen).toHaveBeenCalledWith(false)
+  })
+
+  it('BUG-041: rolls back the created WO when the source log was stopped while the modal was open', async () => {
+    const staleSource = {
+      id: 'src-stopped',
+      Job_ID: 'JOB-SRC-S',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      updated_at: 'U0',
+      Interruption_Logs: [
+        { id: 'INT-STOPPED', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const liveSource = {
+      ...staleSource,
+      updated_at: 'U1',
+      Interruption_Logs: [
+        {
+          id: 'INT-STOPPED',
+          task_name: 'งานแทรก',
+          is_active: false,
+          end_time: '2026-11-01T09:00:00.000Z',
+          pulled_techs: ['ช่างA'],
+        },
+      ],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const saveJob = vi.fn().mockResolvedValueOnce({ id: 'wo-new-stop', Job_ID: 'JOB-NEW-STOP' })
+    const removeJob = vi.fn().mockResolvedValue({})
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      saveJob,
+      removeJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-stopped', interruptionLogId: 'INT-STOPPED' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(removeJob).toHaveBeenCalledWith('wo-new-stop')
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('ถูกหยุด')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setPendingInterruptionLink).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+  })
+
+  it('BUG-041: rolls back the created WO when the log was deleted and the source already restored the tech', async () => {
+    const staleSource = {
+      id: 'src-log-gone',
+      Job_ID: 'JOB-SRC-LG',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      updated_at: 'U0',
+      Interruption_Logs: [
+        { id: 'INT-LOG-GONE', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const liveSource = {
+      ...staleSource,
+      updated_at: 'U1',
+      Technicians: 'ช่างA',
+      Interruption_Logs: [],
+    }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const saveJob = vi.fn().mockResolvedValueOnce({ id: 'wo-new-log-gone', Job_ID: 'JOB-NEW-LOG-GONE' })
+    const removeJob = vi.fn().mockResolvedValue({})
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      saveJob,
+      removeJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-log-gone', interruptionLogId: 'INT-LOG-GONE' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(removeJob).toHaveBeenCalledWith('wo-new-log-gone')
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('ถูกลบ')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setPendingInterruptionLink).not.toHaveBeenCalled()
+  })
+
+  it('BUG-041: still links an active, unlinked log', async () => {
+    const staleSource = {
+      id: 'src-active',
+      Job_ID: 'JOB-SRC-A',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      updated_at: 'U0',
+      Interruption_Logs: [
+        { id: 'INT-ACTIVE', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const liveSource = { ...staleSource, updated_at: 'U1' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(liveSource) }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'wo-new-active', Job_ID: 'JOB-NEW-ACTIVE' })
+      .mockResolvedValueOnce({ ...liveSource, updated_at: 'U2' })
+    const removeJob = vi.fn()
+    const d = startDeps({
+      allJobs: [staleSource],
+      workOrderApi,
+      saveJob,
+      removeJob,
+      pendingInterruptionLink: { pulledFromJobId: 'src-active', interruptionLogId: 'INT-ACTIVE' },
+      setPendingInterruptionLink: vi.fn(),
+    })
+
+    await startJob(d)
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0].Interruption_Logs[0].target_job_id).toBe(saveJob.mock.calls[0][0].Job_ID)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U1' })
+    expect(removeJob).not.toHaveBeenCalled()
+    expect(d.setPendingInterruptionLink).toHaveBeenCalledWith(null)
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.error).not.toHaveBeenCalled()
+  })
+})

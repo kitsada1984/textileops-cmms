@@ -50,3 +50,58 @@ describe('InterruptionTechSelector', () => {
     expect(screen.getByText('(ช่างวิชัย)')).toBeInTheDocument()
   })
 })
+
+describe('InterruptionTechSelector Round 4 fixes (BUG-033, BUG-040)', () => {
+  it('BUG-033: trims assigned technician names before storing the selection', () => {
+    const onChangeSelectedTechs = vi.fn()
+    render(
+      <InterruptionTechSelector
+        assignedTechs={['ช่างสมชาย ']}
+        selectedTechs={[]}
+        onChangeSelectedTechs={onChangeSelectedTechs}
+        noTechRemaining={false}
+      />
+    )
+
+    fireEvent.click(screen.getByText('ช่างสมชาย'))
+    expect(onChangeSelectedTechs).toHaveBeenCalledWith(['ช่างสมชาย'])
+  })
+
+  it('BUG-033: trims fallback technician names before storing the selection', () => {
+    const onChangeSelectedTechs = vi.fn()
+    render(
+      <InterruptionTechSelector
+        assignedTechs={[]}
+        availableTechs={[{ Name: 'ช่างสมชาย ' }]}
+        selectedTechs={[]}
+        onChangeSelectedTechs={onChangeSelectedTechs}
+        noTechRemaining={false}
+      />
+    )
+
+    fireEvent.click(screen.getByText('ช่างสมชาย'))
+    expect(onChangeSelectedTechs).toHaveBeenCalledWith(['ช่างสมชาย'])
+  })
+
+  it('BUG-040: disables a busy fallback technician and lets a free technician proceed', () => {
+    const onChangeSelectedTechs = vi.fn()
+    render(
+      <InterruptionTechSelector
+        assignedTechs={[]}
+        availableTechs={[{ Name: 'ช่างว่าง' }, { Name: 'ช่างไม่ว่าง' }]}
+        selectedTechs={[]}
+        onChangeSelectedTechs={onChangeSelectedTechs}
+        noTechRemaining={false}
+        techAvailabilityMap={{ 'ช่างไม่ว่าง': { isBusy: true, machineMc: 'MC-09' } }}
+      />
+    )
+
+    const busyBtn = screen.getByText('ช่างไม่ว่าง').closest('button')
+    expect(busyBtn).toBeDisabled()
+    fireEvent.click(busyBtn)
+    expect(onChangeSelectedTechs).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByText('ช่างว่าง'))
+    expect(onChangeSelectedTechs).toHaveBeenCalledWith(['ช่างว่าง'])
+  })
+})

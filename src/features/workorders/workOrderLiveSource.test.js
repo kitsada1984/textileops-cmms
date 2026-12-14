@@ -47,3 +47,12 @@ describe('BUG-023: readLiveSourceJobResult distinguishes deleted rows from trans
     expect(res).toEqual({ job: live, liveVersion: 'U7' })
   })
 })
+
+describe('BUG-037: a null live read is a deleted row, not a snapshot fallback', () => {
+  it('reports missing when get resolves null', async () => {
+    const job = { id: 'wo-live-null', Job_ID: 'JOB-LIVE-NULL' }
+    const res = await readLiveSourceJobResult({ job, workOrderApi: { get: vi.fn().mockResolvedValue(null) } })
+
+    expect(res).toEqual({ job: null, liveVersion: undefined, missing: true })
+  })
+})

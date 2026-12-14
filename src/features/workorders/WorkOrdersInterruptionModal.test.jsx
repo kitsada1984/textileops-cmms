@@ -389,3 +389,16 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     )
   })
 })
+
+describe('WorkOrdersInterruptionModal Round 4 fixes (BUG-040)', () => {
+  it('passes the availability map to the fallback selector and disables a busy technician', () => {
+    renderModal({
+      interruptionJob: { ...interruptionJob, Technicians: '' },
+      techAvailabilityMap: { 'ช่างทดสอบ': { isBusy: true, machineMc: 'MC-77' } },
+    })
+
+    const busyBtn = screen.getByText('ช่างทดสอบ').closest('button')
+    expect(busyBtn).toBeDisabled()
+    expect(screen.getByText('ช่างสมชาย').closest('button')).not.toBeDisabled()
+  })
+})

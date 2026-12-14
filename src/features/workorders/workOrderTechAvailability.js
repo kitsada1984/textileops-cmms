@@ -115,7 +115,7 @@ export function buildTechnicianAvailabilityMap({
     const canonical = canonicalizeTimelineStatus(rawStatus)
     if (canonical !== 'IN_PROGRESS') return
 
-    const jobId = job.id || job.WO_ID || job.wo_id
+    const jobId = job.id || job.WO_ID || job.wo_id || job.Job_ID
     if (currentJobId && String(jobId) === String(currentJobId)) {
       // Exclude the current job being edited so its own technicians are not blocked
       return

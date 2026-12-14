@@ -31,6 +31,8 @@ export function WorkOrdersInterruptionModal({
   QUICK_INTERRUPTION_PRESETS = [],
   allJobs = [],
   technicians = [],
+  techAvailabilityMap = {},
+  availabilityMap = {},
   repairRequests: parentRepairRequests = null,
   onOpenCreateWorkOrder,
   canEdit = true,
@@ -79,6 +81,10 @@ export function WorkOrdersInterruptionModal({
   }, [allJobs, interruptionJob, getJobInterruptions])
 
   const canApproveRepair = Boolean(canEdit && (!user?.role || isPrivilegedStaff(user)))
+  const effectiveTechAvailabilityMap =
+    techAvailabilityMap && Object.keys(techAvailabilityMap).length > 0
+      ? techAvailabilityMap
+      : (availabilityMap || {})
 
   const handleManualApprove = async (req, techs = []) => {
     if (!req || approvingId || !canApproveRepair) return
@@ -372,6 +378,7 @@ export function WorkOrdersInterruptionModal({
                     selectedTechs={selectedTechs}
                     onChangeSelectedTechs={setSelectedTechs}
                     noTechRemaining={noTechRemaining}
+                    techAvailabilityMap={effectiveTechAvailabilityMap}
                   />
 
                   {/* Segmented Control Bar: Equal Width & Height Grid */}

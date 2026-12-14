@@ -65,3 +65,18 @@ describe('workOrderInterruptions characterization', () => {
     expect(out).toBe(logs)
   })
 })
+
+// BUG-042: a back-dated completion/cancel must never store an inverted
+// interruption interval (end_time before start_time).
+describe('closeActiveInterruptionsAt Round 4 fix (BUG-042)', () => {
+  it('clamps end_time to the log start when the close time is earlier', () => {
+    const active = { id: 'INT-BACKDATED', is_active: true, start_time: '2026-11-06T10:00:00.000Z' }
+    const out = closeActiveInterruptionsAt([active], '2026-11-06T08:00:00.000Z')
+
+    expect(out[0].end_time).toBe(active.start_time)
+    expect(out[0].resumed_at).toBe(active.start_time)
+    expect(out[0].duration_minutes).toBe(0)
+    expect(out[0].duration_hours).toBe(0)
+    expect(new Date(out[0].end_time).getTime()).toBeGreaterThanOrEqual(new Date(out[0].start_time).getTime())
+  })
+})

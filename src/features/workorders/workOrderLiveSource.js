@@ -20,7 +20,10 @@ export async function readLiveSourceJobResult({ job, workOrderApi }) {
   if (!liveId || typeof workOrderApi?.get !== 'function') return { job, liveVersion: undefined }
   try {
     const live = await workOrderApi.get(liveId)
-    if (!live) return { job, liveVersion: undefined }
+    // Some clients return null instead of throwing for a deleted row. Treat it
+    // as missing too; falling back to the snapshot would write the deleted row
+    // back (BUG-037/BUG-023).
+    if (!live) return { job: null, liveVersion: undefined, missing: true }
     return { job: live, liveVersion: live?.updated_at }
   } catch (err) {
     // A deleted row is not a transient read failure: report it so the caller

@@ -2,6 +2,7 @@ import { getJobInterruptions, isStoppedInterruptionLog, resolveWorkOrderStartVal
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
+import { resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
 import { isMissingRowError } from '../../utils/inventory'
 import { notifyLineInterruptionAssigned } from '../../utils/line.js'
@@ -25,14 +26,14 @@ import {
 // run at call time exactly as before (same state snapshot semantics).
 
 export function deductTechnicians(currentTechs = [], pulledTechs = []) {
-  const current = Array.isArray(currentTechs) ? currentTechs : parseJobTechnicians({ Technicians: currentTechs })
-  const pulled = Array.isArray(pulledTechs) ? pulledTechs : [pulledTechs]
-  return current.filter((t) => !pulled.includes(t))
+  const current = parseAssignedTechList(currentTechs)
+  const pulled = new Set(parseAssignedTechList(pulledTechs))
+  return current.filter((t) => !pulled.has(t))
 }
 
 export function restoreTechnicians(currentTechs = [], returnedTechs = []) {
-  const current = Array.isArray(currentTechs) ? currentTechs : parseJobTechnicians({ Technicians: currentTechs })
-  const returned = Array.isArray(returnedTechs) ? returnedTechs : [returnedTechs]
+  const current = parseAssignedTechList(currentTechs)
+  const returned = parseAssignedTechList(returnedTechs)
   return Array.from(new Set([...current, ...returned]))
 }
 
@@ -181,6 +182,9 @@ export async function startInterruption({
   repairRequestApi = null,
   onRepairChanged = null,
   workOrderApi = null,
+  techAvailabilityMap = null,
+  availability = null,
+  availabilityMap = null,
 }) {
   if (!interruptionJob || !canEdit) return
   if (isFinishedStatusValue(interruptionJob.Status || interruptionJob.status)) {
@@ -190,6 +194,28 @@ export async function startInterruption({
   if (inFlightInterruptionOps.has(lockKey)) return
   const name = (taskName || interruptionTaskName || '').trim()
   if (!name) return toast.warning('กรุณาระบุชื่องานแทรก', 'เช่น ไปขึ้นด้าย เครื่อง 12334')
+  const techList = parseAssignedTechList(selectedTechs)
+  // BUG-040: the fallback selector must not let a busy technician be pulled to
+  // a target. Check the availability map passed by the page (built with the
+  // source job excluded, and ignore source identifiers defensively here too).
+  const effectiveAvailability = techAvailabilityMap || availabilityMap || availability || null
+  if (techList.length > 0 && effectiveAvailability) {
+    const busyWarning = resolveTechnicianAvailabilityWarning({
+      techNames: techList,
+      availability: effectiveAvailability,
+      ignoreBusyJobIds: [
+        lockKey,
+        interruptionJob.id,
+        interruptionJob.Job_ID,
+        interruptionJob['Job ID'],
+        interruptionJob.WO_ID,
+        interruptionJob.wo_id,
+      ],
+    })
+    if (busyWarning) {
+      return toast.warning(busyWarning.title, busyWarning.message)
+    }
+  }
   inFlightInterruptionOps.add(lockKey)
 
   let sourceJob = interruptionJob
@@ -216,7 +242,6 @@ export async function startInterruption({
     }
 
     const currentLogs = getJobInterruptions(sourceJob)
-    const techList = Array.isArray(selectedTechs) ? selectedTechs : (selectedTechs ? [selectedTechs] : [])
 
     const originalTechs = parseJobTechnicians(sourceJob)
     const remainingTechs = deductTechnicians(originalTechs, techList)
@@ -526,12 +551,15 @@ async function releaseInterruptionTargets({
   let released = false
   let woSkipped = false
   let repairSkipped = false
+  let targetMissing = false
   let reason = null
   let targetReleasedVersion = undefined
   let targetSnapshot = null
+  let targetRepairSnapshot = null
+  let targetRepairReleasedVersion = undefined
   const targetJobId = stoppedEntry?.target_job_id
-  if (targetJobId && pulledList.length > 0 && Array.isArray(allJobs) && allJobs.length > 0 && typeof saveJob === 'function') {
-    const snapshotTarget = allJobs.find(
+  if (targetJobId && pulledList.length > 0 && typeof saveJob === 'function') {
+    const snapshotTarget = (Array.isArray(allJobs) ? allJobs : []).find(
       (j) =>
         j &&
         (String(j.id ?? '') === String(targetJobId) ||
@@ -539,50 +567,71 @@ async function releaseInterruptionTargets({
           String(j['Job ID'] || '') === String(targetJobId) ||
           String(j.WO_ID || '') === String(targetJobId))
     )
+    let targetWo = null
     if (snapshotTarget) {
-      const targetWo = await readLiveTargetJob({ targetJob: snapshotTarget, workOrderApi })
-      if (targetWo && !isFinishedStatusValue(targetWo.Status || targetWo.status)) {
-        const targetTechs = parseJobTechnicians(targetWo)
-        const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
-        if (remainingTargetTechs.length !== targetTechs.length) {
-          const nextTargetStatus = resolveAutoWaitingStatus({
-            currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
-            technicians: remainingTargetTechs,
+      targetWo = await readLiveTargetJob({ targetJob: snapshotTarget, workOrderApi })
+      if (!targetWo) targetMissing = true
+    } else if (typeof workOrderApi?.get === 'function') {
+      // BUG-039: the target WO may be alive but absent from the page list (for
+      // example after a failed post-create reload). Fetch it by id before
+      // treating this leg as unresolved, otherwise the source would claim a
+      // successful stop while the target keeps the technicians.
+      try {
+        targetWo = (await workOrderApi.get(targetJobId)) || null
+      } catch (err) {
+        console.warn('[releaseInterruptionTargets] Target job read failed:', err)
+        targetWo = null
+      }
+    }
+    if (!targetWo) {
+      if (!snapshotTarget) {
+        woSkipped = true
+        if (reason !== 'RECORD_CONFLICT') {
+          reason = reason || 'TARGET_READ_FAILED'
+        }
+        console.warn('[releaseInterruptionTargets] Target job unresolved:', targetJobId)
+      }
+    } else if (!isFinishedStatusValue(targetWo.Status || targetWo.status)) {
+      const targetTechs = parseJobTechnicians(targetWo)
+      const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
+      if (remainingTargetTechs.length !== targetTechs.length) {
+        const nextTargetStatus = resolveAutoWaitingStatus({
+          currentStatus: targetWo.Status || targetWo.status || 'IN_PROGRESS',
+          technicians: remainingTargetTechs,
+        })
+        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
+          nowIso,
+          techNames: remainingTargetTechs,
+        })
+        const updatedTargetWo = {
+          ...targetWo,
+          Status: nextTargetStatus,
+          StatusHistory: targetHistory,
+          Technicians: remainingTargetTechs.join(', '),
+          ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
+        }
+        try {
+          const savedTarget = await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
+          released = true
+          targetReleasedVersion = savedTarget?.updated_at
+          targetSnapshot = targetWo
+        } catch (err) {
+          woSkipped = true
+          const code = err?.code || 'TARGET_SAVE_FAILED'
+          if (reason !== 'RECORD_CONFLICT') {
+            reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
+          }
+          console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
+        }
+        if (released) {
+          syncWorkOrderToRepairRequest(updatedTargetWo, {
+            repairRequests,
+            repairsLoaded,
+            repairRequestApi,
+            onRepairChanged,
+          }).catch((err) => {
+            console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
           })
-          const targetHistory = appendStatusHistoryEntry(parseStatusHistory(targetWo), nextTargetStatus, {
-            nowIso,
-            techNames: remainingTargetTechs,
-          })
-          const updatedTargetWo = {
-            ...targetWo,
-            Status: nextTargetStatus,
-            StatusHistory: targetHistory,
-            Technicians: remainingTargetTechs.join(', '),
-            ...(targetWo.Tech !== undefined ? { Tech: remainingTargetTechs.join(', ') } : {}),
-          }
-          try {
-            const savedTarget = await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
-            released = true
-            targetReleasedVersion = savedTarget?.updated_at
-            targetSnapshot = targetWo
-          } catch (err) {
-            woSkipped = true
-            const code = err?.code || 'TARGET_SAVE_FAILED'
-            if (reason !== 'RECORD_CONFLICT') {
-              reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
-            }
-            console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
-          }
-          if (released) {
-            syncWorkOrderToRepairRequest(updatedTargetWo, {
-              repairRequests,
-              repairsLoaded,
-              repairRequestApi,
-              onRepairChanged,
-            }).catch((err) => {
-              console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
-            })
-          }
         }
       }
     }
@@ -596,19 +645,33 @@ async function releaseInterruptionTargets({
   // technicians on the repair request.
   if (targetReqId && pulledList.length > 0) {
     let candidates = Array.isArray(repairRequests) ? repairRequests : []
-    if (candidates.length === 0 && repairRequestApi && typeof repairRequestApi.list === 'function') {
+    const targetKey = String(targetReqId).trim().toUpperCase()
+    const findTargetReq = (list) =>
+      (Array.isArray(list) ? list : []).find(
+        (r) =>
+          r &&
+          (String(r.id ?? '').trim().toUpperCase() === targetKey ||
+            String(r.request_no || '').trim().toUpperCase() === targetKey)
+      ) || null
+    let snapshotReq = findTargetReq(candidates)
+    let listReadFailed = false
+    // BUG-038: `target_req_id` can hold either the row id or its request_no.
+    // Fall back to `list()` whenever the page list misses so a request_no
+    // target still resolves before declaring it missing.
+    if (!snapshotReq && repairRequestApi && typeof repairRequestApi.list === 'function') {
       try {
         const fetched = await repairRequestApi.list()
-        if (Array.isArray(fetched)) candidates = fetched
-      } catch {}
+        if (Array.isArray(fetched)) {
+          candidates = fetched
+          snapshotReq = findTargetReq(fetched)
+        } else {
+          listReadFailed = true
+        }
+      } catch (err) {
+        listReadFailed = true
+        console.warn('[releaseInterruptionTargets] Target repair request list fallback failed:', err)
+      }
     }
-    const targetKey = String(targetReqId).trim().toUpperCase()
-    const snapshotReq = candidates.find(
-      (r) =>
-        r &&
-        (String(r.id ?? '').trim().toUpperCase() === targetKey ||
-          String(r.request_no || '').trim().toUpperCase() === targetKey)
-    )
     let matchedReq = await readLiveRepairRequest({
       repairRequest: snapshotReq,
       repairRequestApi,
@@ -627,19 +690,31 @@ async function releaseInterruptionTargets({
           : typeof repairRequestApi?.get === 'function'
             ? (id) => repairRequestApi.get(id)
             : null
+      let byIdFailed = false
       if (readById) {
         try {
           matchedReq = (await readById(targetReqId)) || null
-          if (!matchedReq) unresolvedReason = 'TARGET_NOT_FOUND'
         } catch (err) {
-          unresolvedReason = isMissingRowError(err) ? 'TARGET_NOT_FOUND' : 'TARGET_READ_FAILED'
+          if (!isMissingRowError(err)) byIdFailed = true
           console.warn('[releaseInterruptionTargets] Target repair request read by id failed:', err)
         }
+      }
+      // Only classify the target as missing when the list/request_no lookup
+      // did not fail transiently and the by-id lookup did not fail transiently
+      // or return a row.
+      if (!matchedReq && !listReadFailed && !byIdFailed) {
+        unresolvedReason = 'TARGET_NOT_FOUND'
       }
     }
     const reqStatus = String(matchedReq?.status || '').trim().toUpperCase()
     if (!matchedReq) {
-      repairSkipped = true
+      if (unresolvedReason === 'TARGET_NOT_FOUND') {
+        // BUG-036: a provably deleted repair target no longer holds the
+        // technicians, so it must not suppress restoring them to the source.
+        targetMissing = true
+      } else {
+        repairSkipped = true
+      }
       if (reason !== 'RECORD_CONFLICT') {
         reason = reason || unresolvedReason
       }
@@ -687,10 +762,13 @@ async function releaseInterruptionTargets({
           // a dual-target release keeps the WO version the compensation CAS is
           // guarded with — overwriting it with the repair row's version would
           // strand the WO's technicians on neither record after a double source
-          // conflict. `targetSnapshot` stays WO-scoped (null on a repair-only
-          // release), so compensation is never attempted for the repair row.
+          // conflict. BUG-034 also captures the pre-release repair row + its
+          // produced version so a repair-only (or dual) release can be
+          // compensated when the source save fails.
           released = true
           if (targetReleasedVersion === undefined) targetReleasedVersion = savedRepair?.updated_at
+          targetRepairSnapshot = matchedReq
+          targetRepairReleasedVersion = savedRepair?.updated_at ?? updatedRecord?.updated_at
           const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
@@ -711,10 +789,13 @@ async function releaseInterruptionTargets({
     released,
     woSkipped,
     repairSkipped,
+    targetMissing,
     skipped: woSkipped || repairSkipped,
     reason,
     targetReleasedVersion,
     targetSnapshot,
+    targetRepairSnapshot,
+    targetRepairReleasedVersion,
   }
 }
 
@@ -798,19 +879,56 @@ function isSameStoppedEntry(original, fresh, logId) {
   return false
 }
 
+// BUG-035: a concurrent winner may have already stopped the entry and restored
+// the pulled technicians to the source. In that case compensating the target
+// snapshot would re-add them to the target as well (double assignment).
+function freshSourceAlreadyHasPulledTechs(freshJob, pulledList) {
+  if (!freshJob) return false
+  const freshTechs = parseAssignedTechList(parseJobTechnicians(freshJob))
+  const pulled = parseAssignedTechList(pulledList)
+  if (pulled.length === 0) return false
+  return pulled.some((name) => freshTechs.includes(name))
+}
+
 // After a successful work-order target release whose source save kept
 // conflicting, put the pulled technicians back on the target so they are not
 // stranded on neither record. CAS against the version our own release
 // produced: a target edited after the release is left alone (warn only).
-async function compensateTargetRelease({ targetSnapshot, targetReleasedVersion, saveJob }) {
-  if (!targetSnapshot || targetReleasedVersion === undefined || typeof saveJob !== 'function') return true
-  try {
-    await saveJob(targetSnapshot, { expectedUpdatedAt: targetReleasedVersion })
-    return true
-  } catch (err) {
-    console.warn('[stopInterruption] Compensation re-add of pulled techs failed:', err)
-    return false
+async function compensateTargetRelease({
+  targetSnapshot,
+  targetReleasedVersion,
+  targetRepairSnapshot = null,
+  targetRepairReleasedVersion,
+  saveJob,
+}) {
+  let allCompensated = true
+  if (targetSnapshot && targetReleasedVersion !== undefined && typeof saveJob === 'function') {
+    try {
+      await saveJob(targetSnapshot, { expectedUpdatedAt: targetReleasedVersion })
+    } catch (err) {
+      console.warn('[stopInterruption] Compensation re-add of pulled techs failed:', err)
+      allCompensated = false
+    }
   }
+  if (targetRepairSnapshot) {
+    const repairId = targetRepairSnapshot.id ?? targetRepairSnapshot.request_no
+    const payload = {
+      ...(targetRepairSnapshot.status !== undefined ? { status: targetRepairSnapshot.status } : {}),
+      ...(targetRepairSnapshot.technician_name !== undefined
+        ? { technician_name: targetRepairSnapshot.technician_name }
+        : {}),
+      ...(targetRepairSnapshot.problem_description !== undefined
+        ? { problem_description: targetRepairSnapshot.problem_description }
+        : {}),
+    }
+    try {
+      await updateRepairRequest(repairId, payload, { expectedUpdatedAt: targetRepairReleasedVersion })
+    } catch (err) {
+      console.warn('[stopInterruption] Compensation re-add of pulled techs to repair request failed:', err)
+      allCompensated = false
+    }
+  }
+  return allCompensated
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
@@ -891,7 +1009,16 @@ export async function stopInterruption({
     const pulledList = matchedLog?.pulled_techs || matchedLog?.technicians || []
     const hasTargetRelease = pulledList.length > 0
 
-    let releaseResult = { released: false, skipped: false, reason: null, targetReleasedVersion: undefined, targetSnapshot: null }
+    let releaseResult = {
+      released: false,
+      skipped: false,
+      targetMissing: false,
+      reason: null,
+      targetReleasedVersion: undefined,
+      targetSnapshot: null,
+      targetRepairSnapshot: null,
+      targetRepairReleasedVersion: undefined,
+    }
 
     // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start.
     // Release the target BEFORE the source save on both return paths: a skipped
@@ -928,7 +1055,11 @@ export async function stopInterruption({
     // after a successful work-order target release is retried once from the
     // fresh row before compensating; otherwise it aborts instead of silently
     // overwriting the concurrent winner.
-    const releasedForThisStop = releaseResult.released && releaseResult.targetReleasedVersion !== undefined
+    const releasedForThisStop =
+      releaseResult.released &&
+      (releaseResult.targetReleasedVersion !== undefined ||
+        releaseResult.targetRepairReleasedVersion !== undefined ||
+        Boolean(releaseResult.targetRepairSnapshot))
     // BUG-003: any source-save failure after a successful target release must
     // put the pulled technicians back on the target, or they end up on neither
     // record. Mirrors the conflict branches' compensation and names the
@@ -943,6 +1074,8 @@ export async function stopInterruption({
       const compensated = await compensateTargetRelease({
         targetSnapshot: releaseResult.targetSnapshot,
         targetReleasedVersion: releaseResult.targetReleasedVersion,
+        targetRepairSnapshot: releaseResult.targetRepairSnapshot,
+        targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
         saveJob,
       })
       if (!compensated) {
@@ -987,6 +1120,8 @@ export async function stopInterruption({
           const compensated = await compensateTargetRelease({
             targetSnapshot: releaseResult.targetSnapshot,
             targetReleasedVersion: releaseResult.targetReleasedVersion,
+            targetRepairSnapshot: releaseResult.targetRepairSnapshot,
+            targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
             saveJob,
           })
           if (!compensated) {
@@ -1032,13 +1167,23 @@ export async function stopInterruption({
             toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
           }
         } else if (releasedForThisStop) {
-          const compensated = await compensateTargetRelease({
-            targetSnapshot: releaseResult.targetSnapshot,
-            targetReleasedVersion: releaseResult.targetReleasedVersion,
-            saveJob,
-          })
-          if (!compensated) {
-            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+          // BUG-035: if the concurrent winner already stopped the entry and
+          // restored the pulled technicians to the fresh source, skip the
+          // target compensation — re-adding the snapshot would double-assign.
+          const winnerRestoredToSource =
+            !freshBuilt.stoppedEntry &&
+            freshSourceAlreadyHasPulledTechs(freshRead.job, pulledList)
+          if (!winnerRestoredToSource) {
+            const compensated = await compensateTargetRelease({
+              targetSnapshot: releaseResult.targetSnapshot,
+              targetReleasedVersion: releaseResult.targetReleasedVersion,
+              targetRepairSnapshot: releaseResult.targetRepairSnapshot,
+              targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
+              saveJob,
+            })
+            if (!compensated) {
+              toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+            }
           }
         }
         return toast.info('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
@@ -1066,6 +1211,8 @@ export async function stopInterruption({
           const compensated = await compensateTargetRelease({
             targetSnapshot: releaseResult.targetSnapshot,
             targetReleasedVersion: releaseResult.targetReleasedVersion,
+            targetRepairSnapshot: releaseResult.targetRepairSnapshot,
+            targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
             saveJob,
           })
           if (!compensated) {
@@ -1165,7 +1312,7 @@ export async function addManualInterruption({
   const duration_hours = Math.round((mins / 60) * 100) / 100
   const now = new Date()
   const start = new Date(now.getTime() - mins * 60000)
-  const techList = Array.isArray(selectedTechs) ? selectedTechs : (selectedTechs ? [selectedTechs] : [])
+  const techList = parseAssignedTechList(selectedTechs)
 
   const newEntry = {
     id: `INT-${Date.now()}`,

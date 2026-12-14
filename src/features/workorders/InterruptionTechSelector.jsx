@@ -12,19 +12,43 @@ export function InterruptionTechSelector({
   selectedTechs = [],
   onChangeSelectedTechs,
   noTechRemaining = false,
+  techAvailabilityMap = {},
+  availabilityMap = {},
 }) {
+  const availability =
+    techAvailabilityMap && Object.keys(techAvailabilityMap).length > 0
+      ? techAvailabilityMap
+      : (availabilityMap || {})
+  const normalizeName = (name) => String(name ?? '').trim()
+  const normalizedAssignedTechs = Array.from(
+    new Set(
+      (Array.isArray(assignedTechs) ? assignedTechs : [])
+        .map(normalizeName)
+        .filter(Boolean)
+    )
+  )
+  const normalizedSelectedTechs = Array.from(
+    new Set(
+      (Array.isArray(selectedTechs) ? selectedTechs : [])
+        .map(normalizeName)
+        .filter(Boolean)
+    )
+  )
+
   const toggleTech = (name) => {
     if (!onChangeSelectedTechs) return
-    if (selectedTechs.includes(name)) {
-      onChangeSelectedTechs(selectedTechs.filter((t) => t !== name))
+    const cleanName = normalizeName(name)
+    if (!cleanName) return
+    if (normalizedSelectedTechs.includes(cleanName)) {
+      onChangeSelectedTechs(normalizedSelectedTechs.filter((t) => t !== cleanName))
     } else {
-      onChangeSelectedTechs([...selectedTechs, name])
+      onChangeSelectedTechs([...normalizedSelectedTechs, cleanName])
     }
   }
 
   const handleSelectAll = () => {
     if (!onChangeSelectedTechs) return
-    const all = Array.from(new Set([...assignedTechs, ...selectedTechs]))
+    const all = Array.from(new Set([...normalizedAssignedTechs, ...normalizedSelectedTechs]))
     onChangeSelectedTechs(all)
   }
 
@@ -34,7 +58,7 @@ export function InterruptionTechSelector({
   }
 
   // Find remaining technicians who will continue working at the machine
-  const remainingTechs = assignedTechs.filter((t) => !selectedTechs.includes(t))
+  const remainingTechs = normalizedAssignedTechs.filter((t) => !normalizedSelectedTechs.includes(t))
 
   return (
     <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -44,7 +68,7 @@ export function InterruptionTechSelector({
           <span>เลือกช่างที่ถูกดึงตัวไปทำงานแทรก (จากเครื่องนี้)</span>
         </label>
         <div className="flex items-center gap-1 text-[11px]">
-          {assignedTechs.length > 0 && (
+          {normalizedAssignedTechs.length > 0 && (
             <button
               type="button"
               onClick={handleSelectAll}
@@ -53,7 +77,7 @@ export function InterruptionTechSelector({
               ดึงทั้งหมด
             </button>
           )}
-          {selectedTechs.length > 0 && (
+          {normalizedSelectedTechs.length > 0 && (
             <button
               type="button"
               onClick={handleClear}
@@ -66,10 +90,10 @@ export function InterruptionTechSelector({
       </div>
 
       {/* Assigned Technicians on this machine */}
-      {assignedTechs.length > 0 ? (
+      {normalizedAssignedTechs.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          {assignedTechs.map((techName) => {
-            const isSelected = selectedTechs.includes(techName)
+          {normalizedAssignedTechs.map((techName) => {
+            const isSelected = normalizedSelectedTechs.includes(techName)
             return (
               <button
                 key={techName}
@@ -95,18 +119,27 @@ export function InterruptionTechSelector({
             เครื่องนี้ยังไม่มีชื่อช่างที่ลงทะเบียนไว้ในใบสั่งงาน เลือกช่างผู้ไปปฏิบัติงานแทรก:
           </p>
           <div className="flex flex-wrap items-center gap-1 max-h-24 overflow-y-auto">
-            {availableTechs.slice(0, 10).map((t) => {
-              const name = t.Name || t.name || t.Technician_ID
-              const isSelected = selectedTechs.includes(name)
+            {(Array.isArray(availableTechs) ? availableTechs : []).slice(0, 10).map((t) => {
+              const name = normalizeName(t?.Name || t?.name || t?.Technician_ID)
+              if (!name) return null
+              const isSelected = normalizedSelectedTechs.includes(name)
+              const busyInfo = availability?.[name]
+              const isBusy = Boolean(busyInfo?.isBusy)
               return (
                 <button
                   key={name}
                   type="button"
-                  onClick={() => toggleTech(name)}
+                  disabled={isBusy}
+                  onClick={() => {
+                    if (!isBusy) toggleTech(name)
+                  }}
+                  title={isBusy ? `ช่าง ${name} กำลังติดงานอื่น${busyInfo?.machineMc ? ` (${busyInfo.machineMc})` : ''}` : ''}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    isSelected
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    isBusy
+                      ? 'opacity-60 bg-slate-100 dark:bg-slate-900 text-slate-400 border border-slate-200 dark:border-slate-800 cursor-not-allowed'
+                      : isSelected
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                   }`}
                 >
                   {name}

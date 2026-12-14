@@ -654,6 +654,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       systemUsers,
       repairRequests,
       repairsLoaded,
+      techAvailabilityMap: interruptionAvailabilityMap,
       repairRequestApi: RepairRequestAPI,
       onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,
@@ -1198,6 +1199,26 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     })
   }, [technicians, allJobs, repairRequests])
 
+  // BUG-040: the interruption fallback selector must respect availability, but
+  // the interrupted source job's own assignments must not mark its technicians
+  // as busy (they are the ones being pulled for the interruption).
+  const interruptionAvailabilityMap = useMemo(() => {
+    if (!interruptionJob) return techAvailabilityMap
+    const sourceJobId =
+      interruptionJob.id ||
+      interruptionJob.WO_ID ||
+      interruptionJob.wo_id ||
+      interruptionJob.Job_ID ||
+      interruptionJob['Job ID'] ||
+      null
+    return buildTechnicianAvailabilityMap({
+      technicians,
+      allJobs,
+      repairRequests,
+      currentJobId: sourceJobId,
+    })
+  }, [technicians, allJobs, repairRequests, interruptionJob, techAvailabilityMap])
+
   const kiHistoryIndex = useMemo(() => {
     return buildKiHistoryIndex(allJobs, repairRequests)
   }, [allJobs, repairRequests])
@@ -1641,7 +1662,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} />
 
       {/* 6. Interruption & Lost Time Modal */}
-        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} repairRequests={repairRequests} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} toast={toast} onCloseModal={() => setInterruptionTargetInfo(null)} />
+        <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} techAvailabilityMap={interruptionAvailabilityMap} repairRequests={repairRequests} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} toast={toast} onCloseModal={() => setInterruptionTargetInfo(null)} />
 
       {/* 5. Print A4 PDF Report Modal */}
       <WorkOrdersPrintModal printModalOpen={printModalOpen} printJob={printJob} setPrintModalOpen={setPrintModalOpen} />

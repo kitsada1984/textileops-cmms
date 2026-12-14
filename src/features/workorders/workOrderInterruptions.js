@@ -68,13 +68,19 @@ export function closeActiveInterruptionsAt(logs = [], endIso = new Date().toISOS
     changed = true
     const startRaw = log.start_time || log.StartTime || log.created_at
     const startMs = startRaw ? new Date(startRaw).getTime() : NaN
-    const diffMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0
+    // BUG-042: a back-dated completion/cancel can land before the active log
+    // started. Clamp the closing instant to the log start so no inverted
+    // interval (end_time < start_time) or future-dated end is stored.
+    const clampedToStart = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs < startMs
+    const effectiveEndIso = clampedToStart ? (startRaw || new Date(startMs).toISOString()) : endIso
+    const effectiveEndMs = clampedToStart ? startMs : endMs
+    const diffMs = Number.isFinite(startMs) && Number.isFinite(effectiveEndMs) ? Math.max(0, effectiveEndMs - startMs) : 0
     const duration_minutes = Math.floor(diffMs / (1000 * 60))
     const duration_hours = Math.round((duration_minutes / 60) * 100) / 100
     return {
       ...log,
-      end_time: endIso,
-      resumed_at: endIso,
+      end_time: effectiveEndIso,
+      resumed_at: effectiveEndIso,
       duration_minutes,
       duration_hours,
       is_active: false,
