@@ -88,6 +88,26 @@ describe('WorkOrdersDailyLogModal characterization', () => {
     expect(h.setDailyLogModalOpen).toHaveBeenCalledWith(false)
   })
 
+  it('BUG-019: an active row does not offer CANCELLED in the log status select', () => {
+    renderModal()
+
+    expect(screen.queryByRole('option', { name: /ยกเลิก/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
+  })
+
+  it('BUG-019: a CANCELLED row keeps its current value visible but not re-selectable', () => {
+    const cancelledJob = { ...dailyLogJob, Status: 'CANCELLED' }
+    renderModal({ dailyLogJob: cancelledJob, allJobs: [cancelledJob], dailyLogStatus: 'CANCELLED' })
+
+    const statusSelect = screen
+      .getAllByRole('combobox')
+      .find((select) => [...select.options].some((option) => option.value === 'CANCELLED'))
+    expect(statusSelect).toBeDefined()
+    expect(statusSelect.value).toBe('CANCELLED')
+    expect(screen.getByRole('option', { name: /ยกเลิก/ })).toHaveAttribute('disabled')
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
+  })
+
   it('OS-8: excludes inactive technicians via status/Active flags while keeping assigned ones', () => {
     renderModal({
       dailyLogTechs: [],

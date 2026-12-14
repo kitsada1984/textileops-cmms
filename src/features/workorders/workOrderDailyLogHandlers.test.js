@@ -221,6 +221,35 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
+  it('BUG-019: a daily-log save cannot set CANCELLED on an active row but still logs on a cancelled row', async () => {
+    const active = deps({
+      dailyLogDetails: 'พยายามยกเลิกผ่านบันทึก', dailyLogDate: '2026-11-06',
+      dailyLogStatus: 'CANCELLED', dailyLogHours: '', dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await saveDailyLog(active)
+    expect(active.saveJob).not.toHaveBeenCalled()
+    expect(active.toast.warning).toHaveBeenCalledWith(
+      'ต้องยกเลิกผ่านปุ่มยกเลิกเพื่อระบุเหตุผล',
+      expect.any(String)
+    )
+    expect(active.setDailyLogSubmitting).toHaveBeenLastCalledWith(false)
+
+    // A documentary append on an already-cancelled row stays allowed.
+    const cancelledJob = { ...job, Status: 'CANCELLED' }
+    const cancelledRow = deps({
+      dailyLogJob: cancelledJob, allJobs: [cancelledJob],
+      dailyLogDetails: 'บันทึกเพิ่มเติมหลังยกเลิก', dailyLogDate: '2026-11-06',
+      dailyLogStatus: 'CANCELLED', dailyLogHours: '', dailyLogTechs: ['ช่างA'],
+      setDailyLogSubmitting: vi.fn(), setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+    await saveDailyLog(cancelledRow)
+    expect(cancelledRow.saveJob).toHaveBeenCalledTimes(1)
+    expect(cancelledRow.toast.warning).not.toHaveBeenCalled()
+  })
+
   it('delete: guards permission and removes the entry', async () => {
     const denied = deps({ canDelete: false, logId: 'DLOG-1', setDailyLogJob: vi.fn() })
     await deleteDailyLog(denied)

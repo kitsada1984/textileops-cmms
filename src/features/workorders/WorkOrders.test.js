@@ -524,11 +524,24 @@ describe('WorkOrders utilities', () => {
     })
 
     it('BUG-006: leaves Interruption_Logs untouched when no log is active', () => {
-      const mockJob = { Job_ID: 'JOB-2026-003', Status: 'IN_PROGRESS' }
+      const alreadyClosed = [
+        {
+          id: 'INT-0',
+          start_time: '2026-10-27T01:00:00.000Z',
+          end_time: '2026-10-27T02:00:00.000Z',
+          is_active: false,
+          duration_minutes: 60,
+          duration_hours: 1,
+        },
+      ]
+      const mockJob = { Job_ID: 'JOB-2026-003', Status: 'IN_PROGRESS', Interruption_Logs: alreadyClosed }
 
       const result = buildCancelJobPayload({ job: mockJob, cancelDate: '2026-10-29', reason: 'งานซ้ำ' })
 
-      expect(Object.prototype.hasOwnProperty.call(result, 'Interruption_Logs')).toBe(false)
+      // Nothing was open, so the guard must not replace/re-encode the list.
+      expect(result.Interruption_Logs).toBe(alreadyClosed)
+      expect(result.Interruption_Logs[0].end_time).toBe('2026-10-27T02:00:00.000Z')
+      expect(result.Interruption_Logs[0].is_active).toBe(false)
     })
 
     it('BUG-025: cancelling a COMPLETED job clears completion stamps but keeps the reason and cancel log', () => {

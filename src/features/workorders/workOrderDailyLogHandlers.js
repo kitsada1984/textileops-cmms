@@ -195,6 +195,13 @@ export async function saveDailyLog({
       liveJob = liveRead.job
       liveVersion = liveRead.liveVersion
     }
+    // CANCELLED is written only by the cancel dialog (reason + audit log). The
+    // status select no longer offers it; this blocks stale or scripted payloads.
+    const requestedStatus = dailyLogStatus || getWorkOrderStatusMeta(dailyLogJob?.Status).value
+    if (getWorkOrderStatusMeta(requestedStatus).isCancelled && !getWorkOrderStatusMeta(liveJob.Status).isCancelled) {
+      toast.warning('ต้องยกเลิกผ่านปุ่มยกเลิกเพื่อระบุเหตุผล', 'การบันทึกประจำวันไม่สามารถเปลี่ยนสถานะเป็น "ยกเลิก" ได้')
+      return
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const { payload, currentMeta, nextMeta, willStampCompletion } = buildDailyLogSavePayload({
         currentJob: liveJob, dailyLogJob, dailyLogDetails, dailyLogDate, dailyLogStatus, dailyLogHours, dailyLogTechs, user,

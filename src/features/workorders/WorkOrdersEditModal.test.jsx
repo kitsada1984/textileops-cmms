@@ -54,6 +54,7 @@ describe('WorkOrdersEditModal characterization', () => {
     renderModal()
 
     expect(screen.queryByRole('option', { name: /ยกเลิก/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
   })
 
   it('BUG-019: a CANCELLED row keeps its current value visible but not re-selectable', () => {
@@ -62,6 +63,7 @@ describe('WorkOrdersEditModal characterization', () => {
     const selects = screen.getAllByRole('combobox')
     expect(selects[selects.length - 1].value).toBe('CANCELLED')
     expect(screen.getByRole('option', { name: /ยกเลิก/ })).toHaveAttribute('disabled')
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
   })
 
   it('allows selecting a busy technician for transfer and displays transfer preview notice', () => {

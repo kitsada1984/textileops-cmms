@@ -51,6 +51,7 @@ describe('WorkOrdersCreateModal characterization', () => {
     renderModal()
 
     expect(screen.queryByRole('option', { name: /ยกเลิก/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /กำลังทำ/ })).toBeInTheDocument()
   })
 
   it('disables occupied technician for non-admin user and displays busy badge', () => {

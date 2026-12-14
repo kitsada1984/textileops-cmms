@@ -1,6 +1,6 @@
 import { Ban, CalendarClock, Check, Trash2 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, isActiveTechnician, parseAssignedTechList } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, WORK_ORDER_STATUS_SELECT_OPTIONS, getJobDailyLogs, getWorkOrderDetails, getWorkOrderStatusMeta, isActiveTechnician, parseAssignedTechList } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap, getTechnicianBadgeInfo } from './workOrderTechAvailability.js'
 import { isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
@@ -19,6 +19,11 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
           ) || dailyLogJob
         const jobLogs = getJobDailyLogs(currentJob)
         const jobStatusMeta = getWorkOrderStatusMeta(currentJob.Status)
+        // CANCELLED is not a selectable status here (the cancel button owns the
+        // reason modal); an already-cancelled row still shows its value, disabled.
+        const statusOptions = jobStatusMeta.isCancelled
+          ? WORK_ORDER_STATUS_OPTIONS
+          : WORK_ORDER_STATUS_SELECT_OPTIONS
         const currentDetails = getWorkOrderDetails(currentJob)
         const jobIdDisplay = currentJob.Job_ID || currentJob['Job ID'] || currentJob.WO_ID
 
@@ -167,11 +172,11 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                       disabled={!canEdit}
                       className="select text-xs font-semibold"
                     >
-                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                      {statusOptions.map((opt) => {
                         const isCompOpt = opt.value === 'COMPLETED'
                         const compAllowed = !isCompOpt || !user || canUserCompleteJob(currentJob, user)
                         return (
-                          <option key={opt.value} value={opt.value} disabled={!compAllowed}>
+                          <option key={opt.value} value={opt.value} disabled={!compAllowed || opt.value === 'CANCELLED'}>
                             {opt.fullLabel}{!compAllowed ? ' (ล็อก)' : ''}
                           </option>
                         )
