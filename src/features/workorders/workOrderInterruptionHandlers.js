@@ -4,6 +4,7 @@ import { parseJobTechnicians, parseInterruptionTargetFromTitle } from './workOrd
 import { parseAssignedTechList, resolveAutoWaitingStatus } from './workOrderNormalize.js'
 import { resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { isPrivilegedStaff } from './workOrderPermissions.js'
+import { resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
 import { isMissingRowError } from '../../utils/inventory'
 import { notifyLineInterruptionAssigned } from '../../utils/line.js'
 import {
@@ -123,7 +124,9 @@ async function readLiveTargetJob({ targetJob, workOrderApi }) {
   if (!liveId || typeof workOrderApi?.get !== 'function') return targetJob
   try {
     const live = await workOrderApi.get(liveId)
-    return live || targetJob
+    // Once get() exists, a null result means the target row is gone; falling
+    // back to the stale snapshot would resurrect it on save.
+    return live || null
   } catch (err) {
     // A deleted target is not a transient failure: there is nothing to update,
     // and falling back to the snapshot would try to resurrect a missing row.
@@ -210,6 +213,7 @@ export async function startInterruption({
         interruptionJob['Job ID'],
         interruptionJob.WO_ID,
         interruptionJob.wo_id,
+        resolveLinkedRepairRequestId(interruptionJob, repairRequests),
       ],
     })
     if (busyWarning) {
@@ -571,16 +575,34 @@ async function releaseInterruptionTargets({
     if (snapshotTarget) {
       targetWo = await readLiveTargetJob({ targetJob: snapshotTarget, workOrderApi })
       if (!targetWo) targetMissing = true
-    } else if (typeof workOrderApi?.get === 'function') {
+    } else {
       // BUG-039: the target WO may be alive but absent from the page list (for
-      // example after a failed post-create reload). Fetch it by id before
-      // treating this leg as unresolved, otherwise the source would claim a
-      // successful stop while the target keeps the technicians.
-      try {
-        targetWo = (await workOrderApi.get(targetJobId)) || null
-      } catch (err) {
-        console.warn('[releaseInterruptionTargets] Target job read failed:', err)
-        targetWo = null
+      // example after a failed post-create reload). Try get() by id first,
+      // then fall back to list() because `target_job_id` may be a Job_ID/WO_ID
+      // while get() queries the row id (uuid).
+      if (typeof workOrderApi?.get === 'function') {
+        try {
+          targetWo = (await workOrderApi.get(targetJobId)) || null
+        } catch (err) {
+          console.warn('[releaseInterruptionTargets] Target job read failed:', err)
+          targetWo = null
+        }
+      }
+      if (!targetWo && typeof workOrderApi?.list === 'function') {
+        try {
+          const rows = await workOrderApi.list()
+          targetWo = (Array.isArray(rows) ? rows : []).find(
+            (j) =>
+              j &&
+              (String(j.id ?? '') === String(targetJobId) ||
+                String(j.Job_ID || '') === String(targetJobId) ||
+                String(j['Job ID'] || '') === String(targetJobId) ||
+                String(j.WO_ID || '') === String(targetJobId))
+          ) || null
+        } catch (err) {
+          console.warn('[releaseInterruptionTargets] Target job list fallback failed:', err)
+          targetWo = null
+        }
       }
     }
     if (!targetWo) {
@@ -654,6 +676,7 @@ async function releaseInterruptionTargets({
             String(r.request_no || '').trim().toUpperCase() === targetKey)
       ) || null
     let snapshotReq = findTargetReq(candidates)
+    let listChecked = false
     let listReadFailed = false
     // BUG-038: `target_req_id` can hold either the row id or its request_no.
     // Fall back to `list()` whenever the page list misses so a request_no
@@ -664,6 +687,7 @@ async function releaseInterruptionTargets({
         if (Array.isArray(fetched)) {
           candidates = fetched
           snapshotReq = findTargetReq(fetched)
+          listChecked = true
         } else {
           listReadFailed = true
         }
@@ -690,19 +714,27 @@ async function releaseInterruptionTargets({
           : typeof repairRequestApi?.get === 'function'
             ? (id) => repairRequestApi.get(id)
             : null
+      const targetKeyIsReqNo =
+        typeof targetReqId === 'string' && /^RR\d|^REQ-/i.test(targetReqId.trim())
+      let byIdAttempted = false
       let byIdFailed = false
       if (readById) {
+        byIdAttempted = true
         try {
           matchedReq = (await readById(targetReqId)) || null
         } catch (err) {
-          if (!isMissingRowError(err)) byIdFailed = true
+          // An id-only get() probe on a request_no-shaped key can fail with a
+          // type/format error; when list() already succeeded authoritatively,
+          // that probe must not downgrade the missing classification.
+          const ignoreProbeFailure = listChecked && targetKeyIsReqNo
+          if (!isMissingRowError(err) && !ignoreProbeFailure) byIdFailed = true
           console.warn('[releaseInterruptionTargets] Target repair request read by id failed:', err)
         }
       }
-      // Only classify the target as missing when the list/request_no lookup
-      // did not fail transiently and the by-id lookup did not fail transiently
-      // or return a row.
-      if (!matchedReq && !listReadFailed && !byIdFailed) {
+      // Only classify the target as missing when at least one live lookup was
+      // actually performed (successful list() or attempted by-id read), and
+      // neither lookup failed transiently.
+      if (!matchedReq && !listReadFailed && !byIdFailed && (listChecked || byIdAttempted)) {
         unresolvedReason = 'TARGET_NOT_FOUND'
       }
     }
@@ -888,6 +920,14 @@ function freshSourceAlreadyHasPulledTechs(freshJob, pulledList) {
   const pulled = parseAssignedTechList(pulledList)
   if (pulled.length === 0) return false
   return pulled.some((name) => freshTechs.includes(name))
+}
+
+// One warning shape for every failed target compensation branch so the
+// affected technicians are always named (BUG-034).
+function warnCompensationFailure({ toast, pulledList = [] }) {
+  const techNames = parseAssignedTechList(pulledList)
+  const techNotice = techNames.length > 0 ? techNames.join(', ') : 'ช่าง'
+  toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', `${techNotice} อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง`)
 }
 
 // After a successful work-order target release whose source save kept
@@ -1079,8 +1119,7 @@ export async function stopInterruption({
         saveJob,
       })
       if (!compensated) {
-        const techNotice = pulledList.length > 0 ? pulledList.join(', ') : 'ช่าง'
-        toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', `${techNotice} อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง`)
+        warnCompensationFailure({ toast, pulledList })
       }
       return compensated
     }
@@ -1125,7 +1164,7 @@ export async function stopInterruption({
             saveJob,
           })
           if (!compensated) {
-            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+            warnCompensationFailure({ toast, pulledList })
           }
         }
         // The row was deleted after the target release: the compensation above
@@ -1182,7 +1221,7 @@ export async function stopInterruption({
               saveJob,
             })
             if (!compensated) {
-              toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+              warnCompensationFailure({ toast, pulledList })
             }
           }
         }
@@ -1216,7 +1255,7 @@ export async function stopInterruption({
             saveJob,
           })
           if (!compensated) {
-            toast.warning('คืนช่างกลับงานเป้าหมายไม่สำเร็จ', 'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง')
+            warnCompensationFailure({ toast, pulledList })
           }
         }
         throw createWorkOrderConflictError()

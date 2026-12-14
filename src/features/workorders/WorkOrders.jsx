@@ -25,7 +25,7 @@ import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } fr
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause } from './workOrderTechHandlers.js'
-import { startJob, completeJob, quickStatusChange } from './workOrderSubmitHandlers.js'
+import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
 import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
@@ -1216,6 +1216,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       allJobs,
       repairRequests,
       currentJobId: sourceJobId,
+      currentRepairId: resolveLinkedRepairRequestId(interruptionJob, repairRequests),
     })
   }, [technicians, allJobs, repairRequests, interruptionJob, techAvailabilityMap])
 

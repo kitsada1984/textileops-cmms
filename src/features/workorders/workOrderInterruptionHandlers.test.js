@@ -2288,7 +2288,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
     expect(saveJob.mock.calls[2][1]).toEqual({ expectedUpdatedAt: 'T2' })
     expect(d.toast.warning).toHaveBeenCalledWith(
       'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
-      'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
+      'ช่างA อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
     )
     expect(d.toast.info).toHaveBeenCalledWith('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
     expect(d.toast.success).not.toHaveBeenCalled()
@@ -2422,7 +2422,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
 
     expect(d.toast.warning).toHaveBeenCalledWith(
       'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
-      'ช่างอาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
+      'ช่างA อาจไม่ถูกผูกกับงานใด กรุณาตรวจสอบด้วยตนเอง'
     )
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
     expect(d.toast.success).not.toHaveBeenCalled()
@@ -3233,5 +3233,135 @@ describe('Work Orders interruptions Round 4 fixes (BUG-033, 034, 035, 036, 038, 
 
     expect(d.saveJob).toHaveBeenCalledTimes(1)
     expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+// Task 6 review fixes: linked-repair availability, Job_ID target lookup,
+// conservative missing classification, null live target read, warning names.
+describe('Work Orders interruptions Task 6 review fixes', () => {
+  it('BUG-040 review: source WO linked to its own active RR is not false-blocked as busy', async () => {
+    const source = {
+      ...job,
+      id: 'job-rr-source',
+      Job_ID: 'WO-RR202612-0055',
+      WO_ID: 'WO-RR202612-0055',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      Interruption_Logs: [],
+    }
+    const linkedRepair = {
+      id: 'rr-55',
+      request_no: 'RR202612-0055',
+      status: 'APPROVED',
+      technician_name: 'ช่างA',
+      machine_mc: 'MC-01',
+    }
+    const d = deps({
+      interruptionJob: source,
+      repairRequests: [linkedRepair],
+      // The availability map marks ช่างA busy under the linked repair id.
+      techAvailabilityMap: {
+        'ช่างA': { isBusy: true, machineMc: 'MC-01', jobId: 'rr-55', source: 'REPAIR' },
+      },
+      interruptionTaskName: 'งานแทรก',
+      setInterruptionTaskName: vi.fn(),
+    })
+
+    await startInterruption({ ...d, taskName: 'งานแทรก', selectedTechs: ['ช่างA'] })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-039 review: resolves a Job_ID target through list() when get() misses', async () => {
+    const active = {
+      id: 'INT-TARGET-LIST', is_active: true, pulled_techs: ['ช่างA'],
+      target_job_id: 'JOB-T1', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const target = {
+      id: 'uuid-target-1', Job_ID: 'JOB-T1', updated_at: 'T1V',
+      Status: 'IN_PROGRESS', Technicians: 'ช่างA',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, Technicians: '', updated_at: 'T2' })
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const workOrderApi = {
+      get: vi.fn(async (id) => (id === 'J1' ? live : null)),
+      list: vi.fn().mockResolvedValue([target]),
+    }
+    const d = deps({ interruptionJob: live, allJobs: [live], saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-TARGET-LIST', returnTechsToJob: true })
+
+    expect(workOrderApi.get).toHaveBeenCalledWith('JOB-T1')
+    expect(workOrderApi.list).toHaveBeenCalled()
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[0][0]).toMatchObject({ id: 'uuid-target-1', Technicians: '' })
+    expect(saveJob.mock.calls[1][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+    expect(d.toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('BUG-039 review: a null live target get() is treated as deleted, not resurrected from snapshot', async () => {
+    const active = {
+      id: 'INT-NULL-TARGET', is_active: true, pulled_techs: ['ช่างA'],
+      target_job_id: 'T-NULL', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([active]),
+    }
+    const snapshotTarget = { id: 'T-NULL', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const saveJob = vi.fn().mockResolvedValueOnce({ ...live, updated_at: 'U2' })
+    const workOrderApi = { get: vi.fn(async (id) => (id === 'J1' ? live : null)) }
+    const d = deps({ interruptionJob: live, allJobs: [live, snapshotTarget], saveJob, workOrderApi })
+
+    await stopInterruption({ ...d, logId: 'INT-NULL-TARGET', returnTechsToJob: true })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(saveJob.mock.calls[0][0].id).toBe('J1')
+    expect(saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('BUG-038 review: stays conservative TARGET_READ_FAILED when no live lookup is possible', async () => {
+    const active = {
+      id: 'INT-NOAPI', is_active: true, pulled_techs: ['ช่างA'],
+      target_req_id: 'rr-noapi', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'IN_PROGRESS', Technicians: 'ช่างB', Interruption_Logs: [active] }
+    const d = deps({ interruptionJob: source, repairRequests: [], repairRequestApi: null })
+
+    await stopInterruption({ ...d, logId: 'INT-NOAPI', returnTechsToJob: true })
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].Technicians).toBe('ช่างB')
+    expect(d.toast.warning).toHaveBeenCalledWith('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BUG-038 review: ignores a non-missing id probe error on a request_no-shaped key after list() succeeded', async () => {
+    const active = {
+      id: 'INT-REQNO-PROBE', is_active: true, pulled_techs: ['ช่างA'],
+      target_req_id: 'RR202612-9998', start_time: '2026-11-01T08:00:00.000Z',
+    }
+    const source = { ...job, Status: 'WAITING_TECH', Technicians: '', Interruption_Logs: [active] }
+    const repairRequestApi = {
+      list: vi.fn().mockResolvedValue([]),
+      getById: vi.fn().mockRejectedValue(new Error('invalid input syntax for type uuid')),
+    }
+    const d = deps({ interruptionJob: source, repairRequests: [], repairRequestApi })
+
+    await stopInterruption({ ...d, logId: 'INT-REQNO-PROBE', returnTechsToJob: true })
+
+    expect(repairRequestApi.list).toHaveBeenCalled()
+    expect(repairRequestApi.getById).toHaveBeenCalledWith('RR202612-9998')
+    expect(d.saveJob.mock.calls[0][0].Technicians).toBe('ช่างA')
+    expect(d.toast.warning).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
   })
 })
