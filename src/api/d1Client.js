@@ -217,16 +217,28 @@ class D1QueryBuilder {
 
   single() {
     this.isSingle = true
+    this.singleStrict = true
     return this
   }
 
   maybeSingle() {
     this.isSingle = true
+    this.singleStrict = false
     return this
   }
 
   async execute() {
     if (this.emptyResult && this.action === 'select') {
+      if (this.singleStrict) {
+        return {
+          data: null,
+          error: {
+            code: 'PGRST116',
+            status: 404,
+            message: 'JSON object requested, multiple (or no) rows returned',
+          },
+        }
+      }
       return buildEmptySelectResult(this.selectOptions)
     }
 
@@ -263,6 +275,20 @@ class D1QueryBuilder {
       const result = await res.json()
       if (result.error) {
         return { data: null, error: { message: result.error } }
+      }
+
+      // Match PostgREST: `.single()` on a SELECT requires exactly one row,
+      // `.maybeSingle()` returns null. Without this, every isMissingRowError
+      // guard is dead on D1 while it still works on Supabase.
+      if (this.singleStrict && this.action === 'select' && Array.isArray(result.data) && result.data.length !== 1) {
+        return {
+          data: null,
+          error: {
+            code: 'PGRST116',
+            status: 404,
+            message: 'JSON object requested, multiple (or no) rows returned',
+          },
+        }
       }
 
       let data = normalizeSingleResult(result.data, this.isSingle)

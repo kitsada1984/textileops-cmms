@@ -184,60 +184,75 @@ export async function createRepairRequest(rawPayload, options = {}) {
   return { ok: true, data: normalized, effectivePayload }
 }
 
+async function readLiveRepairHistoryRow(idField, id) {
+  try {
+    const q = db.from('repair_requests').select('*').eq(idField, id)
+    const res = typeof q.maybeSingle === 'function' ? await q.maybeSingle() : await q.single()
+    return res?.data || null
+  } catch {
+    return null
+  }
+}
+
 async function persistEncodedStatusHistory(updatedData, idField, id, targetStatus, { nowIso, techNames }) {
   if (!updatedData?.problem_description && !updatedData?.raw_problem_description) {
     return { encoded: null, persisted: true, error: null }
   }
-  const existingNorm = normalizeRepairRecord(updatedData)
-  const nextHist = appendStatusHistoryEntry(parseStatusHistory(updatedData), targetStatus, {
-    nowIso,
-    techNames,
-  })
-  const encoded = encodeRepairProblemDescription(existingNorm.problem_description || '', {
-    Design: existingNorm.Design,
-    KI: existingNorm.KI,
-    roll_no: existingNorm.roll_no,
-    priority: existingNorm.priority,
-    repair_type: existingNorm.repair_type,
-    problem_cause: existingNorm.problem_cause,
-    status_history: nextHist,
-    interruption_logs: existingNorm.interruption_logs,
-    gross_duration_hours: existingNorm.gross_duration_hours,
-    sunday_duration_hours: existingNorm.sunday_duration_hours,
-    lost_duration_hours: existingNorm.lost_duration_hours,
-    net_working_hours: existingNorm.net_working_hours,
-  })
-  // The first write already published a fresh `updated_at`. Stamping this
-  // second write with the business timestamp (approved_at/completed_at) moves
-  // the version backwards, so later CAS readers see a false conflict. Stamp a
-  // new value and CAS on the version the first write returned.
-  const historyTimestamp = new Date().toISOString()
-  const versionFilter = updatedData?.updated_at || null
-  try {
-    const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: historyTimestamp }, (p) => {
-      let q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id)
-      if (versionFilter) q = q.eq('updated_at', versionFilter)
-      q = q.select()
-      return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+  // The first write already published a fresh `updated_at`. Stamp this second
+  // write with a new value and CAS on the version the first write returned.
+  // A conflict means another device edited the repair in between: retry once
+  // from the live row so the timeline entry is merged instead of dropped.
+  let baseRow = updatedData
+  let lastError = null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const existingNorm = normalizeRepairRecord(baseRow)
+    const nextHist = appendStatusHistoryEntry(parseStatusHistory(baseRow), targetStatus, {
+      nowIso,
+      techNames,
     })
-    if (!result?.data) {
-      return {
-        encoded: null,
-        persisted: false,
-        error: Object.assign(new Error('ไม่พบข้อมูลใบแจ้งซ่อมสำหรับบันทึกประวัติสถานะ'), {
-          code: 'RECORD_CONFLICT',
-        }),
+    const encoded = encodeRepairProblemDescription(existingNorm.problem_description || '', {
+      Design: existingNorm.Design,
+      KI: existingNorm.KI,
+      roll_no: existingNorm.roll_no,
+      priority: existingNorm.priority,
+      repair_type: existingNorm.repair_type,
+      problem_cause: existingNorm.problem_cause,
+      status_history: nextHist,
+      interruption_logs: existingNorm.interruption_logs,
+      gross_duration_hours: existingNorm.gross_duration_hours,
+      sunday_duration_hours: existingNorm.sunday_duration_hours,
+      lost_duration_hours: existingNorm.lost_duration_hours,
+      net_working_hours: existingNorm.net_working_hours,
+    })
+    const historyTimestamp = new Date().toISOString()
+    const versionFilter = baseRow?.updated_at || null
+    try {
+      const result = await runWithSchemaRetry({ problem_description: encoded, updated_at: historyTimestamp }, (p) => {
+        let q = db.from('repair_requests').update(p, { skipNotification: true }).eq(idField, id)
+        if (versionFilter) q = q.eq('updated_at', versionFilter)
+        q = q.select()
+        return typeof q.maybeSingle === 'function' ? q.maybeSingle() : q.single()
+      })
+      if (result?.data) {
+        return {
+          encoded,
+          persisted: true,
+          error: null,
+          updatedAt: result.data?.updated_at || historyTimestamp,
+        }
       }
+      lastError = Object.assign(new Error('ไม่พบข้อมูลใบแจ้งซ่อมสำหรับบันทึกประวัติสถานะ'), {
+        code: 'RECORD_CONFLICT',
+      })
+    } catch (error) {
+      lastError = error
     }
-    return {
-      encoded,
-      persisted: true,
-      error: null,
-      updatedAt: result.data?.updated_at || historyTimestamp,
-    }
-  } catch (error) {
-    return { encoded: null, persisted: false, error }
+    if (attempt === 1) break
+    const fresh = await readLiveRepairHistoryRow(idField, id)
+    if (!fresh) break
+    baseRow = fresh
   }
+  return { encoded: null, persisted: false, error: lastError }
 }
 
 /**

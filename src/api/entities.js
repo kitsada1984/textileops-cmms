@@ -2,7 +2,7 @@ import { createEntityClient } from './supabaseClient'
 import { db, getActiveDbProvider } from './dbClient'
 import { getAuthToken } from './d1Client'
 import { hasTechnicianNameSeparator } from '../utils/technicianName'
-import { toNumber, buildStockTxnRecord } from '../utils/inventory'
+import { toNumber, buildStockTxnRecord, isMissingRowError } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned, deleteSystemConfig } from '../modules/systemConfig'
@@ -999,7 +999,16 @@ async function updateSparePartStockCas(options = {}) {
     let live
     try {
       live = await SparePartAPI.get(id)
-    } catch {
+    } catch (readErr) {
+      if (!isMissingRowError(readErr)) {
+        // A transient read failure is not a deletion: keep the conflict
+        // retryable and name the real problem.
+        throw stockCasError('ตรวจสอบสต็อกล่าสุดไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่', {
+          status: 409,
+          stale: false,
+          cause: readErr,
+        })
+      }
       live = null
     }
     if (!live) {

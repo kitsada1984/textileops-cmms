@@ -87,7 +87,20 @@ describe('d1Client - execute query paths', () => {
     expect(res.error.retryAfter).toBe(120)
   })
 
-  it('unwraps single() to the first row', async () => {
+  it('unwraps single() to the only row', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: 1 }] }),
+    })
+    const client = new D1Client({ apiUrl: '/api/d1/query' })
+
+    const res = await client.from('machines').select().single().execute()
+
+    expect(res.error).toBeNull()
+    expect(res.data).toEqual({ id: 1 })
+  })
+
+  it('single() reports PGRST116 when the select returns more than one row', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ data: [{ id: 1 }, { id: 2 }] }),
@@ -96,8 +109,8 @@ describe('d1Client - execute query paths', () => {
 
     const res = await client.from('machines').select().single().execute()
 
-    expect(res.error).toBeNull()
-    expect(res.data).toEqual({ id: 1 })
+    expect(res.data).toBeNull()
+    expect(res.error).toMatchObject({ code: 'PGRST116', status: 404 })
   })
 })
 

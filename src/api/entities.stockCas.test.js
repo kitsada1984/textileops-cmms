@@ -20,6 +20,38 @@ describe('SparePartAPI.updateStockCas', () => {
     vi.restoreAllMocks()
   })
 
+  it('does not report a failed live re-read as a deleted part', async () => {
+    localStorage.setItem('textileops_auth_token', 'test-token')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({ error: 'stale' }, 409)))
+    vi.spyOn(SparePartAPI, 'get').mockRejectedValue(new Error('network down'))
+
+    const err = await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      part: { id: 'sp-1', Stock_Qty: 10, Min_Qty: 2 },
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+    }).catch((e) => e)
+
+    expect(err.status).toBe(409)
+    expect(err.stale).not.toBe(true)
+    expect(err.message).toContain('ตรวจสอบสต็อกล่าสุด')
+  })
+
+  it('still reports a genuinely missing part as deleted', async () => {
+    localStorage.setItem('textileops_auth_token', 'test-token')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({ error: 'stale' }, 409)))
+    vi.spyOn(SparePartAPI, 'get').mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
+
+    await expect(SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      part: { id: 'sp-1', Stock_Qty: 10, Min_Qty: 2 },
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+    })).rejects.toMatchObject({ status: 404, stale: true })
+  })
+
   it('retries once with fresh expected stock after a 409 conflict', async () => {
     localStorage.setItem('textileops_auth_token', 'test-token')
     const fetchMock = vi

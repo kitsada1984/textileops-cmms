@@ -495,6 +495,43 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
     expect(res.data.updated_at).toBe('V2')
   })
 
+  it('retries the status-history write from the live row after a conflict', async () => {
+    const liveAfterConflict = {
+      id: 906,
+      request_no: 'RR202612-0906',
+      status: 'APPROVED',
+      technician_name: 'ช่างA',
+      problem_description: 'เข็มหัก',
+      updated_at: 'V3',
+    }
+    const updateResults = [
+      { data: { ...liveAfterConflict, updated_at: 'V2' }, error: null },
+      { data: null, error: null }, // first history write loses the CAS
+      { data: { ...liveAfterConflict, updated_at: 'V4' }, error: null },
+    ]
+    const mockMaybeSingle = vi.fn(async () => updateResults.shift() || { data: null, error: null })
+    const mockSelect = vi.fn(() => ({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle }))
+    const mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+    const updateSpy = vi.fn(() => ({ eq: mockEq }))
+    const readSelect = vi.fn(() => ({
+      eq: () => ({ maybeSingle: async () => ({ data: liveAfterConflict, error: null }) }),
+    }))
+    supabase.from.mockImplementation(() => ({ update: updateSpy, select: readSelect }))
+
+    const res = await approveRepairRequest('RR202612-0906', {
+      status: 'APPROVED',
+      technician_name: 'ช่างA',
+    })
+
+    expect(readSelect).toHaveBeenCalledTimes(1)
+    expect(updateSpy).toHaveBeenCalledTimes(3)
+    expect(res.statusHistoryPersisted).toBe(true)
+    expect(res.data.updated_at).toBe('V4')
+    // The retried history payload is built from the live description.
+    const retryPayload = updateSpy.mock.calls[2][0]
+    expect(retryPayload.problem_description).toContain('<!--PROD:')
+  })
+
   it('approveRepairRequest keeps the status change but reports a failed status-history write', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const mockMaybeSingle = vi
