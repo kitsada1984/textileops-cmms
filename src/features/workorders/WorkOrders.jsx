@@ -814,12 +814,16 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Dynamic available years and counts
   const availableYears = useMemo(() => {
     const yearSet = new Set()
-    allJobs.forEach((j) => {
-      const yr = getJobYear(j)
-      if (yr) yearSet.add(yr)
-    })
+    // Same visibility set as `yearCounts` so a year that only exists on deleted
+    // rows never renders a 0-count pill with an empty result.
+    allJobs
+      .filter((j) => (showDeleted ? isDeletedRecord(j) : !isDeletedRecord(j)))
+      .forEach((j) => {
+        const yr = getJobYear(j)
+        if (yr) yearSet.add(yr)
+      })
     return Array.from(yearSet).sort((a, b) => b.localeCompare(a))
-  }, [allJobs])
+  }, [allJobs, showDeleted])
 
   const yearCounts = useMemo(() => {
     const counts = { ALL: 0 }
@@ -1505,9 +1509,8 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           allJobs={allJobs}
           showDeleted={showDeleted}
           setShowDeleted={setShowDeleted}
-          isTypeFilterOpen={isTypeFilterOpen}
-          isStatusFilterOpen={isStatusFilterOpen}
-          isCauseFilterOpen={isCauseFilterOpen}
+          isFilterOpen={isTypeFilterOpen}
+          onToggleFilterOpen={toggleTypeFilterOpen}
           toggleTypeFilterOpen={toggleTypeFilterOpen}
           toggleStatusFilterOpen={toggleStatusFilterOpen}
           toggleCauseFilterOpen={toggleCauseFilterOpen}
