@@ -139,7 +139,10 @@ async function openQuickReceiveAndConfirm() {
 describe('PO receive claim lock', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    SparePartAPI.update.mockImplementation((id, payload) => Promise.resolve({ id, ...payload }))
+    SparePartAPI.update.mockImplementation((id, payload) => {
+      mockState.parts = mockState.parts.map((p) => ((p.id || p._id) === id ? { ...p, ...payload } : p))
+      return Promise.resolve({ id, ...payload })
+    })
     SparePartAPI.updateStockCas = undefined
     mockState.orders = null
     mockState.parts = [
@@ -289,9 +292,9 @@ describe('PO receive claim lock', () => {
   it('does not treat a warehouse change on a received line as a neutral edit', async () => {
     mockState.orders = [{
       ...seedOrders[0],
-      Status: 'RECEIVED',
+      Status: 'ORDERED',
       updated_at: 'V1',
-      Note: 'InventoryAppliedQty: 4\nInventoryAppliedPartCode: SP-001\nInventoryAppliedItems: {"SP-001":4}',
+      Note: 'InventoryAppliedQty: 4\nInventoryAppliedPartCode: SP-001\nInventoryAppliedItems: {"SP-001::Store":4}',
     }]
     mockState.claimReceive.mockRejectedValueOnce(
       Object.assign(new Error('ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น'), { status: 409, claimConflict: true })
@@ -370,13 +373,16 @@ describe('PO receive claim lock', () => {
 
   it('CASes the quick-receive PO save against the post-claim version', async () => {
     mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
+    // The live read after the claim carries a newer version than the dialog
+    // snapshot; the save must CAS on the live one.
+    PurchaseOrderAPI.get.mockResolvedValueOnce({ ...seedOrders[0], updated_at: 'V2' })
 
     await openQuickReceiveAndConfirm()
 
     await waitFor(() => {
       expect(mockState.save).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'po-claim', Status: 'RECEIVED' }),
-        { expectedUpdatedAt: 'V1' }
+        { expectedUpdatedAt: 'V2' }
       )
     })
   })
@@ -395,11 +401,14 @@ describe('PO receive claim lock', () => {
         expect.stringContaining('ถูกคืนกลับ')
       )
     })
+    // The +4 applied before the conflicting save must be undone.
+    expect(mockState.parts[0].Stock_Qty).toBe(10)
   })
 
-  it('cancel claims before reading and CASes the cancel save', async () => {
+  it('cancel claims before reading and CASes the post-claim version', async () => {
     mockState.orders = [{ ...seedOrders[0], updated_at: 'V1' }]
     PurchaseOrderAPI.get.mockClear()
+    PurchaseOrderAPI.get.mockResolvedValueOnce({ ...seedOrders[0], updated_at: 'V2' })
 
     await openQuickReceiveOnly()
     fireEvent.click(await screen.findByText('ยกเลิกใบสั่งซื้อ'))
@@ -408,12 +417,42 @@ describe('PO receive claim lock', () => {
     await waitFor(() => {
       expect(mockState.save).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'po-claim', Status: 'CANCELLED' }),
-        { expectedUpdatedAt: 'V1' }
+        { expectedUpdatedAt: 'V2' }
       )
     })
     const claimOrder = mockState.claimReceive.mock.invocationCallOrder[0]
     const getOrder = PurchaseOrderAPI.get.mock.invocationCallOrder[0]
     expect(claimOrder).toBeLessThan(getOrder)
+  })
+
+  it('rolls back the stock it cut when the cancel save conflicts', async () => {
+    mockState.orders = [{
+      ...seedOrders[0],
+      Status: 'ORDERED',
+      updated_at: 'V1',
+      Items: JSON.stringify([
+        { id: 'line-a', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Qty: 10 },
+      ]),
+      Note: 'InventoryAppliedQty: 4\nInventoryAppliedPartCode: SP-001\nInventoryAppliedItems: {"SP-001::Store":4}',
+    }]
+    PurchaseOrderAPI.get.mockResolvedValueOnce({ ...mockState.orders[0], updated_at: 'V2' })
+    mockState.save.mockRejectedValueOnce(
+      Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'RECORD_CONFLICT' })
+    )
+
+    await openQuickReceiveOnly()
+    fireEvent.click(await screen.findByText('ยกเลิกใบสั่งซื้อ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันยกเลิกใบสั่งซื้อนี้/ }))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ใบสั่งซื้อถูกแก้ไขระหว่างยกเลิก',
+        expect.stringContaining('ถูกคืนกลับ')
+      )
+    })
+    // The cancel reversed the 4 applied units, then the conflict restored them.
+    expect(mockState.parts[0].Stock_Qty).toBe(10)
+    expect(mockState.releaseReceive).toHaveBeenCalledWith('po-claim')
   })
 
   it('rolls back the first line when a later line hits a stock-CAS 409', async () => {

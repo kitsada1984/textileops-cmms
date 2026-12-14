@@ -214,6 +214,7 @@ describe('Purchasing characterization', () => {
         Part_Name_EN: 'Bearing 6204',
         Qty: 10,
         Status: 'ORDERED',
+        updated_at: 'V1',
         Note: 'InventoryAppliedItems: {"SP-001":4}',
       },
     ]
@@ -249,7 +250,8 @@ describe('Purchasing characterization', () => {
         expect.objectContaining({
           id: 'po-part',
           Status: 'CANCELLED',
-        })
+        }),
+        { expectedUpdatedAt: 'V1' }
       )
     })
   })

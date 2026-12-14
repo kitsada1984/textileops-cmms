@@ -1369,6 +1369,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load()
         return
       }
+      if (!livePO.updated_at && !claimHeld) {
+        toast.warning(
+          'ไม่พบเวอร์ชันของใบสั่งซื้อ',
+          'ไม่สามารถตรวจสอบการแก้ไขพร้อมกันได้ และไม่ได้ล็อกการรับสินค้า กรุณาโหลดใหม่แล้วทำรายการอีกครั้ง'
+        )
+        return
+      }
       const items = parsePOItems(livePO)
       const plan = buildPOReceiveSelectionPlan({
         po: livePO,
@@ -1435,8 +1442,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load().catch(() => {})
         return
       }
+      let rollbackResult = { ok: true, failures: [] }
       if (rollbackOps.length > 0) {
-        await rollbackInventoryOperations({
+        rollbackResult = await rollbackInventoryOperations({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
           operations: rollbackOps,
@@ -1446,7 +1454,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       if (e?.code === 'RECORD_CONFLICT') {
         toast.warning(
           'ใบสั่งซื้อถูกแก้ไขระหว่างรับสินค้า',
-          'ยอดสต็อกที่รับไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วทำรายการอีกครั้ง'
+          rollbackResult?.ok === false
+            ? 'คืนยอดสต็อกอัตโนมัติไม่สำเร็จ กรุณาตรวจสอบยอดคงเหลือของอะไหล่ก่อนทำรายการใหม่'
+            : 'ยอดสต็อกที่รับไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วทำรายการอีกครั้ง'
         )
         await load().catch(() => {})
         return
@@ -1491,6 +1501,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         await load()
         return
       }
+      if (!liveCancelPO.updated_at && !claimHeld) {
+        toast.warning(
+          'ไม่พบเวอร์ชันของใบสั่งซื้อ',
+          'ไม่สามารถตรวจสอบการแก้ไขพร้อมกันได้ และไม่ได้ล็อกการรับสินค้า กรุณาโหลดใหม่แล้วลองอีกครั้ง'
+        )
+        return
+      }
       const todayStr = format(new Date(), 'yyyy-MM-dd')
       const cancelPayloadBase = buildCancelPOPayload({
         po: liveCancelPO,
@@ -1522,18 +1539,29 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setReceiveItem(null)
       await load()
     } catch (e) {
+      let rollbackResult = { ok: true, failures: [] }
       if (rollbackOps.length > 0) {
-        await rollbackInventoryOperations({
+        rollbackResult = await rollbackInventoryOperations({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
           operations: rollbackOps,
         })
         await loadParts().catch(() => {})
       }
+      if (e?.claimConflict === true) {
+        toast.warning(
+          'ใบสั่งซื้อนี้กำลังถูกบันทึกโดยผู้ใช้อื่น',
+          'มีผู้ใช้อีกคนกำลังรับสินค้าใบสั่งซื้อนี้อยู่ กรุณารอสักครู่ (ไม่เกิน 5 นาที) แล้วโหลดใหม่เพื่อลองอีกครั้ง'
+        )
+        await load().catch(() => {})
+        return
+      }
       if (e?.code === 'RECORD_CONFLICT') {
         toast.warning(
           'ใบสั่งซื้อถูกแก้ไขระหว่างยกเลิก',
-          'ยอดที่ตัดไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วลองอีกครั้ง'
+          rollbackResult?.ok === false
+            ? 'คืนยอดสต็อกอัตโนมัติไม่สำเร็จ กรุณาตรวจสอบยอดคงเหลือของอะไหล่ก่อนทำรายการใหม่'
+            : 'ยอดที่ตัดไปแล้วถูกคืนกลับ กรุณาโหลดใหม่แล้วลองอีกครั้ง'
         )
         await load().catch(() => {})
         return

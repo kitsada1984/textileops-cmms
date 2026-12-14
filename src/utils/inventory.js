@@ -264,10 +264,11 @@ export async function resolveLatestPartRecord(part, sparePartApi) {
 }
 
 async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
-  if (!entry || !entry.id) return
-  if (entry.kind === 'createTxn' && typeof stockTxnApi?.delete === 'function') {
+  if (!entry || !entry.id) return { ok: true }
+  if (entry.kind === 'createTxn') {
+    if (typeof stockTxnApi?.delete !== 'function') return { ok: true }
     await stockTxnApi.delete(entry.id)
-    return
+    return { ok: true }
   }
   if (entry.kind === 'updatePart' && entry.previousPart) {
     // Never restore a whole pre-write row: another actor may have moved stock
@@ -278,14 +279,16 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
     const appliedQty = entry.appliedQty === undefined || entry.appliedQty === null
       ? NaN
       : toNumber(entry.appliedQty)
-    if (!Number.isFinite(beforeQty) || !Number.isFinite(appliedQty)) return
+    if (!Number.isFinite(beforeQty) || !Number.isFinite(appliedQty)) {
+      return { ok: false, reason: 'unrecorded-applied-qty' }
+    }
     const delta = appliedQty - beforeQty
-    if (delta === 0) return
+    if (delta === 0) return { ok: true }
     const readLive = typeof sparePartApi?.get === 'function' ? await sparePartApi.get(entry.id) : null
-    if (!readLive) return
+    if (!readLive) return { ok: false, reason: 'missing-live-row' }
     const liveQty = toNumber(readLive.Stock_Qty)
     const restored = liveQty - delta
-    if (!Number.isFinite(restored) || restored < 0) return
+    if (!Number.isFinite(restored) || restored < 0) return { ok: false, reason: 'invalid-restore' }
     const casFn = typeof sparePartApi?.updateStockCas === 'function' ? sparePartApi.updateStockCas : null
     if (casFn) {
       await casFn.call(sparePartApi, {
@@ -304,21 +307,23 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
           }
         },
       })
-      return
+      return { ok: true }
     }
     // No CAS helper (older/mocked clients): only write when the live row still
     // carries exactly the quantity this operation applied, and only the stock
     // fields — never the full snapshot.
-    if (liveQty !== appliedQty) return
+    if (liveQty !== appliedQty) return { ok: false, reason: 'live-row-changed' }
     await sparePartApi.update(entry.id, {
       Stock_Qty: restored,
       Status: getPartStockStatus(restored, readLive.Min_Qty),
     })
-    return
+    return { ok: true }
   }
-  if (entry.kind === 'createPart' && typeof sparePartApi?.delete === 'function') {
+  if (entry.kind === 'createPart') {
+    if (typeof sparePartApi?.delete !== 'function') return { ok: true }
     await sparePartApi.delete(entry.id)
   }
+  return { ok: true }
 }
 
 /**
@@ -331,13 +336,17 @@ export async function rollbackInventoryOperations({
   operations = [],
 } = {}) {
   const reversed = [...(Array.isArray(operations) ? operations : [])].reverse()
+  const failures = []
   for (const entry of reversed) {
     try {
-      await compensateSingleOperation({ sparePartApi, stockTxnApi, entry })
-    } catch {
-      // Best-effort cleanup; preserve the primary error thrown by the caller
+      const result = await compensateSingleOperation({ sparePartApi, stockTxnApi, entry })
+      if (result && result.ok === false) failures.push({ entry, reason: result.reason })
+    } catch (error) {
+      // Best-effort cleanup; the caller must not claim a restore it did not get.
+      failures.push({ entry, error })
     }
   }
+  return { ok: failures.length === 0, failures }
 }
 
 /**
