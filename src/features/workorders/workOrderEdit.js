@@ -556,46 +556,59 @@ async function resolveLinkedRepairs(job, repairRequests, repairRequestApi) {
     req && isWorkOrderLinkedToRepair(job, { reqNo: req.request_no, reqId: req.id ?? req._id })
   )
   if (localMatches.length > 0 || !repairRequestApi || typeof repairRequestApi.list !== 'function') {
-    return localMatches
+    return { matchedRepairs: localMatches, listFailed: false }
   }
-  const allRepairs = await repairRequestApi.list().catch(() => [])
-  return (Array.isArray(allRepairs) ? allRepairs : []).filter((req) =>
+  // A failed list must not look like "no links": the caller warns instead of
+  // reporting a clean cascade.
+  let listFailed = false
+  const allRepairs = await repairRequestApi.list().catch(() => {
+    listFailed = true
+    return []
+  })
+  const matchedRepairs = (Array.isArray(allRepairs) ? allRepairs : []).filter((req) =>
     req && isWorkOrderLinkedToRepair(job, { reqNo: req.request_no, reqId: req.id ?? req._id })
   )
+  return { matchedRepairs, listFailed }
 }
 
 async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved }) {
   if (!isRepairLinkedWorkOrder(job)) {
     onJobRemoved?.({ deletedJob: job, deletedRepairIds: [], deletedRequestNos: [] })
-    return
+    return { deletedRepairIds: [], deletedRequestNos: [], failedRequestNos: [], listFailed: false }
   }
 
-  const matchedRepairs = await resolveLinkedRepairs(job, repairRequests, repairRequestApi)
+  const { matchedRepairs, listFailed } = await resolveLinkedRepairs(job, repairRequests, repairRequestApi)
   const deletedRepairIds = []
   const deletedRequestNos = []
+  const failedRequestNos = []
 
   if (repairRequestApi && typeof repairRequestApi.delete === 'function' && matchedRepairs.length > 0) {
     const outcomes = await Promise.all(
       matchedRepairs.map(async (req) => {
         const targetId = req.id ?? req._id
-        if (!targetId) return null
+        if (!targetId) return { ok: false, requestNo: req.request_no || String(targetId ?? '') }
         try {
           await repairRequestApi.delete(targetId)
           triggerLocalTableChange('repair_requests', { eventType: 'DELETE', old: { id: targetId } })
-          return { id: targetId, requestNo: req.request_no || '' }
+          return { ok: true, id: targetId, requestNo: req.request_no || '' }
         } catch (err) {
           console.warn('[handleDeleteJob] Linked repair request cascade delete failed:', err)
-          return null
+          return { ok: false, requestNo: req.request_no || String(targetId) }
         }
       })
     )
-    outcomes.filter(Boolean).forEach((res) => {
-      deletedRepairIds.push(res.id)
-      if (res.requestNo) deletedRequestNos.push(res.requestNo)
+    outcomes.forEach((res) => {
+      if (res.ok) {
+        deletedRepairIds.push(res.id)
+        if (res.requestNo) deletedRequestNos.push(res.requestNo)
+      } else if (res.requestNo) {
+        failedRequestNos.push(res.requestNo)
+      }
     })
   }
 
   onJobRemoved?.({ deletedJob: job, deletedRepairIds, deletedRequestNos })
+  return { deletedRepairIds, deletedRequestNos, failedRequestNos, listFailed }
 }
 
 export async function confirmAndRemoveJob({
@@ -631,13 +644,27 @@ export async function confirmAndRemoveJob({
       }
     }
 
+    let cascadeResult = null
     if (repairRequestApi || onJobRemoved) {
-      await cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved })
+      cascadeResult = await cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved })
     }
 
     const assignedTechs = parseJobTechnicians(job)
     const techNotice = assignedTechs.length > 0 ? ` (คืนช่าง ${assignedTechs.join(', ')} สู่ส่วนกลางเรียบร้อย)` : ''
     toast.success('ลบใบสั่งงานสำเร็จ', `${jobLabel}${techNotice}`)
+    // The work order is gone; name any linked repair request that survived so
+    // the cascade never reports a clean success while orphaning one.
+    if (cascadeResult?.failedRequestNos?.length > 0) {
+      toast.warning(
+        'ลบใบแจ้งซ่อมที่เชื่อมกันไม่สำเร็จ',
+        `ใบสั่งงานถูกลบแล้ว แต่ใบแจ้งซ่อมต่อไปนี้ยังคงอยู่: ${cascadeResult.failedRequestNos.join(', ')}`
+      )
+    } else if (cascadeResult?.listFailed) {
+      toast.warning(
+        'ตรวจสอบใบแจ้งซ่อมที่เชื่อมกันไม่สำเร็จ',
+        'ใบสั่งงานถูกลบแล้ว แต่โหลดรายการใบแจ้งซ่อมไม่ได้ กรุณาตรวจสอบและลบใบแจ้งซ่อมที่เชื่อมกันด้วยตนเอง'
+      )
+    }
   } catch (err) {
     toast.error('ลบใบสั่งงานไม่สำเร็จ', err.message)
   }

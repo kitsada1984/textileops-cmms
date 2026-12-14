@@ -447,6 +447,82 @@ describe('workOrderEdit characterization', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
+  it('BUG-027: warns about a linked repair request that survived the cascade delete', async () => {
+    const confirmFn = vi.fn(() => true)
+    const removeJob = vi.fn().mockResolvedValue({})
+    const repairRequestApi = {
+      list: vi.fn().mockResolvedValue([]),
+      delete: vi.fn()
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new Error('403 Forbidden')),
+    }
+    const onJobRemoved = vi.fn()
+    const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
+    const job = {
+      id: 'wo-rr-2',
+      Job_ID: 'WO-RR-202611-010',
+      WO_ID: 'WO-RR-202611-010',
+      JobType: 'REPAIR',
+      Comment: JSON.stringify({ synced_from_repair: true, req_id: 909, request_no: 'RR-202611-009' }),
+    }
+    const repairRequests = [
+      { id: 909, request_no: 'RR-202611-009', status: 'COMPLETED' },
+      { id: 910, request_no: 'RR-202611-010', status: 'PENDING' },
+    ]
+
+    await confirmAndRemoveJob({
+      job,
+      confirmFn,
+      removeJob,
+      syncRemoveFn: vi.fn(),
+      cylinders: [],
+      toast,
+      repairRequests,
+      repairRequestApi,
+      onJobRemoved,
+    })
+
+    // The work order delete itself still succeeds and is reported.
+    expect(removeJob).toHaveBeenCalledWith('wo-rr-2')
+    expect(toast.success).toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('RR-202611-010')
+    )
+  })
+
+  it('BUG-027: warns instead of a silent success when the linked-repair list fails', async () => {
+    const confirmFn = vi.fn(() => true)
+    const removeJob = vi.fn().mockResolvedValue({})
+    const repairRequestApi = {
+      list: vi.fn().mockRejectedValue(new Error('D1 timeout')),
+      delete: vi.fn(),
+    }
+    const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
+    const job = {
+      id: 'wo-rr-3',
+      Job_ID: 'WO-RR-202611-011',
+      WO_ID: 'WO-RR-202611-011',
+      JobType: 'REPAIR',
+      Comment: JSON.stringify({ synced_from_repair: true, req_id: 911, request_no: 'RR-202611-011' }),
+    }
+
+    await confirmAndRemoveJob({
+      job,
+      confirmFn,
+      removeJob,
+      syncRemoveFn: vi.fn(),
+      cylinders: [],
+      toast,
+      repairRequests: [],
+      repairRequestApi,
+    })
+
+    expect(removeJob).toHaveBeenCalledWith('wo-rr-3')
+    expect(repairRequestApi.delete).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalled()
+  })
+
   it('saveEditJob: blocks completion when user is unauthorized and succeeds when authorized', async () => {
     const job = { Job_ID: 'JOB-AUTH-1', Status: 'IN_PROGRESS', Technicians: 'ช่างสมชาย' }
     const unauthorizedUser = { role: 'technician', full_name: 'ช่างวิชัย' }
