@@ -102,12 +102,11 @@ function buildDailyLogSavePayload({
     recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }
   const updatedLogs = [...existingLogs, newEntry]
-  // A completed row that already carries an end stamp only gets a documentary
-  // log append: re-stamping/recomputing would overwrite real durations (the
-  // live read never restores the UI-only EndDate, so isFreshCompletion is true).
-  const hasExistingEnd = Boolean(currentJob.EndTimestamp || currentJob.DateEnd || currentJob.EndTime)
-  const shouldStampCompletion = isFreshCompletion(currentMeta, nextMeta, currentJob) &&
-    !(currentMeta.isCompleted && hasExistingEnd)
+  // A save on an already-COMPLETED row is a documentary append: never rewrite
+  // its completion stamps or durations. The live read never restores the
+  // UI-only EndDate and the modal defaults the log date to today, so recomputing
+  // here would replace the real duration with start→today.
+  const shouldStampCompletion = Boolean(nextMeta?.isCompleted) && !currentMeta?.isCompleted
   let completionPatch = {}
   if (shouldStampCompletion) {
     const now = new Date()

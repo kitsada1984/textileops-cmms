@@ -90,7 +90,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
     const futureJob = {
       id: 'job-future',
       Job_ID: 'JOB-FUTURE',
-      Status: 'COMPLETED',
+      Status: 'IN_PROGRESS',
       Technicians: 'ช่างA',
       StartTimestamp: new Date(Date.now() + 2 * 3600_000).toISOString(),
     }
@@ -366,7 +366,7 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(new Date(afterSave.EndTimestamp).toISOString().slice(0, 10)).toMatch(/^2026-11-1[12]$/)
   })
 
-  it('save: refuses to re-stamp a completed row for a user without completion rights', async () => {
+  it('save: allows a documentary append on a completed row without completion rights', async () => {
     const legacyCompleted = {
       id: 'job-legacy-complete',
       Job_ID: 'JOB-LEGACY-COMP',
@@ -374,6 +374,8 @@ describe('workOrderDailyLogHandlers behavior', () => {
       Technicians: 'ช่างเอ',
       StartTimestamp: '2026-12-01T08:00:00.000Z',
       CompletedBy: 'ช่างเอ',
+      Duration: 0.7,
+      WorkingHoursDecimal: 0.7,
     }
     const saveMock = vi.fn().mockResolvedValue({})
     const d = deps({
@@ -394,8 +396,14 @@ describe('workOrderDailyLogHandlers behavior', () => {
 
     await saveDailyLog(d)
 
-    expect(d.toast.warning).toHaveBeenCalledWith('ไม่มีสิทธิ์ปิดงาน', expect.any(String))
-    expect(saveMock).not.toHaveBeenCalled()
+    expect(saveMock).toHaveBeenCalledTimes(1)
+    const payload = saveMock.mock.calls[0][0]
+    expect(payload.Status).toBe('COMPLETED')
+    // No completion patch: the row's stamps/durations are left alone.
+    expect(payload.EndTimestamp).toBeUndefined()
+    expect(payload.CompletedBy).toBe('ช่างเอ')
+    expect(payload.Duration).toBe(0.7)
+    expect(payload.WorkingHoursDecimal).toBe(0.7)
   })
 
   it('save: keeps an existing end time when re-stamping a completed row', async () => {
