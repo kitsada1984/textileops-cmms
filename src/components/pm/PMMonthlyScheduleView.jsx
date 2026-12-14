@@ -344,13 +344,19 @@ export function syncWorkOrdersToMonthlyPlan(
 // The queue is shared with every UI save (saveScheduleItems) so an explicit
 // save cannot interleave with a background sync on the same month.
 
-// The UI auto-sync reads work orders through the API first and falls back to
-// the locally cached table. Both reads are caught, so this never throws.
+// The UI auto-sync reads work orders through the API. A transient failure must
+// abort (a stale local mirror would persist an older month), so only a missing
+// table falls back to the cached copy.
 async function loadWorkOrdersForScheduleSync() {
   let wos = []
   try {
     wos = await WorkOrderAPI.list()
-  } catch {}
+  } catch (err) {
+    const missingTable = err?.status === 404 ||
+      err?.code === '42P01' || err?.code === 'PGRST205' ||
+      /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(String(err?.message || err))
+    if (!missingTable) throw createScheduleReadFailedError()
+  }
   if (!Array.isArray(wos) || wos.length === 0) {
     try {
       const raw = localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')

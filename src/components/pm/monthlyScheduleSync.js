@@ -162,12 +162,26 @@ export async function loadSyncMachines(machines, loadFallback) {
   return effectiveMachines
 }
 
+function isMissingTableReadError(err) {
+  if (!err) return false
+  if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
+  return /no such table|does not exist|relation .* not found|could not find the table|failed to parse url/i.test(
+    String(err.message || err)
+  )
+}
+
 export async function loadSyncWorkOrders(workOrder) {
   // 3. Fetch all WorkOrders for this month (or combine with this workOrder)
   let allWos = []
   try {
-    allWos = await WorkOrderAPI.list().catch(() => [])
-  } catch {}
+    allWos = await WorkOrderAPI.list()
+  } catch (err) {
+    // Only a genuinely absent table may fall back to the local mirror. A
+    // transient read failure must abort the sync: computing the month from the
+    // stale cache would persist an older progress state as success.
+    if (!isMissingTableReadError(err)) throw createScheduleReadFailedError()
+    allWos = []
+  }
   if (!Array.isArray(allWos) || allWos.length === 0) {
     try {
       const raw = typeof localStorage !== 'undefined' ? (localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')) : null

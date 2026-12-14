@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { applySyncWoToItem } from './monthlySyncItem.js'
-import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, persistScheduleItems, saveScheduleItems, mergeExplicitScheduleSave } from './monthlyScheduleSync.js'
+import { resolveScheduleTargetMonth, resolveScheduleTargetMonths, createKeyedTaskQueue, loadScheduleSnapshot, loadSyncWorkOrders, persistScheduleItems, saveScheduleItems, mergeExplicitScheduleSave } from './monthlyScheduleSync.js'
 import { syncPMWorkOrderToMonthlySchedule, syncWorkOrdersToMonthlyPlan } from './PMMonthlyScheduleView.jsx'
 import { AppConfigAPI, WorkOrderAPI } from '../../api/entities'
 
@@ -196,6 +196,25 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     ).rejects.toThrow('network down')
 
     expect(createSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts the PM sync when the work-order read fails transiently', async () => {
+    vi.spyOn(WorkOrderAPI, 'list').mockRejectedValue(new Error('network down'))
+    localStorage.setItem('textileops_tbl_workorders', JSON.stringify([{ Job_ID: 'WO-STALE', Status: 'IN_PROGRESS' }]))
+
+    await expect(loadSyncWorkOrders({ Job_ID: 'WO-X', Status: 'COMPLETED' }))
+      .rejects.toMatchObject({ code: 'PM_SCHEDULE_READ_FAILED' })
+  })
+
+  it('falls back to the cached work orders only when the table is genuinely missing', async () => {
+    const missing = Object.assign(new Error('no such table: workorders'), { code: 'PGRST205' })
+    vi.spyOn(WorkOrderAPI, 'list').mockRejectedValue(missing)
+    localStorage.setItem('textileops_tbl_workorders', JSON.stringify([{ Job_ID: 'WO-STALE', Status: 'IN_PROGRESS' }]))
+
+    const wos = await loadSyncWorkOrders({ Job_ID: 'WO-X', Status: 'COMPLETED' })
+
+    expect(wos.some((w) => w.Job_ID === 'WO-STALE')).toBe(true)
+    expect(wos.some((w) => w.Job_ID === 'WO-X')).toBe(true)
   })
 
   it('guards the monthly schedule write with updated_at and surfaces a conflict instead of overwriting', async () => {
