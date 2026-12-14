@@ -2812,4 +2812,43 @@ describe('Work Orders interruptions audit fixes (BUG-003, 008, 010, 011, 017)', 
     expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', 'network down')
     expect(d.toast.success).not.toHaveBeenCalled()
   })
+
+  // Review follow-up 2: the conflict-branch compensation sites must also treat
+  // a definitely-missing repair target as released, or the WO leg stays released
+  // with the technicians on neither record.
+  it('BUG-003 review: compensates the WO leg on a double source conflict when the repair target is a missing row', async () => {
+    const live = {
+      id: 'J1', updated_at: 'U1', Status: 'WAITING_TECH', Technicians: '',
+      Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1', target_req_id: 'rr-both', start_time: '2026-11-01T08:00:00.000Z' }]),
+    }
+    const relive = { ...live, updated_at: 'U3' }
+    const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const missingRow = Object.assign(new Error('missing'), { code: 'PGRST116' })
+    const repairRequestApi = { getById: vi.fn().mockRejectedValue(missingRow) }
+    const conflict = () => Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ ...target, updated_at: 'T2' }) // WO target release
+      .mockRejectedValueOnce(conflict())                      // source save #1
+      .mockRejectedValueOnce(conflict())                      // source save #2 (retry)
+      .mockResolvedValueOnce({})                              // compensation
+    const sourceReads = [Promise.resolve(live), Promise.resolve(relive)]
+    const workOrderApi = { get: vi.fn((id) => (id === 'T1' ? Promise.resolve(target) : sourceReads.shift())) }
+    const d = deps({
+      interruptionJob: { id: 'J1', Interruption_Logs: [] },
+      saveJob,
+      workOrderApi,
+      allJobs: [target],
+      repairRequests: [],
+      repairRequestApi,
+    })
+
+    await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
+
+    expect(repairRequestApi.getById).toHaveBeenCalledWith('rr-both')
+    expect(saveJob).toHaveBeenCalledTimes(4)
+    expect(saveJob.mock.calls[3][0]).toMatchObject({ id: 'T1', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[3][1]).toEqual({ expectedUpdatedAt: 'T2' })
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกจบงานแทรกไม่สำเร็จ', expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
 })

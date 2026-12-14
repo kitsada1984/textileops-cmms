@@ -961,8 +961,11 @@ export async function stopInterruption({
         // already-released target and abort instead. A partially released
         // target (one leg released, another skipped) must not be compensated —
         // the un-released leg still holds the techs, so re-adding them to the
-        // released WO snapshot would double-assign them. Warn instead.
-        if (releaseResult.skipped) {
+        // released WO snapshot would double-assign them. Warn instead. The one
+        // exception is a definitely-missing repair target (`TARGET_NOT_FOUND`):
+        // that leg no longer holds the technicians, so the released WO leg can
+        // still be compensated.
+        if (releaseResult.skipped && releaseResult.reason !== 'TARGET_NOT_FOUND') {
           if (releaseResult.reason === 'RECORD_CONFLICT') {
             toast.warning('คืนช่างจากงานเป้าหมายไม่สำเร็จ', 'งานเป้าหมายถูกแก้ไขโดยผู้ใช้อื่น กรุณาตรวจสอบและคืนช่างด้วยตนเอง')
           } else {
@@ -995,7 +998,9 @@ export async function stopInterruption({
       // Our own successful target release, though, still has to be compensated
       // first or the pulled technicians end up on neither record.
       if (!isSameStoppedEntry(matchedLog, freshBuilt.stoppedEntry, logId)) {
-        if (releaseResult.skipped) {
+        // Same partial-release rule as above: only a definitely-missing repair
+        // target (`TARGET_NOT_FOUND`) leaves the WO leg safe to compensate.
+        if (releaseResult.skipped && releaseResult.reason !== 'TARGET_NOT_FOUND') {
           // A partially released target (one leg released, another skipped) must
           // NOT be compensated: re-adding the pulled techs to the released WO
           // snapshot while the un-released leg still holds them would
@@ -1035,8 +1040,9 @@ export async function stopInterruption({
         // the pulled technicians back, then abort with the Thai conflict message.
         // A partially released target (skipped) must not be compensated — the
         // un-released leg still holds the techs, so re-adding them to the
-        // released WO snapshot would double-assign them.
-        if (releasedForThisStop && !releaseResult.skipped) {
+        // released WO snapshot would double-assign them. A definitely-missing
+        // repair target (`TARGET_NOT_FOUND`) is the exception.
+        if (releasedForThisStop && (!releaseResult.skipped || releaseResult.reason === 'TARGET_NOT_FOUND')) {
           const compensated = await compensateTargetRelease({
             targetSnapshot: releaseResult.targetSnapshot,
             targetReleasedVersion: releaseResult.targetReleasedVersion,
