@@ -313,6 +313,30 @@ describe('NeedleStock concurrent deletion and void guards', () => {
     expect(NeedleSetAPI.updateStockCas.mock.calls[1][0]).toEqual(expect.objectContaining({ expectedQty: 60, nextQty: 50 }))
   })
 
+  it('keeps the RETURN_SPARE marker when the refund rollback fails', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({ ...mocks.spareReqs[0] })
+    NeedleSetAPI.updateStockCas
+      .mockResolvedValueOnce({}) // refund applied
+      .mockRejectedValueOnce(new Error('rollback conflict'))
+    SpareNeedleRequestAPI.delete.mockRejectedValueOnce(new Error('delete failed'))
+
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+    fireEvent.click(screen.getByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ'))
+    fireEvent.click(await screen.findByRole('button', { name: /ยืนยันลบ/ }))
+
+    await waitFor(() => {
+      expect(mocks.toast.warning).toHaveBeenCalledWith(
+        'คืนยอดสต็อกอัตโนมัติไม่สำเร็จ',
+        expect.stringContaining('เก็บประวัติการคืน')
+      )
+    })
+    const deletedIds = NeedleHistoryAPI.deleteManyByIds.mock.calls.flatMap(([ids]) => ids || [])
+    expect(deletedIds.some((id) => String(id).startsWith('LOG-RETURN-SPARE'))).toBe(false)
+  })
+
   it('OS-5: does NOT resurrect initialNeedleSetsData when NeedleSetAPI.list() and NeedleHistoryAPI.list() return empty in a fresh browser', async () => {
     localStorage.clear()
     NeedleSetAPI.list.mockResolvedValueOnce([])

@@ -474,8 +474,6 @@ export default function NeedleStock() {
               Status: nextStatus,
             },
           })
-          setRollbacks.push({ id: setTargetId, prev: setRecord, applied: newBal })
-
           // Deterministic id: a retry can find this row and skip the refund above.
           let returnLogId = buildSpareReturnLogId(req, targetSetId)
           if (!returnLogId) {
@@ -486,7 +484,7 @@ export default function NeedleStock() {
             returnLogId = `LOG-RETURN-SPARE-${Date.now()}-${Math.floor(Math.random() * 1000)}`
           }
 
-          const createdLog = await NeedleHistoryAPI.create({
+          const returnLogPayload = {
             id: returnLogId,
             setId: targetSetId,
             actionType: 'RETURN_SPARE',
@@ -505,7 +503,16 @@ export default function NeedleStock() {
             requestNo: req.request_no,
             shift: req.shift,
             tracksRequested: req.tracks_requested,
+          }
+          setRollbacks.push({
+            id: setTargetId,
+            prev: setRecord,
+            applied: newBal,
+            logId: returnLogId,
+            logPayload: returnLogPayload,
           })
+
+          const createdLog = await NeedleHistoryAPI.create(returnLogPayload)
           if (createdLog?.id || createdLog?.logId) {
             createdLogIds.push(createdLog.id || createdLog.logId)
           }
@@ -542,16 +549,40 @@ export default function NeedleStock() {
     } catch (err) {
       // Undo each refund through the same quantity CAS: expectedQty is the
       // balance this flow applied, so a concurrent winner is never clobbered.
+      // A rollback that cannot land leaves the refund applied; its RETURN_SPARE
+      // marker must survive so a retry skips the refund instead of repeating it.
+      const failedRollbacks = []
       for (const rb of [...setRollbacks].reverse()) {
-        await NeedleSetAPI.updateStockCas({
-          id: rb.id,
-          expectedQty: rb.applied,
-          nextQty: parseInt(rb.prev.quantity, 10) || 0,
-          fields: rb.prev,
-        }).catch(() => {})
+        try {
+          await NeedleSetAPI.updateStockCas({
+            id: rb.id,
+            expectedQty: rb.applied,
+            nextQty: parseInt(rb.prev.quantity, 10) || 0,
+            fields: rb.prev,
+          })
+        } catch (rollbackErr) {
+          failedRollbacks.push(rb)
+          console.warn('Spare needle refund rollback failed:', rollbackErr)
+        }
       }
-      if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
-        await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+      const keepLogIds = new Set(failedRollbacks.map((rb) => rb.logId).filter(Boolean))
+      for (const rb of failedRollbacks) {
+        if (!rb.logPayload) continue
+        try {
+          await NeedleHistoryAPI.create(rb.logPayload)
+        } catch {
+          // Marker likely already exists; findSpareReturnLog will skip the retry.
+        }
+      }
+      const logIdsToDelete = createdLogIds.filter((id) => !keepLogIds.has(id))
+      if (logIdsToDelete.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+        await NeedleHistoryAPI.deleteManyByIds(logIdsToDelete).catch(() => {})
+      }
+      if (failedRollbacks.length > 0) {
+        toast.warning(
+          'คืนยอดสต็อกอัตโนมัติไม่สำเร็จ',
+          `ไม่สามารถคืนยอดชุดเข็ม ${failedRollbacks.map((rb) => rb.id).join(', ')} ได้ — ระบบเก็บประวัติการคืนไว้เพื่อกันการคืนซ้ำ กรุณาตรวจสอบยอดคงเหลือ`
+        )
       }
       console.error('Delete spare needle request error:', err)
       toast.error('ไม่สามารถลบใบเบิกได้: ' + (err.message || err))
