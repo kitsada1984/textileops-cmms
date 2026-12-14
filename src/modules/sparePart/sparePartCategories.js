@@ -110,8 +110,9 @@ export function mergeSparePartCategories(storedCategories = null, dataRows = [])
     }
   }
 
-  if (Array.isArray(storedCategories) && storedCategories.length > 0) {
-    // If the user has configured categories, that is the authoritative list
+  if (Array.isArray(storedCategories)) {
+    // A configured list is authoritative even when it is empty: the operator
+    // deleted the last category and expects the defaults not to reappear.
     storedCategories.forEach(add)
   } else {
     // Initial defaults + categories found in existing data rows

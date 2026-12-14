@@ -28,13 +28,9 @@ export function useSparePartCategories(sparePartsData = []) {
       try {
         const fetched = await fetchSparePartCategories()
         if (active) {
-          if (Array.isArray(fetched) && fetched.length > 0) {
-            setStoredCategories(fetched)
-          } else {
-            // Keep null when no persisted config exists so mergeSparePartCategories
-            // continuously incorporates categories as sparePartsData loads async.
-            setStoredCategories(null)
-          }
+          // null = never configured (keep merging data rows); [] = configured
+          // empty (the operator deleted every category — trust it).
+          setStoredCategories(Array.isArray(fetched) ? fetched : null)
         }
       } finally {
         if (active) {

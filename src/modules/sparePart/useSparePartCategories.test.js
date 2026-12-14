@@ -72,6 +72,15 @@ describe('useSparePartCategories persistence failures', () => {
     expect(view.result.current.categories).toContain('สายพาน')
   })
 
+  it('keeps a configured empty list instead of re-adding defaults', async () => {
+    fetchSparePartCategories.mockResolvedValueOnce([])
+
+    const view = await renderLoaded()
+
+    expect(view.result.current.categories).toEqual([])
+    expect(view.result.current.storedCategories).toEqual([])
+  })
+
   it('resetToDefaults rejects and restores the previous list when the save fails', async () => {
     const view = await renderLoaded()
     saveSparePartCategories.mockRejectedValueOnce(new Error('offline'))

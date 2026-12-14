@@ -3,6 +3,7 @@
  * LINE Messaging API & LINE Notify Integration for TextileOps CMMS
  */
 import { db } from '../api/dbClient'
+import { mergeChannelTechnicians, readLiveChannelTechnicians } from './technicianRosterMerge'
 import { getAuthToken } from '../api/d1Client'
 import { resolveAppBaseUrl } from './telegram'
 import { buildSpareNeedlePreparedFlexMessage, buildSpareNeedleReceivedFlexMessage } from './lineSpareCards'
@@ -105,7 +106,11 @@ export const loadLineSettingsDB = async () => {
 }
 
 export const saveLineSettingsDB = async (cfg) => {
-  const merged = { ...DEFAULT_LINE_SETTINGS, ...cfg }
+  let merged = { ...DEFAULT_LINE_SETTINGS, ...cfg }
+  const liveTechnicians = await readLiveChannelTechnicians(db, DB_KEY)
+  if (liveTechnicians) {
+    merged = { ...merged, technicians: mergeChannelTechnicians(liveTechnicians, merged.technicians) }
+  }
   const res = await db
     .from('appconfigs')
     .upsert(

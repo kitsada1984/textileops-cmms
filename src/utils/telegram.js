@@ -1,4 +1,5 @@
 import { db } from '../api/dbClient'
+import { mergeChannelTechnicians, readLiveChannelTechnicians } from './technicianRosterMerge'
 
 const STORAGE_KEY = 'telegram_settings'
 const DB_KEY      = 'telegram_settings'
@@ -48,7 +49,14 @@ export const loadTelegramSettingsDB = async () => {
 }
 
 export const saveTelegramSettingsDB = async (cfg) => {
-  const payload = JSON.stringify(cfg)
+  // Merge the live roster so technicians added after this tab mounted survive
+  // the whole-blob upsert.
+  let nextCfg = cfg
+  const liveTechnicians = await readLiveChannelTechnicians(db, DB_KEY)
+  if (liveTechnicians) {
+    nextCfg = { ...cfg, technicians: mergeChannelTechnicians(liveTechnicians, cfg.technicians) }
+  }
+  const payload = JSON.stringify(nextCfg)
   const res = await db.from('appconfigs')
     .upsert({ key: DB_KEY, value: payload, updated_at: new Date().toISOString() }, { onConflict: 'key' })
   if (res?.error) {

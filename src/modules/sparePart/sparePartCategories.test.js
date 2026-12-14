@@ -96,6 +96,16 @@ describe('SparePartCategories Domain Module', () => {
     })
   })
 
+  it('treats a configured empty list as authoritative', () => {
+    expect(mergeSparePartCategories([], [{ Category: 'สายพาน' }])).toEqual([])
+  })
+
+  it('still merges defaults and data rows when the list was never configured', () => {
+    const merged = mergeSparePartCategories(null, [{ Category: 'สายพาน' }])
+    expect(merged).toContain('สายพาน')
+    expect(merged).toContain('อะไหล่')
+  })
+
   describe('fetchSparePartCategories & saveSparePartCategories', () => {
     it('fetches categories from SystemConfigRepository', async () => {
       vi.mocked(systemRepo.getSystemConfig).mockResolvedValueOnce(['ลูกปืน', 'สายพาน'])
