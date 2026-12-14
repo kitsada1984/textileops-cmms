@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { format } from 'date-fns'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, getWorkOrderStatusMeta, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_OPTIONS, WORK_ORDER_STATUS_SELECT_OPTIONS, getWorkOrderStatusMeta, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { toDateInputValue, toTimeInputValue, combineDateTimeInput, recomputeDurationForEdit } from './workOrderEdit.js'
@@ -89,6 +89,10 @@ function EditDateFields({ editJob, setEditJob, canEditDate }) {
 // Edit-job modal moved verbatim from WorkOrders (props only).
 export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSubmitting, setEditJob, setEditModalOpen, handleEditJob, toggleEditTechSelection, technicians, inUseMachines, matchedEditActiveMachine, canEditDate = true, user = null, techAvailabilityMap = {}, onEditStatusChange = null }) {
   const [durationPreview, setDurationPreview] = useState(null)
+  // CANCELLED is not a selectable status (it needs the reason modal); a row that
+  // is already cancelled still renders its current value, disabled.
+  const statusIsCancelled = getWorkOrderStatusMeta(editJob?.Status).isCancelled
+  const statusOptions = statusIsCancelled ? WORK_ORDER_STATUS_OPTIONS : WORK_ORDER_STATUS_SELECT_OPTIONS
 
   useEffect(() => {
     setDurationPreview(null)
@@ -228,11 +232,11 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                   }}
                   className="select font-semibold"
                 >
-                  {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                  {statusOptions.map((opt) => {
                     const wasAlreadyCompleted = getWorkOrderStatusMeta(editJob._prevStatus).isCompleted
                     const isLocked = opt.value === 'COMPLETED' && !wasAlreadyCompleted && user && !canUserCompleteJob(editJob, user)
                     return (
-                      <option key={opt.value} value={opt.value} disabled={isLocked}>
+                      <option key={opt.value} value={opt.value} disabled={isLocked || opt.value === 'CANCELLED'}>
                         {opt.fullLabel} {isLocked ? '(🔒 ล็อกสิทธิ์จบงาน)' : ''}
                       </option>
                     )

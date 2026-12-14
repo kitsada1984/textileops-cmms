@@ -174,6 +174,32 @@ describe('workOrderSubmitHandlers behavior', () => {
     expect(saveJob).not.toHaveBeenCalled()
   })
 
+  it('quickStatusChange: routes CANCELLED to the reason modal with the live job instead of saving', async () => {
+    const t = toast()
+    const openCancelModal = vi.fn()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const snapshot = { id: 'J-c', Job_ID: 'JOB-C', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const live = { ...snapshot, Technicians: 'ช่างB', updated_at: 'U2' }
+    const workOrderApi = { get: vi.fn().mockResolvedValue(live) }
+
+    await quickStatusChange({
+      job: snapshot,
+      nextStatusCode: 'CANCELLED',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      openCancelModal,
+      saveJob,
+      toast: t,
+      user: { role: 'admin' },
+      cylinders: [],
+      workOrderApi,
+    })
+
+    expect(openCancelModal).toHaveBeenCalledTimes(1)
+    expect(openCancelModal).toHaveBeenCalledWith(live)
+    expect(saveJob).not.toHaveBeenCalled()
+  })
+
   it('quickStatusChange: clears end timestamps when reopening a COMPLETED job back to active', async () => {
     const t = toast()
     const saveJob = vi.fn().mockResolvedValue({})

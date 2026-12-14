@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, Plus, Send, Wrench, X } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
-import { WORK_ORDER_STATUS_OPTIONS, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
+import { WORK_ORDER_STATUS_SELECT_OPTIONS, isActiveTechnician, isAdminUser } from './workOrderNormalize.js'
 import { canUserCompleteJob } from './workOrderPermissions.js'
 import { PROBLEM_CAUSE_OPTIONS } from '../../constants/problemCause'
 import { getTechnicianBadgeInfo, getAvailableTechniciansCount } from './workOrderTechAvailability.js'
@@ -291,7 +291,7 @@ export function WorkOrdersCreateModal({
                       onChange={(e) => handleStatusChange(e.target.value)}
                       className="select font-semibold"
                     >
-                      {WORK_ORDER_STATUS_OPTIONS.map((opt) => {
+                      {WORK_ORDER_STATUS_SELECT_OPTIONS.map((opt) => {
                         const lockComplete =
                           opt.value === 'COMPLETED' &&
                           user &&

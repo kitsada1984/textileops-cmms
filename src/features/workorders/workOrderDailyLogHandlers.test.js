@@ -151,6 +151,76 @@ describe('workOrderDailyLogHandlers behavior', () => {
     expect(ok.toast.success).toHaveBeenCalled()
   })
 
+  it('BUG-030: a negative daily-log hours value is not stored', async () => {
+    const d = deps({
+      dailyLogDetails: 'ตรวจเครื่อง', dailyLogDate: '2026-11-06', dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '-2', dailyLogTechs: ['ช่างA'], setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(), cylinders: [],
+    })
+
+    await saveDailyLog(d)
+
+    expect(JSON.parse(d.saveJob.mock.calls[0][0].DailyLogs)[0].hours).toBeNull()
+  })
+
+  it('BUG-030: keeps a valid fractional hours value and stores empty hours as null', async () => {
+    const valid = deps({
+      dailyLogDetails: 'ตรวจเครื่อง', dailyLogDate: '2026-11-06', dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '2.5', dailyLogTechs: ['ช่างA'], setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(), cylinders: [],
+    })
+    await saveDailyLog(valid)
+    expect(JSON.parse(valid.saveJob.mock.calls[0][0].DailyLogs)[0].hours).toBe(2.5)
+
+    const empty = deps({
+      dailyLogDetails: 'ตรวจเครื่อง', dailyLogDate: '2026-11-06', dailyLogStatus: 'IN_PROGRESS',
+      dailyLogHours: '', dailyLogTechs: ['ช่างA'], setDailyLogSubmitting: vi.fn(),
+      setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(), cylinders: [],
+    })
+    await saveDailyLog(empty)
+    expect(JSON.parse(empty.saveJob.mock.calls[0][0].DailyLogs)[0].hours).toBeNull()
+  })
+
+  it('BUG-006/BUG-025: cancelling a completed row closes its active interruption and clears completion stamps', async () => {
+    const toast = { warning: vi.fn(), success: vi.fn(), error: vi.fn() }
+    const completedJob = {
+      id: 'J-cancel',
+      Job_ID: 'JOB-CANCEL',
+      Status: 'COMPLETED',
+      EndDate: '2026-12-10',
+      EndTime: '17:00:00',
+      EndTimestamp: '2026-12-10T10:00:00.000Z',
+      DateEnd: '2026-12-10T10:00:00.000Z',
+      WorkingHoursDecimal: 8,
+      WorkingDurationText: '1 วัน',
+      Duration: 8,
+      CompletedBy: 'หัวหน้าช่าง',
+      Interruption_Logs: [{ id: 'INT-1', start_time: '2026-12-10T01:00:00.000Z', is_active: true }],
+    }
+    const saveJob = vi.fn().mockResolvedValue({})
+    const workOrderApi = { get: vi.fn().mockResolvedValue(completedJob) }
+
+    await confirmCancelJob({
+      dailyLogJob: completedJob, cancelJobReason: 'ยกเลิกแผนผลิต', allJobs: [completedJob],
+      saveJob, setCancellingJobSubmitting: vi.fn(), setCancelJobModalOpen: vi.fn(),
+      setDailyLogModalOpen: vi.fn(), setDailyLogJob: vi.fn(),
+      toast, user: { username: 'admin' }, canEdit: true, workOrderApi,
+    })
+
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('CANCELLED')
+    expect(saved.CancellationReason).toBe('ยกเลิกแผนผลิต')
+    expect(saved.EndTimestamp).toBe('')
+    expect(saved.EndDate).toBe('')
+    expect(saved.WorkingHoursDecimal).toBeNull()
+    expect(saved.Duration).toBeNull()
+    expect(saved.CompletedBy).toBe('')
+    expect(saved.Interruption_Logs[0].is_active).toBe(false)
+    expect(saved.Interruption_Logs[0].end_time).toBeTruthy()
+    expect(JSON.parse(saved.DailyLogs).map((entry) => entry.status)).toContain('CANCELLED')
+    expect(toast.success).toHaveBeenCalled()
+  })
+
   it('delete: guards permission and removes the entry', async () => {
     const denied = deps({ canDelete: false, logId: 'DLOG-1', setDailyLogJob: vi.fn() })
     await deleteDailyLog(denied)

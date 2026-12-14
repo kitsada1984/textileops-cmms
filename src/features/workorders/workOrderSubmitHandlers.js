@@ -406,7 +406,7 @@ export function resolveLinkedRepairRequestId(job, repairRequests = []) {
 
 // Was `const handleQuickStatusChange = async (job, nextStatusCode) => {...}`.
 export async function quickStatusChange({
-  job, nextStatusCode, canEdit, openCompleteModal,
+  job, nextStatusCode, canEdit, openCompleteModal, openCancelModal,
   saveJob, toast, user, cylinders, allJobs = [],
   repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
@@ -433,6 +433,13 @@ export async function quickStatusChange({
       return
     }
     openCompleteModal(liveJob)
+    return
+  }
+
+  // Cancelling must record a reason and a cancel daily log, so it never saves
+  // straight from the quick select: route it to the reason modal instead.
+  if (nextMeta.isCancelled && !currentMeta.isCancelled) {
+    openCancelModal?.(liveJob)
     return
   }
 

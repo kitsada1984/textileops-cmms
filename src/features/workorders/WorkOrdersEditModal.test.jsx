@@ -50,6 +50,20 @@ describe('WorkOrdersEditModal characterization', () => {
     expect(h.setEditModalOpen).toHaveBeenCalledWith(false)
   })
 
+  it('BUG-019: an active row keeps CANCELLED out of the edit status select', () => {
+    renderModal()
+
+    expect(screen.queryByRole('option', { name: /ยกเลิก/ })).not.toBeInTheDocument()
+  })
+
+  it('BUG-019: a CANCELLED row keeps its current value visible but not re-selectable', () => {
+    renderModal({ editJob: { ...editJob, Status: 'CANCELLED' } })
+
+    const selects = screen.getAllByRole('combobox')
+    expect(selects[selects.length - 1].value).toBe('CANCELLED')
+    expect(screen.getByRole('option', { name: /ยกเลิก/ })).toHaveAttribute('disabled')
+  })
+
   it('allows selecting a busy technician for transfer and displays transfer preview notice', () => {
     const toggleEditTechSelection = vi.fn()
     renderModal({

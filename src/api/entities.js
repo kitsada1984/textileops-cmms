@@ -140,6 +140,7 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
   const isCompleted = isCompletedStatusValue(item.Status)
   const isCancelled = isCancelledStatusValue(item.Status)
   const next = { ...existingMeta }
+  const cancellationReason = resolveCancellationReason(item, isCancelled)
 
   const roll = item.RollNo ?? item.roll_no
   if (roll !== undefined) {
@@ -162,7 +163,10 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     delete next.off_shift_hours
     delete next.sunday_hours
     delete next.lost_hours
-    delete next.cancellation_reason
+    // Cancelling a COMPLETED row clears its completion but still owns the
+    // reason; only an item without a reason drops the stored one.
+    if (cancellationReason) next.cancellation_reason = cancellationReason
+    else delete next.cancellation_reason
   } else {
     if (item.CompletedBy) next.completed_by = String(item.CompletedBy).trim()
     if (item.WorkingDurationText) next.working_duration_text = String(item.WorkingDurationText)
@@ -181,14 +185,21 @@ function buildWoMetaFromItem(item = {}, existingComment = '') {
     if (typeof item.LostDurationHours === 'number' && Number.isFinite(item.LostDurationHours)) {
       next.lost_hours = item.LostDurationHours
     }
-    if (isCancelled && item.CancellationReason && String(item.CancellationReason).trim()) {
-      next.cancellation_reason = String(item.CancellationReason).trim()
-    } else if (!isCancelled && item.Status !== undefined) {
+    if (cancellationReason) next.cancellation_reason = cancellationReason
+    else if (!isCancelled && item.Status !== undefined) {
       delete next.cancellation_reason
     }
   }
 
   return next
+}
+
+// A cancellation reason is persisted inside the WO_META tag (the column is
+// stripped from every write), so the same trimmed value must be resolved by
+// both the normal and the reopened-clear branches above.
+function resolveCancellationReason(item, isCancelled) {
+  if (!isCancelled) return ''
+  return String(item.CancellationReason || '').trim()
 }
 
 function parseDailyLogsArray(raw) {

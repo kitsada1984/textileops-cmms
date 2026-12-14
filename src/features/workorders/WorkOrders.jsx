@@ -15,7 +15,7 @@ import {
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
 import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, getJobYear } from './workOrderFilters.js'
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
-import { getJobInterruptions, computeCompleteDuration } from './workOrderInterruptions.js'
+import { getJobInterruptions, computeCompleteDuration, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
@@ -269,10 +269,20 @@ export function buildCancelJobPayload(params = {}) {
   if (!job) return null
   const dateStr = cancelDate || format(new Date(), 'yyyy-MM-dd')
   const existingLogs = getJobDailyLogs(job)
+  // One instant for the log entry, the closed interruptions and updated_at so
+  // the audit trail, the lost time and the CAS version agree.
+  const cancelIso = new Date().toISOString()
+  // Cancelling ends the job the same way completing does: close every still-open
+  // interruption here, or the lost time keeps accruing after the cancel.
+  const existingInterruptions = getJobInterruptions(job)
+  const closedInterruptions = closeActiveInterruptionsAt(existingInterruptions, cancelIso)
+  // A stale cancel dialog can be confirmed after the row was completed; the
+  // cancel must not keep the finished job's completion metrics.
+  const wasCompleted = getWorkOrderStatusMeta(job.Status).isCompleted
   const newEntry = {
     id: `DLOG-${Date.now()}`,
     date: dateStr,
-    timestamp: new Date().toISOString(),
+    timestamp: cancelIso,
     status: 'CANCELLED',
     details: `[ยกเลิกใบสั่งงาน]: ${reason.trim()}`,
     hours: null,
@@ -284,13 +294,15 @@ export function buildCancelJobPayload(params = {}) {
   const syncedComment = syncCommentDailyLogs(job.Comment, updatedLogs)
   return {
     ...job,
+    ...(wasCompleted ? REOPEN_CLEAR_FIELDS : {}),
     Status: 'CANCELLED',
+    ...(closedInterruptions !== existingInterruptions ? { Interruption_Logs: closedInterruptions } : {}),
     ...(syncedComment !== job.Comment ? { Comment: syncedComment } : {}),
     DailyLogs: logsJson,
     daily_logs: logsJson,
     CancellationReason: reason.trim(),
     UpdatedBy: technician,
-    updated_at: new Date().toISOString(),
+    updated_at: cancelIso,
   }
 }
 
@@ -1255,10 +1267,18 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     setEditModalOpen(true)
   }
 
+  // Cancelling from the table status select must collect a reason first, so it
+  // reuses the cancel-confirm modal instead of writing CANCELLED directly.
+  const openCancelModalForJob = (liveJob) => {
+    setDailyLogJob(liveJob)
+    setCancelJobReason('')
+    setCancelJobModalOpen(true)
+  }
+
   // Inline Quick Status Change from Table Column
   const handleQuickStatusChange = async (job, nextStatusCode) => {
     await quickStatusChange({
-      job, nextStatusCode, canEdit, openCompleteModal,
+      job, nextStatusCode, canEdit, openCompleteModal, openCancelModal: openCancelModalForJob,
       saveJob, toast, user, cylinders, allJobs,
       repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,

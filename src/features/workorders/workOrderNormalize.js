@@ -83,6 +83,13 @@ export const DEFAULT_ACTIVE_STATUS_FILTERS = WORK_ORDER_STATUS_OPTIONS.filter(
   (opt) => !FINISHED_STATUSES.includes(opt.value)
 ).map((opt) => opt.value)
 
+// Create/edit status selects never offer CANCELLED: a cancellation needs a
+// reason + confirm dialog, so it only comes from the quick-status / daily-log
+// cancel flow. Filter cards and quick-status keep the full option list.
+export const WORK_ORDER_STATUS_SELECT_OPTIONS = WORK_ORDER_STATUS_OPTIONS.filter(
+  (opt) => opt.value !== 'CANCELLED'
+)
+
 // True only for the admin role — date fields across work orders,
 // repairs, and interruptions are editable by admin alone.
 export function isAdminUser(user) {

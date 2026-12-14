@@ -480,6 +480,101 @@ describe('WorkOrders utilities', () => {
       expect(parsedLogs[1].date).toBe('2026-10-29')
       expect(result.daily_logs).toBe(result.DailyLogs)
     })
+
+    it('BUG-006: closes the active interruption log at the cancellation instant and keeps the cancel log', () => {
+      const startedIso = '2026-10-28T01:00:00.000Z'
+      const alreadyClosed = {
+        id: 'INT-0',
+        start_time: '2026-10-27T01:00:00.000Z',
+        end_time: '2026-10-27T02:00:00.000Z',
+        is_active: false,
+        duration_minutes: 60,
+        duration_hours: 1,
+      }
+      const mockJob = {
+        Job_ID: 'JOB-2026-002',
+        Status: 'IN_PROGRESS',
+        Interruption_Logs: [
+          { id: 'INT-1', start_time: startedIso, is_active: true, duration_minutes: 0, duration_hours: 0 },
+          alreadyClosed,
+        ],
+      }
+
+      const result = buildCancelJobPayload({
+        job: mockJob,
+        cancelDate: '2026-10-29',
+        reason: 'เครื่องถูกย้ายไลน์',
+        technician: 'สมชาย ช่างกล',
+      })
+
+      const [active, untouched] = result.Interruption_Logs
+      expect(active.is_active).toBe(false)
+      expect(active.end_time).toBe(result.updated_at)
+      const durationMinutes = Math.floor(
+        (new Date(result.updated_at).getTime() - new Date(startedIso).getTime()) / 60000
+      )
+      expect(active.duration_minutes).toBe(durationMinutes)
+      expect(active.duration_hours).toBe(Math.round((durationMinutes / 60) * 100) / 100)
+      expect(untouched).toBe(alreadyClosed)
+
+      const parsedLogs = JSON.parse(result.DailyLogs)
+      expect(parsedLogs).toHaveLength(1)
+      expect(parsedLogs[0].status).toBe('CANCELLED')
+      expect(parsedLogs[0].details).toBe('[ยกเลิกใบสั่งงาน]: เครื่องถูกย้ายไลน์')
+    })
+
+    it('BUG-006: leaves Interruption_Logs untouched when no log is active', () => {
+      const mockJob = { Job_ID: 'JOB-2026-003', Status: 'IN_PROGRESS' }
+
+      const result = buildCancelJobPayload({ job: mockJob, cancelDate: '2026-10-29', reason: 'งานซ้ำ' })
+
+      expect(Object.prototype.hasOwnProperty.call(result, 'Interruption_Logs')).toBe(false)
+    })
+
+    it('BUG-025: cancelling a COMPLETED job clears completion stamps but keeps the reason and cancel log', () => {
+      const mockJob = {
+        Job_ID: 'JOB-2026-004',
+        Status: 'COMPLETED',
+        EndDate: '2026-10-28',
+        EndTime: '17:00:00',
+        EndTimestamp: '2026-10-28T10:00:00.000Z',
+        DateEnd: '2026-10-28T10:00:00.000Z',
+        WorkingDurationText: '1 วัน',
+        WorkingHoursDecimal: 8,
+        Duration: 8,
+        GrossDurationHours: 9,
+        OffShiftDurationHours: 0,
+        SundayDurationHours: 0,
+        LostDurationHours: 1,
+        CompletedBy: 'หัวหน้าช่าง',
+        DailyLogs: '[]',
+      }
+
+      const result = buildCancelJobPayload({
+        job: mockJob,
+        cancelDate: '2026-10-29',
+        reason: 'ลูกค้ายกเลิกแผนผลิต',
+        technician: 'แอดมิน',
+      })
+
+      expect(result.Status).toBe('CANCELLED')
+      expect(result.EndDate).toBe('')
+      expect(result.EndTime).toBe('')
+      expect(result.EndTimestamp).toBe('')
+      expect(result.DateEnd).toBe('')
+      expect(result.WorkingDurationText).toBe('')
+      expect(result.WorkingHoursDecimal).toBeNull()
+      expect(result.Duration).toBeNull()
+      expect(result.GrossDurationHours).toBeNull()
+      expect(result.OffShiftDurationHours).toBeNull()
+      expect(result.SundayDurationHours).toBeNull()
+      expect(result.LostDurationHours).toBeNull()
+      expect(result.CompletedBy).toBe('')
+      expect(result.CancellationReason).toBe('ลูกค้ายกเลิกแผนผลิต')
+      const parsedLogs = JSON.parse(result.DailyLogs)
+      expect(parsedLogs).toHaveLength(1)
+      expect(parsedLogs[0].status).toBe('CANCELLED')
+    })
   })
 
   describe('WO_FILTER_STORAGE_KEYS', () => {

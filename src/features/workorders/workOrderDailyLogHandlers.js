@@ -88,6 +88,10 @@ function buildDailyLogSavePayload({
   const nextMeta = getWorkOrderStatusMeta(resolvedStatus)
   const nowIso = new Date().toISOString()
   const previousTechs = parseAssignedTechList(currentJob.Technicians || currentJob.Tech || '')
+  // `<input min="0">` is only a browser hint: a negative or non-numeric value
+  // must never reach the stored log (it would corrupt the day totals).
+  const parsedHours = parseFloat(dailyLogHours)
+  const hours = Number.isFinite(parsedHours) && parsedHours >= 0 ? parsedHours : null
   const isReopening = currentMeta.isCompleted && !nextMeta.isCompleted && !nextMeta.isCancelled
   const newEntry = {
     id: `DLOG-${Date.now()}`,
@@ -98,7 +102,7 @@ function buildDailyLogSavePayload({
     previousTechs,
     ...(isReopening ? { previousCompletion: captureCompletionSnapshot(currentJob) } : {}),
     details: dailyLogDetails.trim(),
-    hours: dailyLogHours ? parseFloat(dailyLogHours) : null,
+    hours,
     techs: effectiveTechs,
     recorded_by: user?.username || user?.full_name || 'ช่างประจำกะ',
   }

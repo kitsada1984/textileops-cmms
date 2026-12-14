@@ -47,6 +47,12 @@ describe('WorkOrdersCreateModal characterization', () => {
     expect(h.setCreateModalOpen).toHaveBeenCalledWith(false)
   })
 
+  it('BUG-019: the create status select no longer offers CANCELLED', () => {
+    renderModal()
+
+    expect(screen.queryByRole('option', { name: /ยกเลิก/ })).not.toBeInTheDocument()
+  })
+
   it('disables occupied technician for non-admin user and displays busy badge', () => {
     const techs = [{ id: 't1', Name: 'ช่างหนึ่ง', Status: 'ACTIVE' }]
     const techAvailabilityMap = {

@@ -551,6 +551,35 @@ describe('encodeWorkOrderForDb & decodeWorkOrderFromDb WO_META round-trip', () =
     expect(decoded.OffShiftDurationHours).toBe(1)
     expect(decoded.LostDurationHours).toBe(0.5)
   })
+
+  it('BUG-025: a cancelled row whose completion was cleared still round-trips CancellationReason', () => {
+    const encoded = encodeWorkOrderForDb({
+      Job_ID: 'JOB-CANCEL-COMPLETED',
+      Status: 'CANCELLED',
+      // buildCancelJobPayload applies REOPEN_CLEAR_FIELDS when a completed row
+      // is cancelled: the completion stamps are empty and only the reason stays.
+      CompletedBy: '',
+      WorkingDurationText: '',
+      WorkingHoursDecimal: null,
+      GrossDurationHours: null,
+      OffShiftDurationHours: null,
+      SundayDurationHours: null,
+      LostDurationHours: null,
+      CancellationReason: 'ลูกค้ายกเลิกแผนผลิต',
+      DailyLogs: JSON.stringify([
+        { id: 'DLOG-C', date: '2026-12-10', status: 'CANCELLED', details: '[ยกเลิกใบสั่งงาน]: ลูกค้ายกเลิกแผนผลิต' },
+      ]),
+    })
+
+    expect(encoded).not.toHaveProperty('CancellationReason')
+
+    const decoded = decodeWorkOrderFromDb({ id: 'd1-c', Status: 'CANCELLED', Comment: encoded.Comment })
+
+    expect(decoded.CancellationReason).toBe('ลูกค้ายกเลิกแผนผลิต')
+    expect(decoded.CompletedBy).toBeFalsy()
+    expect(decoded.WorkingDurationText).toBeFalsy()
+    expect(decoded.WorkingHoursDecimal).toBeUndefined()
+  })
 })
 
 describe('decodeWorkOrderFromDb daily-log tag precedence (BUG-001)', () => {
