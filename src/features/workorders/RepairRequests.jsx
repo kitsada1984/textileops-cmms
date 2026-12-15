@@ -528,8 +528,7 @@ export default function RepairRequests({
       const isApprovingFromPending =
         isEdit &&
         existing?.status === 'PENDING' &&
-        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus) &&
-        Boolean(String(form.technician_name || '').trim())
+        ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus)
       const resolvedApprovedBy =
         form.approved_by ||
         (isEasyAutoApprove ? 'งานง่าย (ไม่ต้องรออนุมัติ)' : undefined) ||
@@ -721,7 +720,7 @@ export default function RepairRequests({
         }
       }
       const updateData = { status: effectiveStatus }
-      if (rec.status === 'PENDING' && effectiveStatus === 'APPROVED') {
+      if (rec.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus)) {
         if (!rec.approved_by) {
           updateData.approved_by = user?.full_name || user?.username || 'หัวหน้าช่าง'
         }
@@ -743,33 +742,31 @@ export default function RepairRequests({
         effectiveStatus !== 'COMPLETED' &&
         effectiveStatus !== 'CANCELLED' &&
         effectiveStatus !== 'REJECTED'
-      if (rec.raw_problem_description || rec.problem_description) {
-        const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), effectiveStatus, {
-          nowIso: new Date().toISOString(),
-          techNames: rec.technician_name || '',
-        })
-        updateData.problem_description = encodeRepairProblemDescription(rec.problem_description || '', {
-          ...buildRepairProblemDescriptionMeta(rec),
-          // Reopening clears the completion meta; the old column nulls were
-          // stripped by the sanitizer and no longer had any effect.
-          ...(isReopeningFromCompleted
-            ? {
-                interruption_logs: [],
-                gross_duration_hours: null,
-                sunday_duration_hours: null,
-                lost_duration_hours: null,
-                net_working_hours: null,
-              }
-            : {}),
-          Design: rec.Design,
-          KI: rec.KI,
-          roll_no: rec.roll_no || rec.RollNo,
-          priority: rec.priority || 'ปกติ',
-          repair_type: rec.repair_type || 'COMPLEX',
-          problem_cause: rec.problem_cause,
-          status_history: nextHist,
-        })
-      }
+      const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), effectiveStatus, {
+        nowIso: new Date().toISOString(),
+        techNames: rec.technician_name || '',
+      })
+      updateData.problem_description = encodeRepairProblemDescription(rec.problem_description || '', {
+        ...buildRepairProblemDescriptionMeta(rec),
+        // Reopening clears the completion meta; the old column nulls were
+        // stripped by the sanitizer and no longer had any effect.
+        ...(isReopeningFromCompleted
+          ? {
+              interruption_logs: [],
+              gross_duration_hours: null,
+              sunday_duration_hours: null,
+              lost_duration_hours: null,
+              net_working_hours: null,
+            }
+          : {}),
+        Design: rec.Design,
+        KI: rec.KI,
+        roll_no: rec.roll_no || rec.RollNo,
+        priority: rec.priority || 'ปกติ',
+        repair_type: rec.repair_type || 'COMPLEX',
+        problem_cause: rec.problem_cause,
+        status_history: nextHist,
+      })
       const { data: saved } = await updateRepairRequest(id, updateData, { expectedStatus: rec.status })
       const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
       if (

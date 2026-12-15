@@ -94,7 +94,16 @@ describe('RepairRequests characterization', () => {
     fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
 
     await waitFor(() => {
-      expect(updateRepairRequest).toHaveBeenCalledWith('r1', { status: 'WAITING_TECH' }, { expectedStatus: 'PENDING' })
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r1',
+        expect.objectContaining({
+          status: 'WAITING_TECH',
+          approved_by: 'Test Admin',
+          approved_at: expect.any(String),
+          problem_description: expect.stringContaining('status_history'),
+        }),
+        { expectedStatus: 'PENDING' },
+      )
     })
   })
 
@@ -128,7 +137,10 @@ describe('RepairRequests characterization', () => {
     await waitFor(() => {
       expect(updateRepairRequest).toHaveBeenCalledWith(
         'r-assigned',
-        { status: 'IN_PROGRESS' },
+        expect.objectContaining({
+          status: 'IN_PROGRESS',
+          problem_description: expect.stringContaining('status_history'),
+        }),
         { expectedStatus: 'APPROVED' }
       )
     })
@@ -144,7 +156,10 @@ describe('RepairRequests characterization', () => {
     await waitFor(() => {
       expect(updateRepairRequest).toHaveBeenCalledWith(
         'r-assigned',
-        { status: 'WAITING_TECH' },
+        expect.objectContaining({
+          status: 'WAITING_TECH',
+          problem_description: expect.stringContaining('status_history'),
+        }),
         { expectedStatus: 'IN_PROGRESS' }
       )
     })
@@ -532,7 +547,10 @@ describe('RepairRequests characterization', () => {
     await waitFor(() => {
       expect(updateRepairRequest).toHaveBeenCalledWith(
         'r-stale',
-        { status: 'IN_PROGRESS' },
+        expect.objectContaining({
+          status: 'IN_PROGRESS',
+          problem_description: expect.stringContaining('status_history'),
+        }),
         { expectedStatus: 'APPROVED' }
       )
     })

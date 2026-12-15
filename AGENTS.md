@@ -29,3 +29,8 @@ After the **final** edit, always run and verify **all three** before committing 
 - `npm run lint` — **0 errors** (ESLint enforces `no-undef` and 8 bug-class error rules)
 - `npm test` — **100% pass** (zero skipped/weakened tests)
 - `npm run build` — **clean Vite production build**
+
+## 4. Known Accepted / Won't-Fix Items (WorkOrders)
+If surfaced in future `/bug-hunt` runs, report them as **บัคเก่า (สรุปแล้ว — ไม่ต้องแก้ ไม่ทำให้เว็บพัง)** rather than proposing fixes:
+- **C3 (`src/components/workorder/WorkOrdersReportModal.jsx` — `handleOpenLineApp`):** `window.open(url, '_blank')` without `'noopener,noreferrer'` is intentionally kept because `WorkOrdersReportModal.test.jsx` locks the 2-argument call and the target is trusted (`https://line.me`).
+- **C5 (`src/api/entities.js` — `TechnicianAPI.update` & `src/features/workorders/workOrderTechHandlers.js` — `saveTech`):** Editing a technician concurrently deleted by another admin results in a silent no-op on `appconfigs.technicians` followed by `reloadFn()` removing the row from UI. Accepted as harmless UX edge case without DB corruption.

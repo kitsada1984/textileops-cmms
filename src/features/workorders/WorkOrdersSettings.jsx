@@ -1,8 +1,19 @@
+import { useState } from 'react'
 import { Check, Target } from 'lucide-react'
 import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Settings tab content moved verbatim from WorkOrders (props only).
-export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSettings, user, canEdit = true }) {
+export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSettings, user, canEdit = true }) {
+  const [saving, setSaving] = useState(false)
+  const onSaveClick = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await handleSaveKpiSettings?.()
+    } finally {
+      setSaving(false)
+    }
+  }
   const handleKpiInput = (key) => (e) => {
     setDraftKpi({ ...draftKpi, [key]: e.target.value })
   }
@@ -33,7 +44,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     type="number"
                     min="0.1"
                     step="0.5"
-                    value={draftKpi.REPAIR}
+                    value={draftKpi?.REPAIR ?? 1.0}
                     onChange={handleKpiInput('REPAIR')}
                     onBlur={normalizeKpiBlur('REPAIR', 1.0)}
                     disabled={!canEdit}
@@ -50,7 +61,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     type="number"
                     min="0.1"
                     step="0.5"
-                    value={draftKpi.DESIGN}
+                    value={draftKpi?.DESIGN ?? 3.0}
                     onChange={handleKpiInput('DESIGN')}
                     onBlur={normalizeKpiBlur('DESIGN', 3.0)}
                     disabled={!canEdit}
@@ -67,7 +78,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     type="number"
                     min="0.1"
                     step="0.5"
-                    value={draftKpi.PM}
+                    value={draftKpi?.PM ?? 2.0}
                     onChange={handleKpiInput('PM')}
                     onBlur={normalizeKpiBlur('PM', 2.0)}
                     disabled={!canEdit}
@@ -84,7 +95,7 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
                     type="number"
                     min="0.1"
                     step="0.5"
-                    value={draftKpi.SETUP ?? 1.0}
+                    value={draftKpi?.SETUP ?? 1.0}
                     onChange={handleKpiInput('SETUP')}
                     onBlur={normalizeKpiBlur('SETUP', 1.0)}
                     disabled={!canEdit}
@@ -97,11 +108,13 @@ export function WorkOrdersSettings({ draftKpi, setDraftKpi, handleSaveKpiSetting
               {canEdit && (
                 <div className="pt-2">
                   <button
-                    onClick={handleSaveKpiSettings}
-                    className="btn-primary w-full py-2.5"
+                    type="button"
+                    disabled={saving}
+                    onClick={onSaveClick}
+                    className="btn-primary w-full py-2.5 disabled:opacity-60"
                   >
                     <Check size={14} />
-                    <span>บันทึกเป้าหมาย KPI ทั้งหมด</span>
+                    <span>{saving ? 'กำลังบันทึก...' : 'บันทึกเป้าหมาย KPI ทั้งหมด'}</span>
                   </button>
                 </div>
               )}

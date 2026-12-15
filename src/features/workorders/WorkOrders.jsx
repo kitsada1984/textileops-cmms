@@ -1546,8 +1546,14 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Save KPI Settings
   const handleSaveKpiSettings = async () => {
-    await saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast })
+    await saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast, canEdit })
   }
+
+  useEffect(() => {
+    if (currentTab === 'settings') {
+      setDraftKpi({ ...kpiTargets })
+    }
+  }, [currentTab, kpiTargets])
 
   // Open Print Sheet Modal
   const openPrintModal = (job) => {
@@ -1593,7 +1599,10 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           repairRequests={repairRequests}
           repairsLoaded={repairsLoaded}
           kpiTargets={kpiTargets}
-          setKpiModalOpen={canEdit ? setKpiModalOpen : undefined}
+          setKpiModalOpen={canEdit ? (open) => {
+            if (open) setDraftKpi({ ...kpiTargets })
+            setKpiModalOpen(open)
+          } : undefined}
           handleDrilldownByCause={handleDrilldownByCause}
           onNavigateToTask={handleNavigateFromDashboard}
           onRefresh={async () => {
