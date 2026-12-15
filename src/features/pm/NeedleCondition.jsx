@@ -598,12 +598,17 @@ export default function NeedleCondition() {
       })
       if (uploadGenRef.current !== activeGen) return
       const newUrls = results.map((r) => r.imageUrl || r.url || r.dataUrl).filter(Boolean)
+      const hasLocalFallback = results.some((r) => r?.isLocalFallback || r?.source === 'local')
 
       setFormData((prev) => ({
         ...prev,
         images: [...(prev.images || []), ...newUrls],
       }))
-      toast.success('อัปโหลดรูปสำเร็จ', `เพิ่ม ${newUrls.length} รูป (แปลงเป็น JPEG คมชัดเรียบร้อย)`)
+      if (hasLocalFallback) {
+        toast.warning('อัปโหลดขึ้น Drive ไม่สำเร็จ', `แนบ ${newUrls.length} รูปเป็นข้อมูลชั่วคราวในเครื่องแทน`)
+      } else {
+        toast.success('อัปโหลดรูปสำเร็จ', `เพิ่ม ${newUrls.length} รูป (แปลงเป็น JPEG คมชัดเรียบร้อย)`)
+      }
     } catch (err) {
       if (uploadGenRef.current === activeGen) {
         toast.error('อัปโหลดรูปไม่สำเร็จ', err?.message || String(err || ''))
@@ -716,7 +721,11 @@ export default function NeedleCondition() {
                 inspectionStatus: payload.status,
                 currentStatus: liveCyl.Status_Now,
               })
-              await CylinderAPI.update(cylId, updateFields)
+              if (liveCyl.updated_at && typeof CylinderAPI.updateCas === 'function') {
+                await CylinderAPI.updateCas(cylId, updateFields, liveCyl.updated_at)
+              } else {
+                await CylinderAPI.update(cylId, updateFields)
+              }
             }
           }
         } catch (cylSyncErr) {

@@ -316,7 +316,7 @@ export default function QuickSparePartPurchaseModal({
     setFormState((prev) => ({
       ...prev,
       partName: rawName,
-      partCode: prev.partCode || (rawStr ? generateNextUniquePartCode(existingParts, []) : ''),
+      partCode: rawStr ? generateNextUniquePartCode(existingParts, []) : '',
     }))
   }
 

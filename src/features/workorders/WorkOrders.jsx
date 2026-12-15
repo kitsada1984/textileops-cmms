@@ -953,7 +953,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
             return tNames.includes(targetTech)
           })
         }
-        if (!targetJob) {
+        if (!targetJob && !targetJobId && !targetTech) {
           targetJob = allJobs.find((j) => String(j.Status || j.status || '').toUpperCase() === 'IN_PROGRESS')
         }
 

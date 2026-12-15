@@ -152,8 +152,11 @@ export async function getLiveTokenVersion(db, userId) {
     if (typeof bound?.first !== 'function') return 0
     const row = await bound.first()
     return normalizeTokenVersion(row?.token_version)
-  } catch {
-    return 0
+  } catch (err) {
+    if (/no such column/i.test(String(err?.message || ''))) {
+      return 0
+    }
+    throw err
   }
 }
 

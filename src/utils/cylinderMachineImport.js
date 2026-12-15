@@ -79,7 +79,7 @@ export function mapMachineToCylinderForm(machine = {}, currentForm = {}) {
     Serial_OLD: machine.Serial_OLD ? String(machine.Serial_OLD).trim() : '',
     Serial_NOW: '',
     NewMC: machine.Mc || currentForm.NewMC || '',
-    Standard: machine.Standard || 'Standard',
+    Standard: machine.Standard || machine.Mc || 'Standard',
     Location: location,
     Type: machine.Type || currentForm.Type || '',
     Manufacturer: machine.Manufacturer || currentForm.Manufacturer || '',

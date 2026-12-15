@@ -19,9 +19,9 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                       try {
                         if (navigator?.clipboard?.writeText) {
                           await navigator.clipboard.writeText(url)
+                          setWebhookCopied(true)
+                          setTimeout(() => setWebhookCopied(false), 2500)
                         }
-                        setWebhookCopied(true)
-                        setTimeout(() => setWebhookCopied(false), 2500)
                       } catch {}
                     }}
                     className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium flex items-center gap-1 text-[11px] transition-all"

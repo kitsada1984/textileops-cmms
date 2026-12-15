@@ -386,6 +386,7 @@ export default function StockMovement() {
     const part = findMatchingSparePart(parts, code, loc) || parts.find((item) => String(item.Part_Code || '').toLowerCase() === code.toLowerCase())
     setForm((prev) => ({
       ...prev,
+      Part_ID: part ? (part.id || part._id || '') : '',
       Part_Code: partCode,
       Part_Name_EN: part ? (part.Part_Name_EN || part.Part_Name_TH || prev.Part_Name_EN) : prev.Part_Name_EN,
       Category: part?.Category || prev.Category,
@@ -402,6 +403,7 @@ export default function StockMovement() {
     const part = findMatchingSparePart(parts, name, form.Location_Store)
     setForm((prev) => ({
       ...prev,
+      Part_ID: part ? (part.id || part._id || '') : '',
       Part_Name_EN: partName,
       Part_Code: part?.Part_Code || prev.Part_Code,
       Category: part?.Category || prev.Category,

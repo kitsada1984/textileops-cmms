@@ -18,10 +18,13 @@ function normalizeSheetName(name = '') {
 
 function normalizeCell(value) {
   if (value === null || value === undefined) return ''
-  if (Array.isArray(value)) return value.join(', ')
-  if (value instanceof Date) return value.toISOString()
-  if (typeof value === 'object') return JSON.stringify(value)
-  return value
+  let out
+  if (Array.isArray(value)) out = value.join(', ')
+  else if (value instanceof Date) out = value.toISOString()
+  else if (typeof value === 'object') out = JSON.stringify(value)
+  else out = value
+  if (typeof out === 'string' && /^[=+\-@\t\r]/.test(out)) return `'${out}`
+  return out
 }
 
 function normalizePayload(body = {}) {
@@ -75,6 +78,12 @@ export async function onRequestPost({ request, env }) {
   if (!auth || auth._inactive) {
     return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
       status: 401,
+      headers: jsonHeaders,
+    })
+  }
+  if (auth.role === 'viewer') {
+    return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot sync sheets' }), {
+      status: 403,
       headers: jsonHeaders,
     })
   }

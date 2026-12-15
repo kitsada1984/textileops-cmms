@@ -23,12 +23,13 @@ function getDb(env) {
   return env?.DB || env?.textileops_db
 }
 
-async function getConfigValue(db, key) {
+async function getConfigValue(db, key, options = {}) {
   try {
     const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
     if (!row?.value) return null
     try { return JSON.parse(row.value) } catch { return row.value }
-  } catch {
+  } catch (err) {
+    if (options?.throwOnError) throw err
     return null
   }
 }
@@ -371,9 +372,13 @@ export async function onRequestPost({ request, env }) {
     }
 
     let contacts = []
+    let contactsLoaded = false
     try {
-      contacts = (await getConfigValue(db, 'line_contacts')) || []
-    } catch {}
+      contacts = (await getConfigValue(db, 'line_contacts', { throwOnError: true })) || []
+      contactsLoaded = true
+    } catch (err) {
+      console.warn('Failed to read line_contacts:', err?.message)
+    }
 
     let contactsUpdated = false
 
@@ -641,7 +646,7 @@ export async function onRequestPost({ request, env }) {
       }
     }
 
-    if (contactsUpdated) {
+    if (contactsUpdated && contactsLoaded) {
       await saveConfigValue(db, 'line_contacts', contacts)
     }
 

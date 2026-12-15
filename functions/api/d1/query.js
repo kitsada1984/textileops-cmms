@@ -637,6 +637,28 @@ export function sanitizeRowForRole(table, row, role) {
     const commentKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'comment')
     return commentKey === undefined ? row : { ...row, [commentKey]: redactedComment }
   }
+  if (normTable === 'auditlogs') {
+    const recId = String(row.RecordID || row.recordid || '').toUpperCase()
+    if (recId !== SYS_TECHNICIANS_WO_ID) return row
+    const redactAuditJson = (raw) => {
+      if (typeof raw !== 'string' || !raw.trim().startsWith('{')) return raw
+      try {
+        const parsed = JSON.parse(raw)
+        const cField = getFieldCaseInsensitive(parsed, 'Comment')
+        if (!cField.has) return raw
+        const redacted = redactTechnicianValueForRole(role, cField.value)
+        if (redacted === cField.value) return raw
+        const cKey = Object.keys(parsed).find((k) => String(k).toLowerCase() === 'comment')
+        return JSON.stringify({ ...parsed, [cKey]: redacted })
+      } catch {
+        return raw
+      }
+    }
+    const next = { ...row }
+    if (next.OldValue !== undefined) next.OldValue = redactAuditJson(next.OldValue)
+    if (next.NewValue !== undefined) next.NewValue = redactAuditJson(next.NewValue)
+    return next
+  }
   return row
 }
 
@@ -1267,6 +1289,16 @@ export async function onRequestPost(context) {
       } else if (normTable === 'appconfigs') {
         if (auditOld != null) auditOld = '[redacted config value]'
         if (auditNew != null) auditNew = '[redacted config value]'
+      } else if (normTable === 'workorders' && String(recId || '').toUpperCase() === SYS_TECHNICIANS_WO_ID) {
+        const redactCommentObj = (obj) => {
+          if (!obj || typeof obj !== 'object') return obj
+          const cField = getFieldCaseInsensitive(obj, 'Comment')
+          if (!cField.has) return obj
+          const cKey = Object.keys(obj).find((k) => String(k).toLowerCase() === 'comment')
+          return { ...obj, [cKey]: redactTechnicianValueForRole('viewer', cField.value) }
+        }
+        auditOld = redactCommentObj(auditOld)
+        auditNew = redactCommentObj(auditNew)
       }
       const oldStr = auditOld != null ? (typeof auditOld === 'object' ? JSON.stringify(auditOld) : String(auditOld)) : null
       const newStr = auditNew != null ? (typeof auditNew === 'object' ? JSON.stringify(auditNew) : String(auditNew)) : null
@@ -1393,7 +1425,9 @@ export async function onRequestPost(context) {
 
     // B) INSERT
     const ensureRepairRequestNo = async (rec, reservedReqNos = null) => {
-      if (normTable !== 'repair_requests' || publicRepairInsert) return
+      if (normTable !== 'repair_requests') return
+      if (!rec.created_at) rec.created_at = new Date().toISOString()
+      if (publicRepairInsert) return
       try {
         const reqNo = String(rec.request_no || '').trim()
         let needsNewReqNo = !reqNo || Boolean(reservedReqNos?.has?.(reqNo))
@@ -1570,10 +1604,21 @@ export async function onRequestPost(context) {
       const setClauses = keys.map((k) => `"${k}" = ?`).join(', ') + (bumpTokenVersion ? ', "token_version" = COALESCE("token_version", 0) + 1' : '')
       const setValues = keys.map((k) => serialize(updateData[k]))
 
-      const updateSql = `UPDATE "${table}" SET ${setClauses}${whereSql} RETURNING *`
+      const atomicLastAdminGuard =
+        normTable === 'users' && auth?.role === 'admin' && recordRemovesAdmin(updateData, 'admin', 'active')
+          ? ` AND ("role" != 'admin' OR ("status" IS NOT NULL AND "status" = 'inactive') OR (SELECT COUNT(*) FROM "users" WHERE "role" = 'admin' AND ("status" IS NULL OR "status" != 'inactive')) > 1)`
+          : ''
+      const effectiveWhereSql = atomicLastAdminGuard
+        ? (whereSql ? `${whereSql}${atomicLastAdminGuard}` : ` WHERE 1=1${atomicLastAdminGuard}`)
+        : whereSql
+
+      const updateSql = `UPDATE "${table}" SET ${setClauses}${effectiveWhereSql} RETURNING *`
       const stmt = db.prepare(updateSql).bind(...setValues, ...whereParams)
       const res = await stmt.all()
       const updatedRows = res.results || []
+      if (atomicLastAdminGuard && updatedRows.length === 0 && oldRows.some((r) => r.role === 'admin' && r.status !== 'inactive')) {
+        return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+      }
 
       for (let i = 0; i < updatedRows.length; i++) {
         const row = updatedRows[i]
@@ -1628,8 +1673,16 @@ export async function onRequestPost(context) {
         deletedRecs = findRes?.results || []
       } catch {}
 
-      const deleteSql = `DELETE FROM "${table}"${whereSql}`
-      await db.prepare(deleteSql).bind(...whereParams).run()
+      const atomicLastAdminDeleteGuard =
+        normTable === 'users' && auth?.role === 'admin' && deletedRecs.some((r) => r.role === 'admin' && r.status !== 'inactive')
+          ? ` AND ("role" != 'admin' OR ("status" IS NOT NULL AND "status" = 'inactive') OR (SELECT COUNT(*) FROM "users" WHERE "role" = 'admin' AND ("status" IS NULL OR "status" != 'inactive')) > 1)`
+          : ''
+      const effectiveDeleteWhere = atomicLastAdminDeleteGuard ? `${whereSql}${atomicLastAdminDeleteGuard}` : whereSql
+      const deleteSql = `DELETE FROM "${table}"${effectiveDeleteWhere}`
+      const delRes = await db.prepare(deleteSql).bind(...whereParams).run()
+      if (atomicLastAdminDeleteGuard && delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0) {
+        return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+      }
 
       for (const r of deletedRecs) {
         const recId = r.id || r.Technician_ID || r.WO_ID || r.ITEM || ''

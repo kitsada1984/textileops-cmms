@@ -586,12 +586,13 @@ export function buildPOReceiveKey({
  * so the same replay resolver can distinguish "stock already reversed" from
  * "reverse stock still pending", but uses a REVERSE: apply-key marker.
  */
-export function buildPOReverseKey({ poId = '', applyKey = '', prevAppliedQty = 0, targetQty = 0 } = {}) {
+export function buildPOReverseKey({ poId = '', applyKey = '', prevAppliedQty = 0, targetQty = 0, cycleId = '' } = {}) {
   const key = String(applyKey || '').trim()
   if (!key) return ''
+  const revSuffix = String(cycleId || '').trim() ? `#${String(cycleId).trim()}` : ''
   return buildPOReceiveKey({
     poId,
-    applyKey: `REVERSE:${key}`,
+    applyKey: `REVERSE:${key}${revSuffix}`,
     prevAppliedQty,
     targetQty,
   })
@@ -646,7 +647,11 @@ export function parsePOReceiveKey(key = '') {
   const poId = head.slice(0, firstSep)
   let applyKey = head.slice(firstSep + 1)
   const isReverse = applyKey.startsWith('REVERSE:')
-  if (isReverse) applyKey = applyKey.slice('REVERSE:'.length)
+  if (isReverse) {
+    applyKey = applyKey.slice('REVERSE:'.length)
+    const hashIdx = applyKey.lastIndexOf('#')
+    if (hashIdx > 0) applyKey = applyKey.slice(0, hashIdx)
+  }
   return {
     poId,
     applyKey,

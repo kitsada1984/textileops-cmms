@@ -41,10 +41,14 @@ describe('sheets-sync auth gate (TDD)', () => {
     expect(res.status).toBe(401)
   })
 
-  it('proxies sync with a valid token', async () => {
-    const token = await createAuthToken(ENV, { uid: 'u1', role: 'viewer' })
+  it('proxies sync with a non-viewer token and rejects viewer with 403', async () => {
+    const techToken = await createAuthToken(ENV, { uid: 'u1', role: 'technician' })
+    const viewerToken = await createAuthToken(ENV, { uid: 'u2', role: 'viewer' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })))
-    const res = await onRequestPost({ request: makeRequest(goodBody, token), env: ENV })
+    const viewerRes = await onRequestPost({ request: makeRequest(goodBody, viewerToken), env: ENV })
+    expect(viewerRes.status).toBe(403)
+
+    const res = await onRequestPost({ request: makeRequest(goodBody, techToken), env: ENV })
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.ok).toBe(true)

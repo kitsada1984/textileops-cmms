@@ -835,7 +835,18 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // to the rollback journal. If the PO save later fails, rollback restores the
     // stock but leaves the marker so a retry can apply it again deterministically.
     const pendingTxn = await StockTxnAPI.create(buildTxnPayload())
-    const savedPart = await writePartStock()
+    let savedPart
+    try {
+      savedPart = await writePartStock()
+    } catch (writeErr) {
+      if (writeErr?.code === 'STOCK_CAS_CONFLICT' || writeErr?.status === 409) {
+        const pendingId = pendingTxn?.id || pendingTxn?._id
+        if (pendingId && typeof StockTxnAPI.delete === 'function') {
+          await StockTxnAPI.delete(pendingId).catch(() => {})
+        }
+      }
+      throw writeErr
+    }
     const repairedTxn = await backfillReceiveTxnPartId(
       pendingTxn,
       savedPart?.id || savedPart?._id
@@ -1003,6 +1014,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               poId: currentRecord?.id || currentRecord?._id || nextForm?.id || '',
               applyKey: prevKey,
               prevAppliedQty: toNumber(prevQty),
+              cycleId: String(Date.now()),
             }),
           })
         }

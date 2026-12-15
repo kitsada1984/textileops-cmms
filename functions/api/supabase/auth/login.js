@@ -16,6 +16,17 @@ export async function onRequestOptions(context) {
 }
 
 export async function onRequestPost(context) {
+  const { request } = context
+  return new Response(
+    JSON.stringify({ ok: false, error: 'Deprecated legacy Supabase auth endpoint. Use /api/d1/auth/login.' }),
+    {
+      status: 410,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders(request) },
+    },
+  )
+}
+
+async function _unusedLegacyPost(context) {
   const { request, env } = context
   const base = env?.SUPABASE_URL || env?.VITE_SUPABASE_URL || ''
   const anonKey = env?.SUPABASE_ANON_KEY || env?.VITE_SUPABASE_ANON_KEY || ''

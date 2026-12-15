@@ -102,7 +102,14 @@ async function handleCheckSession(db, checkSession, request) {
   }
 
   // Consume once authenticated so the bearer token is never re-fetchable for 10 minutes
-  await deleteConfigValue(db, sessionKey)
+  if (db && typeof db.prepare === 'function') {
+    const delRes = await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(sessionKey).run()
+    if (delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0) {
+      return jsonResponse({ ok: false, status: 'expired' }, 404, request)
+    }
+  } else {
+    await deleteConfigValue(db, sessionKey)
+  }
 
   if (finalUser?.status === 'inactive') {
     return jsonResponse(
@@ -136,7 +143,18 @@ export async function onRequestGet(context) {
   const magicToken = urlObj.searchParams.get('magic_token')?.trim()
   if (magicToken) {
     const magicKey = `line_magic_${magicToken}`
-    const magicData = await getConfigValue(db, magicKey)
+    let magicData = null
+    if (db && typeof db.prepare === 'function') {
+      try {
+        const deletedRow = await db.prepare('DELETE FROM appconfigs WHERE key = ? RETURNING value').bind(magicKey).first()
+        if (deletedRow?.value) {
+          try { magicData = JSON.parse(deletedRow.value) } catch { magicData = deletedRow.value }
+        }
+      } catch {
+        magicData = await getConfigValue(db, magicKey)
+        try { await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(magicKey).run() } catch {}
+      }
+    }
     const isExpired =
       Boolean(magicData?.created_at) &&
       Date.now() - Number(magicData.created_at) > 15 * 60 * 1000
@@ -144,13 +162,6 @@ export async function onRequestGet(context) {
       const errUrl = new URL('/', urlObj.origin)
       errUrl.searchParams.set('line_error', 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง')
       return Response.redirect(errUrl.toString(), 302)
-    }
-
-    // Single-use: invalidate immediately so replay attempts fail.
-    if (db && typeof db.prepare === 'function') {
-      try {
-        await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(magicKey).run()
-      } catch {}
     }
 
     let activeUser = null

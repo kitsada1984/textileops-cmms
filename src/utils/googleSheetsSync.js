@@ -12,10 +12,13 @@ function authHeader() {
 
 function normalizeValue(value) {
   if (value === null || value === undefined) return ''
-  if (Array.isArray(value)) return value.join(', ')
-  if (value instanceof Date) return value.toISOString()
-  if (typeof value === 'object') return JSON.stringify(value)
-  return value
+  let out
+  if (Array.isArray(value)) out = value.join(', ')
+  else if (value instanceof Date) out = value.toISOString()
+  else if (typeof value === 'object') out = JSON.stringify(value)
+  else out = value
+  if (typeof out === 'string' && /^[=+\-@\t\r]/.test(out)) return `'${out}`
+  return out
 }
 
 function getColumnKey(col = {}) {

@@ -948,10 +948,13 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
           body: params.toString(),
         })
         if (res.ok) results.sent.supervisors++
+        else results.errors.push({ target: 'notify', error: `LINE Notify HTTP ${res.status}` })
       } catch (err) {
         results.errors.push({ target: 'notify', error: err.message })
       }
     }
+    const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
+    results.ok = totalSent > 0 && results.errors.length === 0
     return results
   }
 

@@ -646,6 +646,26 @@ export const CenterCheckAPI = {
           let legacyFlag = false
           try { legacyFlag = localStorage.getItem('txops_cc_initialized') === '1' } catch {}
           if (!legacyFlag) await markCenterCheckInitialized()
+          try {
+            const legacy = await getSystemConfig('center_checks', {
+              legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+              localCacheKey: 'txops_tbl_center_checks',
+              throwOnCloudError: false,
+              defaultValue: [],
+            })
+            if (Array.isArray(legacy) && legacy.length > 0) {
+              const seenIds = new Set(data.map((r) => String(r?.id || r?._id || '')).filter(Boolean))
+              const merged = [...data]
+              for (const row of legacy) {
+                const rid = String(row?.id || row?._id || '')
+                if (!rid || !seenIds.has(rid)) {
+                  if (rid) seenIds.add(rid)
+                  merged.push(row)
+                }
+              }
+              return merged
+            }
+          } catch {}
           return data
         }
       }
@@ -830,7 +850,24 @@ export const NeedleConditionAPI = {
     // Primary: dedicated needle_conditions table
     try {
       const data = await rawNeedleConditionClient.list()
-      if (Array.isArray(data) && data.length > 0) return data
+      if (Array.isArray(data) && data.length > 0) {
+        try {
+          const legacy = await needleConditionBlob()
+          if (Array.isArray(legacy) && legacy.length > 0) {
+            const seenIds = new Set(data.map((r) => String(r?.id || r?._id || '')).filter(Boolean))
+            const merged = [...data]
+            for (const row of legacy) {
+              const rid = String(row?.id || row?._id || '')
+              if (!rid || !seenIds.has(rid)) {
+                if (rid) seenIds.add(rid)
+                merged.push(row)
+              }
+            }
+            return merged
+          }
+        } catch {}
+        return data
+      }
     } catch (e) {
       console.warn('NeedleCondition direct table load error, falling back to sys config:', e)
     }

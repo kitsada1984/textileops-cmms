@@ -47,7 +47,7 @@ function mergeRegistryLists(live, local, activeLocalIds) {
 // Returns `{ channel, message }` on a rejected read/write, or null on success.
 // Throws only on unexpected failures (the caller reports those as 'ALL').
 async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList, toEntry }) {
-  const { data, error } = await db.from('appconfigs').select('value').eq('key', configKey).maybeSingle()
+  const { data, error } = await db.from('appconfigs').select('value, updated_at').eq('key', configKey).maybeSingle()
   if (error) {
     console.warn(`Skip ${configKey} tech sync due to DB read error:`, error)
     return { channel, message: errorMessage(error) }
@@ -60,17 +60,34 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
     try { cfg = JSON.parse(localStorage.getItem(localCacheKey) || '{}') } catch {}
   }
   cfg.technicians = techList.map(toEntry)
+  const nextUpdatedAt = new Date().toISOString()
 
   try {
-    const { error: upsertErr } = await db
-      .from('appconfigs')
-      .upsert(
-        { key: configKey, value: JSON.stringify(cfg), updated_at: new Date().toISOString() },
-        { onConflict: 'key' }
-      )
-    if (upsertErr) {
-      console.warn(`${configKey} upsert error:`, upsertErr)
-      return { channel, message: errorMessage(upsertErr) }
+    let writeErr = null
+    if (data?.updated_at) {
+      const { data: updatedRows, error: updErr } = await db
+        .from('appconfigs')
+        .update({ value: JSON.stringify(cfg), updated_at: nextUpdatedAt })
+        .eq('key', configKey)
+        .eq('updated_at', data.updated_at)
+        .select()
+      writeErr = updErr
+      const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
+      if (!writeErr && matched === 0) {
+        return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
+      }
+    } else {
+      const { error: upsertErr } = await db
+        .from('appconfigs')
+        .upsert(
+          { key: configKey, value: JSON.stringify(cfg), updated_at: nextUpdatedAt },
+          { onConflict: 'key' }
+        )
+      writeErr = upsertErr
+    }
+    if (writeErr) {
+      console.warn(`${configKey} upsert error:`, writeErr)
+      return { channel, message: errorMessage(writeErr) }
     }
   } catch (e) {
     // A rejected write (e.g. 403 for a non-admin) must not be reported as a

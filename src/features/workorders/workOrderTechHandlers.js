@@ -266,7 +266,7 @@ export async function loadTechData({
       reportFailure('users', 'ผู้ใช้งาน', usersRes.reason, 'โหลดรายการผู้ใช้ไม่สำเร็จ')
     }
 
-    if (cylRes.status === 'fulfilled' && Array.isArray(cylRes.value) && cylRes.value.length > 0) {
+    if (cylRes.status === 'fulfilled' && Array.isArray(cylRes.value)) {
       setCylinders(cylRes.value)
       clearFailure('cylinders')
     } else {

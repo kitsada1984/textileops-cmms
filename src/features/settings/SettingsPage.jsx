@@ -79,6 +79,7 @@ export default function SettingsPage() {
   const [geminiSaving, setGeminiSaving] = useState(false)
   const [showGeminiKey, setShowGeminiKey] = useState(false)
   const [geminiStatus, setGeminiStatus] = useState(null)
+  const [settingsLoadError, setSettingsLoadError] = useState(false)
   const dirtySectionsRef = useRef({ tg: false, line: false, gemini: false })
 
   const updateTg = (updater) => {
@@ -110,7 +111,9 @@ export default function SettingsPage() {
             if (!cfg.technicians) cfg.technicians = []
             setTg(cfg)
           }
-        } catch {}
+        } catch {
+        setSettingsLoadError(true)
+      }
       }
       if (!dirtySectionsRef.current.line) {
         const lineCfg = await loadLineSettingsDB()
@@ -167,13 +170,17 @@ export default function SettingsPage() {
           setTg(local)
           if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
         }
-      } catch {}
+      } catch {
+        setSettingsLoadError(true)
+      }
 
       // Load LINE settings from DB
       try {
         const lineCfg = await loadLineSettingsDB()
         if (lineCfg) setLine(lineCfg)
-      } catch {}
+      } catch {
+        setSettingsLoadError(true)
+      }
       try {
         const geminiCfg = await getGeminiConfig()
         if (geminiCfg) {
@@ -185,7 +192,9 @@ export default function SettingsPage() {
               : loadedModel
           )
         }
-      } catch {}
+      } catch {
+        setSettingsLoadError(true)
+      }
     })()
   }, [])
 
@@ -310,6 +319,10 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
+    if (settingsLoadError) {
+      toast.error('โหลดการตั้งค่าไม่สำเร็จ', 'กรุณารีเฟรชหน้าก่อนทดสอบเพื่อป้องกันการเขียนทับค่าเดิม')
+      return
+    }
     setTgTesting(true); setTgMsg('')
     try {
       await saveTelegramSettingsDB(tg)   // save current state first before testing
@@ -358,6 +371,10 @@ export default function SettingsPage() {
   const handleTestLine = async () => {
     if (!canEdit) {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
+      return
+    }
+    if (settingsLoadError) {
+      toast.error('โหลดการตั้งค่าไม่สำเร็จ', 'กรุณารีเฟรชหน้าก่อนทดสอบเพื่อป้องกันการเขียนทับค่าเดิม')
       return
     }
     setLineTesting(true)

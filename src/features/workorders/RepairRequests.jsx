@@ -465,7 +465,8 @@ export default function RepairRequests({
       const isEasyAutoApprove = !isEdit && form.repair_type === 'EASY' && ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'PENDING'].includes(rawStatus)
       const isEasyCreate = !isEdit && form.repair_type === 'EASY'
       const isApprovalStep = isPendingExit && !isEasyAutoApprove && ['APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED', 'COMPLETED', 'WAIT_PARTS', 'WAITING_TECH', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'].includes(rawStatus)
-      if (isApprovalStep && !isPrivilegedStaff(user)) {
+      const isCancelOrRejectTransition = ['CANCELLED', 'REJECTED'].includes(rawStatus) && rawStatus !== (existing?.status || 'PENDING')
+      if ((isApprovalStep || isCancelOrRejectTransition) && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
         return
       }
@@ -675,7 +676,8 @@ export default function RepairRequests({
     try {
       const wasCompleted = rec.status === 'COMPLETED'
       const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && effectiveStatus !== rec.status
-      if (isPendingDecision && !isPrivilegedStaff(user)) {
+      const isCancelOrRejectTransition = ['CANCELLED', 'REJECTED'].includes(effectiveStatus) && effectiveStatus !== rec.status
+      if ((isPendingDecision || isCancelOrRejectTransition) && !isPrivilegedStaff(user)) {
         toast.warning('ไม่มีสิทธิ์อนุมัติ/ปฏิเสธงาน', 'เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์อนุมัติหรือยกเลิกใบแจ้งซ่อม')
         return
       }

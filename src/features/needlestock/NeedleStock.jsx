@@ -423,14 +423,15 @@ export default function NeedleStock() {
 
       // 1. Return issued stock & create RETURN_SPARE logs FIRST so a refund failure
       // cannot leave SpareNeedleRequest permanently deleted.
+      let liveLogs = historyLogs
+      try {
+        const fetchedLogs = await NeedleHistoryAPI.list()
+        if (Array.isArray(fetchedLogs)) liveLogs = fetchedLogs
+      } catch (e) {
+        console.warn('NeedleHistoryAPI.list failed during spare-request delete; using loaded logs:', e)
+      }
+
       if (inSystemItems.length > 0) {
-        let liveLogs = historyLogs
-        try {
-          const fetchedLogs = await NeedleHistoryAPI.list()
-          if (Array.isArray(fetchedLogs)) liveLogs = fetchedLogs
-        } catch (e) {
-          console.warn('NeedleHistoryAPI.list failed during spare-request delete; using loaded logs:', e)
-        }
 
         const groupedBySetId = new Map()
         for (const item of inSystemItems) {
@@ -521,7 +522,7 @@ export default function NeedleStock() {
 
       // 2. Remove any non-stock (TRACK_AUTO / OFF_SYSTEM) history logs linked to this request
       const inSystemSetIds = new Set(inSystemItems.map((i) => i.setId))
-      const nonStockLogIds = historyLogs
+      const nonStockLogIds = liveLogs
         .filter((log) => doesLedgerLogBelongToSpareRequest(log, req) && !inSystemSetIds.has(log.setId))
         .map((log) => log.id || log.logId)
         .filter(Boolean)
@@ -734,7 +735,11 @@ export default function NeedleStock() {
   // Export CSV functions
   // Every free-text cell must be quoted with internal quotes doubled: a comma
   // or quote in a remark would otherwise shift the remaining columns.
-  const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+  const csvCell = (value) => {
+    const raw = String(value ?? '')
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+    return `"${safe.replace(/"/g, '""')}"`
+  }
   const exportSetsCSV = () => {
     const headers = [
       'Set_ID', 'Machine_ID', 'Machine_Type', 'Gauge', 'Brand', 'Needle_Model',

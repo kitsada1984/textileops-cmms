@@ -30,7 +30,9 @@ After the **final** edit, always run and verify **all three** before committing 
 - `npm test` — **100% pass** (zero skipped/weakened tests)
 - `npm run build` — **clean Vite production build**
 
-## 4. Known Accepted / Won't-Fix Items (WorkOrders)
+## 4. Known Accepted / Won't-Fix Items (System-Wide & WorkOrders)
 If surfaced in future `/bug-hunt` runs, report them as **บัคเก่า (สรุปแล้ว — ไม่ต้องแก้ ไม่ทำให้เว็บพัง)** rather than proposing fixes:
 - **C3 (`src/components/workorder/WorkOrdersReportModal.jsx` — `handleOpenLineApp`):** `window.open(url, '_blank')` without `'noopener,noreferrer'` is intentionally kept because `WorkOrdersReportModal.test.jsx` locks the 2-argument call and the target is trusted (`https://line.me`).
 - **C5 (`src/api/entities.js` — `TechnicianAPI.update` & `src/features/workorders/workOrderTechHandlers.js` — `saveTech`):** Editing a technician concurrently deleted by another admin results in a silent no-op on `appconfigs.technicians` followed by `reloadFn()` removing the row from UI. Accepted as harmless UX edge case without DB corruption.
+- **A-01 (`functions/api/line-webhook.js` — `upsertLineUserInDb` & `functions/api/auth/line/login.js`):** Auto-provisioning LINE OA followers/senders as active `viewer` (and restoring configured `isSupervisorId` as `admin`) with instant magic login link is intentionally kept per owner policy so staff can sign in seamlessly via LINE QR.
+- **A-22 (`src/modules/systemConfig/systemConfigRepository.js` — `saveSystemConfigVersioned`):** Unguarded update when a legacy `appconfigs` row has `updated_at = NULL` is intentionally kept because `systemConfigRepository.test.js` explicitly locks `.eq('id', ...)` for unversioned legacy rows (and subsequent writes populate `updated_at` for CAS).
