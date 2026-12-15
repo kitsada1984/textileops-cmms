@@ -194,7 +194,7 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                 <input
                   type="number"
                   inputMode="numeric"
-                  value={editJob.RollNo || editJob.roll_no || ''}
+                  value={editJob.RollNo ?? editJob.roll_no ?? ''}
                   onChange={(e) => setEditJob({ ...editJob, RollNo: e.target.value, roll_no: e.target.value })}
                   className="input font-mono"
                 />
@@ -393,6 +393,10 @@ export function WorkOrdersEditModal({ editModalOpen, editJob, editTechs, editSub
                 })}
               </div>
               {(() => {
+                const editStatusMeta = getWorkOrderStatusMeta(editJob?.Status)
+                if (editStatusMeta.isCompleted || editStatusMeta.isCancelled || editStatusMeta.value === 'WAITING_TECH') {
+                  return null
+                }
                 const selectedTransfers = editTechs
                   .map((name) => {
                     const info = techAvailabilityMap[name]

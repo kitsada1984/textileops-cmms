@@ -878,7 +878,26 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Handle URL deep link action=interrupt (เด้งเข้าเว็บเปิดป๊อปอัพแทรกงานอัตโนมัติ)
   useEffect(() => {
-    if (typeof window === 'undefined' || !allJobs || allJobs.length === 0) return
+    if (typeof window === 'undefined') return
+    if (!allJobs || allJobs.length === 0) {
+      if (!jobsLoading) {
+        try {
+          const sp = new URLSearchParams(window.location.search)
+          const act = sp.get('action')
+          if (act === 'interrupt' || act === 'accept_interrupt') {
+            if (act === 'accept_interrupt') {
+              if (!canEdit || user?.role === 'viewer') {
+                toast.warning('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถรับงานแทรกหรืออนุมัติใบแจ้งซ่อมได้')
+              } else {
+                toast.warning('ไม่พบใบสั่งงาน', 'ไม่พบใบสั่งงานนี้ อาจถูกลบหรือถูกแก้ไขโดยผู้ใช้อื่น')
+              }
+            }
+            window.history.replaceState({}, '', window.location.pathname)
+          }
+        } catch {}
+      }
+      return
+    }
     try {
       const searchParams = new URLSearchParams(window.location.search)
       if (searchParams.get('action') === 'interrupt') {

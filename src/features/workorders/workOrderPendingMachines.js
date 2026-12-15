@@ -30,7 +30,7 @@ export function extractSingleWorkOrderPending(wo, excludeJobId = null) {
     jobType: String(wo.JobType || wo.Job_Type || wo.job_type || 'REPAIR').toUpperCase(),
     status: wo.Status || wo.status || 'IN_PROGRESS',
     details: String(wo.Problem || wo.ProblemCause || wo.Details || wo.Comment || wo.comment || '').trim(),
-    technicians: String(wo.Technicians || wo.Technician || wo.AssignedTech || wo.technician || '').trim(),
+    technicians: String(wo.Technicians || wo.Technician || wo.AssignedTech || wo.technician || wo.Tech || '').trim(),
     createdAt: wo.created_at || wo.StartDate || wo.DateStart || '',
     priority: wo.Priority || wo.priority || 'NORMAL',
     woId: wo.id || id,
@@ -119,7 +119,11 @@ export function extractPendingTasks({
   }
 
   // Sort by newest first
-  return pendingItems.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+  return pendingItems.sort((a, b) => {
+    const msA = Date.parse(a.createdAt || '')
+    const msB = Date.parse(b.createdAt || '')
+    return (Number.isFinite(msB) ? msB : 0) - (Number.isFinite(msA) ? msA : 0)
+  })
 }
 
 /**

@@ -140,34 +140,37 @@ export default function WorkOrdersReportModal({
   const printDateStr = format(new Date(), 'dd/MM/yyyy HH:mm')
 
   // Build filter label badges for report header
-  const activeFilterLabels = []
-  if (typeFilters && typeFilters.length > 0) {
-    const typeNames = typeFilters.map((t) => {
-      const opt = WORK_ORDER_TYPE_OPTIONS.find((o) => o.value === t)
-      return opt ? opt.label : t
-    })
-    activeFilterLabels.push(`ประเภท: ${typeNames.join(', ')}`)
-  } else {
-    activeFilterLabels.push('ประเภท: ทุกประเภท')
-  }
+  const activeFilterLabels = useMemo(() => {
+    const labels = []
+    if (typeFilters && typeFilters.length > 0) {
+      const typeNames = typeFilters.map((t) => {
+        const opt = WORK_ORDER_TYPE_OPTIONS.find((o) => o.value === t)
+        return opt ? opt.label : t
+      })
+      labels.push(`ประเภท: ${typeNames.join(', ')}`)
+    } else {
+      labels.push('ประเภท: ทุกประเภท')
+    }
 
-  if (statusFilters && statusFilters.length > 0) {
-    const statusNames = statusFilters.map((s) => {
-      const opt = WORK_ORDER_STATUS_OPTIONS.find((o) => o.value === s)
-      return opt ? opt.label : s
-    })
-    activeFilterLabels.push(`สถานะ: ${statusNames.join(', ')}`)
-  } else {
-    activeFilterLabels.push('สถานะ: ทั้งหมด')
-  }
+    if (statusFilters && statusFilters.length > 0) {
+      const statusNames = statusFilters.map((s) => {
+        const opt = WORK_ORDER_STATUS_OPTIONS.find((o) => o.value === s)
+        return opt ? opt.label : s
+      })
+      labels.push(`สถานะ: ${statusNames.join(', ')}`)
+    } else {
+      labels.push('สถานะ: ทั้งหมด')
+    }
 
-  if (search && search.trim()) {
-    activeFilterLabels.push(`ค้นหา: "${search.trim()}"`)
-  }
+    if (search && search.trim()) {
+      labels.push(`ค้นหา: "${search.trim()}"`)
+    }
 
-  if (showDeleted) {
-    activeFilterLabels.push('รายการที่ลบ')
-  }
+    if (showDeleted) {
+      labels.push('รายการที่ลบ')
+    }
+    return labels
+  }, [typeFilters, statusFilters, search, showDeleted])
 
   // ── PDF DOWNLOAD HANDLER (Direct .pdf file export) ─────────────────
   const handleDownloadPdf = async () => {

@@ -51,6 +51,11 @@ export function sortWorkOrderJobs(jobs, sort = {}) {
       if (valA === valB) {
         const tsA = String(a?.StartTimestamp || a?.DateStart || (a?.StartDate ? `${a.StartDate} ${a.StartTime || ''}` : '') || a?.created_at || '')
         const tsB = String(b?.StartTimestamp || b?.DateStart || (b?.StartDate ? `${b.StartDate} ${b.StartTime || ''}` : '') || b?.created_at || '')
+        const msA = Date.parse(tsA)
+        const msB = Date.parse(tsB)
+        if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+          return dir === 'desc' ? msB - msA : msA - msB
+        }
         const tsCmp = tsA.localeCompare(tsB, undefined, { numeric: true, sensitivity: 'base' })
         if (tsCmp !== 0) return dir === 'desc' ? -tsCmp : tsCmp
       }
