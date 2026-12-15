@@ -498,7 +498,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'I1', returnTechsToJob: true })
 
     expect(saveJob).not.toHaveBeenCalled()
-    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(live)
     expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
     expect(d.toast.success).not.toHaveBeenCalled()
   })
@@ -513,7 +513,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'I-legacy-end', returnTechsToJob: true })
 
     expect(saveJob).not.toHaveBeenCalled()
-    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(live)
     expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
     expect(d.toast.success).not.toHaveBeenCalled()
   })
@@ -528,7 +528,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'I-legacy-zero', returnTechsToJob: true })
 
     expect(saveJob).not.toHaveBeenCalled()
-    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(live)
     expect(d.toast.info).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('หยุด'))
     expect(d.toast.success).not.toHaveBeenCalled()
   })
@@ -2110,7 +2110,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
     await stopInterruption({ ...d, logId: 'I-stale', returnTechsToJob: true })
 
     expect(d.saveJob).not.toHaveBeenCalled()
-    expect(d.setInterruptionJob).not.toHaveBeenCalled()
+    expect(d.setInterruptionJob).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }))
     expect(d.toast.info).toHaveBeenCalledWith('ไม่พบรายการงานแทรก', 'รายการนี้อาจถูกลบไปแล้ว')
     expect(d.toast.success).not.toHaveBeenCalled()
     expect(d.toast.error).not.toHaveBeenCalled()

@@ -45,6 +45,8 @@ export function matchesJobStatuses(task, statusFilters) {
   })
 }
 
+const KNOWN_DASHBOARD_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
+
 export function matchesProblemCauses(task, causeFilters) {
   if (!causeFilters || causeFilters.length === 0 || causeFilters === 'ALL' || (Array.isArray(causeFilters) && causeFilters.includes('ALL'))) {
     return true
@@ -52,7 +54,7 @@ export function matchesProblemCauses(task, causeFilters) {
   const cause = String(task?.problemCause || '').trim()
   const filters = Array.isArray(causeFilters) ? causeFilters : [causeFilters]
 
-  if (filters.includes('UNSPECIFIED') && !cause) {
+  if (filters.includes('UNSPECIFIED') && !KNOWN_DASHBOARD_CAUSES.has(cause)) {
     return true
   }
   return filters.includes(cause)
@@ -189,12 +191,10 @@ export function computeDashboardFilterCounts(tasks = []) {
 
     // Cause
     const c = String(t.problemCause || '').trim()
-    if (!c) {
+    if (!KNOWN_DASHBOARD_CAUSES.has(c)) {
       counts.causes.UNSPECIFIED++
     } else if (counts.causes[c] !== undefined) {
       counts.causes[c]++
-    } else {
-      counts.causes[c] = 1
     }
 
     // Source

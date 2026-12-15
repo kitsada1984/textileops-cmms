@@ -286,6 +286,7 @@ export function WorkOrdersMonthlyProgress({
                   aria-label={`ความคืบหน้าเดือน ${m.fullLabel}`}
                   onMouseEnter={() => setHoveredMonthNum(m.month)}
                   onFocus={() => setHoveredMonthNum(m.month)}
+                  onBlur={() => setHoveredMonthNum(null)}
                   onClick={() => onSelectMonth(isSelected ? null : m.month)}
                   className={`w-full grid grid-cols-[60px_1fr_92px] items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
                     isSelected || isHovered

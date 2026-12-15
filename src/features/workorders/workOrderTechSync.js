@@ -19,15 +19,26 @@ async function readLiveTechnicianRegistry() {
   }
 }
 
-function mergeRegistryLists(live, local) {
+function mergeRegistryLists(live, local, activeLocalIds) {
   const byId = new Map()
+  const liveIds = new Set()
   for (const tech of Array.isArray(live) ? live : []) {
     const id = tech?.id || tech?.Technician_ID
-    if (id) byId.set(String(id), tech)
+    if (id) {
+      const key = String(id)
+      byId.set(key, tech)
+      liveIds.add(key)
+    }
   }
+  const allowedExtra = Array.isArray(activeLocalIds) ? new Set(activeLocalIds.map(String)) : null
   for (const tech of Array.isArray(local) ? local : []) {
     const id = tech?.id || tech?.Technician_ID
-    if (id) byId.set(String(id), tech)
+    if (id) {
+      const key = String(id)
+      if (!allowedExtra || liveIds.has(key) || allowedExtra.has(key)) {
+        byId.set(key, tech)
+      }
+    }
   }
   return [...byId.values()]
 }
@@ -80,11 +91,11 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
 // Never throws: returns `{ ok, errors }` so the caller can warn about a channel
 // whose mirror was rejected while still reporting the technician save itself as
 // successful. `errors` entries are `{ channel: 'LINE'|'TELEGRAM'|'ALL', message }`.
-export async function syncTechToNotifications(techList) {
+export async function syncTechToNotifications(techList, { activeLocalIds } = {}) {
   const errors = []
   let roster = Array.isArray(techList) ? techList : []
   const liveRegistry = await readLiveTechnicianRegistry()
-  if (liveRegistry) roster = mergeRegistryLists(liveRegistry, roster)
+  if (liveRegistry) roster = mergeRegistryLists(liveRegistry, roster, activeLocalIds)
   try {
     const lineError = await mirrorChannelRoster({
       channel: 'LINE',

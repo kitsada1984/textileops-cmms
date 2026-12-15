@@ -1,7 +1,7 @@
 // src/features/workorders/useWorkOrdersDashboardFilters.js
 // Clean Composable Hook for WorkOrders Dashboard Filter & State Management.
 
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useRef } from 'react'
 import {
   filterDashboardTasksAdvanced,
   computeDashboardFilterCounts,
@@ -188,17 +188,24 @@ export function useWorkOrdersDashboardFilters(tasks = [], defaultYear = new Date
     })
   }, [])
 
+  const dateFromRef = useRef(dateFrom)
+  const dateToRef = useRef(dateTo)
+  dateFromRef.current = dateFrom
+  dateToRef.current = dateTo
+
   const handleSetDateFrom = useCallback((val) => {
+    dateFromRef.current = val
     setDateFrom(val)
     setSelectedYears([])
-    setPreset(val || dateTo ? 'CUSTOM' : 'ALL_TIME')
-  }, [dateTo])
+    setPreset(val || dateToRef.current ? 'CUSTOM' : 'ALL_TIME')
+  }, [])
 
   const handleSetDateTo = useCallback((val) => {
+    dateToRef.current = val
     setDateTo(val)
     setSelectedYears([])
-    setPreset(dateFrom || val ? 'CUSTOM' : 'ALL_TIME')
-  }, [dateFrom])
+    setPreset(dateFromRef.current || val ? 'CUSTOM' : 'ALL_TIME')
+  }, [])
 
   return {
     // States

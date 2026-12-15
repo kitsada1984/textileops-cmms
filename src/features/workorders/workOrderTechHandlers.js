@@ -54,7 +54,7 @@ export function buildEditTechForm(tech, systemUsers) {
       Phone: tech.Phone || '',
       SkillLevel: tech.SkillLevel || 'Senior',
       Specialization: tech.Specialization || '',
-      Status: tech.Status || 'ACTIVE',
+      Status: tech.Status || tech.status || 'ACTIVE',
       Line_ID: tech.Line_ID || tech.line_id || '',
       Telegram_ID: tech.Telegram_ID || tech.telegram_id || '',
       Avatar_URL: tech.Avatar_URL || matchedUser?.line_picture_url || '',
@@ -69,7 +69,12 @@ export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setT
   if (!userId) return
   const userObj = systemUsers.find((u) => u.id === userId)
   if (!userObj) return
-  setTechForm((prev) => buildTechFromUser(userObj, prev))
+  setTechForm((prev) => {
+    const base = prev?.User_ID && prev.User_ID !== userObj.id
+      ? { ...prev, Name: '', Line_ID: '', Avatar_URL: '', User_ID: '' }
+      : prev
+    return buildTechFromUser(userObj, base)
+  })
 }
 
 let isSavingTechInFlight = false
@@ -108,11 +113,20 @@ export async function saveTech({
   const cleanName = nameCheck.name
   isSavingTechInFlight = true
   const targetId = editingTechId || techForm.id || techForm.Technician_ID || `TECH-${Date.now()}`
+  const resolvedStatus = techForm.Status || techForm.status || 'ACTIVE'
+  const cleanLineId = techForm.Line_ID ?? techForm.line_id ?? ''
+  const cleanTelegramId = techForm.Telegram_ID ?? techForm.telegram_id ?? ''
   const payload = {
     ...techForm,
     Name: cleanName,
     id: targetId,
     Technician_ID: techForm.Technician_ID || targetId,
+    Status: resolvedStatus,
+    status: resolvedStatus,
+    Line_ID: cleanLineId,
+    line_id: cleanLineId,
+    Telegram_ID: cleanTelegramId,
+    telegram_id: cleanTelegramId,
   }
 
   try {
@@ -130,7 +144,7 @@ export async function saveTech({
       toast.success('เพิ่มช่างใหม่เรียบร้อย', payload.Name)
     }
     setTechModalOpen(false)
-    const syncRes = await syncTechToNotifications(nextList)
+    const syncRes = await syncTechToNotifications(nextList, { activeLocalIds: [targetId] })
     warnIfNotificationSyncFailed(syncRes, toast)
     await reloadFn()
   } catch (err) {

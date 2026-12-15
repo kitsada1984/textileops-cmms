@@ -179,7 +179,7 @@ export default function RepairRequests({
   const [internalJobs, setInternalJobs] = useState(passedJobs || [])
 
   useEffect(() => {
-    if (passedTechnicians && passedTechnicians.length > 0) {
+    if (Array.isArray(passedTechnicians)) {
       setInternalTechs(passedTechnicians)
     } else {
       TechnicianAPI.list().then((res) => {
@@ -189,7 +189,7 @@ export default function RepairRequests({
   }, [passedTechnicians])
 
   useEffect(() => {
-    if (passedJobs && passedJobs.length > 0) {
+    if (Array.isArray(passedJobs)) {
       setInternalJobs(passedJobs)
     } else {
       WorkOrderAPI.list().then((res) => {

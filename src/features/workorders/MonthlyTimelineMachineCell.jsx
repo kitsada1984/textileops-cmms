@@ -13,7 +13,14 @@ function getStatusTheme(task) {
       label: task.statusMeta?.label || 'เสร็จสิ้น',
     }
   }
-  if (task.status === 'WAITING_PARTS' || task.status === 'WAITING_TECH' || task.status === 'PENDING_APPROVAL') {
+  if (
+    task.status === 'WAITING_PARTS' ||
+    task.status === 'WAITING_TECH' ||
+    task.status === 'WAITING_SUMMARY' ||
+    task.status === 'WAITING_DYE_TEST' ||
+    task.status === 'PENDING' ||
+    task.status === 'PENDING_APPROVAL'
+  ) {
     return {
       dot: 'bg-purple-500',
       badge: 'bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/30',

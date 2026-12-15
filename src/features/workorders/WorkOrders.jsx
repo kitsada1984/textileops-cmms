@@ -202,7 +202,7 @@ export function calculateProblemCauseStats(jobs = [], kpiTargets = DEFAULT_KPI_T
   const calcCauseKpi = (causeVal) => {
     const jobsOfCause = activeJobs.filter((j) => {
       const c = String(j?.ProblemCause || j?.problem_cause || '').trim()
-      if (causeVal === 'UNSPECIFIED') return !c
+      if (causeVal === 'UNSPECIFIED') return !KNOWN_PROBLEM_CAUSES.has(c)
       return c === causeVal
     })
     const totalCount = jobsOfCause.length

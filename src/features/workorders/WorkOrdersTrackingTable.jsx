@@ -362,9 +362,14 @@ export function WorkOrdersTrackingTable({
                         {task.code}
                         <SourceTag task={task} />
                       </span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${task.statusMeta.badgeClass}`}>
-                        {task.statusMeta.label}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${task.statusMeta.badgeClass}`}>
+                          {task.statusMeta.isRejected ? 'ไม่อนุมัติ(RR)' : task.statusMeta.label}
+                        </span>
+                        {!task.isCancelled && task.sla.isOverdue && (
+                          <span className="text-[10px] text-rose-500 font-bold whitespace-nowrap">⚠️ เกิน SLA</span>
+                        )}
+                      </div>
                     </div>
                     <div className="text-xs font-semibold truncate" style={{ color: 'var(--text-800)' }}>
                       {task.mc} · {task.details}

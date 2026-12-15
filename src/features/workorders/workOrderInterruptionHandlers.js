@@ -1156,6 +1156,7 @@ export async function stopInterruption({
     if (logId) {
       const namedLogs = currentLogs.filter((log) => log?.id === logId)
       if (namedLogs.length > 0 && namedLogs.every(isStoppedInterruptionLog)) {
+        setInterruptionJob?.(sourceJob)
         return toast.info('งานแทรกนี้ถูกหยุดไปแล้ว', 'มีอุปกรณ์อื่นหยุดงานแทรกนี้แล้ว ไม่ต้องบันทึกซ้ำ')
       }
     }
@@ -1175,6 +1176,7 @@ export async function stopInterruption({
     // would be a destructive no-op full-row write and the success toast would be
     // a lie — report the missing entry and return before any release or save.
     if (!matchedLog) {
+      setInterruptionJob?.(sourceJob)
       return toast.info('ไม่พบรายการงานแทรก', 'รายการนี้อาจถูกลบไปแล้ว')
     }
 

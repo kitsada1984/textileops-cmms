@@ -52,7 +52,7 @@ export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTec
                     const isRegistered = technicians.some(
                       (t) =>
                         (t.id !== editingTechId && t.Technician_ID !== editingTechId) &&
-                        ((t.Line_ID && t.Line_ID === u.line_user_id) ||
+                        ((Boolean((t.Line_ID || t.line_id || '').trim()) && (t.Line_ID || t.line_id || '').trim() === String(u.line_user_id || '').trim()) ||
                          (t.Name && t.Name.toLowerCase() === (u.full_name || u.line_display_name || '').toLowerCase()))
                     )
                     const label = `${u.full_name || u.line_display_name || u.username} (${u.role || 'user'})${hasLine ? ' [🟢 LINE]' : ''}${isRegistered ? ' (มีในทะเบียนช่างแล้ว)' : ''}`
