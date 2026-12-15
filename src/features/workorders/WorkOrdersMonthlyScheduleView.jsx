@@ -56,8 +56,8 @@ function getBarGradient(task) {
  */
 export function WorkOrdersMonthlyScheduleView({
   tasks = [],
-  selectedYear,
-  selectedMonth,
+  selectedYear = new Date().getFullYear(),
+  selectedMonth = new Date().getMonth() + 1,
   availableYears = [],
   onSelectYear,
   onSelectMonth,

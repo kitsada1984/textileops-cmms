@@ -1,6 +1,8 @@
 // src/features/workorders/workOrderDashboardFilters.js
 // Pure filtering, sorting, and counting helpers for WorkOrders Dashboard.
 
+import { isKnownProblemCause } from './workOrderNormalize.js'
+
 export function matchDashboardSearch(task, search = '') {
   const q = String(search || '').trim().toLowerCase()
   if (!q) return true
@@ -45,8 +47,6 @@ export function matchesJobStatuses(task, statusFilters) {
   })
 }
 
-const KNOWN_DASHBOARD_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
-
 export function matchesProblemCauses(task, causeFilters) {
   if (!causeFilters || causeFilters.length === 0 || causeFilters === 'ALL' || (Array.isArray(causeFilters) && causeFilters.includes('ALL'))) {
     return true
@@ -54,7 +54,7 @@ export function matchesProblemCauses(task, causeFilters) {
   const cause = String(task?.problemCause || '').trim()
   const filters = Array.isArray(causeFilters) ? causeFilters : [causeFilters]
 
-  if (filters.includes('UNSPECIFIED') && !KNOWN_DASHBOARD_CAUSES.has(cause)) {
+  if (filters.includes('UNSPECIFIED') && !isKnownProblemCause(cause)) {
     return true
   }
   return filters.includes(cause)
@@ -191,7 +191,7 @@ export function computeDashboardFilterCounts(tasks = []) {
 
     // Cause
     const c = String(t.problemCause || '').trim()
-    if (!KNOWN_DASHBOARD_CAUSES.has(c)) {
+    if (!isKnownProblemCause(c)) {
       counts.causes.UNSPECIFIED++
     } else if (counts.causes[c] !== undefined) {
       counts.causes[c]++

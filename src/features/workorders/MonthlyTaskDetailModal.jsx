@@ -20,12 +20,13 @@ const TYPE_META_BY_KEY = Object.fromEntries(JOB_TYPE_META.map((t) => [t.key, t])
  */
 export function MonthlyTaskDetailModal({ task, onClose, onNavigateToTask }) {
   useEffect(() => {
+    if (!task) return undefined
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onClose?.()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [task, onClose])
 
   if (!task) return null
 
@@ -69,7 +70,7 @@ export function MonthlyTaskDetailModal({ task, onClose, onNavigateToTask }) {
                 task.statusMeta?.badgeClass || 'badge-slate'
               }`}
             >
-              {task.statusMeta?.label || task.status}
+              {task.statusMeta?.isRejected ? 'ไม่อนุมัติ(RR)' : (task.statusMeta?.label || task.status)}
             </span>
             <button
               type="button"

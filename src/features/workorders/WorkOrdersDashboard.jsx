@@ -516,6 +516,11 @@ export function WorkOrdersDashboard({
   const [selectedMonth, setSelectedMonth] = useState(null)
   const [viewMode, setViewMode] = useState('overview') // 'overview' | 'monthly'
 
+  const handleClearAllAndMonth = () => {
+    handleClearAllFilters()
+    setSelectedMonth(null)
+  }
+
   const displayYear = useMemo(
     () => resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, availableYears[0] || nowYear),
     [selectedYears, dateFrom, dateTo, availableYears, nowYear],
@@ -526,7 +531,7 @@ export function WorkOrdersDashboard({
     [hasLiveData, filteredTasks, kpiTargets],
   )
 
-  const activeSummary = hasLiveData ? liveSummary : kpiStats
+  const activeSummary = (hasLiveData ? liveSummary : kpiStats) || computeDashboardSummary([], kpiTargets)
 
   const monthlyProgress = useMemo(
     () =>
@@ -603,12 +608,12 @@ export function WorkOrdersDashboard({
                   tabIndex={0}
                   onClick={(e) => {
                     e.stopPropagation()
-                    handleClearAllFilters()
+                    handleClearAllAndMonth()
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.stopPropagation()
-                      handleClearAllFilters()
+                      handleClearAllAndMonth()
                     }
                   }}
                   className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
@@ -661,14 +666,14 @@ export function WorkOrdersDashboard({
               availableYears={availableYears}
               selectedYears={selectedYears}
               yearCounts={filterCounts.years}
-              onToggleYear={toggleYearFilter}
-              onClearYears={clearYearFilter}
+              onToggleYear={(yr) => { setSelectedMonth(null); toggleYearFilter(yr) }}
+              onClearYears={() => { setSelectedMonth(null); clearYearFilter() }}
               dateFrom={dateFrom}
-              setDateFrom={setDateFrom}
+              setDateFrom={(v) => { setSelectedMonth(null); setDateFrom(v) }}
               dateTo={dateTo}
-              setDateTo={setDateTo}
+              setDateTo={(v) => { setSelectedMonth(null); setDateTo(v) }}
               preset={preset}
-              onSelectPreset={(p) => selectPreset(p, displayYear)}
+              onSelectPreset={(p) => { setSelectedMonth(null); selectPreset(p, displayYear) }}
               // 2. Sort
               activeSortKey={sort?.key || 'dateKey'}
               activeSortDir={sort?.dir || 'desc'}
@@ -707,7 +712,7 @@ export function WorkOrdersDashboard({
                 {hasActiveFilters && (
                   <button
                     type="button"
-                    onClick={handleClearAllFilters}
+                    onClick={handleClearAllAndMonth}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors font-bold text-xs cursor-pointer"
                     title="ล้างตัวกรองทั้งหมดกลับเป็นค่าเริ่มต้น"
                   >

@@ -442,3 +442,9 @@ export function normalizeWorkOrderRow(r) {
     ...(parsedInterruptions.length > 0 ? { Interruption_Logs: parsedInterruptions } : {}),
   }
 }
+
+export const KNOWN_PROBLEM_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
+
+export function isKnownProblemCause(value) {
+  return KNOWN_PROBLEM_CAUSES.has(String(value || '').trim())
+}

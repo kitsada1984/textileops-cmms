@@ -158,7 +158,7 @@ export default function WorkOrdersDashboardFilterCards({
               }`}
             >
               {isSelected && <Check size={11} strokeWidth={3} className="shrink-0" />}
-              <span>{yr + 543} ({yr})</span>
+              <span>{Number(yr) + 543} ({yr})</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono shrink-0 ${
                 isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
               }`}>

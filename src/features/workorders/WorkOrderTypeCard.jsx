@@ -35,7 +35,7 @@ const ACCENT_STYLES = {
 }
 
 export function WorkOrderTypeCard({ icon, title, stats, accent, badgeClass, optional = false }) {
-  const st = ACCENT_STYLES[accent]
+  const st = ACCENT_STYLES[accent] || ACCENT_STYLES.blue
   const targetDays = optional ? (stats?.targetDays || 1.0) : stats.targetDays
   const rate = optional ? (stats?.rate || 0) : stats.rate
   const total = optional ? (stats?.total || 0) : stats.total

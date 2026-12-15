@@ -3,6 +3,7 @@
 
 import { isFinishedRepairStatus } from './repairStatusRow.jsx'
 import { parseDateKey } from './workOrderDashboardStats.js'
+import { isKnownProblemCause } from './workOrderNormalize.js'
 
 export function getRepairRequestDate(r) {
   if (!r) return ''
@@ -59,7 +60,7 @@ export function matchesRepairProblemCause(r, causeFilters) {
   const cause = String(r?.problem_cause || '').trim()
   const filters = Array.isArray(causeFilters) ? causeFilters : [causeFilters]
 
-  if (filters.includes('UNSPECIFIED') && !cause) {
+  if (filters.includes('UNSPECIFIED') && !isKnownProblemCause(cause)) {
     return true
   }
   return filters.includes(cause)
@@ -205,12 +206,10 @@ export function computeRepairFilterCounts(items = []) {
 
     // Cause counts
     const c = String(r?.problem_cause || '').trim()
-    if (!c) {
+    if (!isKnownProblemCause(c)) {
       counts.causes.UNSPECIFIED++
     } else if (counts.causes[c] !== undefined) {
       counts.causes[c]++
-    } else {
-      counts.causes[c] = 1
     }
   })
 

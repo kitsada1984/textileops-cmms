@@ -102,7 +102,7 @@ export async function syncTechToNotifications(techList, { activeLocalIds } = {})
       configKey: 'line_settings',
       localCacheKey: 'line_settings',
       techList: roster,
-      toEntry: (t) => ({ name: t.Name, user_id: (t.Line_ID || t.line_id || '').trim() }),
+      toEntry: (t) => ({ name: t.Name || t.name || '', user_id: (t.Line_ID || t.line_id || '').trim() }),
     })
     if (lineError) errors.push(lineError)
 
@@ -111,7 +111,7 @@ export async function syncTechToNotifications(techList, { activeLocalIds } = {})
       configKey: 'telegram_settings',
       localCacheKey: 'telegram_settings',
       techList: roster,
-      toEntry: (t) => ({ name: t.Name, chat_id: (t.Telegram_ID || t.telegram_id || '').trim() }),
+      toEntry: (t) => ({ name: t.Name || t.name || '', chat_id: (t.Telegram_ID || t.telegram_id || '').trim() }),
     })
     if (tgError) errors.push(tgError)
 

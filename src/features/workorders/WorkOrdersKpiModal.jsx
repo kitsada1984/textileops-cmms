@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import { normalizePositiveKpi } from './workOrderStats.js'
@@ -7,6 +7,17 @@ import { normalizePositiveKpi } from './workOrderStats.js'
 export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpiModalOpen, handleSaveKpiSettings }) {
   const wasOpenRef = useRef(false)
   const snapshotRef = useRef(null)
+  const [saving, setSaving] = useState(false)
+
+  const onSaveClick = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await handleSaveKpiSettings?.()
+    } finally {
+      setSaving(false)
+    }
+  }
 
   useEffect(() => {
     if (kpiModalOpen && !wasOpenRef.current) {
@@ -115,11 +126,12 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
               </button>
               <button
                 type="button"
-                onClick={handleSaveKpiSettings}
-                className="btn-primary"
+                disabled={saving}
+                onClick={onSaveClick}
+                className="btn-primary disabled:opacity-60"
               >
                 <Check size={14} />
-                <span>บันทึกเป้าหมาย</span>
+                <span>{saving ? 'กำลังบันทึก...' : 'บันทึกเป้าหมาย'}</span>
               </button>
             </div>
           </div>

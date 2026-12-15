@@ -120,12 +120,12 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                           {tech.Avatar_URL ? (
                             <img src={tech.Avatar_URL} alt="" className="w-full h-full object-cover" />
                           ) : (
-                            (tech?.Name || '?')[0]?.toUpperCase()
+                            (tech?.Name || tech?.name || '?')[0]?.toUpperCase()
                           )}
                         </div>
                         <div>
                           <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">
-                            {tech.Name}
+                            {tech.Name || tech.name}
                           </h3>
                           <div className="text-xs font-mono text-slate-500 mt-0.5">
                             {tech.Phone || '-'}
@@ -137,8 +137,8 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                         if (!isActive) {
                           return <span className="badge badge-gray">ปิดใช้งาน</span>
                         }
-                        const cleanTechName = String(tech.Name || '').trim()
-                        const info = techAvailabilityMap?.[cleanTechName] || techAvailabilityMap?.[tech.Name]
+                        const cleanTechName = String(tech.Name || tech.name || '').trim()
+                        const info = techAvailabilityMap?.[cleanTechName] || techAvailabilityMap?.[tech.Name || tech.name]
                         if (info?.isBusy) {
                           return (
                             <button

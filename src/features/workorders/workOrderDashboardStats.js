@@ -6,6 +6,7 @@ import {
   getWorkOrderDetails,
   getLatestDailyLog,
   isDeletedRecord,
+  isKnownProblemCause,
 } from './workOrderNormalize.js'
 import { normalizeRepairRecord } from '../../modules/repair'
 
@@ -613,12 +614,10 @@ export function computeMonthlyProgress(tasks = [], displayYear, { startDate = ''
   })
 }
 
-const KNOWN_DASHBOARD_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
-
 function buildCauseEntry(tasks, totalAll, key) {
   const matched = tasks.filter((t) =>
     key === 'UNSPECIFIED'
-      ? !KNOWN_DASHBOARD_CAUSES.has(String(t.problemCause || '').trim())
+      ? !isKnownProblemCause(t.problemCause)
       : t.problemCause === key,
   )
   const m = buildMetricSummary(matched)

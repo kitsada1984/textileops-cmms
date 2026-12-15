@@ -3,6 +3,8 @@
  * Formulated to align with PMMonthlyScheduleView's timeline mechanics.
  */
 
+import { isKnownProblemCause } from './workOrderNormalize.js'
+
 function parseYmd(val) {
   if (!val || typeof val !== 'string') return null
   const match = val.match(/^(\d{4})-(\d{2})-(\d{2})/)
@@ -143,8 +145,6 @@ export function toggleMultiFilter(currentList = ['ALL'], clickedKey, allAvailabl
   return nextList
 }
 
-const KNOWN_MONTHLY_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
-
 function matchesProblemCause(task, causeFilter) {
   if (!causeFilter || causeFilter === 'ALL') return true
   const causeVal = String(task.problemCause || '').trim()
@@ -152,13 +152,13 @@ function matchesProblemCause(task, causeFilter) {
     if (causeFilter.length === 0 || causeFilter.includes('ALL')) return true
     return causeFilter.some((cf) => {
       if (cf === 'UNSPECIFIED' || cf === 'ยังไม่ระบุ') {
-        return !KNOWN_MONTHLY_CAUSES.has(causeVal)
+        return !isKnownProblemCause(causeVal)
       }
       return causeVal === cf
     })
   }
   if (causeFilter === 'UNSPECIFIED' || causeFilter === 'ยังไม่ระบุ') {
-    return !KNOWN_MONTHLY_CAUSES.has(causeVal)
+    return !isKnownProblemCause(causeVal)
   }
   return causeVal === causeFilter
 }

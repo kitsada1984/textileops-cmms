@@ -10,6 +10,7 @@ import {
   getLatestDailyLog,
   isDeletedRecord,
   syncCommentDailyLogs,
+  isKnownProblemCause,
 } from './workOrderNormalize.js'
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
@@ -24,7 +25,7 @@ import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/r
 import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
-import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, drilldownByCause, TECH_LOAD_ERROR_KEYS } from './workOrderTechHandlers.js'
+import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, TECH_LOAD_ERROR_KEYS } from './workOrderTechHandlers.js'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId, resolveInterruptionBusyExemptIds } from './workOrderSubmitHandlers.js'
 import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors.js'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
@@ -174,6 +175,28 @@ export function matchesWorkOrderStatusFilter(jobStatus, filterValue = 'ALL') {
  */
 const KNOWN_PROBLEM_CAUSES = new Set(['คน', 'เครื่องจักร', 'วัตถุดิบ'])
 
+export function resetRecordsFiltersAndOpen(setters, { search = '', causeFilters = [] } = {}) {
+  setters.setTypeFilters([])
+  setters.setStatusFilters([])
+  setters.setSelectedYears([])
+  setters.setDateFrom('')
+  setters.setDateTo('')
+  setters.setSearch(search)
+  setters.setShowDeleted(false)
+  setters.setCauseFilters(causeFilters)
+  setters.setCauseFilter('')
+  setters.setCurrentTab('records')
+}
+
+export function navigateFromDashboardTask(task, setters) {
+  if (!task) return
+  if (task.source === 'REPAIR_REQUEST') {
+    setters.setCurrentTab('repair_requests')
+    return
+  }
+  resetRecordsFiltersAndOpen(setters, { search: task.code || '' })
+}
+
 export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
   if (!filterVal || filterVal === 'ALL') return true
   const c = String(jobCause || '').trim()
@@ -181,12 +204,12 @@ export function matchesWorkOrderProblemCauseFilter(jobCause, filterVal) {
     const list = Array.isArray(filterVal) ? filterVal : Array.from(filterVal)
     if (list.length === 0 || list.includes('ALL')) return true
     return list.some((f) => {
-      if (f === 'UNSPECIFIED') return !KNOWN_PROBLEM_CAUSES.has(c)
+      if (f === 'UNSPECIFIED') return !isKnownProblemCause(c)
       return c === f
     })
   }
   if (filterVal === 'UNSPECIFIED') {
-    return !KNOWN_PROBLEM_CAUSES.has(c)
+    return !isKnownProblemCause(c)
   }
   return c === filterVal
 }
@@ -202,7 +225,7 @@ export function calculateProblemCauseStats(jobs = [], kpiTargets = DEFAULT_KPI_T
   const calcCauseKpi = (causeVal) => {
     const jobsOfCause = activeJobs.filter((j) => {
       const c = String(j?.ProblemCause || j?.problem_cause || '').trim()
-      if (causeVal === 'UNSPECIFIED') return !KNOWN_PROBLEM_CAUSES.has(c)
+      if (causeVal === 'UNSPECIFIED') return !isKnownProblemCause(c)
       return c === causeVal
     })
     const totalCount = jobsOfCause.length
@@ -494,32 +517,36 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   // Interactive Quick Drilldown from Dashboard to Records Tab
-  const handleDrilldownByCause = (causeKey) => {
-    setTypeFilters([])
-    setStatusFilters([])
-    setSelectedYears([])
-    setDateFrom('')
-    setDateTo('')
-    setSearch('')
-    setShowDeleted(false)
-    setCauseFilters(causeKey ? [causeKey] : [])
-    setCauseFilter('')
-    setCurrentTab('records')
-  }
+  const handleDrilldownByCause = (causeKey) =>
+    resetRecordsFiltersAndOpen(
+      {
+        setCurrentTab,
+        setTypeFilters,
+        setStatusFilters,
+        setCauseFilters,
+        setCauseFilter,
+        setSelectedYears,
+        setDateFrom,
+        setDateTo,
+        setShowDeleted,
+        setSearch,
+      },
+      { causeFilters: causeKey ? [causeKey] : [] },
+    )
 
-  const handleNavigateFromDashboard = (task) => {
-    if (!task) return
-    if (task.source === 'REPAIR_REQUEST') {
-      setCurrentTab('repair_requests')
-      return
-    }
-    setTypeFilters([])
-    setStatusFilters([])
-    setCauseFilters([])
-    setCauseFilter('')
-    setSearch(task.code || '')
-    setCurrentTab('records')
-  }
+  const handleNavigateFromDashboard = (task) =>
+    navigateFromDashboardTask(task, {
+      setCurrentTab,
+      setTypeFilters,
+      setStatusFilters,
+      setCauseFilters,
+      setCauseFilter,
+      setSelectedYears,
+      setDateFrom,
+      setDateTo,
+      setShowDeleted,
+      setSearch,
+    })
 
   // Deep Link support (?job=JOB-XXXX or ?wo=JOB-XXXX)
   useDeepLinkSearch(setSearch, setStatusFilters)

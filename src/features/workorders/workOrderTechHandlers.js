@@ -111,6 +111,15 @@ export async function saveTech({
   const nameCheck = validateTechnicianName(techForm?.Name)
   if (!nameCheck.valid) { toast.error(nameCheck.error); return }
   const cleanName = nameCheck.name
+  const duplicateTech = (Array.isArray(technicians) ? technicians : []).find((t) => {
+    const tId = t?.id || t?.Technician_ID
+    if (editingTechId && (tId === editingTechId || t?.Technician_ID === editingTechId)) return false
+    return String(t?.Name || t?.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  })
+  if (duplicateTech) {
+    toast.error('พบชื่อช่างซ้ำในระบบ', `มีชื่อ "${cleanName}" อยู่ในทะเบียนช่างแล้ว`)
+    return
+  }
   isSavingTechInFlight = true
   const targetId = editingTechId || techForm.id || techForm.Technician_ID || `TECH-${Date.now()}`
   const resolvedStatus = techForm.Status || techForm.status || 'ACTIVE'
@@ -155,6 +164,8 @@ export async function saveTech({
   }
 }
 
+let isDeletingTechInFlight = false
+
 // Was `const handleDeleteTech = async (tech) => {...}`.
 export async function deleteTech({
   tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true, user = null,
@@ -163,6 +174,7 @@ export async function deleteTech({
     toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถลบข้อมูลช่างได้')
     return
   }
+  if (isDeletingTechInFlight) return
   // Only an admin may clear the registry: the server rejects an empty-registry
   // write, so block before confirmation/API instead of surfacing a raw 409.
   const isAdmin = isAdminUser(user)
@@ -172,6 +184,7 @@ export async function deleteTech({
   }
   const techId = tech.id || tech.Technician_ID
   if (!confirmFn(`ยืนยันการลบช่าง "${tech.Name}" ออกจากระบบหรือไม่?`)) return
+  isDeletingTechInFlight = true
   try {
     await deleteTechFn.delete(techId)
     const nextList = technicians.filter((t) => t.id !== techId && t.Technician_ID !== techId)
@@ -191,6 +204,8 @@ export async function deleteTech({
       return
     }
     toast.error('ไม่สามารถลบข้อมูลช่างได้', e.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')
+  } finally {
+    isDeletingTechInFlight = false
   }
 }
 

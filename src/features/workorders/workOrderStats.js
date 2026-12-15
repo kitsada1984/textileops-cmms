@@ -1,4 +1,4 @@
-import { normalizeWorkOrderRow, getWorkOrderStatusMeta, isDeletedRecord } from './workOrderNormalize.js'
+import { normalizeWorkOrderRow, getWorkOrderStatusMeta, isDeletedRecord, isKnownProblemCause } from './workOrderNormalize.js'
 import { isSystemWorkOrder, calculateSlaPerformance, KpiSettingsAPI } from '../../api/entities'
 import { calculateProblemCauseStats } from './WorkOrders.jsx'
 
@@ -50,7 +50,7 @@ export function computeCauseCounts(allJobs, showDeleted) {
   counts.ALL = relevant.length
   relevant.forEach((j) => {
     const c = String(j?.ProblemCause || j?.problem_cause || '').trim()
-    if (c === 'คน' || c === 'เครื่องจักร' || c === 'วัตถุดิบ') {
+    if (isKnownProblemCause(c)) {
       counts[c]++
     } else {
       counts.UNSPECIFIED++
@@ -161,7 +161,11 @@ export function normalizePositiveKpi(val, fallback = 1.0) {
 }
 
 // Was `const handleSaveKpiSettings = async () => {...}` in the component.
-export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast }) {
+export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast, canEdit = true }) {
+  if (!canEdit) {
+    toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถแก้ไขเป้าหมาย KPI ได้')
+    return
+  }
   const normalizedKpi = {
     REPAIR: normalizePositiveKpi(draftKpi?.REPAIR, 1.0),
     DESIGN: normalizePositiveKpi(draftKpi?.DESIGN, 3.0),
