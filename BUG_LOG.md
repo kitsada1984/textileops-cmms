@@ -427,7 +427,7 @@ Re-hunt after the 23 Round-4 fixes: 5 finders → 4 verifiers. **28 confirmed, 0
 | BUG-078 | ผลข้างเคียง (BUG-053) | medium | Deleted source repair during edit is misclassified as deleted WO and discards the form. | isMissingWorkOrderRowError matches repair not-found messages; fallback absolute update throws. | Scope missing-row mapping to WO errors; treat missing repair source as released/skip; never downgrade to unguarded update after updateRepairFn. **[fixed (R5 Task 10a, 5239ce7): missing/null live source repair skips release with a warning; absolute repair update only runs without updateRepairFn; repair errors are tagged and excluded from deleted-WO mapping.]** **[fixed (R5 Task 10a, 5239ce7): missing source repair is treated as already released/skipped; no unguarded absolute update after updateRepairFn; deleted-WO mapping scoped to WO errors.]** | workOrderEdit.js, workOrderLiveSource.js | 1 |
 | BUG-079 | ซ้ำ-กลับมา (BUG-022) | medium | Cross-device reverse-sync retry re-applies a stale WO snapshot and re-completes a reopened repair. | Per-browser queue; retry re-reads only the repair. | On conflict, fail closed or re-read/validate the live WO before rebuilding a status patch. **[fixed (R5 Task 9, 3693fb4): on conflict the sync fails closed when the live repair is newer than the work-order snapshot; stale status patches are not retried.]** | modules/repair/repairLifecycle.js | 1 |
 | BUG-080 | ผลข้างเคียง (BUG-053) | low | Repair reverse-sync still treats transport 404 as a missing row and silently drops the sync. | Shared repair sync uses broad isMissingRowError. | Use a strict row-level missing predicate in repair sync reads/writes. **[fixed (R5 Task 9, 3693fb4): shared repair sync uses the strict row-level missing-row helper; transport 404s are no longer silently dropped.]** | modules/repair/repairLifecycle.js, repairWorkOrderSync.js | 1 |
-| BUG-081 | ซ้ำ-กลับมา (BUG-024) | medium | Availability checks are non-atomic stale snapshot reads across devices; true cross-device exclusion needs server claim. | No server-side technician lock/transaction; daily-log save has no guard. | Client: fresh read + daily-log guard; full guarantee: server-side technician claim/constraint (needs schema/API approval). | workOrderSubmitHandlers.js, workOrderEdit.js, workOrderDailyLogHandlers.js, server | 1 |
+| BUG-081 | ซ้ำ-กลับมา (BUG-024) | medium | Availability checks are non-atomic stale snapshot reads across devices; true cross-device exclusion needs server claim. | No server-side technician lock/transaction; daily-log save has no guard. | Client: fresh read + daily-log guard; full guarantee: server-side technician claim/constraint (needs schema/API approval). **[DEFERRED — server-lock protocol redesign needed; client guards remain; not deployed in Round-5 deploy branch]** | workOrderSubmitHandlers.js, workOrderEdit.js, workOrderDailyLogHandlers.js, server | 1 |
 | BUG-082 | ใหม่ | medium | Deep-link accept failure still auto-approves the RR and redirects away, losing the error toast. | Catch/liveRead.missing/logIdx===-1 still call routeAfterAccept with auto-approve+redirect. | Skip auto-approve/redirect on failure/missing; surface approval failure. **[fixed (R5 Task 10b, 82f018d): failed/missing deep-link accept no longer auto-approves the RR or redirects; approval failure is surfaced.]** | WorkOrders.jsx | 1 |
 | BUG-083 | ใหม่ | medium | Technician/KPI/user/cylinder load failures are silently swallowed and wipe the technician list. | Promise.allSettled rejections ignored; falls back to [] and writes localStorage. | Surface via banner/retry, keep current list on refresh failure, don't overwrite storage with []. **[fixed (R5 Task 10b, 82f018d): loadTechData inspects allSettled rejections, reports via dataLoadErrors with retry, preserves the current list on refresh failure, avoids overwriting localStorage with [], and distinguishes load failure from all-busy in the create modal.]** | workOrderTechHandlers.js, WorkOrders.jsx | 1 |
 
@@ -470,3 +470,18 @@ Review: APPROVE, no findings. Full suite 3238 tests; lint 0 errors; build clean.
 
 Bugs: BUG-072..077, 075 remainder, 082, 083. Commits `82f018d`, review fix `50d7458`.
 Review: APPROVE after one fix round. Full suite green; lint 0 errors; build clean.
+
+### Round 6 outcome — BUG-081 server-side lock deferred (2026-12-15)
+
+Round 6 re-hunt on the server-lock branch found critical design gaps in the first claim protocol
+(holder id alias mismatch `Job_ID` vs row `id`, claim-before-save stale eviction, missing lock
+lease/token, rollback reclaim gaps, no-target/delete-daily-log lock gaps, plus legacy-status scan
+gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
+
+- `fix/workorders-r5-deploy` (this branch, from `80974bc`) contains Round-5 Tasks 9, 10a, 10b
+  only (BUG-056..080 excluding BUG-081; 27 bugs).
+- The server-lock work (Tasks 11a/11b/11c) remains on branch `fix/workorders-r5` for a future
+  protocol redesign (lease/token + canonical holder alias + atomic transfer).
+- BUG-081 stays open/deferred; client-side availability guards from Tasks 9/10a/10b remain active.
+- Migration `0014_technician_locks.sql` was NOT applied to production and is not part of this
+  deploy.
