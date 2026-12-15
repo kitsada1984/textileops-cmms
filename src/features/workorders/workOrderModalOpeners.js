@@ -1,6 +1,8 @@
 import { format } from 'date-fns'
 import { getWorkOrderDetails, getWorkOrderStatusMeta, parseAssignedTechList } from './workOrderNormalize.js'
 import { resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
+import { resolveWorkOrderStartValue } from './workOrderInterruptions.js'
+import { resolveEditEndValue } from './workOrderEdit.js'
 
 // Modal-opener state builders moved verbatim out of the WorkOrders
 // component. Pure transformations only — the component keeps the
@@ -77,6 +79,8 @@ export function buildEditModalState(job) {
       statusTouched: false,
       _rawRepairCommentMeta: rawCommentMeta,
       _originalComment: job.Comment,
+      _initialStartValue: resolveWorkOrderStartValue(job),
+      _initialEndValue: resolveEditEndValue(job),
     },
     editTechs: parseAssignedTechList(job.Technicians || job.Tech || ''),
   }

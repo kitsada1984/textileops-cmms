@@ -1653,7 +1653,8 @@ export async function deleteInterruption({
     }
     setInterruptionJob(updatedJob)
     let targetReleaseSkipped = false
-    if (logToDelete?.is_active) {
+    const shouldReleaseTarget = !isStoppedInterruptionLog(logToDelete)
+    if (shouldReleaseTarget) {
       const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []
       const releaseResult = await releaseInterruptionTargets({
         stoppedEntry: logToDelete,
@@ -1676,9 +1677,9 @@ export async function deleteInterruption({
         }
       }
     }
-    // When the target release was skipped, do not claim the technicians were
-    // returned in the success copy — the warning above is the only signal.
-    const techNotice = !targetReleaseSkipped && logToDelete?.pulled_techs?.length
+    // When the target release was skipped (or did not run because the log was
+    // already stopped), do not claim the technicians were returned in the toast.
+    const techNotice = shouldReleaseTarget && !targetReleaseSkipped && logToDelete?.pulled_techs?.length
       ? ` (คืนช่าง ${logToDelete.pulled_techs.join(', ')} สู่ส่วนกลาง)`
       : ''
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)

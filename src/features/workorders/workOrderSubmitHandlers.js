@@ -126,8 +126,22 @@ async function linkInterruptionTargetJob({
   }
 }
 
+const inFlightStartJobs = new Set()
+
 // Was `const handleStartJob = async (e) => {...}`.
-export async function startJob({
+export async function startJob(deps = {}) {
+  deps?.e?.preventDefault?.()
+  const lockKey = deps?.saveJob || '__default__'
+  if (inFlightStartJobs.has(lockKey)) return
+  inFlightStartJobs.add(lockKey)
+  try {
+    await startJobUnlocked(deps)
+  } finally {
+    inFlightStartJobs.delete(lockKey)
+  }
+}
+
+async function startJobUnlocked({
   e, submittingStart, mc, ki, selectedTechs, status, comment, design, rollNo, jobType, problemCause,
   allJobs, user, saveJob, setSubmittingStart, technicians, systemUsers, cylinders,
   setMc, setKi, setDesign, setRollNo, setJobType, setProblemCause, setSelectedTechs,
@@ -453,7 +467,16 @@ async function completeJobUnlocked({
     // saved duration, so recompute from the live row with the closed list.
     const snapshotInterruptions = getJobInterruptions(snapshotCompJob)
     const logsChanged = JSON.stringify(snapshotInterruptions) !== JSON.stringify(existingInterruptions)
-    const durationResult = (!clampedSameMinute && compCalcDuration && !logsChanged)
+    const snapshotStartRaw = String(resolveWorkOrderStartValue(snapshotCompJob) || '').trim()
+    const liveStartRaw = String(startRaw || '').trim()
+    const startChanged = (() => {
+      if (!snapshotStartRaw && !liveStartRaw) return false
+      const ma = Date.parse(snapshotStartRaw)
+      const mb = Date.parse(liveStartRaw)
+      if (Number.isFinite(ma) && Number.isFinite(mb)) return ma !== mb
+      return snapshotStartRaw !== liveStartRaw
+    })()
+    const durationResult = (!clampedSameMinute && compCalcDuration && !logsChanged && !startChanged)
       ? compCalcDuration
       : computeCompleteDuration(jobForDuration, compEndDate, normalizedEndTime)
     const daysText = durationResult.daysText || (typeof durationResult.daysCount === 'number' ? `${durationResult.daysCount} วัน` : (durationResult.durationText && durationResult.durationText.includes('วัน') ? durationResult.durationText : '0 วัน'))
@@ -585,11 +608,24 @@ export function resolveLinkedRepairRequestId(job, repairRequests = []) {
 }
 
 // Was `const handleQuickStatusChange = async (job, nextStatusCode) => {...}`.
-export async function quickStatusChange({
+export async function quickStatusChange(deps = {}) {
+  const { job, canEdit } = deps
+  if (!job || !canEdit) return
+  const lockKey = String(job.id || job._id || job.Job_ID || job.WO_ID || '')
+  if (lockKey && inFlightQuickStatus.has(lockKey)) return
+  if (lockKey) inFlightQuickStatus.add(lockKey)
+  try {
+    await quickStatusChangeUnlocked({ ...deps, lockKey })
+  } finally {
+    if (lockKey) inFlightQuickStatus.delete(lockKey)
+  }
+}
+
+async function quickStatusChangeUnlocked({
   job, nextStatusCode, canEdit, openCompleteModal, openCancelModal,
   saveJob, toast, user, cylinders, allJobs = [],
   repairRequests = [], repairsLoaded = null, repairsError = null, repairRequestApi = null, onRepairChanged = null,
-  workOrderApi = null,
+  workOrderApi = null, lockKey = '',
 }) {
   if (!job || !canEdit) return
   // BUG-049: use the shared strict live reader; a deleted row warns and aborts.
@@ -624,10 +660,6 @@ export async function quickStatusChange({
     openCancelModal?.(liveJob)
     return
   }
-
-  const lockKey = String(liveJob.id || liveJob._id || liveJob.Job_ID || liveJob.WO_ID || '')
-  if (lockKey && inFlightQuickStatus.has(lockKey)) return
-  if (lockKey) inFlightQuickStatus.add(lockKey)
 
   try {
     const existingTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
@@ -698,7 +730,5 @@ export async function quickStatusChange({
     if (!handledDeleted) {
       toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
     }
-  } finally {
-    if (lockKey) inFlightQuickStatus.delete(lockKey)
   }
 }

@@ -11,6 +11,7 @@ import { buildCancelJobPayload } from './WorkOrders.jsx'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
 
+const inFlightDailyLogSaves = new Set()
 const inFlightDailyLogDeletes = new Set()
 const inFlightJobCancels = new Set()
 
@@ -243,6 +244,9 @@ export async function saveDailyLog({
     return
   }
   const snapshotJob = resolveDailyLogJob(allJobs, dailyLogJob)
+  const lockKey = String(snapshotJob?.id || snapshotJob?._id || snapshotJob?.Job_ID || snapshotJob?.WO_ID || '')
+  if (lockKey && inFlightDailyLogSaves.has(lockKey)) return
+  if (lockKey) inFlightDailyLogSaves.add(lockKey)
   let liveJob = snapshotJob
   setDailyLogSubmitting(true)
   try {
@@ -406,9 +410,10 @@ export async function saveDailyLog({
       },
     })
     if (!handledDeleted) {
-      toast.error('บันทึกความคืบหน้าไม่สำเร็จ', err.message)
+      toast.error('บันทึกความคืบหน้าไม่สำเร็จ', err?.message || String(err || ''))
     }
   } finally {
+    if (lockKey) inFlightDailyLogSaves.delete(lockKey)
     setDailyLogSubmitting(false)
   }
 }
@@ -539,11 +544,11 @@ export async function confirmCancelJob({
 
 function reconcileStatusAfterLogDelete({ currentJob, existingLogs, updatedLogs, deletedEntry, allowRevertToCompleted = false }) {
   if (!deletedEntry || !deletedEntry.status) return {}
-  const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
+  const latestBefore = getLatestDailyLog({ DailyLogs: existingLogs, daily_logs: existingLogs })
   const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry.id) || latestBefore === deletedEntry
   if (!isLatestEntry) return {}
 
-  const currentStatusVal = getWorkOrderStatusMeta(currentJob.Status).value
+  const currentStatusVal = getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
   const deletedStatusVal = getWorkOrderStatusMeta(deletedEntry.status).value
   if (currentStatusVal !== deletedStatusVal) return {}
 
@@ -575,7 +580,7 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
   const updatedLogs = existingLogs.filter((l, idx) => !matchesEntry(l, idx))
   const logsJson = JSON.stringify(updatedLogs)
   const syncedComment = syncCommentDailyLogs(currentJob.Comment, updatedLogs)
-  const latestBefore = getLatestDailyLog({ ...currentJob, DailyLogs: existingLogs, daily_logs: existingLogs })
+  const latestBefore = getLatestDailyLog({ DailyLogs: existingLogs, daily_logs: existingLogs })
   const isLatestEntry = !latestBefore || (latestBefore.id && latestBefore.id === deletedEntry?.id) || latestBefore === deletedEntry
   // The log recorded the technician list it produced. If the live row no longer
   // carries that list, another writer changed it after the log; restoring the
@@ -759,7 +764,7 @@ export async function deleteDailyLog({
       },
     })
     if (!handledDeleted) {
-      toast.error('ลบรายการไม่สำเร็จ', err.message)
+      toast.error('ลบรายการไม่สำเร็จ', err?.message || String(err || ''))
     }
   } finally {
     inFlightDailyLogDeletes.delete(lockKey)

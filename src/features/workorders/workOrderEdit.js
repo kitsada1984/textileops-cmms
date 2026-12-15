@@ -69,7 +69,7 @@ export function toTimeInputValue(v) {
 
 // The end instant an edited row means: the stored timestamp when present, else
 // the date + time inputs (the same resolution the completion guard uses).
-function resolveEditEndValue(job) {
+export function resolveEditEndValue(job) {
   if (!job) return null
   return job.EndTimestamp || job.DateEnd || combineDateTimeInput(job.EndDate, job.EndTime)
 }
@@ -192,7 +192,7 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     })
   }
 
-  const { _rawRepairCommentMeta, _originalComment, _prevStatus, statusTouched, ...cleanJob } = editJob
+  const { _rawRepairCommentMeta, _originalComment, _prevStatus, statusTouched, _initialStartValue, _initialEndValue, ...cleanJob } = editJob
   const syncedDates = syncEditedDateFields(editJob)
   const syncedJob = { ...cleanJob, ...syncedDates }
 
@@ -219,9 +219,13 @@ export function buildEditJobPayload(editJob, editTechs, user) {
     // instead of the patch keys `syncEditedDateFields` writes: re-serializing
     // the same instant is not an edit, and only a real change may recompute the
     // stored historical duration of a completed row.
-    const snapshotStart = resolveWorkOrderStartValue(editJob)
+    const snapshotStart = editJob._initialStartValue !== undefined
+      ? editJob._initialStartValue
+      : resolveWorkOrderStartValue(editJob)
     const payloadStart = resolveWorkOrderStartValue(syncedJob)
-    const snapshotEnd = resolveEditEndValue(editJob)
+    const snapshotEnd = editJob._initialEndValue !== undefined
+      ? editJob._initialEndValue
+      : resolveEditEndValue(editJob)
     const payloadEnd = resolveEditEndValue(syncedJob)
     const datesChanged =
       !sameInstant(snapshotStart, payloadStart) ||
@@ -767,9 +771,17 @@ async function releaseTransferredSources({
       // edit is not silently replaced by the stale render snapshot. A failed
       // live read keeps the old snapshot/absolute path (liveVersion undefined).
       const { job: liveSourceJob, liveVersion, missing: sourceMissing } = await readLiveSourceJobResult({ job: sourceJob, workOrderApi })
-      // A source deleted by another device has no assignment left to release;
-      // writing the snapshot back would resurrect the deleted row.
+      // A source deleted or already finished by another device has no active
+      // assignment left to release; writing to a finished row would strip its
+      // historical technicians.
       if (sourceMissing) return
+      if (isFinishedStatusValue(liveSourceJob?.Status || liveSourceJob?.status)) {
+        skippedTransfers.push({
+          sourceType: 'WORK_ORDER',
+          label: sourceJob.Job_ID || sourceJob['Job ID'] || sourceJob.WO_ID || sourceJob.id || '',
+        })
+        return
+      }
       const updatedSourceJob = buildSourceWorkOrderReleasePayload(liveSourceJob, pulledTechs, { nowIso, updatedBy })
       let savedSource
       try {
@@ -1300,9 +1312,13 @@ export async function saveEditJob({
     // compared as instants (start/end resolved exactly like duration math), not
     // raw fields: syncEditedDateFields rewrites a bare EndTime to an ISO string,
     // which is the same instant and must not count as a change.
-    const snapshotStart = resolveWorkOrderStartValue(editJob)
+    const snapshotStart = editJob._initialStartValue !== undefined
+      ? editJob._initialStartValue
+      : resolveWorkOrderStartValue(editJob)
     const payloadStart = resolveWorkOrderStartValue(payload)
-    const snapshotEnd = resolveEditEndValue(editJob)
+    const snapshotEnd = editJob._initialEndValue !== undefined
+      ? editJob._initialEndValue
+      : resolveEditEndValue(editJob)
     const payloadEnd = resolveEditEndValue(payload)
     const datesChanged =
       !sameInstant(snapshotStart, payloadStart) ||
@@ -1376,8 +1392,8 @@ export async function saveEditJob({
     const finalIsActive = canonicalizeTimelineStatus(finalStatus) === 'IN_PROGRESS'
     const guardTechs = finalIsActive && effectiveTechs.length > 0 ? effectiveTechs : addedTechs
 
-    const isCancelled = payload.Status === 'CANCELLED' || payload.Status === 'ยกเลิก'
-    const shouldTransferBusyTechs = !isCompleted && !isCancelled && payload.Status !== 'WAITING_TECH'
+    const finalIsCancelled = getWorkOrderStatusMeta(finalStatus).isCancelled
+    const shouldTransferBusyTechs = !finalIsCompleted && !finalIsCancelled && finalStatus !== 'WAITING_TECH'
     const { workOrderTransfers, repairTransfers } = shouldTransferBusyTechs
       ? planEditTechnicianTransfers({
           editJob,
@@ -1481,7 +1497,7 @@ export async function saveEditJob({
           ...payload,
           ...buildCompletionDurationFields(
             computeCompleteDuration(
-              { ...liveJob, Interruption_Logs: liveClosed },
+              { ...payload, Interruption_Logs: liveClosed },
               payload.EndDate,
               toTimeInputValue(payload.EndTime)
             )

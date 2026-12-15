@@ -11,6 +11,12 @@ import { InterruptionTechSelector } from './InterruptionTechSelector'
 import { InterruptionPendingMachinesList } from './InterruptionPendingMachinesList'
 import { InterruptionCreateNewCard } from './InterruptionCreateNewCard'
 
+function formatSafeDate(raw, fmt, fallback = '-') {
+  if (!raw) return fallback
+  const d = raw instanceof Date ? raw : new Date(raw)
+  return Number.isFinite(d.getTime()) ? format(d, fmt) : fallback
+}
+
 export function WorkOrdersInterruptionModal({
   interruptionModalOpen,
   interruptionJob,
@@ -199,7 +205,8 @@ export function WorkOrdersInterruptionModal({
         const durationRes = calculateDuration(start, now, interruptions)
 
         // Calculate live duration for active interruption
-        const activeStart = activeInt?.start_time ? new Date(activeInt.start_time) : new Date()
+        const parsedActiveStart = activeInt?.start_time ? new Date(activeInt.start_time) : null
+        const activeStart = parsedActiveStart && Number.isFinite(parsedActiveStart.getTime()) ? parsedActiveStart : new Date()
         const activeElapsedMins = Math.max(0, Math.floor((Date.now() - activeStart.getTime()) / 60000))
         const activeTechs = activeInt?.technicians || activeInt?.pulled_techs || []
 
@@ -307,7 +314,7 @@ export function WorkOrdersInterruptionModal({
                     <div>
                       <span className="text-[11px] text-slate-500 block">เริ่มหยุดเวลา:</span>
                       <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
-                        {format(activeStart, 'HH:mm:ss น. (dd/MM/yyyy)')}
+                        {formatSafeDate(activeStart, 'HH:mm:ss น. (dd/MM/yyyy)')}
                       </span>
                     </div>
 
@@ -336,7 +343,7 @@ export function WorkOrdersInterruptionModal({
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800">
-                            ✅ ช่างกดรับงานแล้ว {activeInt.accepted_at ? `(${format(new Date(activeInt.accepted_at), 'HH:mm น.')})` : ''}
+                            ✅ ช่างกดรับงานแล้ว {activeInt.accepted_at ? `(${formatSafeDate(activeInt.accepted_at, 'HH:mm น.')})` : ''}
                           </span>
                         )}
                       </div>
@@ -713,9 +720,9 @@ export function WorkOrdersInterruptionModal({
                             </div>
 
                             <div className="text-[10.5px] text-slate-500 font-mono flex items-center gap-2 flex-wrap">
-                              <span>เริ่มหยุด: {item.start_time ? format(new Date(item.start_time), 'HH:mm น. (dd/MM)') : '-'}</span>
+                              <span>เริ่มหยุด: {formatSafeDate(item.start_time, 'HH:mm น. (dd/MM)')}</span>
                               <span>•</span>
-                              <span>กลับมาทำงาน: {item.end_time ? format(new Date(item.end_time), 'HH:mm น. (dd/MM)') : (item.is_active ? '⏳ ยังไม่กลับมา' : '-')}</span>
+                              <span>กลับมาทำงาน: {item.end_time ? formatSafeDate(item.end_time, 'HH:mm น. (dd/MM)') : (item.is_active ? '⏳ ยังไม่กลับมา' : '-')}</span>
                             </div>
                           </div>
 
@@ -752,7 +759,10 @@ export function WorkOrdersInterruptionModal({
               <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setInterruptionModalOpen(false)}
+                  onClick={() => {
+                    setInterruptionModalOpen(false)
+                    onCloseModal?.()
+                  }}
                   className="btn-outline px-5"
                 >
                   ปิดหน้าต่าง

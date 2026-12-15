@@ -101,7 +101,7 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                               <span className={`badge text-[10px] ${entryMeta.badgeClass}`}>
                                 {entryMeta.label}
                               </span>
-                              {entry.hours && (
+                              {entry.hours !== null && entry.hours !== undefined && entry.hours !== '' && Number(entry.hours) > 0 && (
                                 <span className="font-mono text-slate-500 text-[11px]">
                                   ⏱️ {entry.hours} ชม.
                                 </span>
@@ -113,7 +113,8 @@ export function WorkOrdersDailyLogModal({ dailyLogModalOpen, dailyLogJob, setDai
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteDailyLog(entry.id || entry.timestamp || `idx:${jobLogs.length - 1 - idx}`)}
-                                    className="text-slate-400 hover:text-red-500 p-0.5"
+                                    disabled={dailyLogSubmitting || cancellingJobSubmitting}
+                                    className="text-slate-400 hover:text-red-500 p-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
                                     title="ลบรายการนี้"
                                   >
                                     <Trash2 size={12} />
