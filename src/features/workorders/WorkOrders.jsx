@@ -495,6 +495,13 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Interactive Quick Drilldown from Dashboard to Records Tab
   const handleDrilldownByCause = (causeKey) => {
+    setTypeFilters([])
+    setStatusFilters([])
+    setSelectedYears([])
+    setDateFrom('')
+    setDateTo('')
+    setSearch('')
+    setShowDeleted(false)
     setCauseFilters(causeKey ? [causeKey] : [])
     setCauseFilter('')
     setCurrentTab('records')
@@ -588,14 +595,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const [showManualAdd, setShowManualAdd] = useState(false)
   const [interruptionTargetInfo, setInterruptionTargetInfo] = useState(null)
   const [pendingInterruptionLink, setPendingInterruptionLink] = useState(null)
-  const [activeTimerSeconds, setActiveTimerSeconds] = useState(0)
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setActiveTimerSeconds((s) => s + 1)
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [])
 
   // Open Interruption Modal
   const openInterruptionModal = (job) => {
@@ -894,6 +893,8 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           targetJob = allJobs.find(
             (j) =>
               String(j.id) === String(targetJobId) ||
+              String(j.Job_ID) === String(targetJobId) ||
+              String(j['Job ID']) === String(targetJobId) ||
               String(j.WO_ID) === String(targetJobId) ||
               String(j.wo_id) === String(targetJobId)
           )
@@ -923,6 +924,8 @@ export default function WorkOrders({ defaultTab = 'records' }) {
           }
           const nextUrl = window.location.pathname
           window.history.replaceState({}, '', nextUrl)
+        } else if (!jobsLoading) {
+          window.history.replaceState({}, '', window.location.pathname)
         }
       }
 
@@ -965,6 +968,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
               setTypeFilters([])
               setStatusFilters([])
               setCauseFilter('')
+              setCauseFilters([])
               setShowDeleted(false)
               setSearch(route.searchQuery || '')
               const cleanTargetUrl = route.searchQuery
@@ -1076,20 +1080,21 @@ export default function WorkOrders({ defaultTab = 'records' }) {
               if (err?.code === 'RECORD_CONFLICT') {
                 toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', createWorkOrderConflictError().message)
               } else {
-                toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err.message)
+                toast.error('บันทึกการรับงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
               }
             }
           }
           acceptFromLive()
-        } else {
+          window.history.replaceState({}, '', window.location.pathname)
+        } else if (!jobsLoading) {
           toast.warning('ไม่พบใบสั่งงาน', 'ไม่พบใบสั่งงานนี้ อาจถูกลบหรือถูกแก้ไขโดยผู้ใช้อื่น')
+          window.history.replaceState({}, '', window.location.pathname)
         }
-        window.history.replaceState({}, '', window.location.pathname)
       }
     } catch (e) {
       console.warn('Interruption deep link handling error:', e)
     }
-  }, [allJobs, canEdit, user?.role])
+  }, [allJobs, jobsLoading, canEdit, user?.role])
 
   // Unified Real-Time Availability Engine across Work Orders and Repair Requests
   const [repairRequests, setRepairRequests] = useState([])

@@ -365,7 +365,7 @@ async function startJobUnlocked({
     setStatus('IN_PROGRESS')
     setCreateModalOpen(false)
   } catch (err) {
-    toast.error('ไม่สามารถเปิดใบสั่งงานได้', err.message)
+    toast.error('ไม่สามารถเปิดใบสั่งงานได้', err?.message || String(err || ''))
   } finally {
     setSubmittingStart(false)
   }
@@ -542,7 +542,7 @@ async function completeJobUnlocked({
       },
     })
     if (!handledDeleted) {
-      toast.error('ไม่สามารถบันทึกจบงานได้', err.message)
+      toast.error('ไม่สามารถบันทึกจบงานได้', err?.message || String(err || ''))
     }
   } finally {
     setCompSubmitting(false)
@@ -728,7 +728,7 @@ async function quickStatusChangeUnlocked({
       toast,
     })
     if (!handledDeleted) {
-      toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err.message)
+      toast.error('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', err?.message || String(err || ''))
     }
   }
 }

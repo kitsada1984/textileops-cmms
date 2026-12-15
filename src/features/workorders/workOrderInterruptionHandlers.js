@@ -591,7 +591,7 @@ export async function startInterruption({
       })
       if (handledDeleted) return
     }
-    toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
+    toast.error('บันทึกงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
   } finally {
     inFlightInterruptionOps.delete(lockKey)
   }
@@ -1437,7 +1437,7 @@ export async function stopInterruption({
       await saveJob(sourceJob, { expectedUpdatedAt: savedSource?.updated_at }).catch(() => {})
       setInterruptionJob(sourceJob)
     }
-    toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err.message)
+    toast.error('บันทึกจบงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
   } finally {
     inFlightInterruptionOps.delete(lockKey)
   }
@@ -1588,7 +1588,7 @@ export async function addManualInterruption({
       onDeleted: () => setInterruptionJob(null),
     })
     if (handledDeleted) return
-    toast.error('บันทึกงานแทรกไม่สำเร็จ', err.message)
+    toast.error('บันทึกงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
   } finally {
     inFlightInterruptionOps.delete(lockKey)
   }
@@ -1692,7 +1692,7 @@ export async function deleteInterruption({
       onDeleted: () => setInterruptionJob(null),
     })
     if (handledDeleted) return
-    toast.error('ลบไม่สำเร็จ', err.message)
+    toast.error('ลบไม่สำเร็จ', err?.message || String(err || ''))
   } finally {
     inFlightInterruptionOps.delete(lockKey)
   }

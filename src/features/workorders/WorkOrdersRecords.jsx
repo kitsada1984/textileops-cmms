@@ -228,32 +228,22 @@ export function WorkOrdersRecords({
               </span>
             )}
             <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">
-              {hasActiveFilters && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleClearAllFilters()
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.stopPropagation()
-                      handleClearAllFilters()
-                    }
-                  }}
-                  className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                  title="ล้างตัวกรองทั้งหมด"
-                >
-                  <X size={11} />
-                  <span>ล้าง</span>
-                </span>
-              )}
               <div className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors p-1">
                 {isAccordionOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </div>
             </div>
           </button>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 flex items-center gap-1 transition-colors px-2 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0 ml-1"
+              title="ล้างตัวกรองทั้งหมด"
+            >
+              <X size={11} />
+              <span>ล้าง</span>
+            </button>
+          )}
         </div>
 
         {/* Collapsible Content */}
@@ -449,7 +439,7 @@ export function WorkOrdersRecords({
                     const statusMeta = getWorkOrderStatusMeta(job.Status, job)
                     const isCompleted = statusMeta.isCompleted
                     const sla = calculateSlaPerformance(job, kpiTargets)
-                    const jobIdDisplay = job.Job_ID || job['Job ID'] || `JOB-${job.id?.slice(0, 8)}`
+                    const jobIdDisplay = job.Job_ID || job['Job ID'] || (job.id != null ? `JOB-${String(job.id).slice(0, 8)}` : '—')
                     const detailsDisplay = getWorkOrderDetails(job)
                     const dailyLogs = getJobDailyLogs(job)
                     const latestDailyLog = getLatestDailyLog(job)

@@ -732,7 +732,7 @@ export async function confirmAndRemoveJob({
       )
     }
   } catch (err) {
-    toast.error('ลบใบสั่งงานไม่สำเร็จ', err.message)
+    toast.error('ลบใบสั่งงานไม่สำเร็จ', err?.message || String(err || ''))
   }
 }
 
@@ -1580,7 +1580,7 @@ export async function saveEditJob({
       setEditModalOpen(false)
       setEditJob(null)
     } else {
-      toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err.message)
+      toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err?.message || String(err || ''))
     }
     if (failedRollbacks.length > 0) {
       toast.warning(

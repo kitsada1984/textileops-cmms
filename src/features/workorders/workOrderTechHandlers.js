@@ -135,7 +135,7 @@ export async function saveTech({
     await reloadFn()
   } catch (err) {
     console.warn('Backend update failed:', err)
-    toast.error('ไม่สามารถบันทึกข้อมูลช่างไปยังเซิร์ฟเวอร์ได้', err.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')
+    toast.error('ไม่สามารถบันทึกข้อมูลช่างไปยังเซิร์ฟเวอร์ได้', err?.message || 'กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')
   } finally {
     isSavingTechInFlight = false
   }

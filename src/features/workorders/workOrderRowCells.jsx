@@ -267,6 +267,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
 
                             {/* Print A4 Report */}
                             <button
+                              type="button"
                               onClick={() => openPrintModal(job)}
                               className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-blue-600 transition-colors"
                               title="พิมพ์ใบสั่งงาน A4"
@@ -277,6 +278,7 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             {/* Edit Job */}
                             {!isDeleted && canEdit && (
                               <button
+                                type="button"
                                 onClick={() => openEditModal(job)}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-amber-600 transition-colors"
                                 title="แก้ไขใบสั่งงาน"
@@ -286,8 +288,9 @@ export function WorkOrderRowActions({ job, sla, isCompleted, canEdit, canDelete,
                             )}
 
                             {/* Delete Job */}
-                            {canDelete && (
+                            {!isDeleted && canDelete && (
                               <button
+                                type="button"
                                 onClick={() => handleDeleteJob(job)}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-red-500 transition-colors"
                                 title="ลบใบสั่งงาน"

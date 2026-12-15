@@ -68,16 +68,20 @@ export default function WorkOrdersReportModal({
   const [lineSendStatus, setLineSendStatus] = useState(null)
   const [generatingPdf, setGeneratingPdf] = useState(false)
 
+  const safeItems = Array.isArray(items) ? items : []
+  const safeFilterContext = filterContext || {}
+  const safeKpiTargets = kpiTargets || {}
+
   const {
     typeFilters = [],
     statusFilters = [],
     search = '',
     showDeleted = false,
-  } = filterContext
+  } = safeFilterContext
 
   // Summary statistics for filtered items
   const summary = useMemo(() => {
-    let total = items.length
+    let total = safeItems.length
     let inProgress = 0
     let waiting = 0
     let completed = 0
@@ -85,7 +89,7 @@ export default function WorkOrdersReportModal({
     let onTimeCount = 0
     let evaluatedSlaCount = 0
 
-    items.forEach((job) => {
+    safeItems.forEach((job) => {
       const meta = getWorkOrderStatusMeta(job.Status)
       if (meta.isCompleted) {
         completed++
@@ -98,7 +102,7 @@ export default function WorkOrdersReportModal({
       }
 
       if (meta.value !== 'CANCELLED') {
-        const sla = calculateSlaPerformance(job, kpiTargets)
+        const sla = calculateSlaPerformance(job, safeKpiTargets)
         if (sla) {
           evaluatedSlaCount++
           if (sla.isOnTime) onTimeCount++
@@ -117,7 +121,7 @@ export default function WorkOrdersReportModal({
       onTimeCount,
       slaComplianceRate,
     }
-  }, [items, kpiTargets])
+  }, [safeItems, safeKpiTargets])
 
   const handlePrint = () => {
     const prevTitle = document.title
@@ -206,7 +210,7 @@ export default function WorkOrdersReportModal({
       pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST')
       heightLeft -= pdfHeight
 
-      while (heightLeft > 0) {
+      while (heightLeft > 0.5) {
         position -= pdfHeight
         pdf.addPage('a4', orientation)
         pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST')
@@ -231,7 +235,7 @@ export default function WorkOrdersReportModal({
       pageSize: 'A4',
     })
     if (win) {
-      onClose()
+      onClose?.()
     }
     return win
   }
@@ -244,9 +248,9 @@ export default function WorkOrdersReportModal({
     }
 
     if (autoOpenDesktop && !hasAutoOpenedRef.current) {
-      hasAutoOpenedRef.current = true
       const timer = setTimeout(() => {
         if (printRef.current) {
+          hasAutoOpenedRef.current = true
           handleOpenDesktopWindow()
         }
       }, 60)
@@ -276,17 +280,21 @@ export default function WorkOrdersReportModal({
 
     const escapeCsv = (val) => {
       if (val === null || val === undefined) return '""'
-      const str = String(val).replace(/"/g, '""')
+      let raw = String(val)
+      if (/^[=+\-@\t\r]/.test(raw)) {
+        raw = `'${raw}`
+      }
+      const str = raw.replace(/"/g, '""')
       return `"${str}"`
     }
 
-    const rows = items.map((job, idx) => {
+    const rows = safeItems.map((job, idx) => {
       const typeOpt = WORK_ORDER_TYPE_OPTIONS.find((t) => t.value === job.JobType)
       const statusMeta = getWorkOrderStatusMeta(job.Status)
       const details = getWorkOrderDetails(job)
       const latestLog = getLatestDailyLog(job)
-      const sla = statusMeta.isCancelled ? null : calculateSlaPerformance(job, kpiTargets)
-      const targetDays = kpiTargets[job.JobType] || 0
+      const sla = statusMeta.isCancelled ? null : calculateSlaPerformance(job, safeKpiTargets)
+      const targetDays = safeKpiTargets[job.JobType] || 0
       const targetHours = sla?.targetHours || (targetDays ? Math.round(targetDays * 12 * 100) / 100 : 0)
       const startTimeStr = `${job.StartDate || ''} ${job.StartTime || ''}`.trim() || '—'
       const durationStr = statusMeta.isCancelled
@@ -310,12 +318,12 @@ export default function WorkOrdersReportModal({
         escapeCsv(details || '—'),
         escapeCsv(latestLogText),
         escapeCsv(statusMeta.label),
-        escapeCsv(job.Technicians || '—'),
+        escapeCsv(job.Technicians || job.Tech || '—'),
         escapeCsv(startTimeStr),
         escapeCsv(durationStr),
         escapeCsv(slaStr),
         escapeCsv(targetHours ? `${targetHours} ชม.` : '—'),
-        escapeCsv(job.CreatedBy || '—'),
+        escapeCsv(job.CreatedBy || job.created_by || '—'),
         escapeCsv(job.created_at || '—'),
       ].join(',')
     })
@@ -336,14 +344,14 @@ export default function WorkOrdersReportModal({
   // ── LINE SHARE MESSAGE BUILDER ──────────────────────────────────────
   const lineMessageText = useMemo(() => {
     const filterSummary = activeFilterLabels.join(' | ')
-    const topJobs = items.slice(0, 8).map((job, idx) => {
+    const topJobs = safeItems.slice(0, 8).map((job, idx) => {
       const statusMeta = getWorkOrderStatusMeta(job.Status)
       const details = getWorkOrderDetails(job)
       const shortDetails = details ? (details.length > 25 ? details.slice(0, 25) + '...' : details) : '—'
       return `${idx + 1}. ${job.Job_ID || job.id} | ${job.MC || '—'} | ${statusMeta.label} | ${shortDetails}`
     }).join('\n')
 
-    const moreText = items.length > 8 ? `\n...และอีก ${items.length - 8} รายการ` : ''
+    const moreText = safeItems.length > 8 ? `\n...และอีก ${safeItems.length - 8} รายการ` : ''
 
     const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://textileops-cmms.pages.dev'
 
@@ -352,7 +360,7 @@ export default function WorkOrdersReportModal({
 👤 ผู้จัดทำ: ${currentUserName || 'ผู้ใช้งาน'}
 🔍 ตัวกรอง: ${filterSummary}
 
-📊 สรุปผลงาน (${items.length} รายการ):
+📊 สรุปผลงาน (${safeItems.length} รายการ):
 • งานทั้งหมด: ${summary.total} รายการ
 • ⏳ กำลังซ่อม: ${summary.inProgress} รายการ
 • 🕒 รอดำเนินการ: ${summary.waiting} รายการ
@@ -365,7 +373,7 @@ ${topJobs || 'ไม่มีรายการงาน'}${moreText}
 
 🔗 ตรวจสอบรายละเอียดเต็มในระบบ:
 ${origin}`
-  }, [items, activeFilterLabels, printDateStr, currentUserName, summary])
+  }, [safeItems, activeFilterLabels, printDateStr, currentUserName, summary])
 
   const handleCopyLineMessage = async () => {
     try {
@@ -462,7 +470,7 @@ ${origin}`
             <h2 className="text-sm font-black text-white flex items-center gap-2">
               พรีวิวรายงานใบสั่งงานซ่อมบำรุง (A4 {orientation === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'})
               <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                {items.length} รายการ (ตามตัวกรอง)
+                {safeItems.length} รายการ (ตามตัวกรอง)
               </span>
             </h2>
             <p className="text-[11px] text-slate-400">
@@ -630,7 +638,7 @@ ${origin}`
                 <span>{currentUserName || 'ช่างผู้ใช้งานระบบ'}</span>
               </div>
               <div className="text-slate-500 text-[10px]">
-                รวมทั้งสิ้น: <strong className="text-slate-900 font-bold">{items.length}</strong> รายการ
+                รวมทั้งสิ้น: <strong className="text-slate-900 font-bold">{safeItems.length}</strong> รายการ
               </div>
             </div>
           </div>
@@ -716,10 +724,10 @@ ${origin}`
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 print:divide-slate-300">
-                {items.map((job, idx) => {
+                {safeItems.map((job, idx) => {
                   const statusMeta = getWorkOrderStatusMeta(job.Status)
-                  const sla = calculateSlaPerformance(job, kpiTargets)
-                  const jobIdDisplay = job.Job_ID || job['Job ID'] || `JOB-${job.id?.slice(0, 8)}`
+                  const sla = calculateSlaPerformance(job, safeKpiTargets)
+                  const jobIdDisplay = job.Job_ID || job['Job ID'] || (job.id != null ? `JOB-${String(job.id).slice(0, 8)}` : '—')
                   const detailsDisplay = getWorkOrderDetails(job)
                   const latestDailyLog = getLatestDailyLog(job)
 
@@ -767,7 +775,7 @@ ${origin}`
                       <td className="py-1.5 px-2 text-slate-700 leading-tight">
                         <div className="font-mono font-semibold">{job.KI || '—'}</div>
                         {job.Design && <div className="text-[10px] text-slate-500 truncate max-w-[90px]">{job.Design}</div>}
-                        {job.RollNo && <div className="text-[9px] text-slate-400 font-mono">ม้วน {job.RollNo}</div>}
+                        {(job.RollNo ?? job.roll_no) && <div className="text-[9px] text-slate-400 font-mono">ม้วน {job.RollNo ?? job.roll_no}</div>}
                       </td>
 
                       {/* Type */}
@@ -796,9 +804,9 @@ ${origin}`
                         <div className="font-medium line-clamp-2 leading-tight">
                           {detailsDisplay}
                         </div>
-                        {latestDailyLog && (
+                        {latestDailyLog?.details && (
                           <div className="mt-0.5 text-[9px] text-indigo-700 font-medium bg-indigo-50 px-1 py-0.2 rounded border border-indigo-200 inline-block max-w-full truncate">
-                            📝 {latestDailyLog.date}: {latestDailyLog.details}
+                            📝 {latestDailyLog.date ? `${latestDailyLog.date}: ` : ''}{latestDailyLog.details}
                           </div>
                         )}
                       </td>
@@ -812,8 +820,8 @@ ${origin}`
 
                       {/* Technicians */}
                       <td className="py-1.5 px-2 text-slate-700 leading-tight">
-                        <div className="truncate max-w-[120px]" title={job.Technicians}>
-                          {job.Technicians || '—'}
+                        <div className="truncate max-w-[120px]" title={job.Technicians || job.Tech || ''}>
+                          {job.Technicians || job.Tech || '—'}
                         </div>
                       </td>
 
@@ -846,13 +854,13 @@ ${origin}`
 
                       {/* Created By */}
                       <td className="py-1.5 px-2 text-slate-500 text-[10px] truncate max-w-[70px]">
-                        {job.CreatedBy || '—'}
+                        {job.CreatedBy || job.created_by || '—'}
                       </td>
                     </tr>
                   )
                 })}
 
-                {items.length === 0 && (
+                {safeItems.length === 0 && (
                   <tr>
                     <td colSpan={13} className="py-8 text-center text-slate-400 font-semibold">
                       ไม่พบข้อมูลใบสั่งงานตามเงื่อนไขที่เลือก
@@ -936,7 +944,7 @@ ${origin}`
             {/* Message Preview */}
             <div>
               <label className="text-[11px] font-bold text-slate-400 mb-1.5 block">
-                ตัวอย่างข้อความสรุปที่จะส่ง ({items.length} รายการตามตัวกรอง):
+                ตัวอย่างข้อความสรุปที่จะส่ง ({safeItems.length} รายการตามตัวกรอง):
               </label>
               <textarea
                 readOnly

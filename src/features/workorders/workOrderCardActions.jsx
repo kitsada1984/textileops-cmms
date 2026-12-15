@@ -130,7 +130,7 @@ export function WorkOrderCardActions({
           )}
 
           {/* Delete */}
-          {canDelete && (
+          {!isDeleted && canDelete && (
             <button
               type="button"
               onClick={() => onDelete(job)}

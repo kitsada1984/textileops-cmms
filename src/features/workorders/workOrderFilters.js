@@ -48,6 +48,12 @@ export function sortWorkOrderJobs(jobs, sort = {}) {
     } else if (key === 'Date' || key === 'date') {
       valA = getJobDate(a)
       valB = getJobDate(b)
+      if (valA === valB) {
+        const tsA = String(a?.StartTimestamp || a?.DateStart || (a?.StartDate ? `${a.StartDate} ${a.StartTime || ''}` : '') || a?.created_at || '')
+        const tsB = String(b?.StartTimestamp || b?.DateStart || (b?.StartDate ? `${b.StartDate} ${b.StartTime || ''}` : '') || b?.created_at || '')
+        const tsCmp = tsA.localeCompare(tsB, undefined, { numeric: true, sensitivity: 'base' })
+        if (tsCmp !== 0) return dir === 'desc' ? -tsCmp : tsCmp
+      }
     } else if (key === 'Job_ID' || key === 'jobId') {
       valA = String(a?.Job_ID || a?.['Job ID'] || a?.id || '')
       valB = String(b?.Job_ID || b?.['Job ID'] || b?.id || '')
@@ -94,6 +100,8 @@ export function filterWorkOrderJobs(allJobs, {
     if (search && search.trim()) {
       const q = search.trim().toLowerCase()
       const match =
+        String(job.id || job._id || '').toLowerCase().includes(q) ||
+        String(job.WO_ID || job.wo_id || '').toLowerCase().includes(q) ||
         String(job.Job_ID || job['Job ID'] || '').toLowerCase().includes(q) ||
         String(job.MC || '').toLowerCase().includes(q) ||
         String(job.KI || '').toLowerCase().includes(q) ||
