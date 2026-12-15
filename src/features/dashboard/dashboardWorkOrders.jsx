@@ -45,7 +45,7 @@ export function DashboardWorkOrders({ stats, t, setSelectedWO, getWorkOrderDetai
                   className="hover:bg-blue-50/50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer group"
                 >
                   <td className="py-2.5 px-3 font-mono text-xs font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap group-hover:underline">
-                    {wo.Job_ID || wo['Job ID'] || wo.WO_ID || (wo.id ? `JOB-${wo.id.slice(0, 8)}` : '—')}
+                    {wo.Job_ID || wo['Job ID'] || wo.WO_ID || (wo.id ? `JOB-${String(wo.id).slice(0, 8)}` : '—')}
                   </td>
                   <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">{wo.MC}</td>
                   <td className="py-2.5 px-3 max-w-xs truncate text-slate-600 dark:text-slate-300">{getWorkOrderDetails(wo) || wo.Design || '—'}</td>

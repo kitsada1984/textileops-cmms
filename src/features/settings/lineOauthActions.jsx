@@ -31,10 +31,18 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                 <span>📌 Callback URL (นำไปใส่ใน LINE Developers Console):</span>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const cbUrl = `${window.location.origin}/api/auth/line/callback`
-                    navigator.clipboard.writeText(cbUrl)
-                    toast.success('คัดลอก Callback URL แล้ว!')
+                    try {
+                      if (navigator?.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(cbUrl)
+                        toast.success('คัดลอก Callback URL แล้ว!')
+                      } else {
+                        toast.warning('ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาคัดลอก URL ด้วยตนเอง')
+                      }
+                    } catch {
+                      toast.warning('ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาคัดลอก URL ด้วยตนเอง')
+                    }
                   }}
                   className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1"
                 >

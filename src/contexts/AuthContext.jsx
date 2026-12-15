@@ -3,6 +3,7 @@ import { supabase } from '../supabase'
 import { d1, getAuthToken, setAuthToken } from '../api/d1Client'
 import { getActiveDbProvider } from '../api/dbClient'
 import { useRealtimeTables } from '../api/realtimeSync'
+import { isMissingRowError } from '../utils/inventory'
 
 const AuthContext = createContext(null)
 
@@ -127,12 +128,16 @@ export function AuthProvider({ children }) {
     }
 
     if (!storedId) return
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('id, username, full_name, role, status, permissions')
       .eq('id', storedId)
       .single()
     if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
+    if (isMissingRowError(error)) {
+      logout()
+      return
+    }
     if (data) {
       if (data.status === 'inactive') {
         logout()

@@ -58,7 +58,7 @@ export function DashboardRepairs({ stats, t, setSelectedRepair, baseUrl }) {
                   className="hover:bg-blue-50/50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer group"
                 >
                   <td className="py-2.5 px-3 font-mono font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap group-hover:underline">
-                    {req.request_no || (req.id ? `REQ-${req.id.slice(0, 8)}` : '—')}
+                    {req.request_no || (req.id ? `REQ-${String(req.id).slice(0, 8)}` : '—')}
                   </td>
                   <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
                     {req.machine_mc || '—'}

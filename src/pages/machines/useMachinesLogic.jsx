@@ -381,28 +381,29 @@ export default function useMachinesLogic() {
   }, [filterSort.filters?.Type, quickType])
 
   const toggleStatusFilter = useCallback((statusVal) => {
+    const current = filterSort.filters?.Status
+    const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
+    const idx = list.indexOf(statusVal)
+    const nextList = idx >= 0
+      ? list.filter((s) => s !== statusVal)
+      : [...list, statusVal]
     setFilterSort((prev) => {
-      const current = prev.filters?.Status
-      const list = Array.isArray(current) ? [...current] : (current ? [current] : [])
-      const idx = list.indexOf(statusVal)
-      let nextList
-      if (idx >= 0) {
-        nextList = list.filter((s) => s !== statusVal)
-      } else {
-        nextList = [...list, statusVal]
-      }
       const nextFilters = { ...prev.filters }
       if (nextList.length === 0) {
         delete nextFilters.Status
-        setQuickStatus('ALL')
       } else {
         nextFilters.Status = nextList
-        if (nextList.length === 1) setQuickStatus(nextList[0])
-        else setQuickStatus('ALL')
       }
       return { ...prev, filters: nextFilters }
     })
-  }, [])
+    if (nextList.length === 0) {
+      setQuickStatus('ALL')
+    } else if (nextList.length === 1) {
+      setQuickStatus(nextList[0])
+    } else {
+      setQuickStatus('ALL')
+    }
+  }, [filterSort.filters?.Status])
 
   const activeStatusFilters = useMemo(() => {
     const s = filterSort.filters?.Status

@@ -319,7 +319,7 @@ export default function Dashboard() {
         <DetailDrawer
           open={!!selectedRepair}
           onClose={() => setSelectedRepair(null)}
-          title={`งานแจ้งซ่อม: ${selectedRepair.request_no || (selectedRepair.id ? `REQ-${selectedRepair.id.slice(0, 8)}` : '—')}`}
+          title={`งานแจ้งซ่อม: ${selectedRepair.request_no || (selectedRepair.id ? `REQ-${String(selectedRepair.id).slice(0, 8)}` : '—')}`}
           subtitle={`${selectedRepair.machine_mc || ''} ${selectedRepair.cylinder_serial ? `(ซีเรียล: ${selectedRepair.cylinder_serial})` : ''}`}
           icon={Wrench}
           iconBg="rgba(245, 158, 11, 0.15)"

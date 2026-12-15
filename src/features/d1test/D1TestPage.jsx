@@ -106,12 +106,16 @@ export default function D1TestPage({ initialTab }) {
   })
 
   const [lineConfig, setLineConfig] = useState(null)
+  const lineConfigRef = useRef(null)
 
   useEffect(() => {
     let isMounted = true
     loadLineSettingsDB()
       .then((cfg) => {
-        if (isMounted && cfg) setLineConfig(cfg)
+        if (isMounted && cfg) {
+          lineConfigRef.current = cfg
+          setLineConfig(cfg)
+        }
       })
       .catch(() => {})
     return () => {
@@ -120,12 +124,12 @@ export default function D1TestPage({ initialTab }) {
   }, [])
 
   const handleUpdateLine = (updater) => {
-    setLineConfig((prev) => {
-      if (!prev) return prev
-      const next = typeof updater === 'function' ? updater(prev) : updater
-      saveLineSettingsDB(next).catch(() => {})
-      return next
-    })
+    const prev = lineConfigRef.current
+    if (!prev) return
+    const next = typeof updater === 'function' ? updater(prev) : updater
+    lineConfigRef.current = next
+    setLineConfig(next)
+    saveLineSettingsDB(next).catch(() => {})
   }
 
   const handleTabChange = (tab) => {
@@ -226,7 +230,7 @@ export default function D1TestPage({ initialTab }) {
 
       if (error) {
         addLog(`❌ ดึงข้อมูล ${table} จาก D1 ล้มเหลว: ${error.message}`, 'error')
-      } else {
+      } else if (selectedTableRef.current === table) {
         setTableData(data || [])
         addLog(`✅ ดึงข้อมูล ${table} จาก D1 สำเร็จ (${data?.length || 0} เรคคอร์ด, ${duration} ms)`, 'success')
       }
@@ -334,11 +338,15 @@ export default function D1TestPage({ initialTab }) {
       updated_at: new Date().toISOString()
     }
 
-    const { data, error } = await d1.from('appconfigs').upsert(payload, { onConflict: 'id' })
-    if (error) {
-      addLog(`❌ บันทึกทดสอบไม่สำเร็จ: ${error.message}`, 'error')
-    } else {
-      addLog(`✅ ส่ง Event สำเร็จ! ตรวจสอบที่หน้าต่างอื่น หรือ Event Box ด้านล่าง`, 'success')
+    try {
+      const { error } = await d1.from('appconfigs').upsert(payload, { onConflict: 'id' })
+      if (error) {
+        addLog(`❌ บันทึกทดสอบไม่สำเร็จ: ${error.message}`, 'error')
+      } else {
+        addLog(`✅ ส่ง Event สำเร็จ! ตรวจสอบที่หน้าต่างอื่น หรือ Event Box ด้านล่าง`, 'success')
+      }
+    } catch (err) {
+      addLog(`❌ บันทึกทดสอบไม่สำเร็จ: ${err.message}`, 'error')
     }
   }
 

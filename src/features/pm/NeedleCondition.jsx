@@ -876,11 +876,11 @@ export default function NeedleCondition() {
             </span>
             {hasActiveFilters ? (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
-                กำลังกรอง ({displayRows.length}/{records.length})
+                กำลังกรอง ({displayRows.length}/{latestRecords.length})
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 shrink-0">
-                {records.length} รายการ
+                {latestRecords.length} รายการ
               </span>
             )}
             <div className="flex items-center gap-1.5 ml-auto shrink-0 pr-0.5">

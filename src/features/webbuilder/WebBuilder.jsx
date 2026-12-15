@@ -562,8 +562,7 @@ export default function WebBuilder() {
   const moveMenu = (id, dir) => {
     if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const i   = menus.findIndex(m => m.id === id)
-    const arr = moveItem(menus, i, dir)
-    arr.forEach((m, idx) => { m.order = idx })
+    const arr = moveItem(menus, i, dir).map((m, idx) => ({ ...m, order: idx }))
     saveConfig(arr)
   }
 
@@ -649,8 +648,7 @@ export default function WebBuilder() {
   const moveCol = (colId, dir) => {
     if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const i   = selectedMenu.columns.findIndex(c => c.id === colId)
-    const arr = moveItem(selectedMenu.columns, i, dir)
-    arr.forEach((c, idx) => { c.order = idx })
+    const arr = moveItem(selectedMenu.columns, i, dir).map((c, idx) => ({ ...c, order: idx }))
     const updated = menus.map(m => m.id === selectedId ? { ...m, columns: arr } : m)
     saveConfig(updated)
   }

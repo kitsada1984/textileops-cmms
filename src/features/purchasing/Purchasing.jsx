@@ -998,7 +998,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           await updateSparePartStock(partCode, -toNumber(prevQty), nextForm, {
             Part_Code: partCode,
             Location_Store: locationStore,
-          }, operations)
+          }, operations, {
+            receiveKey: buildPOReverseKey({
+              poId: currentRecord?.id || currentRecord?._id || nextForm?.id || '',
+              applyKey: prevKey,
+              prevAppliedQty: toNumber(prevQty),
+            }),
+          })
         }
       }
 
@@ -2589,7 +2595,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                           Boolean(entry.applyKey) &&
                           entry.remainingQty > 0 &&
                           selectedReceiveLineIds.includes(entry.selectionKey)
-                        const qty = Number(it.Qty || 1)
+                        const qty = toNumber(it.Qty ?? 1)
                         const rowSelectionLabel = `เลือกรับรายการที่ ${idx + 1}`
 
                         return (

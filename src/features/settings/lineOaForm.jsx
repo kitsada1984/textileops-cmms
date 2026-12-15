@@ -14,11 +14,15 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const url = `${(line.app_base_url || window.location.origin).replace(/\/$/, '')}/api/line-webhook`
-                      navigator.clipboard.writeText(url)
-                      setWebhookCopied(true)
-                      setTimeout(() => setWebhookCopied(false), 2500)
+                      try {
+                        if (navigator?.clipboard?.writeText) {
+                          await navigator.clipboard.writeText(url)
+                        }
+                        setWebhookCopied(true)
+                        setTimeout(() => setWebhookCopied(false), 2500)
+                      } catch {}
                     }}
                     className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium flex items-center gap-1 text-[11px] transition-all"
                   >

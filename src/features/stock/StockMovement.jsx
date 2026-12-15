@@ -351,9 +351,10 @@ export default function StockMovement() {
   useEffect(() => {
     const code = String(form.Part_Code || '').trim()
     const loc = String(form.Location_Store || '').trim()
-    const part = code
+    const partById = form.Part_ID ? parts.find((p) => (p.id || p._id) === form.Part_ID) : null
+    const part = partById || (code
       ? findExistingSparePart(parts, code, loc.toLowerCase(), { strictLocation: Boolean(loc) })
-      : null
+      : null)
     if (!part) {
       const nextAfter = getSignedStockDelta(form.TXN_Type, form.Qty_Change)
       if (toNumber(form.Qty_Before) !== 0 || toNumber(form.Qty_After) !== nextAfter) {

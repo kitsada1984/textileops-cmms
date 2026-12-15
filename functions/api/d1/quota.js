@@ -324,7 +324,7 @@ export async function onRequestPost(context) {
     }
 
     await db.prepare(
-      "INSERT INTO appconfigs (id, key, value, updated_at) VALUES ('cfg_cloudflare_api_token', 'cfg_cloudflare_api_token', ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+      "INSERT INTO appconfigs (id, key, value, updated_at) VALUES ('cfg_cloudflare_api_token', 'cfg_cloudflare_api_token', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
     ).bind(token).run()
 
     return jr({ ok: true, message: 'บันทึก Cloudflare API Token เรียบร้อยแล้ว' })

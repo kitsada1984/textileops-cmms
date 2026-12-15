@@ -43,7 +43,7 @@ export function verifyBearerPayload(token = '') {
     if (a.length !== c.length || !timingSafeEqual(a, c)) return null
 
     const payload = decodeB64UrlJson(payloadSegment)
-    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null
+    if (!payload.exp || Number(payload.exp) < Math.floor(Date.now() / 1000)) return null
     if (!payload.uid && !payload.role && !payload.username && !payload.sub) return null
     return payload
   } catch {

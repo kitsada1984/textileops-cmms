@@ -1,7 +1,7 @@
 // functions/api/auth/line/login.js
 // Cloudflare Pages Function: Initiate LINE Login (QR Bot Session + OAuth 2.1 + Magic Link Exchange)
 
-import { CORS_HEADERS, jsonResponse, createAuthToken, getLiveTokenVersion } from '../../_auth.js'
+import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
 
 function getDb(env) {
@@ -39,8 +39,8 @@ function generateShortCode(len = 6) {
   return out
 }
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
 const SESSION_TTL_MS = 10 * 60 * 1000
@@ -80,18 +80,18 @@ async function resolveSessionUser(db, sessionUser) {
   return activeUser || sessionUser
 }
 
-async function handleCheckSession(db, checkSession) {
+async function handleCheckSession(db, checkSession, request) {
   const sessionKey = `line_login_session_${checkSession}`
   const sessionData = await getConfigValue(db, sessionKey)
   if (!sessionData) {
-    return jsonResponse({ ok: false, status: 'expired' }, 404)
+    return jsonResponse({ ok: false, status: 'expired' }, 404, request)
   }
   if (Date.now() - (sessionData.created_at || 0) > SESSION_TTL_MS) {
     await deleteConfigValue(db, sessionKey)
-    return jsonResponse({ ok: false, status: 'expired' }, 410)
+    return jsonResponse({ ok: false, status: 'expired' }, 410, request)
   }
   if (sessionData.status !== 'authenticated' || !sessionData.token || !sessionData.user) {
-    return jsonResponse({ ok: true, status: 'pending' })
+    return jsonResponse({ ok: true, status: 'pending' }, 200, request)
   }
 
   let finalUser = sessionData.user
@@ -107,7 +107,8 @@ async function handleCheckSession(db, checkSession) {
   if (finalUser?.status === 'inactive') {
     return jsonResponse(
       { ok: false, status: 'inactive', error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' },
-      403
+      403,
+      request,
     )
   }
 
@@ -117,7 +118,7 @@ async function handleCheckSession(db, checkSession) {
     token: sessionData.token,
     user: finalUser,
     returnTo: sessionData.returnTo || '/',
-  })
+  }, 200, request)
 }
 
 export async function onRequestGet(context) {
@@ -128,7 +129,7 @@ export async function onRequestGet(context) {
   // 1. Poll session status for QR Code auto-login on PC / Browser
   const checkSession = urlObj.searchParams.get('check_session')?.trim()?.toUpperCase()
   if (checkSession) {
-    return handleCheckSession(db, checkSession)
+    return handleCheckSession(db, checkSession, request)
   }
 
   // 2. Magic Link exchange (when user taps "เข้าสู่ระบบทันที" button inside LINE chat on mobile)
@@ -261,7 +262,7 @@ export async function onRequestGet(context) {
         bot_basic_id: botBasicId,
         url: botDeepLink,
         channel_id: channelId || '2010027205',
-      })
+      }, 200, request)
     }
 
     return Response.redirect(botDeepLink, 302)
@@ -295,7 +296,7 @@ export async function onRequestGet(context) {
       state,
       redirect_uri: redirectUri,
       channel_id: channelId,
-    })
+    }, 200, request)
   }
 
   return Response.redirect(lineAuthUrl.toString(), 302)

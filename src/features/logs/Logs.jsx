@@ -150,7 +150,11 @@ export default function Logs() {
 
     displayRows.forEach((r) => {
       const dt = (r.created_date || r.created_at) ? formatSafeDate(r.created_date || r.created_at, 'yyyy-MM-dd HH:mm:ss', '') : ''
-      const escape = (str) => `"${String(str || '').replace(/"/g, '""')}"`
+      const escape = (str) => {
+        const raw = String(str ?? '')
+        const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+        return `"${safe.replace(/"/g, '""')}"`
+      }
 
       csvRows.push([
         escape(dt),

@@ -8,7 +8,7 @@ import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './rat
 import { dispatchServerRepairNotification } from '../line-dispatch.js'
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-const BLOCKED_TABLES = new Set(['_d1_change_log'])
+const BLOCKED_TABLES = new Set(['_d1_change_log', 'rate_limits'])
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })

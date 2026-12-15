@@ -101,14 +101,16 @@ export default function SettingsPage() {
   const reloadSettings = async () => {
     try {
       if (!dirtySectionsRef.current.tg && !adminModalOpen) {
-        const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
-        if (data?.value) {
-          const cfg = JSON.parse(data.value)
-          if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-          if (!cfg.supervisors) cfg.supervisors = []
-          if (!cfg.technicians) cfg.technicians = []
-          setTg(cfg)
-        }
+        try {
+          const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+          if (data?.value) {
+            const cfg = JSON.parse(data.value)
+            if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+            if (!cfg.supervisors) cfg.supervisors = []
+            if (!cfg.technicians) cfg.technicians = []
+            setTg(cfg)
+          }
+        } catch {}
       }
       if (!dirtySectionsRef.current.line) {
         const lineCfg = await loadLineSettingsDB()
@@ -143,41 +145,47 @@ export default function SettingsPage() {
 
   useEffect(() => {
     ;(async () => {
-      const { data, error: tgReadErr } = await db
-        .from('appconfigs')
-        .select('value')
-        .eq('key', 'telegram_settings')
-        .maybeSingle()
-      if (data?.value) {
-        // DB has data — load it
-        const cfg = JSON.parse(data.value)
-        if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-        if (!cfg.supervisors) cfg.supervisors = []
-        if (!cfg.technicians) cfg.technicians = []
-        setTg(cfg)
-      } else if (!tgReadErr) {
-        // DB genuinely empty (not read error) — populate state and only seed DB if privileged
-        const local = loadTelegramSettings()
-        if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-        if (!local.supervisors) local.supervisors = []
-        if (!local.technicians) local.technicians = []
-        setTg(local)
-        if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
-      }
+      try {
+        const { data, error: tgReadErr } = await db
+          .from('appconfigs')
+          .select('value')
+          .eq('key', 'telegram_settings')
+          .maybeSingle()
+        if (data?.value) {
+          // DB has data — load it
+          const cfg = JSON.parse(data.value)
+          if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+          if (!cfg.supervisors) cfg.supervisors = []
+          if (!cfg.technicians) cfg.technicians = []
+          setTg(cfg)
+        } else if (!tgReadErr) {
+          // DB genuinely empty (not read error) — populate state and only seed DB if privileged
+          const local = loadTelegramSettings()
+          if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+          if (!local.supervisors) local.supervisors = []
+          if (!local.technicians) local.technicians = []
+          setTg(local)
+          if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
+        }
+      } catch {}
 
       // Load LINE settings from DB
-      const lineCfg = await loadLineSettingsDB()
-      if (lineCfg) setLine(lineCfg)
-      const geminiCfg = await getGeminiConfig()
-      if (geminiCfg) {
-        setGeminiKey(geminiCfg.apiKey || '')
-        const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-        setGeminiModel(
-          loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-            ? DEFAULT_GEMINI_MODEL
-            : loadedModel
-        )
-      }
+      try {
+        const lineCfg = await loadLineSettingsDB()
+        if (lineCfg) setLine(lineCfg)
+      } catch {}
+      try {
+        const geminiCfg = await getGeminiConfig()
+        if (geminiCfg) {
+          setGeminiKey(geminiCfg.apiKey || '')
+          const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+          setGeminiModel(
+            loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+              ? DEFAULT_GEMINI_MODEL
+              : loadedModel
+          )
+        }
+      } catch {}
     })()
   }, [])
 
@@ -655,7 +663,7 @@ export default function SettingsPage() {
               background:'rgba(99,102,241,0.12)', color:'#818cf8',
               border:'1px solid rgba(99,102,241,0.2)',
             }}>{user?.role}</span>],
-            ['User ID', <code key="uid" style={{background:'var(--bg-thead)',padding:'2px 8px',borderRadius:6,fontSize:10,fontFamily:'monospace',color:'var(--text-400)'}}>{user?.id?.slice(0,18)}…</code>],
+            ['User ID', <code key="uid" style={{background:'var(--bg-thead)',padding:'2px 8px',borderRadius:6,fontSize:10,fontFamily:'monospace',color:'var(--text-400)'}}>{user?.id ? `${String(user.id).slice(0,18)}…` : '—'}</code>],
             ['เวอร์ชันระบบ', <span key="ver" style={{fontWeight:700,color:'var(--text-900)'}}>{APP_VERSION}</span>],
             ['วันที่เผยแพร่', <span key="bdate" style={{color:'var(--text-500)',fontSize:12}}>{APP_BUILD_DATE}</span>],
           ].map(([k, v], i, arr) => (
