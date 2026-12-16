@@ -3239,6 +3239,7 @@ export const SpareNeedleRequestAPI = {
                 })
                 .eq('id', norm.id)
               if (rawRow?.updated_at) q = q.eq('updated_at', rawRow.updated_at)
+              if (typeof q?.select === 'function') q = q.select()
               return q
             }))
             const failed = results.filter((res) => res?.error)
@@ -3247,11 +3248,14 @@ export const SpareNeedleRequestAPI = {
             }
             const syncedById = new Map()
             expired.forEach(({ norm }, idx) => {
-              if (!results[idx]?.error) {
+              const result = results[idx]
+              const touchedRow = Array.isArray(result?.data) ? result.data[0] : result?.data
+              const rowTouched = Array.isArray(result?.data) ? result.data.length > 0 : Boolean(result?.data)
+              if (!result?.error && rowTouched) {
                 syncedById.set(String(norm.id), {
                   status: 'COMPLETED',
                   acknowledged_at: norm.acknowledged_at,
-                  updated_at: new Date().toISOString(),
+                  updated_at: touchedRow?.updated_at || new Date().toISOString(),
                 })
               }
             })

@@ -12,10 +12,11 @@ const seedParts = [
   { id: 'p3', Part_Code: 'SP-003', Part_Name_EN: 'Belt X-01', Part_Name: 'สายพาน X-01', Stock_Qty: 3, Min_Qty: 1, Unit_Price: 5500, ImageUrl: 'https://drive.google.com/file/d/abc', Remark: 'ของแท้ เบิกศูนย์\nImageUrl: https://drive.google.com/file/d/abc' },
 ]
 
-const { saveMock, toastWarningMock, toastErrorMock } = vi.hoisted(() => ({
+const { saveMock, toastWarningMock, toastErrorMock, perms } = vi.hoisted(() => ({
   saveMock: vi.fn(),
   toastWarningMock: vi.fn(),
   toastErrorMock: vi.fn(),
+  perms: { canAdd: true, canEdit: true, canDelete: true },
 }))
 
 vi.mock('../../api/entities', async (importOriginal) => {
@@ -56,7 +57,7 @@ vi.mock('../../components/ui/Toast', () => ({
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
-  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+  default: () => ({ ...perms }),
 }))
 
 vi.mock('../../hooks/useEntity', () => ({
@@ -85,6 +86,9 @@ describe('SpareParts characterization', () => {
     toastErrorMock.mockReset()
     SparePartAPI.get.mockResolvedValue(seedParts[0])
     window.print = vi.fn()
+    perms.canAdd = true
+    perms.canEdit = true
+    perms.canDelete = true
   })
 
   it('shows stats summary computed from seeded parts', async () => {
@@ -507,5 +511,19 @@ describe('SpareParts characterization', () => {
     expect(remarkInput.value).not.toContain('ImageUrl:')
     expect(remarkInput.value).not.toContain('ImageEmbedding:')
     expect(remarkInput.value).not.toContain('ImageFingerprint:')
+  })
+
+  it('B-1: spareparts add-only user without edit cannot add a category', async () => {
+    perms.canAdd = true
+    perms.canEdit = false
+    perms.canDelete = false
+    render(<SpareParts />)
+    await screen.findAllByText('รายการอะไหล่ทั้งหมด')
+
+    fireEvent.click(screen.getByText('จัดการหมวดหมู่'))
+    await screen.findByText(/จัดการหมวดหมู่อะไหล่/)
+
+    expect(screen.queryByText('เพิ่มหมวดหมู่ใหม่')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^เพิ่ม$/ })).not.toBeInTheDocument()
   })
 })

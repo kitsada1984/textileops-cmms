@@ -172,9 +172,11 @@ export async function onRequestGet(context) {
         if (deletedRow?.value) {
           try { magicData = JSON.parse(deletedRow.value) } catch { magicData = deletedRow.value }
         }
-      } catch {
-        magicData = await getConfigValue(db, magicKey)
-        try { await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(magicKey).run() } catch {}
+      } catch (magicConsumeErr) {
+        console.warn('Magic link consume failed:', magicConsumeErr?.message)
+        const errUrl = new URL('/', urlObj.origin)
+        errUrl.searchParams.set('line_error', 'ไม่สามารถยืนยันรหัสเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้ง')
+        return Response.redirect(errUrl.toString(), 302)
       }
     }
     const rawCreatedAt = magicData?.created_at

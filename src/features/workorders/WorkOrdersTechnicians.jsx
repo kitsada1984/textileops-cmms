@@ -15,7 +15,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                 รายชื่อช่าง เลือกระดับทักษะ และความถนัดเฉพาะทาง
               </p>
             </div>
-            {canAdd && (
+            {canAdd && canEdit && (
               <button onClick={() => openAddTech()} className="btn-primary">
                 <UserPlus size={15} />
                 <span>เพิ่มช่างใหม่</span>
@@ -24,7 +24,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
           </div>
 
           {/* Quick-Add Panel for Users logged in with LINE who aren't in Technicians yet */}
-          {unregisteredLineUsers.length > 0 && canAdd && (
+          {unregisteredLineUsers.length > 0 && canAdd && canEdit && (
             <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent border border-emerald-500/30 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -89,7 +89,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                   คุณสามารถเพิ่มรายชื่อช่าง (เช่น ช.ต๋อง, ช.หนุ่ม) พร้อมระบุ LINE ID และ Telegram ID เพื่อรับการแจ้งเตือนงานซ่อมโดยตรง
                 </p>
               </div>
-              {canAdd && (
+              {canAdd && canEdit && (
                 <div>
                   <button
                     onClick={() => openAddTech()}
@@ -218,7 +218,7 @@ export function WorkOrdersTechnicians({ technicians, unregisteredLineUsers, canA
                             <span>แก้ไขข้อมูล</span>
                           </button>
                         )}
-                        {canDelete && (
+                        {canDelete && canEdit && (
                           <button
                             onClick={() => handleDeleteTech(tech)}
                             className="btn-outline px-2.5 py-1.5 text-xs flex items-center gap-1 font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 border-rose-200 dark:border-rose-900/40"

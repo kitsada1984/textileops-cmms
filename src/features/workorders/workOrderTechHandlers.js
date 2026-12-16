@@ -103,7 +103,7 @@ export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
   setTechModalOpen, reloadFn, toast, canAdd = true, canEdit = true,
 }) {
-  if (editingTechId ? !canEdit : !canAdd) {
+  if (editingTechId ? !canEdit : (!canAdd || !canEdit)) {
     toast?.warning?.('ไม่มีสิทธิ์', editingTechId ? 'บัญชีนี้ไม่สามารถแก้ไขข้อมูลช่างได้' : 'บัญชีนี้ไม่สามารถเพิ่มช่างได้')
     return
   }
@@ -168,9 +168,9 @@ let isDeletingTechInFlight = false
 
 // Was `const handleDeleteTech = async (tech) => {...}`.
 export async function deleteTech({
-  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true, user = null,
+  tech, confirmFn, deleteTechFn, technicians, setTechnicians, reloadFn, toast, canDelete = true, canEdit = true, user = null,
 }) {
-  if (!canDelete) {
+  if (!canDelete || !canEdit) {
     toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถลบข้อมูลช่างได้')
     return
   }

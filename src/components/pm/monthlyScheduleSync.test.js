@@ -869,4 +869,20 @@ describe('mergeExplicitScheduleSave (explicit Save Plan must not be last-writer-
       null,
     ])
   })
+
+  it('A-8: checks readFailed before invoking the mutation callback', async () => {
+    const listSpy = vi.spyOn(AppConfigAPI, 'list').mockRejectedValue(new Error('D1 down'))
+    const applySpy = vi.fn((items) => items)
+    localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify([]))
+    try {
+      await expect(saveScheduleItems({
+        configKey: 'pm_monthly_schedule_2026-11',
+        mutate: applySpy,
+        attempts: 1,
+      })).rejects.toThrow(/อ่านข้อมูลแผน|โหลด|read/i)
+      expect(applySpy).not.toHaveBeenCalled()
+    } finally {
+      listSpy.mockRestore()
+    }
+  })
 })

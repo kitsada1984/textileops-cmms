@@ -775,6 +775,16 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   return null
 }
 
+const LINE_NOTIFY_CLAIM_TTL_DAYS = 30
+
+async function cleanupOldLineNotificationClaims(db) {
+  try {
+    await db
+      .prepare(`DELETE FROM appconfigs WHERE key LIKE 'line_notify:%' AND updated_at < datetime('now', '-${LINE_NOTIFY_CLAIM_TTL_DAYS} days')`)
+      .run()
+  } catch {}
+}
+
 async function claimLineNotificationOnce(db, claimKey) {
   if (!db?.prepare) return { claimed: true, release: async () => {} }
   try {
@@ -786,6 +796,7 @@ async function claimLineNotificationOnce(db, claimKey) {
     if (typeof changes === 'number' && changes <= 0) {
       return { claimed: false, release: async () => {} }
     }
+    await cleanupOldLineNotificationClaims(db)
     return {
       claimed: true,
       release: async () => {
@@ -823,8 +834,14 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
   }
 
   const recordKey = String(record.id || record.request_no || '').trim()
+  const lifecycleTag = String(
+    record.updated_at || record.approved_at || record.completed_at || record.status || ''
+  ).trim()
+  const claimKey = recordKey
+    ? `line_notify:${eventType}:${recordKey}${lifecycleTag ? `:${lifecycleTag}` : ''}`
+    : ''
   const claim = recordKey
-    ? await claimLineNotificationOnce(db, `line_notify:${eventType}:${recordKey}`)
+    ? await claimLineNotificationOnce(db, claimKey)
     : { claimed: true, release: async () => {} }
   if (!claim.claimed) {
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
@@ -1613,7 +1630,11 @@ export async function dispatchServerSpareNeedleNotification(db, env = {}, eventT
     return { ok: false, status: 409, error: 'สถานะคำขอเบิกเข็มไม่ตรงกับเหตุการณ์แจ้งเตือน' }
   }
 
-  const claim = await claimLineNotificationOnce(db, `line_notify:${eventType}:${snr.id}`)
+  const spareLifecycleTag = String(
+    snr.updated_at || snr.acknowledged_at || snr.status || ''
+  ).trim()
+  const spareClaimKey = `line_notify:${eventType}:${snr.id}${spareLifecycleTag ? `:${spareLifecycleTag}` : ''}`
+  const claim = await claimLineNotificationOnce(db, spareClaimKey)
   if (!claim.claimed) {
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
@@ -1822,8 +1843,20 @@ export async function dispatchServerPMNotification(db, env, pmRecord = {}) {
     return { ok: false, skipped: true, reason: 'No supervisor LINE ID configured' }
   }
 
+  const pmRecordKey = String(pmRecord.id || pmRecord.doc_no || '').trim()
+  const pmLifecycleTag = String(
+    pmRecord.updated_at || pmRecord.completed_at || pmRecord.status || ''
+  ).trim()
+  const pmClaim = pmRecordKey
+    ? await claimLineNotificationOnce(db, `line_notify:pm:${pmRecordKey}${pmLifecycleTag ? `:${pmLifecycleTag}` : ''}`)
+    : { claimed: true, release: async () => {} }
+  if (!pmClaim.claimed) {
+    return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+  }
+
   const flexMessages = buildServerPMFlexMessage(pmRecord, appBaseUrl)
   const pushRes = await sendLinePush(token, supervisorId, flexMessages)
+  if (!pushRes.ok) await pmClaim.release()
 
   return {
     ok: pushRes.ok,

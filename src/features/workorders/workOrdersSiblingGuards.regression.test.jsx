@@ -61,6 +61,7 @@ describe('WorkOrders & RepairFlow OLD_SIBLING guards (#24, #31, #32)', () => {
 
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledTimes(1)
+      expect(saveSpy.mock.calls[0][1]).toEqual({ replaceAll: true, expectedUpdatedAt: null })
     })
 
     // Header X button should be disabled while saving

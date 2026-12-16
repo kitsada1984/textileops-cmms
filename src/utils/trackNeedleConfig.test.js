@@ -215,5 +215,36 @@ describe('trackNeedleConfig pure functions', () => {
       expect(loadedFallback).toHaveLength(1)
       expect(loadedFallback[0].tracks.cyl_t1).toBe('CUSTOM-TEST-01')
     })
+
+    it('B-2: cloud-empty load (updatedAt null) rejects a save when another admin created the row meanwhile', async () => {
+      const createdRule = {
+        id: 'rule-created',
+        gauge: '28G',
+        type: 'S',
+        manufacturer: 'Mayer',
+        tracks: { cyl_t1: 'FIRST-ADMIN-CODE' },
+      }
+      // Modal opened while cloud has no row -> loadedVersion = null
+      vi.spyOn(AppConfigAPI, 'list').mockResolvedValueOnce([])
+      const loaded = await loadTrackNeedleConfigDB({ withMeta: true })
+      expect(loaded.updatedAt).toBeNull()
+      expect(loaded.failed).toBe(false)
+
+      // Another admin creates the row before this modal saves
+      vi.spyOn(AppConfigAPI, 'list').mockResolvedValueOnce([
+        {
+          id: 'CFG_TRACK_NEEDLE_CONFIG',
+          key: TRACK_NEEDLE_CONFIG_KEY,
+          value: JSON.stringify({ rules: [createdRule], replaceAll: true }),
+          updated_at: '2026-12-16T10:00:00.000Z',
+        },
+      ])
+      const updateSpy = vi.spyOn(AppConfigAPI, 'update').mockResolvedValue({})
+      await expect(saveTrackNeedleConfigDB([createdRule], {
+        replaceAll: true,
+        expectedUpdatedAt: loaded.updatedAt,
+      })).rejects.toMatchObject({ code: 'TRACK_NEEDLE_CONFIG_CONFLICT' })
+      expect(updateSpy).not.toHaveBeenCalled()
+    })
   })
 })

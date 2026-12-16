@@ -887,14 +887,17 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // to the rollback journal. If the PO save later fails, rollback restores the
     // stock but leaves the marker so a retry can apply it again deterministically.
     const pendingTxn = await StockTxnAPI.create(buildTxnPayload())
+    const pendingTxnId = pendingTxn?.id || pendingTxn?._id
+    if (pendingTxnId && Array.isArray(options?.pendingTxnIds)) {
+      options.pendingTxnIds.push(pendingTxnId)
+    }
     let savedPart
     try {
       savedPart = await writePartStock()
     } catch (writeErr) {
       if (writeErr?.code === 'STOCK_CAS_CONFLICT' || writeErr?.status === 409) {
-        const pendingId = pendingTxn?.id || pendingTxn?._id
-        if (pendingId && typeof StockTxnAPI.delete === 'function') {
-          await StockTxnAPI.delete(pendingId).catch(() => {})
+        if (pendingTxnId && typeof StockTxnAPI.delete === 'function') {
+          await StockTxnAPI.delete(pendingTxnId).catch(() => {})
         }
       }
       throw writeErr
@@ -1001,6 +1004,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
             receiveKey: delta > 0 ? buildReceiveKeyFor(target.applyKey, prevEntry.qty, target.targetQty) : '',
             allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
             targetQty: target.targetQty,
+            pendingTxnIds: options?.pendingTxnIds,
           })
         }
         nextAppliedItems[target.applyKey] = target.targetQty
@@ -1031,6 +1035,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
             receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
             allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
             targetQty: group.totalQty,
+            pendingTxnIds: options?.pendingTxnIds,
           })
         }
         nextAppliedItems[applyKey] = group.totalQty
@@ -1046,6 +1051,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
             receiveKey: delta > 0 ? buildReceiveKeyFor(applyKey, prevEntry.qty, group.totalQty) : '',
             allowPendingFallback: delta > 0 && toNumber(prevEntry.qty) === 0,
             targetQty: group.totalQty,
+            pendingTxnIds: options?.pendingTxnIds,
           })
         }
         nextAppliedItems[applyKey] = group.totalQty
@@ -1249,6 +1255,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     setSaving(true)
     const rollbackOps = []
+    const pendingTxnIds = []
     let claimHeld = false
     // When a stale claim forces the metadata-only path, the row read for that
     // decision is the one the save must use: re-reading would allow the status
@@ -1315,7 +1322,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         workingForm = { ...workingForm, id: draftId }
       }
 
-      const syncedForm = await syncInventoryOnStatusChange(workingForm, currentRecord, null, rollbackOps)
+      const syncedForm = await syncInventoryOnStatusChange(workingForm, currentRecord, null, rollbackOps, { pendingTxnIds })
       const payload = buildPurchasePayload({
         ...syncedForm,
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
@@ -1345,24 +1352,45 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       setModal(false)
       await load()
     } catch (e) {
+      let rollbackOk = true
       if (rollbackOps.length > 0) {
-        await rollbackInventoryOperations({
+        const rollbackRes = await rollbackInventoryOperations({
           sparePartApi: SparePartAPI,
           stockTxnApi: StockTxnAPI,
           operations: rollbackOps,
         })
+        rollbackOk = rollbackRes?.ok !== false
         await loadParts().catch(() => {})
       }
       if (draftPoId) {
-        // New PO created directly as RECEIVED: the ORDERED draft must not
-        // survive a failed receive as an orphan row.
-        try {
-          await remove(draftPoId)
-        } catch {
-          try { await PurchaseOrderAPI.delete(draftPoId) } catch {}
+        let pendingTxnCleanupOk = true
+        if (rollbackOk) {
+          for (const txnId of pendingTxnIds) {
+            if (!txnId || typeof StockTxnAPI?.delete !== 'function') {
+              pendingTxnCleanupOk = false
+              continue
+            }
+            try {
+              await StockTxnAPI.delete(txnId)
+            } catch (cleanupErr) {
+              pendingTxnCleanupOk = false
+              console.warn('[Purchasing] Failed to clean pending receive txn for deleted draft:', cleanupErr)
+            }
+          }
+        }
+        if (rollbackOk && pendingTxnCleanupOk) {
+          // New PO created directly as RECEIVED: the ORDERED draft must not
+          // survive a failed receive as an orphan row once its pending marker
+          // has been cleaned up too.
+          try {
+            await remove(draftPoId)
+          } catch {
+            try { await PurchaseOrderAPI.delete(draftPoId) } catch {}
+          }
         }
       }
-      toast.error('เกิดข้อผิดพลาด', e.message)
+      const suffix = rollbackOk ? '' : ' — คืนสต็อกไม่สำเร็จ กรุณาตรวจสอบข้อมูล'
+      toast.error('เกิดข้อผิดพลาด', `${e.message || e}${suffix}`)
     } finally {
       if (claimHeld) await releasePOClaim(editId)
       setSaving(false)

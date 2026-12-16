@@ -1856,4 +1856,19 @@ describe('UI auto-sync refetches work orders on the conflict retry', () => {
       completionRate: 0,
     })
   })
+
+  it('B-1: add/delete actions are hidden without edit permission', async () => {
+    const { container } = render(
+      <PMMonthlyScheduleView
+        machinesList={[{ mc: 'DB-3014M', ki: '81798', location: 'GMK1', type: 'Double' }]}
+        canAdd={true}
+        canEdit={false}
+        canDelete={true}
+      />
+    )
+    await waitFor(() => expect(screen.getByText(/จัดทำแผน PM รายเดือน/)).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /เพิ่มเครื่องในแผน/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /สร้างแผนอัตโนมัติ/ })).not.toBeInTheDocument()
+    expect(container).toBeTruthy()
+  }, 15000)
 })

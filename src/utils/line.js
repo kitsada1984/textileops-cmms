@@ -27,6 +27,12 @@ const rememberLineBaseline = (cfg) => {
   try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg)) } catch {}
 }
 
+const rememberLineBaselineIfAbsent = (cfg) => {
+  try {
+    if (!sessionStorage.getItem(BASELINE_KEY)) sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg))
+  } catch {}
+}
+
 const readLineBaseline = () => {
   try {
     const raw = sessionStorage.getItem(BASELINE_KEY)
@@ -87,7 +93,7 @@ export const loadLineSettings = () => {
       }
     }
   } catch {}
-  rememberLineBaseline(result)
+  rememberLineBaselineIfAbsent(result)
   return result
 }
 
@@ -98,7 +104,8 @@ export const saveLineSettings = (cfg) => {
   rememberLineBaseline(cfg)
 }
 
-export const loadLineSettingsDB = async () => {
+export const loadLineSettingsDB = async (options = {}) => {
+  const throwOnCloudError = Boolean(options?.throwOnCloudError)
   try {
     const { data, error } = await db
       .from('appconfigs')
@@ -106,7 +113,11 @@ export const loadLineSettingsDB = async () => {
       .eq('key', DB_KEY)
       .maybeSingle()
 
-    if (!error && data?.value) {
+    if (error) {
+      if (throwOnCloudError) {
+        throw error instanceof Error ? error : new Error(error.message || 'โหลดการตั้งค่า LINE ไม่สำเร็จ')
+      }
+    } else if (data?.value) {
       const parsed = JSON.parse(data.value)
       const merged = {
         ...DEFAULT_LINE_SETTINGS,
@@ -120,6 +131,7 @@ export const loadLineSettingsDB = async () => {
       return merged
     }
   } catch (e) {
+    if (throwOnCloudError) throw e
     console.warn('LINE settings DB load warning:', e)
   }
   return loadLineSettings()
@@ -738,6 +750,7 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       sentOa = true
     }
 
+    const notifyToken = cfg.needle_keeper_notify_token || cfg.notify_token
     if (sentOa) {
       if (oaResults.some((r) => Boolean(r?.ok))) {
         return { ok: true, results: oaResults }
@@ -745,9 +758,15 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       if (oaResults.every((r) => r?.status === 401)) {
         return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
       }
+      if (notifyToken) {
+        return await sendLineNotification({
+          type: 'notify',
+          notifyToken,
+          textMessage,
+        })
+      }
       return { ok: false, results: oaResults }
     }
-    const notifyToken = cfg.needle_keeper_notify_token || cfg.notify_token
     if (notifyToken) {
       return await sendLineNotification({
         type: 'notify',

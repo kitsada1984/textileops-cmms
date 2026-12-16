@@ -54,4 +54,18 @@ describe('RepairIssueSettings load guards (A-21)', () => {
     })
     expect(await screen.findByText('เข็มหัก')).toBeInTheDocument()
   })
+
+  it('B-11: real loader rejects on cloud read failure instead of returning defaults', async () => {
+    vi.restoreAllMocks()
+    const repo = await import('../../modules/systemConfig/systemConfigRepository')
+    const spy = vi.spyOn(repo, 'getSystemConfig').mockRejectedValueOnce(
+      Object.assign(new Error('cloud down'), { code: 'SYSTEM_CONFIG_CLOUD_ERROR' })
+    )
+    const realLoader = (await vi.importActual('../repairflow/repairIssueOptions.js')).loadRepairIssueOptions
+    await expect(realLoader()).rejects.toThrow(/cloud/i)
+    expect(spy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ throwOnCloudError: true })
+    )
+  })
 })

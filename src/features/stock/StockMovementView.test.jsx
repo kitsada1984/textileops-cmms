@@ -870,4 +870,44 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.update).not.toHaveBeenCalled()
     expect(mockState.remove).not.toHaveBeenCalled()
   })
+
+  it('A-1: forwards the chosen historical date as txn.created_at on stock-cas path', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2, Unit: 'ชิ้น' },
+    ]
+    mockState.txns = []
+    SparePartAPI.updateStockCas.mockResolvedValueOnce({
+      data: { ...mockState.parts[0], Stock_Qty: 8 },
+      previousPart: { ...mockState.parts[0] },
+      expectedStock: 10,
+      nextStock: 8,
+      txnApplied: true,
+    })
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('บันทึกเคลื่อนไหว'))
+
+    fireEvent.change(document.getElementById('Part_Code'), { target: { value: 'SP-001' } })
+    fireEvent.change(document.getElementById('MC'), { target: { value: 'MC-01' } })
+    fireEvent.change(document.querySelector('input[type="date"]'), { target: { value: '2026-01-02' } })
+    fireEvent.change(screen.getByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '2' } })
+
+    fireEvent.click(screen.getByText('save').closest('button'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sp-1',
+          expectedStock: 10,
+          nextStock: 8,
+          txn: expect.objectContaining({ TXN_Type: 'ISSUE' }),
+        })
+      )
+    })
+    const txn = SparePartAPI.updateStockCas.mock.calls.at(-1)[0].txn
+    const parsedDate = new Date(txn.created_at)
+    expect(parsedDate.getFullYear()).toBe(2026)
+    expect(parsedDate.getMonth()).toBe(0)
+    expect(parsedDate.getDate()).toBe(2)
+  })
 })

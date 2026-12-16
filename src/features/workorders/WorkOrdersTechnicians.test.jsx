@@ -89,4 +89,11 @@ describe('WorkOrdersTechnicians characterization', () => {
     expect(screen.queryByText('🟢 ว่าง (พร้อมรับงาน)')).not.toBeInTheDocument()
     expect(screen.getAllByText('ปิดใช้งาน')).toHaveLength(2)
   })
+
+  it('B-1: add/edit/delete controls are hidden without edit even if add/delete granted', () => {
+    renderTab({ canAdd: true, canEdit: false, canDelete: true })
+    expect(screen.queryByText('เพิ่มช่างใหม่')).not.toBeInTheDocument()
+    expect(screen.queryByText('แก้ไขข้อมูล')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('ลบรายชื่อช่าง')).not.toBeInTheDocument()
+  })
 })

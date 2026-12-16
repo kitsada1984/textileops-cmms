@@ -83,6 +83,20 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('admin', 'appconfigs', 'upsert', ['line_settings'])).toBe(true)
   })
 
+  it('A-3: needlestock/workorders editors can update line_settings/telegram_settings but not other secret keys', () => {
+    expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'line_settings' }, [], { needlestock: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'telegram_settings' }, [], { workorders: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'upsert', { key: 'line_settings' }, [], { workorders: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'line_settings' }, [], { needlestock: ['view', 'edit'] })).toBe(true)
+    // add-only / delete-only grants cannot write settings rows
+    expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'line_settings' }, [], { needlestock: ['view', 'add'] })).toBe(false)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'line_settings' }, [], { workorders: ['view', 'add'] })).toBe(false)
+    expect(canWriteTable('technician', 'appconfigs', 'delete', { key: 'line_settings' }, [], { workorders: ['view', 'delete'] })).toBe(false)
+    // unrelated secret config keys are still settings-edit only
+    expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'gemini_settings' }, [], { needlestock: ['view', 'edit'] })).toBe(false)
+    expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'track_needle_config' }, [], { needlestock: ['view', 'edit'] })).toBe(true)
+  })
+
   it('keeps audit logs append-only for non-admins and permission-gates purchasing writes', () => {
     expect(canWriteTable('technician', 'auditlogs', 'insert')).toBe(true)
     expect(canWriteTable('technician', 'auditlogs', 'update')).toBe(false)

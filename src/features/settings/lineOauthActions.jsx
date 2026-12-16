@@ -1,6 +1,6 @@
 import { AlertCircle, CheckCircle, Copy, Save, Send } from 'lucide-react'
 
-export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg, saveLine, handleTestLine, toast }) {
+export function LineOauthActions({ canManageSecurityFields = true, line, setLine, lineTesting, lineIsOk, lineMsg, saveLine, handleTestLine, toast }) {
   return (
     <>
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
@@ -18,6 +18,7 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                 <input
                   type="checkbox"
                   checked={line.login_enabled ?? true}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_enabled: e.target.checked }))}
                   className="sr-only peer"
                 />
@@ -63,6 +64,7 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                 <input
                   className="input font-mono text-xs"
                   value={line.login_channel_id || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_channel_id: e.target.value }))}
                   placeholder="เช่น 2001234567"
                 />
@@ -74,6 +76,7 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                   className="input font-mono text-xs"
                   type="password"
                   value={line.login_channel_secret || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_channel_secret: e.target.value }))}
                   placeholder="••••••••••••••••••••••••••••••••"
                 />
@@ -86,6 +89,7 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                 <select
                   className="select text-xs"
                   value={line.login_default_role || 'viewer'}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_default_role: e.target.value }))}
                 >
                   <option value="viewer">Viewer (ดูได้เท่านั้น — ไม่สามารถเพิ่ม ลบ หรือแก้ไขได้)</option>
@@ -103,6 +107,7 @@ export function LineOauthActions({ line, setLine, lineTesting, lineIsOk, lineMsg
                 <input
                   className="input font-mono text-xs"
                   value={line.login_callback_url || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_callback_url: e.target.value }))}
                   placeholder={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/auth/line/callback`}
                 />

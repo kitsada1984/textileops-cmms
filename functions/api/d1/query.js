@@ -902,7 +902,11 @@ function requiredMenusForAppConfig(keysOrData, filters) {
       menus.add('stock')
       menus.add('purchasing')
       menus.add('settings')
-    } else if (key === 'line_settings' || key === 'telegram_settings' || key === 'gemini_settings') {
+    } else if (key === 'line_settings' || key === 'telegram_settings') {
+      menus.add('settings')
+      menus.add('needlestock')
+      menus.add('workorders')
+    } else if (key === 'gemini_settings') {
       menus.add('settings')
     } else if (key === 'track_needle_config' || key.startsWith('needle_sets') || key.startsWith('needle_history_logs') || key === 'needle_configs' || key === 'spare_needle_requests') {
       menus.add('needlestock')
@@ -965,8 +969,19 @@ export function canWriteTable(role, table, action, keysOrData, filters, permissi
     if (hasAmbiguousAppConfigKeyFilter(filters)) return false
     const keys = extractAppConfigKeys(keysOrData, filters)
     if (keys.some(isAdminOnlySecretConfigKey)) return false
+    const normalizedKeys = keys.map(normalizeAppConfigKey)
+    const hasGeminiSettings = normalizedKeys.includes('gemini_settings')
+    const hasOnlyLineTelegramSettings = normalizedKeys.some((k) => k === 'line_settings' || k === 'telegram_settings')
+      && !normalizedKeys.some((k) => JSON_SECRET_KEYS.has(k) && k !== 'line_settings' && k !== 'telegram_settings')
     if (keys.some(isSettingsManagedSecretConfigKey) && !hasSettingsWritePermission(action, permissions)) {
-      return false
+      const extraMenus = hasOnlyLineTelegramSettings && !hasGeminiSettings && action !== 'delete'
+        ? ['needlestock', 'workorders']
+        : []
+      const extraGranted = extraMenus.some((menu) => {
+        const menuActions = permissions && typeof permissions === 'object' ? permissions[menu] : null
+        return Array.isArray(menuActions) && menuActions.includes('edit')
+      })
+      if (!extraGranted) return false
     }
   }
   const CYLINDER_INSPECTION_SYNC_FIELDS = ['Last_Check_Date', 'Last_Check_At', 'Status_Now']

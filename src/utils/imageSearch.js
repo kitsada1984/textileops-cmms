@@ -734,7 +734,10 @@ export async function searchSimilarSparePartsByImage(queryImageSource, sparePart
         const bestCode = String(aiResult.bestMatchCode).toUpperCase()
         const bestPart = partMap.get(bestCode)
         if (bestPart) {
-          const rawConfidence = Number(aiResult.confidence)
+          const valueConfidence = aiResult.confidence
+          const rawConfidence = valueConfidence == null || (typeof valueConfidence === 'string' && valueConfidence.trim() === '')
+            ? null
+            : Number(valueConfidence)
           const conf = Math.max(0, Math.min(100, Number.isFinite(rawConfidence) ? rawConfidence : 95))
           const existing = candidates.find((c) => String(c.id).toUpperCase() === bestCode)
           if (existing) {

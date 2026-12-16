@@ -166,7 +166,7 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     try {
       const saved = await saveTrackNeedleConfigDB(rules, {
         replaceAll: true,
-        ...(loadedVersion !== null ? { expectedUpdatedAt: loadedVersion } : {}),
+        expectedUpdatedAt: loadedVersion,
       })
       setRules(saved)
       setMsg({ text: 'บันทึกตารางรหัสเข็มประจำ Track เรียบร้อยแล้ว!', type: 'success' })

@@ -100,6 +100,32 @@ async function resolveRepairRecord(db, record = {}) {
   return null
 }
 
+async function resolvePmRecord(db, record = {}, type = '') {
+  if (!db?.prepare) return null
+  const id = String(record?.id || '').trim()
+  const docNo = String(record?.doc_no || '').trim()
+  const lookup = async (sql, value) => {
+    try {
+      return await db.prepare(sql).bind(value).first()
+    } catch {
+      return null
+    }
+  }
+  if (id) {
+    const byId = await lookup('SELECT * FROM center_checks WHERE "id" = ? LIMIT 1', id)
+    if (byId) return byId
+  }
+  if (docNo) {
+    const byDoc = await lookup('SELECT * FROM center_checks WHERE "doc_no" = ? LIMIT 1', docNo)
+    if (byDoc) return byDoc
+  }
+  if (type === 'pm_report' && id) {
+    const planById = await lookup('SELECT * FROM pmplans WHERE "id" = ? LIMIT 1', id)
+    if (planById) return planById
+  }
+  return null
+}
+
 async function resolveCylinderForRepair(db, record = {}) {
   if (!db?.prepare) return null
   const serial = String(record?.cylinder_serial || '').trim()
@@ -360,7 +386,14 @@ export async function onRequestPost(context) {
           headers: jsonHeaders,
         })
       }
-      const res = await dispatchServerPMNotification(db, env, body.record || body.request || body.data)
+      const verifiedPmRecord = await resolvePmRecord(db, body.record || body.request || body.data || {}, body.type)
+      if (!verifiedPmRecord) {
+        return new Response(JSON.stringify({ ok: false, error: 'ไม่พบข้อมูล PM ในระบบ' }), {
+          status: 404,
+          headers: jsonHeaders,
+        })
+      }
+      const res = await dispatchServerPMNotification(db, env, verifiedPmRecord)
       return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
         headers: jsonHeaders,

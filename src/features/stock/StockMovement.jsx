@@ -798,6 +798,7 @@ export default function StockMovement() {
             date: form.created_date,
           }),
           Performed_By: form.Performed_By || '',
+          created_at: dateObj.toISOString(),
         }
         const { before, after, partId, txnApplied } = await applyMovementToSparePart(form, rollbackOps, txnFields)
         stockTxnApplied = Boolean(txnApplied)

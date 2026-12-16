@@ -1,6 +1,6 @@
 // src/utils/geminiVision.js
 // Google Gemini Vision AI Integration (Free Tier) for Precision Spare Part Reverse Image Search
-import { getSystemConfig, saveSystemConfig } from '../modules/systemConfig/systemConfigRepository'
+import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned } from '../modules/systemConfig/systemConfigRepository'
 
 export const GEMINI_CONFIG_KEY = 'gemini_settings'
 export const GEMINI_LOCAL_CACHE_KEY = 'textileops_gemini_config'
@@ -110,6 +110,35 @@ export function clearGeminiConfigCache() {
 }
 
 /**
+ * Cloud-first refresh for Settings so a stale in-memory/local cache cannot be
+ * displayed or written back over another admin's change.
+ */
+export async function refreshGeminiConfig() {
+  const read = await getSystemConfig(GEMINI_CONFIG_KEY, {
+    localCacheKey: GEMINI_LOCAL_CACHE_KEY,
+    defaultValue: null,
+    throwOnCloudError: true,
+    withMeta: true,
+  })
+  const value = read && typeof read === 'object' && Object.prototype.hasOwnProperty.call(read, 'value')
+    ? read.value
+    : read
+  const updatedAt = read && typeof read === 'object' ? (read.updatedAt ?? null) : null
+  if (value && typeof value === 'object' && value.apiKey) {
+    inMemoryConfig = value
+    if (typeof localStorage !== 'undefined') {
+      try { localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, JSON.stringify(value)) } catch {}
+    }
+  } else {
+    inMemoryConfig = null
+    if (typeof localStorage !== 'undefined') {
+      try { localStorage.removeItem(GEMINI_LOCAL_CACHE_KEY) } catch {}
+    }
+  }
+  return { config: value && typeof value === 'object' ? value : null, updatedAt }
+}
+
+/**
  * Retrieves the current Gemini configuration.
  * Checks in-memory cache, then localStorage, then appconfigs table, then VITE_GEMINI_API_KEY.
  */
@@ -188,6 +217,45 @@ export async function saveGeminiConfig({ apiKey, model = DEFAULT_GEMINI_MODEL, i
         if (previousLocal === null) localStorage.removeItem(GEMINI_LOCAL_CACHE_KEY)
         else localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, previousLocal)
       } catch {}
+    }
+    throw err
+  }
+}
+
+/**
+ * Compare-and-set save for Settings. Rejects when another device changed the
+ * row since load instead of overwriting the newer key/model.
+ */
+export async function saveGeminiConfigVersioned(input = {}, options = {}) {
+  const config = {
+    apiKey: String(input.apiKey || '').trim(),
+    model: String(input.model || DEFAULT_GEMINI_MODEL).trim(),
+    isEnabled: Boolean(input.isEnabled && input.apiKey),
+    updatedAt: new Date().toISOString(),
+  }
+  const previousMemory = inMemoryConfig
+  const previousLocal = typeof localStorage !== 'undefined'
+    ? localStorage.getItem(GEMINI_LOCAL_CACHE_KEY)
+    : null
+  try {
+    await saveSystemConfigVersioned(GEMINI_CONFIG_KEY, config, {
+      localCacheKey: GEMINI_LOCAL_CACHE_KEY,
+      expectedUpdatedAt: options?.expectedUpdatedAt ?? null,
+    })
+    inMemoryConfig = config
+    return config
+  } catch (err) {
+    inMemoryConfig = previousMemory
+    if (typeof localStorage !== 'undefined') {
+      try {
+        if (previousLocal === null) localStorage.removeItem(GEMINI_LOCAL_CACHE_KEY)
+        else localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, previousLocal)
+      } catch {}
+    }
+    if (err?.code === 'TECH_REGISTRY_CONFLICT') {
+      const conflict = new Error('มีการแก้ไขการตั้งค่า Gemini พร้อมกัน กรุณาลองใหม่อีกครั้ง')
+      conflict.code = 'GEMINI_CONFIG_CONFLICT'
+      throw conflict
     }
     throw err
   }
@@ -438,7 +506,10 @@ export async function identifySparePartWithGemini(imageSource, candidates = [], 
       throw new Error('Gemini API ส่งคืนรูปแบบคำตอบที่ไม่สมบูรณ์')
     }
 
-    const parsedConfidence = Number(parsed.best_match_confidence ?? parsed.confidence)
+    const rawConfidence = parsed.best_match_confidence ?? parsed.confidence
+    const parsedConfidence = rawConfidence == null || (typeof rawConfidence === 'string' && rawConfidence.trim() === '')
+      ? null
+      : Number(rawConfidence)
     const confidence = Number.isFinite(parsedConfidence) ? parsedConfidence : 90
 
     return {

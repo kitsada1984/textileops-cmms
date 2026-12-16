@@ -126,13 +126,6 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
   if (!plan) return false
   const nextStock = toNumber(plan.partUpdatePayload.Stock_Qty)
   const nextStatus = plan.partUpdatePayload.Status
-  const casFields = {}
-  const CAS_METADATA_FIELDS = ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']
-  for (const key of CAS_METADATA_FIELDS) {
-    if (Object.prototype.hasOwnProperty.call(plan.partUpdatePayload, key)) {
-      casFields[key] = plan.partUpdatePayload[key]
-    }
-  }
   if (typeof SparePartAPI.updateStockCas === 'function') {
     const txn = plan.stockTxnPayload
     await SparePartAPI.updateStockCas({
@@ -141,7 +134,7 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
       expectedStock: actualSystemStock,
       nextStock,
       status: nextStatus,
-      fields: casFields,
+      fields: {},
       // Commit the ledger row in the same atomic D1 batch as the stock write.
       txn: {
         TXN_Type: txn.TXN_Type,

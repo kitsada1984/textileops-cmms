@@ -4,6 +4,7 @@ import NeedleStock from './NeedleStock'
 import { NeedleSetAPI, NeedleHistoryAPI, SpareNeedleRequestAPI } from '../../api/entities'
 
 const mocks = vi.hoisted(() => ({
+  perms: { canAdd: true, canEdit: true, canDelete: true },
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   sets: [
     { id: 's1', setId: 'SET-A-01', grade: 'เกรด A', machineId: 'MC-01', quantity: 100 },
@@ -42,7 +43,7 @@ vi.mock('../../components/ui/Toast', () => ({
 }))
 
 vi.mock('../../hooks/usePagePerms', () => ({
-  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+  default: () => ({ ...mocks.perms }),
 }))
 
 vi.mock('../../api/realtimeSync', () => ({
@@ -85,6 +86,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
 describe('NeedleStock concurrent deletion and void guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.perms = { canAdd: true, canEdit: true, canDelete: true }
     mocks.liveLogs = [...mocks.initialLogs]
     NeedleHistoryAPI.list.mockImplementation(async () => mocks.liveLogs)
     SpareNeedleRequestAPI.getById.mockResolvedValue(null)
@@ -358,6 +360,7 @@ describe('NeedleStock concurrent deletion and void guards', () => {
 describe('NeedleStock spare-request atomic claim on delete', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.perms = { canAdd: true, canEdit: true, canDelete: true }
     mocks.liveLogs = [...mocks.initialLogs]
     NeedleHistoryAPI.list.mockImplementation(async () => mocks.liveLogs)
     SpareNeedleRequestAPI.getById.mockResolvedValue(null)
@@ -760,5 +763,58 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     )
     expect(localStorage.getItem('txops_spare_return_pending:req-del-1:s2')).toBeNull()
     mocks.spareReqs[0] = { ...mocks.spareReqs[0], status: 'PREPARED', prepared_at: null }
+  })
+
+  it('B-10: definite refund CAS failure clears the shared server pending-return marker', async () => {
+    const serverMarkerComment = `__SPARE_RETURN_PENDING__:${JSON.stringify({
+      original: '',
+      pending: { s2: { prevBal: 50, nextBal: 60 } },
+    })}`
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'PREPARED',
+      updated_at: 'V1',
+      prepared_at: '2026-12-01T08:00:00Z',
+      issued_items: [{ setId: 's2', quantity: 10, inSystem: true }],
+      issuer_comment: serverMarkerComment,
+    }
+    localStorage.removeItem('txops_spare_return_pending:req-del-1:s2')
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' })
+    NeedleSetAPI.getById.mockImplementation(async (id) => (
+      id === 's2' || id === 'SET-B-01'
+        ? { ...mocks.sets[1], quantity: 50 }
+        : mocks.sets.find((s) => s.id === id || s.setId === id) || null
+    ))
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(
+      Object.assign(new Error('stock changed'), { code: 'NEEDLE_STOCK_CONFLICT', status: 409 })
+    )
+
+    await openDeleteConfirm()
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+
+    // Restore call carries a comment without the failed set's marker.
+    const restoreCall = SpareNeedleRequestAPI.update.mock.calls
+      .map((c) => c[1])
+      .find((payload) => payload?.status === 'PREPARED')
+    expect(restoreCall).toBeTruthy()
+    expect(String(restoreCall.issuer_comment || '')).not.toContain('__SPARE_RETURN_PENDING__')
+    mocks.spareReqs[0] = { ...mocks.spareReqs[0], issuer_comment: '' }
+  })
+
+  it('B-1: delete-only needlestock user cannot delete a spare request without edit', async () => {
+    mocks.perms = { canAdd: false, canEdit: false, canDelete: true }
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('ขอเบิกเข็ม')[0])
+    await screen.findAllByText('SNR-DEL-1')
+
+    expect(screen.queryByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ')).not.toBeInTheDocument()
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
   })
 })

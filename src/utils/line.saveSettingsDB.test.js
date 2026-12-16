@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   onUpdate: null,
   onInsert: null,
   upsertError: null,
+  selectError: null,
 }))
 
 vi.mock('../api/dbClient', () => ({
@@ -16,7 +17,7 @@ vi.mock('../api/dbClient', () => ({
       const builder = {
         select: vi.fn(() => ({
           eq: vi.fn(() => ({
-            maybeSingle: vi.fn(async () => ({ data: mocks.liveRow, error: null })),
+            maybeSingle: vi.fn(async () => ({ data: mocks.liveRow, error: mocks.selectError })),
           })),
         })),
         update: vi.fn((payload) => {
@@ -63,7 +64,7 @@ vi.mock('../api/dbClient', () => ({
   },
 }))
 
-import { saveLineSettingsDB, loadLineSettings } from './line'
+import { saveLineSettingsDB, loadLineSettings, loadLineSettingsDB } from './line'
 
 describe('line.js saveLineSettingsDB rollback/atomicity (Rule #8/sync parity)', () => {
   beforeEach(() => {
@@ -77,6 +78,7 @@ describe('line.js saveLineSettingsDB rollback/atomicity (Rule #8/sync parity)', 
     mocks.onUpdate = null
     mocks.onInsert = null
     mocks.upsertError = null
+    mocks.selectError = null
   })
 
   it('does not write unpersisted settings into localStorage when DB upsert fails', async () => {
@@ -276,6 +278,42 @@ describe('line.js saveLineSettingsDB rollback/atomicity (Rule #8/sync parity)', 
 
     const saved = JSON.parse(mocks.updateCalls[0].payload.value)
     expect(saved.technicians.map((t) => t.name)).toEqual(['ช่าง A', 'ช่าง B'])
+    expect(saved.channel_access_token).toBe('tok-other-tab')
+    expect(saved.notify_on_complete).toBe(false)
+  })
+
+  it('C-5: strict DB load rejects on a cloud read error instead of silently using stale local settings', async () => {
+    localStorage.setItem('line_settings', JSON.stringify({ channel_access_token: 'stale-local-token' }))
+    mocks.selectError = { message: 'D1 read timeout' }
+    await expect(loadLineSettingsDB()).resolves.toMatchObject({ channel_access_token: 'stale-local-token' })
+    await expect(loadLineSettingsDB({ throwOnCloudError: true })).rejects.toThrow(/D1 read timeout/)
+  })
+
+  it('C-4: a read-only loadLineSettings call after another tab saves does not reset the baseline', async () => {
+    localStorage.setItem('line_settings', JSON.stringify({
+      channel_access_token: 'tok-old',
+      technicians: [{ name: 'ช่าง A', user_id: 'U1' }],
+    }))
+    const baseline = loadLineSettings()
+
+    localStorage.setItem('line_settings', JSON.stringify({
+      channel_access_token: 'tok-other-tab',
+      technicians: [{ name: 'ช่าง A', user_id: 'U1' }],
+    }))
+    // Read-only getter after the shared localStorage changed must not move baseline.
+    loadLineSettings()
+    mocks.liveRow = {
+      key: 'line_settings',
+      value: JSON.stringify({
+        channel_access_token: 'tok-other-tab',
+        technicians: [{ name: 'ช่าง A', user_id: 'U1' }],
+      }),
+      updated_at: 'V1',
+    }
+
+    await saveLineSettingsDB({ ...baseline, notify_on_complete: false })
+
+    const saved = JSON.parse(mocks.updateCalls[0].payload.value)
     expect(saved.channel_access_token).toBe('tok-other-tab')
     expect(saved.notify_on_complete).toBe(false)
   })

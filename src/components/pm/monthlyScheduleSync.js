@@ -304,16 +304,16 @@ export async function saveScheduleItems({ configKey, mutate, attempts = 2 }) {
   return scheduleSyncQueue(configKey, async () => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const { items, updatedAt, readFailed } = await loadScheduleSnapshot(configKey)
-      const nextItems = await apply(items, { attempt })
-      if (!Array.isArray(nextItems)) {
-        throw new Error('PM schedule mutation must return an array of items')
-      }
       if (readFailed) {
         // Without a readable version there is no guarded write to attempt;
         // re-load once instead of skipping the compare-and-set blind. A second
         // failure is a read/connectivity failure, not "another user edited".
         if (attempt < attempts - 1) continue
         throw createScheduleReadFailedError()
+      }
+      const nextItems = await apply(items, { attempt })
+      if (!Array.isArray(nextItems)) {
+        throw new Error('PM schedule mutation must return an array of items')
       }
       try {
         await persistScheduleItems(configKey, nextItems, { expectedUpdatedAt: updatedAt })

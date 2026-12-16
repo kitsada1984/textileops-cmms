@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { StepPrepareSpareNeedle, StepAcknowledgeSpareNeedle } from '../../components/repair/SpareNeedleFlow'
 
-export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, setSpareRequests, loadData, toast, canEdit }) {
+export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, setSpareRequests, loadData, toast, canEdit = true }) {
   return (
     <>
       {prepareModalOpen && selectedSpareReq && createPortal(
@@ -14,17 +14,27 @@ export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selec
             onClick={(e) => e.stopPropagation()}
           >
             {selectedSpareReq.status === 'PENDING' ? (
-              <StepPrepareSpareNeedle
-                snr={selectedSpareReq}
-                cylinder={{ Machine: selectedSpareReq.machine_mc, Gauge: selectedSpareReq.gauge, Serial_NOW: selectedSpareReq.cylinder_serial }}
-                onPrepared={(updated) => {
-                  setSpareRequests(prev => prev.map(r => r.id === updated.id ? updated : r))
-                  loadData(true)
-                  setPrepareModalOpen(false)
-                  toast.success('จัดเตรียมเข็มและตัดสต็อกเรียบร้อยแล้ว!')
-                }}
-                onClose={() => setPrepareModalOpen(false)}
-              />
+              canEdit ? (
+                <StepPrepareSpareNeedle
+                  snr={selectedSpareReq}
+                  cylinder={{ Machine: selectedSpareReq.machine_mc, Gauge: selectedSpareReq.gauge, Serial_NOW: selectedSpareReq.cylinder_serial }}
+                  onPrepared={(updated) => {
+                    setSpareRequests(prev => prev.map(r => r.id === updated.id ? updated : r))
+                    loadData(true)
+                    setPrepareModalOpen(false)
+                    toast.success('จัดเตรียมเข็มและตัดสต็อกเรียบร้อยแล้ว!')
+                  }}
+                  onClose={() => setPrepareModalOpen(false)}
+                />
+              ) : (
+                <div className="p-6 text-center">
+                  <div className="text-sm font-bold text-slate-800 dark:text-slate-100">ไม่มีสิทธิ์จัดเตรียมเข็ม</div>
+                  <div className="text-xs text-slate-500 mt-1">บัญชีนี้ไม่มีสิทธิ์แก้ไขสต็อกเข็ม (needlestock edit)</div>
+                  <button type="button" className="btn-outline mt-4" onClick={() => setPrepareModalOpen(false)}>
+                    ปิด
+                  </button>
+                </div>
+              )
             ) : (
               <StepAcknowledgeSpareNeedle
                 snr={selectedSpareReq}

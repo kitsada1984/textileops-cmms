@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   updateCalls: [],
   onInsert: null,
   upsertError: null,
+  selectError: null,
 }))
 
 vi.mock('../api/dbClient', () => ({
@@ -15,7 +16,7 @@ vi.mock('../api/dbClient', () => ({
       const builder = {
         select: vi.fn(() => ({
           eq: vi.fn(() => ({
-            maybeSingle: vi.fn(async () => ({ data: mocks.liveRow, error: null })),
+            maybeSingle: vi.fn(async () => ({ data: mocks.liveRow, error: mocks.selectError })),
           })),
         })),
         update: vi.fn((payload) => {
@@ -58,7 +59,7 @@ vi.mock('../api/dbClient', () => ({
   },
 }))
 
-import { saveTelegramSettingsDB, loadTelegramSettings } from './telegram'
+import { saveTelegramSettingsDB, loadTelegramSettings, loadTelegramSettingsDB } from './telegram'
 
 describe('saveTelegramSettingsDB atomicity guard', () => {
   beforeEach(() => {
@@ -71,6 +72,7 @@ describe('saveTelegramSettingsDB atomicity guard', () => {
     mocks.updateCalls = []
     mocks.onInsert = null
     mocks.upsertError = null
+    mocks.selectError = null
   })
 
   it('does not poison localStorage when DB upsert returns an error', async () => {
@@ -144,6 +146,42 @@ describe('saveTelegramSettingsDB atomicity guard', () => {
     await saveTelegramSettingsDB({ technicians: [{ name: 'A', chat_id: '1' }] })
     const saved = JSON.parse(mocks.updateCalls[0].payload.value)
     expect(saved.technicians.map((t) => t.name)).toEqual(['A'])
+  })
+
+  it('C-5: strict DB load rejects on a cloud read error instead of silently using stale local settings', async () => {
+    localStorage.setItem('telegram_settings', JSON.stringify({ bot_token: 'stale-local-bot' }))
+    mocks.selectError = { message: 'D1 read timeout' }
+    await expect(loadTelegramSettingsDB()).resolves.toMatchObject({ bot_token: 'stale-local-bot' })
+    await expect(loadTelegramSettingsDB({ throwOnCloudError: true })).rejects.toThrow(/D1 read timeout/)
+  })
+
+  it('C-4: a read-only getter after another tab saves does not reset the baseline', async () => {
+    localStorage.setItem('telegram_settings', JSON.stringify({
+      bot_token: 'old-token',
+      admins: [{ name: 'A', chat_id: '1' }],
+      technicians: [{ name: 'T1', chat_id: '2' }],
+    }))
+    const baseline = loadTelegramSettings()
+    localStorage.setItem('telegram_settings', JSON.stringify({
+      bot_token: 'other-tab-token',
+      admins: [{ name: 'A', chat_id: '1' }],
+      technicians: [{ name: 'T1', chat_id: '2' }],
+    }))
+    // Getter call (without saving) must not move the baseline.
+    loadTelegramSettings()
+    mocks.liveRow = {
+      key: 'telegram_settings',
+      value: JSON.stringify({
+        bot_token: 'other-tab-token',
+        admins: [{ name: 'A', chat_id: '1' }],
+        technicians: [{ name: 'T1', chat_id: '2' }],
+      }),
+      updated_at: 'TG-V1',
+    }
+    await saveTelegramSettingsDB({ ...baseline, admins: [{ name: 'A', chat_id: '1' }] })
+    const saved = JSON.parse(mocks.updateCalls[0].payload.value)
+    expect(saved.bot_token).toBe('other-tab-token')
+    expect(saved.admins).toEqual([{ name: 'A', chat_id: '1' }])
   })
 
   it('B-1/B-2: preserves admins when a legacy live row has no admins field and uses the load-time baseline', async () => {

@@ -103,20 +103,13 @@ export function normalizeIssueOptions(raw) {
  * @returns {Promise<{ easy: Array, complex: Array }>}
  */
 export async function loadRepairIssueOptions() {
-  try {
-    const raw = await getSystemConfig(REPAIR_ISSUE_CONFIG_KEY, {
-      legacyWorkOrderId: 'SYS_REPAIR_ISSUE_OPTIONS',
-      localCacheKey: REPAIR_ISSUE_CACHE_KEY,
-      defaultValue: DEFAULT_REPAIR_ISSUE_OPTIONS,
-    })
-    return normalizeIssueOptions(raw)
-  } catch (err) {
-    console.warn('[RepairIssueOptions] Failed to load config, using defaults:', err)
-    return {
-      easy: [...DEFAULT_EASY_ISSUES],
-      complex: [...DEFAULT_COMPLEX_ISSUES],
-    }
-  }
+  const raw = await getSystemConfig(REPAIR_ISSUE_CONFIG_KEY, {
+    legacyWorkOrderId: 'SYS_REPAIR_ISSUE_OPTIONS',
+    localCacheKey: REPAIR_ISSUE_CACHE_KEY,
+    defaultValue: DEFAULT_REPAIR_ISSUE_OPTIONS,
+    throwOnCloudError: true,
+  })
+  return normalizeIssueOptions(raw)
 }
 
 /**

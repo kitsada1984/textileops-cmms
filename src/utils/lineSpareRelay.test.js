@@ -155,4 +155,32 @@ describe('spare needle LINE relay', () => {
     const res = await notifyLineSpareNeedleRequested(snr, null)
     expect(res.ok).toBe(false)
   })
+
+  it('B-3: falls back to LINE Notify when OA push fails with a non-401 error', async () => {
+    saveLineSettings({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: 'tok-oa',
+      needle_keeper_user_id: 'U11111111111111111111111111111111',
+      notify_token: '',
+      needle_keeper_notify_token: 'tok-notify-keeper',
+    })
+    const fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes('/api/d1/query')) {
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.type === 'flex' || body.type === 'text') {
+        return { ok: false, status: 500, json: async () => ({ ok: false, error: 'OA down' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    const res = await notifyLineSpareNeedleRequested(snr, null)
+    expect(res.ok).toBe(true)
+    expect(relayBodies(fetchMock)).toContainEqual(expect.objectContaining({
+      type: 'notify',
+      notifyToken: 'tok-notify-keeper',
+    }))
+  })
 })

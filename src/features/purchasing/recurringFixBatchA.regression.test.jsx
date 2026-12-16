@@ -8,7 +8,7 @@ import SpareParts from '../spareparts/SpareParts'
 import { buildSparePartFilterOptions } from '../spareparts/sparePartHelpers'
 import DesignBom from '../designbom/DesignBom'
 import { StepComplete } from '../repairflow/repairSteps'
-import { normalizeNeedleLog, SparePartAPI, RepairRequestAPI } from '../../api/entities'
+import { normalizeNeedleLog, SparePartAPI, StockTxnAPI, RepairRequestAPI } from '../../api/entities'
 import { resolveNeedleLogMeta } from '../../api/needleNormalize'
 import {
   resolveSpareLedgerDisplayMeta,
@@ -146,6 +146,8 @@ vi.mock('../../api/entities', async (importOriginal) => {
     StockTxnAPI: {
       ...(actual.StockTxnAPI || {}),
       create: vi.fn(async () => ({ id: 'txn-1' })),
+      delete: vi.fn(async () => ({})),
+      list: vi.fn(async () => []),
     },
     DesignBomAPI: {
       ...(actual.DesignBomAPI || {}),
@@ -263,7 +265,58 @@ describe('Recurring Bug Fixes Batch A (Items #1, #5, #6, #7, #8, #9, #10)', () =
       await waitFor(() => {
         expect(mockRemovePO).toHaveBeenCalledWith('po-draft-orphan')
       })
+      // B-12: the pending receive marker is cleaned before the draft is deleted.
+      expect(StockTxnAPI.delete).toHaveBeenCalledWith('txn-1')
       expect(mockToast.error).toHaveBeenCalledWith('เกิดข้อผิดพลาด', 'receive save failed')
+    })
+
+    it('B-12: keeps the draft and pending marker when the stock rollback itself fails', async () => {
+      mockState.orders = []
+      mockState.parts = [
+        { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 1 },
+      ]
+      mockSavePO
+        .mockResolvedValueOnce({ id: 'po-draft-rollback' })
+        .mockRejectedValueOnce(new Error('receive save failed'))
+      SparePartAPI.updateStockCas.mockClear()
+      SparePartAPI.updateStockCas
+        .mockImplementationOnce(async ({ part }) => ({
+          data: { ...(part || {}), Stock_Qty: 12 },
+          previousPart: { ...(part || {}), Stock_Qty: 10 },
+          expectedStock: 10,
+          nextStock: 12,
+        }))
+        .mockRejectedValueOnce(new Error('rollback stock failed'))
+
+      render(
+        <MemoryRouter>
+          <Purchasing />
+        </MemoryRouter>
+      )
+
+      fireEvent.click((await screen.findAllByText('สร้างใบสั่งซื้อ'))[0])
+      const poInput = await screen.findByDisplayValue(/^PO-/)
+      fireEvent.change(poInput, { target: { value: 'PO-REC-ROLLBACK' } })
+      const statusSelect = Array.from(document.querySelectorAll('select'))
+        .find((s) => Array.from(s.options).some((o) => o.value === 'RECEIVED'))
+      fireEvent.change(statusSelect, { target: { value: 'RECEIVED' } })
+      const codeInput = screen.getByPlaceholderText('เช่น SP-001...')
+      fireEvent.change(codeInput, { target: { value: 'SP-001' } })
+      const qtyInput = screen.getAllByPlaceholderText('1')[0]
+      fireEvent.change(qtyInput, { target: { value: '2' } })
+      const priceInput = screen.getAllByPlaceholderText('0.00')[0]
+      fireEvent.change(priceInput, { target: { value: '10' } })
+
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalledWith(
+          'เกิดข้อผิดพลาด',
+          expect.stringContaining('คืนสต็อกไม่สำเร็จ')
+        )
+      })
+      expect(mockRemovePO).not.toHaveBeenCalled()
+      expect(StockTxnAPI.delete).not.toHaveBeenCalled()
     })
   })
 

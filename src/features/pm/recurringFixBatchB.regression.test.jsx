@@ -202,7 +202,7 @@ describe('Recurring Bug Fixes Batch B (Items #2, #3, #4, #6-PM, #8-NeedleSearch,
   })
 
   describe('Item #4 & #11 PMMonthlyScheduleView canDelete permission & RBAC guards', () => {
-    it('allows users with canDelete=true (even if canEdit=false, canAdd=false) to delete a scheduled item and persist to AppConfigAPI', async () => {
+    it('B-1: delete-only users without edit cannot delete a scheduled item (backend appconfig update requires edit)', async () => {
       const now = new Date()
       const ymKey = `pm_monthly_schedule_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
       const items = [
@@ -218,6 +218,31 @@ describe('Recurring Bug Fixes Batch B (Items #2, #3, #4, #6-PM, #8-NeedleSearch,
           onBackToPlan={vi.fn()}
           canAdd={false}
           canEdit={false}
+          canDelete={true}
+        />
+      )
+
+      await screen.findByText(/จัดทำแผน PM รายเดือน/)
+      expect(screen.queryByTitle(/ลบ MC-01 ออกจากแผน|ลบออกจากแผน/)).not.toBeInTheDocument()
+      expect(AppConfigAPI.update).not.toHaveBeenCalled()
+    })
+
+    it('allows users with canEdit+canDelete to delete a scheduled item and persist to AppConfigAPI', async () => {
+      const now = new Date()
+      const ymKey = `pm_monthly_schedule_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+      const items = [
+        { id: 'sch-1', mc: 'MC-01', ki: 'K1', location: 'GMK1', type: 'D', plannedStartDate: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-05`, plannedEndDate: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-07`, workingDays: 3, status: 'SCHEDULED' },
+      ]
+      AppConfigAPI.list.mockResolvedValue([{ id: 'cfg-1', key: ymKey, value: JSON.stringify(items) }])
+      WorkOrderAPI.list.mockResolvedValue([])
+
+      render(
+        <PMMonthlyScheduleView
+          machinesList={[{ Mc: 'MC-01', Serial_OLD: 'K1', Location: 'GMK1', Type: 'D' }]}
+          pmPlansList={[]}
+          onBackToPlan={vi.fn()}
+          canAdd={false}
+          canEdit={true}
           canDelete={true}
         />
       )

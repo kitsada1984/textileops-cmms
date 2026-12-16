@@ -1,6 +1,6 @@
 import { CheckCircle, Copy, Eye, EyeOff, RefreshCw, UserPlus } from 'lucide-react'
 
-export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, webhookCopied, setWebhookCopied, showLineToken, setShowLineToken, loadLineContactsList, addLineContact }) {
+export function LineOaForm({ canManageSecurityFields = true, line, setLine, lineContacts, lineContactLoading, webhookCopied, setWebhookCopied, showLineToken, setShowLineToken, loadLineContactsList, addLineContact }) {
   return (
     <>
           {line.provider === 'line_oa' && (
@@ -55,6 +55,7 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                   className="input font-mono text-xs"
                   type={showLineToken ? 'text' : 'password'}
                   value={line.channel_access_token || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, channel_access_token: e.target.value }))}
                   placeholder="คัดลอกจาก LINE Developers Console > Messaging API"
                 />
@@ -108,8 +109,9 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                         <div className="flex gap-1.5 flex-shrink-0">
                           <button
                             type="button"
+                            disabled={!canManageSecurityFields}
                             onClick={() => addLineContact('supervisor', c)}
-                            className="px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-600 dark:text-blue-300 text-[11px] font-bold border border-blue-200 dark:border-blue-800 flex items-center gap-1"
+                            className="px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-600 dark:text-blue-300 text-[11px] font-bold border border-blue-200 dark:border-blue-800 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <UserPlus size={11} /> + หัวหน้า
                           </button>
@@ -147,8 +149,9 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                   </div>
                   <button
                     type="button"
+                    disabled={!canManageSecurityFields}
                     onClick={() => setLine((p) => ({ ...p, supervisors: [...(p.supervisors || []), { name: '', user_id: '' }] }))}
-                    className="text-xs text-blue-500 hover:underline font-bold flex items-center gap-1"
+                    className="text-xs text-blue-500 hover:underline font-bold flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <UserPlus size={12} /> <span>+ เพิ่มหัวหน้า</span>
                   </button>
@@ -164,6 +167,7 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                       <input
                         className="input text-xs"
                         value={s.name || ''}
+                        disabled={!canManageSecurityFields}
                         onChange={(e) =>
                           setLine((p) => {
                             const a = [...(p.supervisors || [])]
@@ -177,6 +181,7 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                       <input
                         className="input font-mono text-xs"
                         value={s.user_id || ''}
+                        disabled={!canManageSecurityFields}
                         onChange={(e) =>
                           setLine((p) => {
                             const a = [...(p.supervisors || [])]
@@ -189,13 +194,14 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                       />
                       <button
                         type="button"
+                        disabled={!canManageSecurityFields}
                         onClick={() =>
                           setLine((p) => ({
                             ...p,
                             supervisors: (p.supervisors || []).filter((_, j) => j !== i),
                           }))
                         }
-                        className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-red-500 flex items-center justify-center flex-shrink-0 text-sm font-bold"
+                        className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-red-500 flex items-center justify-center flex-shrink-0 text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         ×
                       </button>
@@ -353,6 +359,7 @@ export function LineOaForm({ line, setLine, lineContacts, lineContactLoading, we
                   className="input font-mono text-xs"
                   type="password"
                   value={line.needle_keeper_notify_token || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, needle_keeper_notify_token: e.target.value }))}
                   placeholder="เช่น LINE Notify Token กลุ่มสโตร์เข็ม"
                 />

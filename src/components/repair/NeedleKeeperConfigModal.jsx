@@ -28,7 +28,7 @@ import {
 import { TechnicianAPI } from '../../api/entities'
 import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
 
-export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) {
+export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess, canManageSecurityFields = true }) {
   const closeTimerRef = useRef(null)
   useEffect(() => () => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
@@ -60,8 +60,8 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
     setMsg({ text: '', type: '' })
 
     Promise.all([
-      loadTelegramSettingsDB(),
-      loadLineSettingsDB(),
+      loadTelegramSettingsDB({ throwOnCloudError: true }),
+      loadLineSettingsDB({ throwOnCloudError: true }),
       fetchLineContacts().catch(() => ({ ok: false, contacts: [] })),
       TechnicianAPI.list().catch(() => []),
     ])
@@ -233,7 +233,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
     setMsg({ text: '', type: '' })
     try {
       // 1. Update Telegram Settings
-      const currentTg = await loadTelegramSettingsDB()
+      const currentTg = await loadTelegramSettingsDB({ throwOnCloudError: true })
       const updatedTg = {
         ...currentTg,
         bot_token: tgBotToken.trim(),
@@ -244,7 +244,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
       await saveTelegramSettingsDB(updatedTg)
 
       // 2. Update LINE Settings
-      const currentLine = await loadLineSettingsDB()
+      const currentLine = await loadLineSettingsDB({ throwOnCloudError: true })
       const validKeepers = lineKeepers
         .filter((k) => k.name.trim() || k.user_id.trim())
         .map((k) => ({ name: k.name.trim(), user_id: k.user_id.trim() }))
@@ -433,6 +433,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
                 <input
                   type="text"
                   value={tgBotToken}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setTgBotToken(e.target.value)}
                   placeholder="เช่น 8669676892:AAGBxRg1..."
                   style={{
@@ -967,6 +968,7 @@ export default function NeedleKeeperConfigModal({ isOpen, onClose, onSuccess }) 
                 <input
                   type="password"
                   value={lineNotifyToken}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLineNotifyToken(e.target.value)}
                   placeholder="เช่น Access Token ของกลุ่ม LINE Notify สโตร์เข็ม"
                   style={{

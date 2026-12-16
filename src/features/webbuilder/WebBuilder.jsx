@@ -508,7 +508,7 @@ export default function WebBuilder() {
 
   // ── Save config (upsert — no unique-key conflict) ────────
   const saveConfig = async (updatedMenus) => {
-    if (!canEdit && !canAdd && !canDelete) {
+    if (!canEdit) {
       toast.error('ไม่มีสิทธิ์ดำเนินการ')
       return false
     }
@@ -548,8 +548,21 @@ export default function WebBuilder() {
         committedUpdatedAt = (Array.isArray(updatedRows) ? updatedRows[0] : updatedRows)?.updated_at ?? null
         writeCommitted = true
       } else {
-        const upserted = await AppConfigAPI.upsertBy('key', { key: CONFIG_KEY, value })
-        committedUpdatedAt = upserted?.updated_at ?? null
+        const inserted = await db
+          .from('appconfigs')
+          .insert({ key: CONFIG_KEY, value, updated_at: new Date().toISOString() })
+          .select()
+          .single()
+        if (inserted?.error) {
+          const insertMsg = String(inserted.error.message || inserted.error || '')
+          if (/unique|duplicate|constraint/i.test(insertMsg)) {
+            throw Object.assign(new Error('มีการแก้ไขการตั้งค่าเว็บพร้อมกัน กรุณาลองใหม่อีกครั้ง'), {
+              code: 'WEBBUILDER_CONFIG_CONFLICT',
+            })
+          }
+          throw new Error(insertMsg || 'บันทึกการตั้งค่าเว็บไม่สำเร็จ')
+        }
+        committedUpdatedAt = inserted?.data?.updated_at ?? null
         writeCommitted = true
       }
       if (committedUpdatedAt && typeof setConfigUpdatedAt === 'function') {
@@ -573,12 +586,12 @@ export default function WebBuilder() {
   }
 
   // ── Menu CRUD ────────────────────────────────────────────
-  const openAddMenu  = () => { if (!canAdd) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setMenuForm({ ...EMPTY_MENU, id: uid(), order: menus.length }); setMenuModal(true) }
+  const openAddMenu  = () => { if (!canAdd || !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setMenuForm({ ...EMPTY_MENU, id: uid(), order: menus.length }); setMenuModal(true) }
   const openEditMenu = (m) => { if (!canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ'); setMenuForm({ ...m }); setMenuModal(true) }
 
   const submitMenu = async () => {
     const isEdit = menus.some(m => m.id === menuForm.id)
-    if (isEdit ? !canEdit : !canAdd) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
+    if (isEdit ? !canEdit : (!canAdd || !canEdit)) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const err = validateMenu(menuForm)
     if (err) return toast.warning('กรุณากรอกข้อมูล', err)
     let updated
@@ -594,7 +607,7 @@ export default function WebBuilder() {
   }
 
   const deleteMenu = async (id) => {
-    if (!canDelete) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
+    if (!canDelete || !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!confirm('ลบเมนูนี้?')) return
     const updated = menus.filter(m => m.id !== id)
     if (selectedId === id) setSelectedId(null)
@@ -610,7 +623,7 @@ export default function WebBuilder() {
 
   // ── Column CRUD ──────────────────────────────────────────
   const openAddCol  = () => {
-    if (!canAdd && !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
+    if (!canAdd || !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!selectedMenu) return
     setColForm({ ...EMPTY_COL, id: uid(), order: selectedMenu.columns.length })
     setColModal(true)
@@ -620,7 +633,7 @@ export default function WebBuilder() {
   const submitCol = async () => {
     const cols = selectedMenu.columns
     const isNew = !cols.find(c => c.id === colForm.id)
-    if (isNew ? (!canAdd && !canEdit) : !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
+    if (isNew ? (!canAdd || !canEdit) : !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     const err  = validateCol(colForm, cols)
     if (err) return toast.warning('กรุณากรอกข้อมูล', err)
     const updatedCols = isNew
@@ -634,7 +647,7 @@ export default function WebBuilder() {
   }
 
   const deleteCol = (colId) => {
-    if (!canDelete && !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
+    if (!canDelete || !canEdit) return toast.error('ไม่มีสิทธิ์ดำเนินการ')
     if (!confirm('ลบคอลัมน์นี้?')) return
     const updatedCols = selectedMenu.columns.filter(c => c.id !== colId)
     const updated     = menus.map(m => m.id === selectedId ? { ...m, columns: updatedCols } : m)
@@ -710,7 +723,7 @@ export default function WebBuilder() {
             <button className="p-1" style={{color:'var(--text-400)'}} onClick={resetToDefaults} title="โหลดค่าเริ่มต้น (Reset to Defaults)">
               <Database size={14}/>
             </button>
-            {canAdd && <button className="btn-primary py-1 px-2 text-xs" onClick={openAddMenu}>
+            {canAdd && canEdit && <button className="btn-primary py-1 px-2 text-xs" onClick={openAddMenu}>
               <Plus size={13}/> เพิ่ม
             </button>}
           </div>
@@ -758,7 +771,7 @@ export default function WebBuilder() {
                     style={{color: isSelected ? 'white' : 'var(--text-400)'}}>
                     <Pencil size={12}/>
                   </button>}
-                  {canDelete && <button onClick={e=>{e.stopPropagation();deleteMenu(m.id)}}
+                  {canDelete && canEdit && <button onClick={e=>{e.stopPropagation();deleteMenu(m.id)}}
                     className="p-0.5 rounded"
                     style={{color: isSelected ? 'white' : 'var(--text-400)'}}>
                     <Trash2 size={12}/>
@@ -790,7 +803,7 @@ export default function WebBuilder() {
                 <span className="font-semibold text-sm" style={{color:'var(--text-900)'}}>{selectedMenu.label}</span>
                 <code className="text-xs px-2 py-0.5 rounded" style={{background:'var(--bg-page)', color:'var(--text-500)'}}>{selectedMenu.route}</code>
               </div>
-              {canAdd && <button className="btn-primary text-xs py-1 px-3" onClick={openAddCol}>
+              {canAdd && canEdit && <button className="btn-primary text-xs py-1 px-3" onClick={openAddCol}>
                 <Plus size={13}/> เพิ่มคอลัมน์
               </button>}
             </div>
@@ -881,7 +894,7 @@ export default function WebBuilder() {
                               <ListOrdered size={12}/>
                             </button>
                           )}
-                          {canDelete && <button onClick={() => deleteCol(col.id)}
+                          {canDelete && canEdit && <button onClick={() => deleteCol(col.id)}
                             className="btn-danger py-1 px-2 text-xs"><Trash2 size={12}/></button>}
                         </div>
                       </td>

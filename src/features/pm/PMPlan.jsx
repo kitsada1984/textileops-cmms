@@ -1493,8 +1493,8 @@ export default function PMPlan({ defaultTab = 'plan' }) {
           pmPlansList={cylinderDrivenPMRows}
           onBackToPlan={() => setActiveTab('plan')}
           canEdit={canEdit}
-          canAdd={canAdd}
-          canDelete={canDelete}
+          canAdd={canAdd && canEdit}
+          canDelete={canDelete && canEdit}
           isAdmin={user?.role === 'admin'}
         />
       ) : (

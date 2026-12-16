@@ -16,6 +16,7 @@ import { getActiveDbProvider, setDbProvider } from '../../api/dbClient'
 import DataTable from '../../components/ui/DataTable'
 import { useUIStore } from '../../stores/useUIStore'
 import { useAuth, hasPerm } from '../../contexts/AuthContext'
+import { useToast } from '../../components/ui/Toast'
 
 const TABLES = [
   'machines',
@@ -92,6 +93,7 @@ const DEFAULT_QUOTA_DATA = {
 }
 
 export default function D1TestPage({ initialTab }) {
+  const toast = useToast()
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const canEditLineSettings = auth
     ? (typeof hasPerm === 'function'
@@ -140,14 +142,23 @@ export default function D1TestPage({ initialTab }) {
     }
   }, [])
 
-  const handleUpdateLine = (updater) => {
+  const lineSaveSeqRef = useRef(0)
+  const handleUpdateLine = async (updater) => {
     if (!canEditLineSettings) return
     const prev = lineConfigRef.current
     if (!prev) return
     const next = typeof updater === 'function' ? updater(prev) : updater
+    const seq = ++lineSaveSeqRef.current
     lineConfigRef.current = next
     setLineConfig(next)
-    saveLineSettingsDB(next).catch(() => {})
+    try {
+      await saveLineSettingsDB(next)
+    } catch (err) {
+      if (seq !== lineSaveSeqRef.current) return
+      lineConfigRef.current = prev
+      setLineConfig(prev)
+      toast?.error?.('บันทึกการตั้งค่า LINE ไม่สำเร็จ', err?.message || 'ไม่สามารถบันทึกการตั้งค่าได้')
+    }
   }
 
   const handleTabChange = (tab) => {

@@ -935,7 +935,10 @@ export default function PMMonthlyScheduleView({
   // never silently overwritten. Nothing local is written and no success toast is
   // shown until the versioned cloud write succeeded.
   const saveSchedule = useCallback(async (mutate, targetConfigKey = configKey, customSuccessMsg = null, silent = false, { allowDelete = false } = {}) => {
-    if (allowDelete ? !canDelete : (!canEdit && !canAdd)) return false
+    if (!canEdit || (allowDelete && !canDelete)) {
+      if (!silent) toast?.warning?.('ไม่มีสิทธิ์', 'ต้องมีสิทธิ์แก้ไขแผน PM')
+      return false
+    }
     setSavingSchedule(true)
     try {
       const savedItems = await saveScheduleItems({ configKey: targetConfigKey, mutate })
@@ -971,7 +974,7 @@ export default function PMMonthlyScheduleView({
       // 2. Run sync
       const synced = syncWorkOrdersToMonthlyPlan(baseItems, wos, effectiveMachines, selectedYear, selectedMonth)
       const hasChanges = JSON.stringify(synced) !== JSON.stringify(baseItems)
-      if (hasChanges && (canEdit || canAdd)) {
+      if (hasChanges && canEdit) {
         // Re-apply the sync to the live month inside the queue: a device that
         // saved while this sync was loading must not lose its items. Each
         // attempt reloads the work orders too, so a conflict retry reflects a
@@ -1040,7 +1043,7 @@ export default function PMMonthlyScheduleView({
 
   // Auto-heal saved schedule in background if placeholder codes (MC-01) were resolved
   useEffect(() => {
-    if ((!canEdit && !canAdd) || !rawCurrentItems || rawCurrentItems.length === 0 || effectiveMachines.length === 0) return
+    if (!canEdit || !rawCurrentItems || rawCurrentItems.length === 0 || effectiveMachines.length === 0) return
     const needsHeal = rawCurrentItems.some((raw, idx) => {
       const resolved = currentItems[idx]
       return resolved && (raw.mc !== resolved.mc || raw.ki !== resolved.ki || raw.location !== resolved.location)
@@ -1074,7 +1077,7 @@ export default function PMMonthlyScheduleView({
 
   // Confirm delete entire month schedule handler
   const handleConfirmDeleteMonthSchedule = async () => {
-    if (!canDelete) return
+    if (!canDelete || !canEdit) return
     const ok = await saveSchedule(() => [], configKey, {
       title: 'ลบแผนงานสำเร็จ 🗑️',
       desc: `ลบแผนงานประจำเดือน ${THAI_MONTHS[selectedMonth - 1]} ${selectedYear} เรียบร้อยแล้ว`,
@@ -1084,7 +1087,7 @@ export default function PMMonthlyScheduleView({
 
   // Handle Auto-generate schedule (opens location select modal)
   const handleAutoGenerate = () => {
-    if (!canAdd) return
+    if (!canAdd || !canEdit) return
     setSelectedGenLocations(['ALL'])
     setGenDaysPerMachine(daysPerMachine)
     setGenerateModalOpen(true)
@@ -1092,7 +1095,7 @@ export default function PMMonthlyScheduleView({
 
   // Confirm generate with selected locations, days per machine and countdown priority
   const handleConfirmGenerate = async () => {
-    if (!canAdd) return
+    if (!canAdd || !canEdit) return
     const candidateMachines = effectiveMachines.filter(m => matchesLocation(m.location, selectedGenLocations))
     const machinesToUse = candidateMachines.length > 0 ? candidateMachines : effectiveMachines
     const newSchedule = autoGenerateMonthlySchedule(
@@ -1209,7 +1212,7 @@ export default function PMMonthlyScheduleView({
 
   // Handle Add/Edit scheduled machine manually
   const handleOpenAddModal = () => {
-    if (!canAdd) return
+    if (!canAdd || !canEdit) return
     const workingDays = getMonthlyWorkingDays(selectedYear, selectedMonth)
     const blocks = buildDayBlocks(workingDays, daysPerMachine)
     const defaultBlock = blocks[0] || { startDate: format(new Date(), 'yyyy-MM-dd'), endDate: format(new Date(), 'yyyy-MM-dd') }
@@ -1264,7 +1267,7 @@ export default function PMMonthlyScheduleView({
 
   const handleSaveItem = async (e) => {
     e?.preventDefault?.()
-    if (editItemForm.id ? !canEdit : !canAdd) return
+    if (editItemForm.id ? !canEdit : (!canAdd || !canEdit)) return
     if (!editItemForm.mc || !editItemForm.plannedStartDate || !editItemForm.plannedEndDate) {
       toast.warning('กรุณากรอกข้อมูล', 'กรุณาระบุรหัสเครื่อง และวันที่เริ่ม-สิ้นสุดตามแผน')
       return
@@ -1325,7 +1328,7 @@ export default function PMMonthlyScheduleView({
   }
 
   const handleDeleteItem = async (id) => {
-    if (!canDelete) return
+    if (!canDelete || !canEdit) return
     const itemToDelete = currentItems.find(i => i.id === id)
     const mcName = itemToDelete?.mc || 'เครื่องนี้'
     if (!window.confirm(`คุณต้องการลบเครื่อง ${mcName} ออกจากแผนงานใช่หรือไม่?`)) return
@@ -1430,7 +1433,7 @@ export default function PMMonthlyScheduleView({
 
   return (
     <div className="space-y-6">
-      <MonthlyHeader daysPerMachine={daysPerMachine} viewMode={viewMode} setViewMode={setViewMode} selectedYear={selectedYear} setSelectedYear={setSelectedYear} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} currentMonth={currentMonth} currentYear={currentYear} savingSchedule={savingSchedule} canAdd={canAdd} canEdit={canEdit} canDelete={canDelete} currentItems={currentItems} handleAutoGenerate={handleAutoGenerate} handleExplicitSaveSchedule={handleExplicitSaveSchedule} setDeleteMonthModalOpen={setDeleteMonthModalOpen} setPrintModalOpen={setPrintModalOpen} />
+      <MonthlyHeader daysPerMachine={daysPerMachine} viewMode={viewMode} setViewMode={setViewMode} selectedYear={selectedYear} setSelectedYear={setSelectedYear} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} currentMonth={currentMonth} currentYear={currentYear} savingSchedule={savingSchedule} canAdd={canAdd && canEdit} canEdit={canEdit} canDelete={canDelete && canEdit} currentItems={currentItems} handleAutoGenerate={handleAutoGenerate} handleExplicitSaveSchedule={handleExplicitSaveSchedule} setDeleteMonthModalOpen={setDeleteMonthModalOpen} setPrintModalOpen={setPrintModalOpen} />
 
       {/* ── VIEW 1: MONTHLY PLAN & DASHBOARD ──────────────────── */}
       {viewMode === 'monthly' && (
@@ -1617,7 +1620,7 @@ export default function PMMonthlyScheduleView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => (canEdit || canAdd) ? syncWithWorkOrders(currentItems, true) : loadMonthSchedule(configKey)}
+                      onClick={() => canEdit ? syncWithWorkOrders(currentItems, true) : loadMonthSchedule(configKey)}
                       disabled={syncingWO}
                       className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-slate-500 active:scale-90 transition-transform flex-shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center shadow-2xs cursor-pointer hover:text-blue-600 dark:hover:text-blue-400"
                       title="ซิงค์และรีเฟรชข้อมูลใบสั่งงาน PM"
@@ -1633,7 +1636,7 @@ export default function PMMonthlyScheduleView({
                     setScheduleDisplayMode={setScheduleDisplayMode}
                     timelineBarFilter={timelineBarFilter}
                     setTimelineBarFilter={setTimelineBarFilter}
-                    canAdd={canAdd}
+                    canAdd={canAdd && canEdit}
                     canEdit={canEdit}
                     onOpenAddModal={handleOpenAddModal}
                     onSyncWorkOrders={() => syncWithWorkOrders(currentItems, true)}
@@ -1744,7 +1747,7 @@ export default function PMMonthlyScheduleView({
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredItems.length === 0 ? (
                         <div className="py-12 text-center text-slate-400">
-                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
+                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd && canEdit} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
                         </div>
                       ) : (
                         filteredItems.map((item, idx) => {
@@ -1794,7 +1797,7 @@ export default function PMMonthlyScheduleView({
                                       <Calendar size={12} />
                                     </button>
                                   )}
-                                  {canDelete && (
+                                  {canDelete && canEdit && (
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteItem(item.id)}
@@ -1862,7 +1865,7 @@ export default function PMMonthlyScheduleView({
                     {filteredItems.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="py-8 text-center text-slate-400">
-                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
+                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd && canEdit} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
                         </td>
                       </tr>
                     ) : (
@@ -1984,7 +1987,7 @@ export default function PMMonthlyScheduleView({
                                     <Calendar size={13} />
                                   </button>
                                 )}
-                                {canDelete && (
+                                {canDelete && canEdit && (
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteItem(item.id)}

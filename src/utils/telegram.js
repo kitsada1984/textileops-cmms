@@ -10,6 +10,12 @@ const rememberTelegramBaseline = (cfg) => {
   try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg)) } catch {}
 }
 
+const rememberTelegramBaselineIfAbsent = (cfg) => {
+  try {
+    if (!sessionStorage.getItem(BASELINE_KEY)) sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg))
+  } catch {}
+}
+
 const readTelegramBaseline = () => {
   try {
     const raw = sessionStorage.getItem(BASELINE_KEY)
@@ -42,7 +48,7 @@ export const loadTelegramSettings = () => {
       }
     }
   } catch {}
-  rememberTelegramBaseline(result)
+  rememberTelegramBaselineIfAbsent(result)
   return result
 }
 
@@ -53,11 +59,16 @@ export const saveTelegramSettings = (cfg) => {
   rememberTelegramBaseline(cfg)
 }
 
-export const loadTelegramSettingsDB = async () => {
+export const loadTelegramSettingsDB = async (options = {}) => {
+  const throwOnCloudError = Boolean(options?.throwOnCloudError)
   try {
-    const { data } = await db
+    const { data, error } = await db
       .from('appconfigs').select('value').eq('key', DB_KEY).maybeSingle()
-    if (data?.value) {
+    if (error) {
+      if (throwOnCloudError) {
+        throw error instanceof Error ? error : new Error(error.message || 'โหลดการตั้งค่า Telegram ไม่สำเร็จ')
+      }
+    } else if (data?.value) {
       const parsed = JSON.parse(data.value)
       try { localStorage.setItem(STORAGE_KEY, data.value) } catch {}
       const result = {
@@ -68,7 +79,9 @@ export const loadTelegramSettingsDB = async () => {
       rememberTelegramBaseline(result)
       return result
     }
-  } catch {}
+  } catch (e) {
+    if (throwOnCloudError) throw e
+  }
   return loadTelegramSettings()
 }
 

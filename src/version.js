@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.3.467'
+export const APP_VERSION = 'v1.3.468'
 export const APP_BUILD_DATE = '2026-12-16'
 export const APP_NAME = 'TextileOps CMMS'
 export const APP_SUBTITLE = 'Gemma Knits CMMS Platform'

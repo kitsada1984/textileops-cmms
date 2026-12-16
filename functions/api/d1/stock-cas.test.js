@@ -623,4 +623,57 @@ describe('stock-cas endpoint', () => {
     const updateSql = state.prepared.find((sql) => sql.startsWith('UPDATE spareparts'))
     expect(updateSql).toMatch(/Cas_Version IS \?/)
   })
+
+  it('A-1: honors txn.created_at for the stock transaction created_at and TXN_ID', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bulb', Stock_Qty: 10, Status: 'IN_STOCK' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const createdAt = '2026-01-02T12:34:56.000Z'
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 9,
+      status: 'LOW_STOCK',
+      txn: { TXN_Type: 'ISSUE', created_at: createdAt },
+    }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(state.txns).toHaveLength(1)
+    expect(state.txns[0].created_at).toBe(createdAt)
+    expect(state.txns[0].TXN_ID).toMatch(/^SM-20260102-/)
+  })
+
+  it('C-02: follow-up audit/txn inserts also guard on Cas_Version when the column exists', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Cas_Version: 'V1' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-admin', role: 'admin' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 9,
+      status: 'LOW_STOCK',
+      txn: { TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(200)
+    const auditSql = state.prepared.find((sql) => sql.startsWith('INSERT INTO auditlogs'))
+    const txnSql = state.prepared.find((sql) => sql.startsWith('INSERT INTO stocktransactions'))
+    expect(auditSql).toContain('"Cas_Version" = ?')
+    expect(txnSql).toContain('"Cas_Version" = ?')
+  })
+
+  it('C-02: rejects an invalid txn.created_at instead of silently storing a wrong date', async () => {
+    const { db } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 10 }] })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-admin', role: 'admin' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 9,
+      status: 'LOW_STOCK',
+      txn: { TXN_Type: 'ISSUE', created_at: 'not-a-date' },
+    }, db, token)
+    expect(res.status).toBe(400)
+  })
 })

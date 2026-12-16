@@ -375,4 +375,38 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
     expect(d.setTechnicians).toHaveBeenLastCalledWith([{ id: 't2' }])
     expect(setTechLoadError).toHaveBeenLastCalledWith(null)
   })
+
+  it('B-1: saveTech and deleteTech require edit permission even when add/delete is granted', async () => {
+    const t = toast()
+    TechnicianAPI.create = vi.fn()
+    TechnicianAPI.update = vi.fn()
+    TechnicianAPI.delete = vi.fn()
+    const base = {
+      technicians: [{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างA' }],
+      saveTechFn: TechnicianAPI,
+      setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(),
+      reloadFn: vi.fn(),
+      toast: t,
+    }
+    await saveTech({ ...base, techForm: { Name: 'ช่างใหม่' }, editingTechId: null, canAdd: true, canEdit: false })
+    await saveTech({ ...base, techForm: { Name: 'ช่างแก้' }, editingTechId: 'T1', canAdd: false, canEdit: false })
+    expect(TechnicianAPI.create).not.toHaveBeenCalled()
+    expect(TechnicianAPI.update).not.toHaveBeenCalled()
+
+    await deleteTech({
+      tech: base.technicians[0],
+      confirmFn: vi.fn(() => true),
+      deleteTechFn: TechnicianAPI,
+      technicians: base.technicians,
+      setTechnicians: base.setTechnicians,
+      reloadFn: base.reloadFn,
+      toast: t,
+      canDelete: true,
+      canEdit: false,
+      user: { role: 'admin' },
+    })
+    expect(TechnicianAPI.delete).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith('ไม่มีสิทธิ์', expect.any(String))
+  })
 })

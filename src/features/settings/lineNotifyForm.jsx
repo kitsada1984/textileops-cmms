@@ -1,4 +1,4 @@
-export function LineNotifyForm({ line, setLine }) {
+export function LineNotifyForm({ canManageSecurityFields = true, line, setLine }) {
   return (
     <>
           {line.provider === 'line_notify' && (
@@ -9,6 +9,7 @@ export function LineNotifyForm({ line, setLine }) {
                   className="input font-mono text-xs"
                   type="password"
                   value={line.notify_token || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, notify_token: e.target.value }))}
                   placeholder="กรอก Access Token จาก notify-bot.line.me"
                 />
@@ -19,6 +20,7 @@ export function LineNotifyForm({ line, setLine }) {
                   className="input font-mono text-xs"
                   type="password"
                   value={line.needle_keeper_notify_token || ''}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, needle_keeper_notify_token: e.target.value }))}
                   placeholder="กรอก Access Token กลุ่มสโตร์เข็ม"
                 />

@@ -1,4 +1,4 @@
-export function LineAppUrl({ line, setLine }) {
+export function LineAppUrl({ canManageSecurityFields = true, line, setLine }) {
   return (
     <>
           <div>
@@ -6,6 +6,7 @@ export function LineAppUrl({ line, setLine }) {
             <input
               className="input font-mono text-xs"
               value={line.app_base_url || ''}
+              disabled={!canManageSecurityFields}
               onChange={(e) => setLine((p) => ({ ...p, app_base_url: e.target.value }))}
               placeholder={window.location.origin}
             />

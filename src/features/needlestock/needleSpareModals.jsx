@@ -8,7 +8,7 @@ import CreateSpareNeedleModal from '../../components/repair/CreateSpareNeedleMod
 import EditSpareNeedleModal from '../../components/repair/EditSpareNeedleModal'
 import { getInSystemIssuedItems } from '../../utils/needleLedger'
 
-export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, keeperConfigModalOpen, setKeeperConfigModalOpen, createSpareModalOpen, setCreateSpareModalOpen, editSpareModalOpen, setEditSpareModalOpen, selectedDeleteReq, deleteConfirmModalOpen, setDeleteConfirmModalOpen, handleConfirmDeleteSpareRequest, voidTarget, setVoidTarget, voidReason, setVoidReason, voidSaving, handleConfirmVoidLedger, needleActionLabel, formatSignedQty, deleteAckReturned, setDeleteAckReturned, deleteLoading, selectedEditReq, setSelectedEditReq, user, toast, needleSets, setSpareRequests, loadData, canEdit }) {
+export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, keeperConfigModalOpen, setKeeperConfigModalOpen, createSpareModalOpen, setCreateSpareModalOpen, editSpareModalOpen, setEditSpareModalOpen, selectedDeleteReq, deleteConfirmModalOpen, setDeleteConfirmModalOpen, handleConfirmDeleteSpareRequest, voidTarget, setVoidTarget, voidReason, setVoidReason, voidSaving, handleConfirmVoidLedger, needleActionLabel, formatSignedQty, deleteAckReturned, setDeleteAckReturned, deleteLoading, selectedEditReq, setSelectedEditReq, user, toast, needleSets, setSpareRequests, loadData, canEdit, canManageSecurityFields }) {
   const inSystemIssuedItems = getInSystemIssuedItems(selectedDeleteReq?.issued_items)
   return (
     <>
@@ -16,7 +16,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
 
 
       {/* 0. NEEDLE KEEPER CONFIG MODAL */}
-      <KeeperConfigBridge keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} toast={toast} />
+      <KeeperConfigBridge keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} toast={toast} canManageSecurityFields={canManageSecurityFields} />
 
       {/* 0.1 CREATE SPARE NEEDLE REQUEST MODAL */}
       <CreateSpareNeedleModal

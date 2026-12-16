@@ -217,6 +217,37 @@ describe('geminiVision - Google Gemini Vision AI Integration', () => {
       expect(result.confidence).toBe(0)
     })
 
+    it('B-8: blank/null confidence falls back to 90 instead of coercing to 0', async () => {
+      await saveGeminiConfig({
+        apiKey: 'AIzaSyTestKey123',
+        model: 'gemini-1.5-flash',
+        isEnabled: true,
+      })
+      for (const blank of ['', '   ', null]) {
+        global.fetch = vi.fn().mockResolvedValue({
+          ok: true,
+          json: async () => ({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    identified_object: 'ไม่แน่ใจ',
+                    best_match_code: 'SP-062',
+                    best_match_confidence: blank,
+                    reasoning: 'blank test',
+                  }),
+                }],
+              },
+            }],
+          }),
+        })
+        const result = await identifySparePartWithGemini('data:image/jpeg;base64,ZmFrZQ==', [
+          { Part_Code: 'SP-062', Name: 'test' },
+        ])
+        expect(result.confidence).toBe(90)
+      }
+    })
+
     it('throws error if Gemini returns malformed response', async () => {
       await saveGeminiConfig({
         apiKey: 'AIzaSyTestKey123',

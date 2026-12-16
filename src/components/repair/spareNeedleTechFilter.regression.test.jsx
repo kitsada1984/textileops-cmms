@@ -77,4 +77,32 @@ describe('SpareNeedle modals exclude INACTIVE technicians (#23)', () => {
     expect(await screen.findByText('ช่างยังทำอยู่')).toBeInTheDocument()
     expect(screen.queryByText('ช่างออกแล้ว')).toBeNull()
   })
+
+  it('B-4/C-5: NeedleKeeperConfigModal locks secret tokens for non-admin and uses strict DB reads', async () => {
+    const tgUtils = await import('../../utils/telegram')
+    const lineUtils = await import('../../utils/line')
+    tgUtils.loadTelegramSettingsDB.mockResolvedValueOnce({ bot_token: 'tg-secret-token', needle_keepers: [] })
+    lineUtils.loadLineSettingsDB.mockResolvedValueOnce({
+      needle_keeper_notify_token: 'line-secret-token',
+      needle_keepers: [],
+      needle_keeper_user_id: '',
+    })
+
+    render(
+      <NeedleKeeperConfigModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        canManageSecurityFields={false}
+      />
+    )
+
+    const lineInput = await screen.findByDisplayValue('line-secret-token')
+    expect(lineInput).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /Telegram/ }))
+    const tgInput = await screen.findByDisplayValue('tg-secret-token')
+    expect(tgInput).toBeDisabled()
+    expect(tgUtils.loadTelegramSettingsDB).toHaveBeenCalledWith({ throwOnCloudError: true })
+    expect(lineUtils.loadLineSettingsDB).toHaveBeenCalledWith({ throwOnCloudError: true })
+  })
 })

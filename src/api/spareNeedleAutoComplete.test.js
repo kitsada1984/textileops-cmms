@@ -1,12 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const h = vi.hoisted(() => ({ rows: [], updates: [], filters: [], updateError: null, warnings: [] }))
+const h = vi.hoisted(() => ({
+  rows: [],
+  updates: [],
+  filters: [],
+  selectCalls: 0,
+  updateError: null,
+  updateData: null,
+  warnings: [],
+}))
 
 vi.mock('./dbClient', () => {
-  const result = () => ({ data: null, error: h.updateError })
+  const result = () => ({ data: h.updateData, error: h.updateError })
   const updateBuilder = {
     eq: (column, value) => {
       h.filters.push([column, value])
+      return updateBuilder
+    },
+    select: () => {
+      h.selectCalls += 1
       return updateBuilder
     },
     then: (ok) => Promise.resolve(result()).then(ok),
@@ -43,7 +55,9 @@ describe('SpareNeedleRequestAPI 24h auto-complete', () => {
     h.rows = []
     h.updates = []
     h.filters = []
+    h.selectCalls = 0
     h.updateError = null
+    h.updateData = null
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
@@ -70,5 +84,18 @@ describe('SpareNeedleRequestAPI 24h auto-complete', () => {
       '[SpareNeedleRequestAPI] 24h auto-complete warning:',
       expect.anything()
     )
+  })
+
+  it('B-5: requests the updated row with .select() and uses the touched row when one is returned', async () => {
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+    h.rows = [{ id: 'SNR-3', request_no: 'SNR-3', status: 'PREPARED', prepared_at: old, updated_at: 'U1' }]
+    h.updateData = [{ id: 'SNR-3', status: 'COMPLETED', updated_at: 'U2' }]
+
+    const list = await SpareNeedleRequestAPI.list()
+
+    expect(list[0].status).toBe('COMPLETED')
+    expect(h.selectCalls).toBe(1)
+    expect(h.filters).toContainEqual(['updated_at', 'U1'])
+    expect(console.warn).not.toHaveBeenCalled()
   })
 })

@@ -36,6 +36,7 @@ const STOCK_TXN_ALLOWED_FIELDS = new Set([
   'Reference_Type',
   'Note',
   'Performed_By',
+  'created_at',
 ])
 const MAX_TXN_TYPE_LENGTH = 50
 const MAX_TXN_TEXT_LENGTH = 500
@@ -93,10 +94,13 @@ function parseStockTxn(input) {
   if (txn.Reference_Type.length > MAX_TXN_REFERENCE_TYPE_LENGTH) {
     return { error: 'txn.Reference_Type is too long' }
   }
-  for (const key of ['Reference', 'Note', 'Performed_By']) {
-    if (txn[key].length > MAX_TXN_TEXT_LENGTH) {
+  for (const key of ['Reference', 'Note', 'Performed_By', 'created_at']) {
+    if (typeof txn[key] === 'string' && txn[key].length > MAX_TXN_TEXT_LENGTH) {
       return { error: `txn.${key} is too long` }
     }
+  }
+  if (txn.created_at && !Number.isFinite(Date.parse(txn.created_at))) {
+    return { error: 'txn.created_at is invalid' }
   }
   // Mirror buildStockTxnRecord's default so server-created ledger rows stay
   // consistent with browser-created ones.
@@ -279,8 +283,10 @@ export async function onRequestPost(context) {
     // above), so a lost CAS inserts neither an audit row nor a ledger row.
     // We deliberately avoid SQLite `changes()` because D1 does not guarantee it
     // across statements.
-    const guardSql = 'WHERE id = ? AND Stock_Qty = ? AND updated_at = ?'
-    const guardBinds = [id, stockQty, now]
+    const guardSql = useCasVersion
+      ? 'WHERE id = ? AND Stock_Qty = ? AND "Cas_Version" = ?'
+      : 'WHERE id = ? AND Stock_Qty = ? AND updated_at = ?'
+    const guardBinds = [id, stockQty, useCasVersion ? casToken : now]
 
     const auditId = newRowId()
     let txnRowId = null
@@ -307,6 +313,10 @@ export async function onRequestPost(context) {
       // Callers that pass `txn` MUST NOT create the StockTxn separately: this
       // row is committed atomically with the stock update.
       txnRowId = newRowId()
+      const txnCreatedAt = txn.created_at && Number.isFinite(Date.parse(txn.created_at))
+        ? new Date(txn.created_at)
+        : new Date(now)
+      const txnCreatedAtIso = txnCreatedAt.toISOString()
       statements.push(
         db
           .prepare(
@@ -322,7 +332,7 @@ export async function onRequestPost(context) {
           )
           .bind(
             txnRowId,
-            generateStockTxnId(new Date(now)),
+            generateStockTxnId(txnCreatedAt),
             txn.TXN_Type,
             expectedStock,
             stockQty - expectedStock,
@@ -331,7 +341,7 @@ export async function onRequestPost(context) {
             txn.Reference_Type,
             txn.Performed_By || actor,
             txn.Note,
-            now,
+            txnCreatedAtIso,
             ...guardBinds
           )
       )

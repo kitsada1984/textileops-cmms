@@ -10,6 +10,7 @@ vi.mock('../../api/entities', () => {
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      getById: vi.fn(),
       list: vi.fn().mockResolvedValue([]),
     },
     TechnicianAPI: {
@@ -163,6 +164,46 @@ describe('EditSpareNeedleModal', () => {
         })
       )
       expect(handleSuccess).toHaveBeenCalled()
+    })
+  })
+
+  it('A-7: sends the stored version captured when the modal opened, not a later live version', async () => {
+    const mockReq = {
+      id: 'SNR-CAS-1',
+      request_no: 'SNR-CAS-1',
+      machine_mc: 'DG-341M',
+      gauge: '28G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PENDING',
+      tracks_requested: { dial: { t1: 50 }, cylinder: { t1: 50 } },
+      request_comment: 'old',
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValueOnce({
+      record: mockReq,
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mockReq, request_comment: 'new', updated_at: 'V2' })
+
+    render(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={mockReq}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    // Wait for the open-time version read to resolve, then move the live row
+    // to V2 (simulating another user's save before this modal submits).
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-CAS-1', { withMeta: true }))
+    SpareNeedleRequestAPI.getById.mockResolvedValue({ record: mockReq, storedUpdatedAt: 'V2' })
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/i }))
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+        'SNR-CAS-1',
+        expect.objectContaining({ expectedUpdatedAt: 'V1', expectedStatus: 'PENDING' })
+      )
     })
   })
 

@@ -128,6 +128,7 @@ describe('MonthEndStockAuditModal', () => {
             id: 'sp-1',
             expectedStock: 10,
             nextStock: 7,
+            fields: {},
             txn: expect.objectContaining({ TXN_Type: 'ADJUST' }),
           })
         )

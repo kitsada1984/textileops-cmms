@@ -6,7 +6,7 @@ import { LineAppUrl } from './lineAppUrl.jsx'
 import { LineOauthActions } from './lineOauthActions.jsx'
 import { SectionCard } from './settingsComponents.jsx'
 
-export function LineSettings({ line, setLine, lineContacts, lineContactLoading, lineTesting, lineIsOk, lineMsg, webhookCopied, setWebhookCopied, showLineToken, setShowLineToken, loadLineContactsList, addLineContact, saveLine, handleTestLine, toast }) {
+export function LineSettings({ canManageSecurityFields = true, line, setLine, lineContacts, lineContactLoading, lineTesting, lineIsOk, lineMsg, webhookCopied, setWebhookCopied, showLineToken, setShowLineToken, loadLineContactsList, addLineContact, saveLine, handleTestLine, toast }) {
   const isLineOaEnabled = line?.provider === 'line_oa' || Boolean(line?.channel_access_token)
 
   return (
@@ -28,13 +28,13 @@ export function LineSettings({ line, setLine, lineContacts, lineContactLoading, 
         </a>
       </div>
 
-      <LineOaForm line={line} setLine={setLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} />
+      <LineOaForm canManageSecurityFields={canManageSecurityFields} line={line} setLine={setLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} />
 
-      <LineNotifyForm line={line} setLine={setLine} />
+      <LineNotifyForm canManageSecurityFields={canManageSecurityFields} line={line} setLine={setLine} />
 
-      <LineAppUrl line={line} setLine={setLine} />
+      <LineAppUrl canManageSecurityFields={canManageSecurityFields} line={line} setLine={setLine} />
 
-      <LineOauthActions line={line} setLine={setLine} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
+      <LineOauthActions canManageSecurityFields={canManageSecurityFields} line={line} setLine={setLine} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
 
         </div>
       </SectionCard>

@@ -21,10 +21,12 @@ import { useToast } from '../../components/ui/Toast'
 import usePagePerms from '../../hooks/usePagePerms'
 import { syncNotificationTechsToRegistry } from '../../utils/technicianSync'
 import { telegramAdminSchema } from '../../schemas/telegramAdminSchema'
-import { getGeminiConfig, saveGeminiConfig, testGeminiConnection, DEFAULT_GEMINI_MODEL } from '../../utils/geminiVision'
+import * as geminiVision from '../../utils/geminiVision'
 
 import Card from '../../components/ui/Card'
 import { TABLES, SectionCard } from './settingsComponents.jsx'
+
+const DEFAULT_GEMINI_MODEL = geminiVision.DEFAULT_GEMINI_MODEL
 
 async function assertAppConfigReadable(key) {
   const res = await db.from('appconfigs').select('value').eq('key', key).maybeSingle()
@@ -89,13 +91,21 @@ export default function SettingsPage() {
   const [geminiSaving, setGeminiSaving] = useState(false)
   const [showGeminiKey, setShowGeminiKey] = useState(false)
   const [geminiStatus, setGeminiStatus] = useState(null)
-  const [settingsLoadError, setSettingsLoadError] = useState(false)
-  const settingsLoadErrorRef = useRef(false)
+  const [settingsLoadErrors, setSettingsLoadErrors] = useState({ tg: false, line: false, gemini: false })
+  const settingsLoadErrorsRef = useRef({ tg: false, line: false, gemini: false })
+  const reloadSeqRef = useRef(0)
+  const geminiVersionRef = useRef(null)
   const dirtySectionsRef = useRef({ tg: false, line: false, gemini: false })
-  const markSettingsLoadFailed = (failed) => {
-    settingsLoadErrorRef.current = failed
-    setSettingsLoadError(failed)
+  const markSettingsLoadErrors = (nextErrors) => {
+    const normalized = {
+      tg: Boolean(nextErrors?.tg),
+      line: Boolean(nextErrors?.line),
+      gemini: Boolean(nextErrors?.gemini),
+    }
+    settingsLoadErrorsRef.current = normalized
+    setSettingsLoadErrors(normalized)
   }
+  const canManageSecurityFields = user?.role === 'admin'
 
   const updateTg = (updater) => {
     dirtySectionsRef.current.tg = true
@@ -115,52 +125,84 @@ export default function SettingsPage() {
   }
 
   const reloadSettings = async () => {
-    let loadFailed = false
+    const seq = ++reloadSeqRef.current
+    const stale = () => seq !== reloadSeqRef.current
+    const nextErrors = { ...settingsLoadErrorsRef.current }
     try {
       if (!dirtySectionsRef.current.tg && !adminModalOpen) {
         try {
           const { data, error: tgReadErr } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+          if (stale()) return
           if (tgReadErr) throw tgReadErr
           if (data?.value) {
-            const cfg = JSON.parse(data.value)
-            if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-            if (!cfg.supervisors) cfg.supervisors = []
-            if (!cfg.technicians) cfg.technicians = []
-            setTg(cfg)
-            saveTelegramSettings(cfg)
+            if (!dirtySectionsRef.current.tg && !adminModalOpen) {
+              const cfg = JSON.parse(data.value)
+              if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+              if (!cfg.supervisors) cfg.supervisors = []
+              if (!cfg.technicians) cfg.technicians = []
+              setTg(cfg)
+              saveTelegramSettings(cfg)
+              nextErrors.tg = false
+            }
+          } else {
+            if (!dirtySectionsRef.current.tg && !adminModalOpen) nextErrors.tg = false
           }
         } catch {
-          loadFailed = true
+          nextErrors.tg = true
         }
-      } else if (settingsLoadErrorRef.current) {
-        loadFailed = true
       }
       if (!dirtySectionsRef.current.line) {
-        await assertAppConfigReadable('line_settings')
-        const lineCfg = await loadLineSettingsDB()
-        if (lineCfg) setLine(lineCfg)
-      } else if (settingsLoadErrorRef.current) {
-        loadFailed = true
+        try {
+          await assertAppConfigReadable('line_settings')
+          if (stale()) return
+          if (!dirtySectionsRef.current.line) {
+            const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
+            if (stale()) return
+            if (!dirtySectionsRef.current.line) {
+              if (lineCfg) setLine(lineCfg)
+              nextErrors.line = false
+            }
+          }
+        } catch {
+          nextErrors.line = true
+        }
       }
       if (!dirtySectionsRef.current.gemini) {
-        await assertAppConfigReadable('gemini_settings')
-        const geminiCfg = await getGeminiConfig()
-        if (geminiCfg) {
-          setGeminiKey(geminiCfg.apiKey || '')
-          const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-          setGeminiModel(
-            loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-              ? DEFAULT_GEMINI_MODEL
-              : loadedModel
-          )
+        try {
+          await assertAppConfigReadable('gemini_settings')
+          if (stale()) return
+          if (!dirtySectionsRef.current.gemini) {
+            const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
+              ? await geminiVision.refreshGeminiConfig()
+              : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
+            if (stale()) return
+            if (!dirtySectionsRef.current.gemini) {
+              const geminiCfg = geminiResult?.config ?? geminiResult
+              geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
+                ? (geminiResult.updatedAt ?? null)
+                : null
+              if (geminiCfg) {
+                setGeminiKey(geminiCfg.apiKey || '')
+                const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+                setGeminiModel(
+                  loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+                    ? DEFAULT_GEMINI_MODEL
+                    : loadedModel
+                )
+              } else {
+                setGeminiKey('')
+                setGeminiModel(DEFAULT_GEMINI_MODEL)
+              }
+              nextErrors.gemini = false
+            }
+          }
+        } catch {
+          nextErrors.gemini = true
         }
-      } else if (settingsLoadErrorRef.current) {
-        loadFailed = true
       }
-    } catch {
-      loadFailed = true
+    } finally {
+      if (!stale()) markSettingsLoadErrors(nextErrors)
     }
-    markSettingsLoadFailed(loadFailed)
   }
 
   const reloadCounts = () => {
@@ -177,7 +219,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     ;(async () => {
-      let loadFailed = false
+      const loadErrors = { tg: false, line: false, gemini: false }
       try {
         const { data, error: tgReadErr } = await db
           .from('appconfigs')
@@ -185,7 +227,7 @@ export default function SettingsPage() {
           .eq('key', 'telegram_settings')
           .maybeSingle()
         if (tgReadErr) {
-          loadFailed = true
+          loadErrors.tg = true
         } else if (data?.value) {
           // DB has data — load it
           const cfg = JSON.parse(data.value)
@@ -204,20 +246,26 @@ export default function SettingsPage() {
           if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
         }
       } catch {
-        loadFailed = true
+        loadErrors.tg = true
       }
 
       // Load LINE settings from DB
       try {
         await assertAppConfigReadable('line_settings')
-        const lineCfg = await loadLineSettingsDB()
+        const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
         if (lineCfg) setLine(lineCfg)
       } catch {
-        loadFailed = true
+        loadErrors.line = true
       }
       try {
         await assertAppConfigReadable('gemini_settings')
-        const geminiCfg = await getGeminiConfig()
+        const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
+          ? await geminiVision.refreshGeminiConfig()
+          : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
+        const geminiCfg = geminiResult?.config ?? geminiResult
+        geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
+          ? (geminiResult.updatedAt ?? null)
+          : null
         if (geminiCfg) {
           setGeminiKey(geminiCfg.apiKey || '')
           const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
@@ -226,11 +274,14 @@ export default function SettingsPage() {
               ? DEFAULT_GEMINI_MODEL
               : loadedModel
           )
+        } else {
+          setGeminiKey('')
+          setGeminiModel(DEFAULT_GEMINI_MODEL)
         }
       } catch {
-        loadFailed = true
+        loadErrors.gemini = true
       }
-      markSettingsLoadFailed(loadFailed)
+      markSettingsLoadErrors(loadErrors)
     })()
   }, [])
 
@@ -318,8 +369,8 @@ export default function SettingsPage() {
 
   const isOk = pwdMsg.includes('✓') || pwdMsg.toLowerCase().includes('success') || pwdMsg.includes('สำเร็จ')
 
-  const blockSaveWhenSettingsLoadFailed = () => {
-    if (!settingsLoadError) return false
+  const blockSaveWhenSettingsLoadFailed = (section) => {
+    if (!settingsLoadErrors?.[section]) return false
     toast.error(
       'โหลดการตั้งค่าไม่สำเร็จ',
       'กรุณารีเฟรชหน้าก่อนบันทึกเพื่อป้องกันการเขียนทับค่าเดิม'
@@ -332,7 +383,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (blockSaveWhenSettingsLoadFailed()) return
+    if (blockSaveWhenSettingsLoadFailed('tg')) return
     try {
       await saveTelegramSettingsDB(tg)
       setTg(loadTelegramSettings())
@@ -366,7 +417,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (settingsLoadError) {
+    if (settingsLoadErrors?.tg) {
       toast.error('โหลดการตั้งค่าไม่สำเร็จ', 'กรุณารีเฟรชหน้าก่อนทดสอบเพื่อป้องกันการเขียนทับค่าเดิม')
       return
     }
@@ -387,7 +438,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (blockSaveWhenSettingsLoadFailed()) return
+    if (blockSaveWhenSettingsLoadFailed('line')) return
     try {
       await saveLineSettingsDB(line)
       setLine(loadLineSettings())
@@ -423,7 +474,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (settingsLoadError) {
+    if (settingsLoadErrors?.line) {
       toast.error('โหลดการตั้งค่าไม่สำเร็จ', 'กรุณารีเฟรชหน้าก่อนทดสอบเพื่อป้องกันการเขียนทับค่าเดิม')
       return
     }
@@ -455,7 +506,7 @@ export default function SettingsPage() {
     setGeminiTesting(true)
     setGeminiStatus(null)
     try {
-      const res = await testGeminiConnection(geminiKey, geminiModel)
+      const res = await geminiVision.testGeminiConnection(geminiKey, geminiModel)
       const activeModel = res?.modelUsed || geminiModel
       if (res?.modelUsed && res.modelUsed !== geminiModel) {
         setGeminiModel(res.modelUsed)
@@ -475,14 +526,25 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (blockSaveWhenSettingsLoadFailed()) return
+    if (blockSaveWhenSettingsLoadFailed('gemini')) return
     setGeminiSaving(true)
     try {
-      await saveGeminiConfig({
+      const payload = {
         apiKey: geminiKey,
         model: geminiModel,
         isEnabled: Boolean(geminiKey.trim()),
-      })
+      }
+      if (typeof geminiVision.saveGeminiConfigVersioned === 'function') {
+        await geminiVision.saveGeminiConfigVersioned(payload, {
+          expectedUpdatedAt: geminiVersionRef.current,
+        })
+        const fresh = typeof geminiVision.refreshGeminiConfig === 'function'
+          ? await geminiVision.refreshGeminiConfig().catch(() => null)
+          : null
+        if (fresh) geminiVersionRef.current = fresh.updatedAt ?? null
+      } else {
+        await geminiVision.saveGeminiConfig(payload)
+      }
       dirtySectionsRef.current.gemini = false
       toast.success('บันทึกการตั้งค่า Gemini AI สำเร็จ', 'ระบบพร้อมสำหรับการค้นหาอะไหล่ด้วยภาพแบบ AI Vision (ความแม่นยำ 98%+)')
     } catch (err) {
@@ -614,7 +676,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
-    if (blockSaveWhenSettingsLoadFailed()) return
+    if (blockSaveWhenSettingsLoadFailed('tg')) return
     setAdminSubmitting(true)
     try {
       let updatedAdmins = [...(tg.admins || [])]
@@ -747,11 +809,11 @@ export default function SettingsPage() {
       </SectionCard>
 
       {/* Telegram / QR settings */}
-      <TelegramSettings canEdit={canEdit} tg={tg} setTg={updateTg} tgContacts={tgContacts} tgContactLoading={tgContactLoading} tgTesting={tgTesting} tgIsOk={tgIsOk} tgMsg={tgMsg} loadTgContacts={loadTgContacts} addTgContact={addTgContact} saveTg={saveTg} handleTestTg={handleTestTg} setAdminModalMode={setAdminModalMode} setAdminModalIndex={setAdminModalIndex} setAdminFormName={setAdminFormName} setAdminFormChatId={setAdminFormChatId} setAdminAuthPwd={setAdminAuthPwd} setAdminAuthError={setAdminAuthError} setAdminStep={setAdminStep} setAdminModalOpen={setAdminModalOpen} />
+      <TelegramSettings canEdit={canEdit} canManageSecurityFields={canManageSecurityFields} tg={tg} setTg={updateTg} tgContacts={tgContacts} tgContactLoading={tgContactLoading} tgTesting={tgTesting} tgIsOk={tgIsOk} tgMsg={tgMsg} loadTgContacts={loadTgContacts} addTgContact={addTgContact} saveTg={saveTg} handleTestTg={handleTestTg} setAdminModalMode={setAdminModalMode} setAdminModalIndex={setAdminModalIndex} setAdminFormName={setAdminFormName} setAdminFormChatId={setAdminFormChatId} setAdminAuthPwd={setAdminAuthPwd} setAdminAuthError={setAdminAuthError} setAdminStep={setAdminStep} setAdminModalOpen={setAdminModalOpen} />
 
 
       {/* LINE Notification Settings */}
-      <LineSettings line={line} setLine={updateLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
+      <LineSettings canManageSecurityFields={canManageSecurityFields} line={line} setLine={updateLine} lineContacts={lineContacts} lineContactLoading={lineContactLoading} lineTesting={lineTesting} lineIsOk={lineIsOk} lineMsg={lineMsg} webhookCopied={webhookCopied} setWebhookCopied={setWebhookCopied} showLineToken={showLineToken} setShowLineToken={setShowLineToken} loadLineContactsList={loadLineContactsList} addLineContact={addLineContact} saveLine={saveLine} handleTestLine={handleTestLine} toast={toast} />
 
 
       {/* ── GOOGLE GEMINI AI VISION SETTINGS ─────────────────────── */}

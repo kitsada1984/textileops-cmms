@@ -111,7 +111,12 @@ vi.mock('../../utils/telegram', () => ({
 vi.mock('../../utils/geminiVision', () => ({
   DEFAULT_GEMINI_MODEL: 'gemini-2.0-flash',
   getGeminiConfig: vi.fn().mockResolvedValue({ apiKey: 'gem-key', model: 'gemini-2.0-flash' }),
+  refreshGeminiConfig: vi.fn().mockResolvedValue({
+    config: { apiKey: 'gem-key', model: 'gemini-2.0-flash', isEnabled: true },
+    updatedAt: 'GV1',
+  }),
   saveGeminiConfig: vi.fn().mockResolvedValue(undefined),
+  saveGeminiConfigVersioned: vi.fn().mockResolvedValue(undefined),
   testGeminiConnection: vi.fn().mockResolvedValue({ modelUsed: 'gemini-2.0-flash' }),
 }))
 
@@ -289,5 +294,49 @@ describe('SettingsPage guards', () => {
     lineModule.saveLineSettingsDB.mockClear()
     fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
     await waitFor(() => expect(lineModule.saveLineSettingsDB).toHaveBeenCalled())
+  })
+
+  it('A-2: SettingsPage loads Gemini cloud-first with version and saves with CAS expectedUpdatedAt', async () => {
+    const gemini = await import('../../utils/geminiVision')
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('gem-key')
+    expect(gemini.refreshGeminiConfig).toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า Gemini/i }))
+    await waitFor(() => {
+      expect(gemini.saveGeminiConfigVersioned).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKey: 'gem-key', model: 'gemini-2.0-flash' }),
+        { expectedUpdatedAt: 'GV1' }
+      )
+    })
+  })
+
+  it('B-6: a LINE read failure does not block saving the Telegram section', async () => {
+    mockAppConfigResponses.line_settings = { data: null, error: { message: 'line down' } }
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+    await waitFor(() => expect(telegramUtils.saveTelegramSettingsDB).toHaveBeenCalled())
+  })
+
+  it('A-9: a stale reload result does not overwrite a newer reload and dirty edits survive await', async () => {
+    render(<SettingsPage />)
+    const tokenInput = await screen.findByDisplayValue('db-tg-token')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+
+    // Simulate a dirty edit while an older reload is in flight.
+    fireEvent.change(tokenInput, { target: { value: 'unsaved-tg-token' } })
+    mockMaybeSingleData = {
+      data: {
+        value: JSON.stringify({
+          bot_token: 'server-new-token',
+          admins: [{ name: 'Admin One', chat_id: '111' }],
+          supervisors: [],
+          technicians: [],
+        }),
+      },
+    }
+    await act(async () => { await appCfgReg.cb() })
+    expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('unsaved-tg-token')
   })
 })

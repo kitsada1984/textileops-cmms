@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle, Pencil, Plus, RefreshCw, Save, Send, Shield, Trash2, UserPlus } from 'lucide-react'
 import { SectionCard } from './settingsComponents.jsx'
 
-export function TelegramSettings({ canEdit = true, tg, setTg, tgContacts, tgContactLoading, tgTesting, tgIsOk, tgMsg, loadTgContacts, addTgContact, saveTg, handleTestTg, setAdminModalMode, setAdminModalIndex, setAdminFormName, setAdminFormChatId, setAdminAuthPwd, setAdminAuthError, setAdminStep, setAdminModalOpen }) {
+export function TelegramSettings({ canEdit = true, canManageSecurityFields = true, tg, setTg, tgContacts, tgContactLoading, tgTesting, tgIsOk, tgMsg, loadTgContacts, addTgContact, saveTg, handleTestTg, setAdminModalMode, setAdminModalIndex, setAdminFormName, setAdminFormChatId, setAdminAuthPwd, setAdminAuthError, setAdminStep, setAdminModalOpen }) {
   return (
       <SectionCard icon={Send} title="ตั้งค่า Telegram และ QR">
         <div className="space-y-5">
@@ -11,6 +11,7 @@ export function TelegramSettings({ canEdit = true, tg, setTg, tgContacts, tgCont
             <label className="label">โทเคนบอต</label>
             <input className="input font-mono text-xs" type="password"
               value={tg.bot_token || ''}
+              disabled={!canManageSecurityFields}
               onChange={e => setTg(p => ({ ...p, bot_token: e.target.value }))}
               placeholder="123456789:AAF…" />
           </div>
@@ -307,6 +308,7 @@ export function TelegramSettings({ canEdit = true, tg, setTg, tgContacts, tgCont
             <label className="label">URL หลักของแอป <span style={{fontSize:10,color:'var(--text-400)'}}>(สำหรับลิงก์ใน QR และ Telegram)</span></label>
             <input className="input font-mono text-xs"
               value={tg.app_base_url || ''}
+              disabled={!canManageSecurityFields}
               onChange={e => setTg(p => ({ ...p, app_base_url: e.target.value }))}
               placeholder={window.location.origin} />
             <div style={{fontSize:10,color:'var(--text-400)',marginTop:4}}>ถ้าว่างจะใช้ {window.location.origin}</div>

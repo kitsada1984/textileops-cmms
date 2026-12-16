@@ -4,9 +4,10 @@ import WebBuilder from './WebBuilder'
 import { WebBuilderConfigProvider } from '../../contexts/WebBuilderConfigContext'
 import { AppConfigAPI } from '../../api/entities'
 
-const { toast, dbMock } = vi.hoisted(() => ({
+const { toast, dbMock, perms } = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-  dbMock: { updateCalls: [], onSelect: null },
+  dbMock: { updateCalls: [], insertCalls: [], onSelect: null, onInsert: null },
+  perms: { canAdd: true, canEdit: true, canDelete: true },
 }))
 
 vi.mock('../../contexts/AuthContext', () => ({
@@ -28,6 +29,17 @@ vi.mock('../../api/dbClient', () => ({
         }
         return builder
       },
+      insert: (payload) => {
+        const call = { payload }
+        dbMock.insertCalls.push(call)
+        return {
+          select: () => ({
+            single: async () => (dbMock.onInsert
+              ? dbMock.onInsert(call)
+              : { data: { id: 'cfg-wb-new', ...payload }, error: null }),
+          }),
+        }
+      },
     }),
   },
 }))
@@ -41,7 +53,7 @@ vi.mock('../../api/entities', () => ({
   },
 }))
 vi.mock('../../hooks/usePagePerms', () => ({
-  default: () => ({ canAdd: true, canEdit: true, canDelete: true }),
+  default: () => ({ ...perms }),
 }))
 vi.mock('../../components/ui/Toast', () => ({
   useToast: () => toast,
@@ -61,7 +73,12 @@ beforeEach(() => {
   localStorage.setItem('textileops_auth_token', 'tok')
   window.confirm = vi.fn(() => true)
   dbMock.updateCalls.length = 0
+  dbMock.insertCalls.length = 0
   dbMock.onSelect = null
+  dbMock.onInsert = null
+  perms.canAdd = true
+  perms.canEdit = true
+  perms.canDelete = true
 })
 
 describe('WebBuilder config load/save safety (A-03)', () => {
@@ -165,5 +182,47 @@ describe('WebBuilder config load/save safety (A-03)', () => {
     await waitFor(() => expect(dbMock.updateCalls).toHaveLength(1))
     expect(dbMock.updateCalls[0].filters).toContainEqual({ op: 'is', col: 'updated_at', val: null })
     expect(AppConfigAPI.upsertBy).not.toHaveBeenCalled()
+  })
+
+  it('B-7: no-row save inserts once and maps a unique conflict to WEBBUILDER config conflict', async () => {
+    AppConfigAPI.list.mockResolvedValue([])
+    dbMock.onInsert = () => ({ data: null, error: { message: 'UNIQUE constraint failed: appconfigs.key' } })
+    render(
+      <WebBuilderConfigProvider>
+        <WebBuilder />
+      </WebBuilderConfigProvider>
+    )
+    await screen.findByText('ยังไม่มีเมนู')
+    fireEvent.click(screen.getByTitle('โหลดค่าเริ่มต้น (Reset to Defaults)'))
+    await waitFor(() => {
+      expect(dbMock.insertCalls).toHaveLength(1)
+      expect(toast.error).toHaveBeenCalledWith(
+        'บันทึกไม่สำเร็จ',
+        expect.stringMatching(/แก้ไขการตั้งค่าเว็บพร้อมกัน/)
+      )
+    })
+    expect(AppConfigAPI.upsertBy).not.toHaveBeenCalled()
+    expect(AppConfigAPI.updateCas).not.toHaveBeenCalled()
+  })
+
+  it('B-1: add-only/delete-only webbuilder users without edit cannot save', async () => {
+    perms.canAdd = true
+    perms.canEdit = false
+    perms.canDelete = true
+    AppConfigAPI.list.mockResolvedValue([
+      { id: 'cfg-wb', key: 'web_builder_config', value: JSON.stringify(validMenu), updated_at: 'WB-V1' },
+    ])
+    render(
+      <WebBuilderConfigProvider>
+        <WebBuilder />
+      </WebBuilderConfigProvider>
+    )
+    await screen.findByText('เครื่องจักร')
+    fireEvent.click(screen.getByTitle('โหลดค่าเริ่มต้น (Reset to Defaults)'))
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('ไม่มีสิทธิ์ดำเนินการ')
+    })
+    expect(AppConfigAPI.updateCas).not.toHaveBeenCalled()
+    expect(AppConfigAPI.update).not.toHaveBeenCalled()
   })
 })

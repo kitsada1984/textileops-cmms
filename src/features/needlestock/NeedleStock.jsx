@@ -396,7 +396,7 @@ export default function NeedleStock() {
 
   // Handle Delete Spare Needle Request (with Automatic Stock Refund)
   const handleConfirmDeleteSpareRequest = async () => {
-    if (!canDelete) return
+    if (!canDelete || !canEdit) return
     if (deleteLockRef.current || deleteLoading || !selectedDeleteReq) return
     const initialReq = selectedDeleteReq
     deleteLockRef.current = true
@@ -589,7 +589,13 @@ export default function NeedleStock() {
               writeSpareReturnMarker(req.id, targetSetId, marker)
               if (claimApplied) {
                 serverPendingMarkers[targetSetId] = marker
-                await persistServerMarkers()
+                try {
+                  await persistServerMarkers()
+                } catch (persistErr) {
+                  delete serverPendingMarkers[targetSetId]
+                  clearSpareReturnMarker(req.id, targetSetId)
+                  throw persistErr
+                }
               }
             }
             try {
@@ -615,6 +621,7 @@ export default function NeedleStock() {
                 casErr?.status === 409
               if (definiteCasFailure && !alreadyRefunded) {
                 clearSpareReturnMarker(req.id, targetSetId)
+                delete serverPendingMarkers[targetSetId]
               }
               throw casErr
             }
@@ -1986,7 +1993,7 @@ export default function NeedleStock() {
                           return true
                         })
                         .map((req) => (
-                          <SpareRequestRow key={req.id} req={req} canEdit={canEdit} canDelete={canDelete} setSelectedSpareReq={setSelectedSpareReq} setPrepareModalOpen={setPrepareModalOpen} setSelectedEditReq={setSelectedEditReq} setEditSpareModalOpen={setEditSpareModalOpen} setSelectedDeleteReq={setSelectedDeleteReq} setDeleteAckReturned={setDeleteAckReturned} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} />
+                          <SpareRequestRow key={req.id} req={req} canEdit={canEdit} canDelete={canDelete && canEdit} setSelectedSpareReq={setSelectedSpareReq} setPrepareModalOpen={setPrepareModalOpen} setSelectedEditReq={setSelectedEditReq} setEditSpareModalOpen={setEditSpareModalOpen} setSelectedDeleteReq={setSelectedDeleteReq} setDeleteAckReturned={setDeleteAckReturned} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} />
                         ))
                     )}
                   </tbody>
@@ -2009,7 +2016,7 @@ export default function NeedleStock() {
         onClose={() => setGrozRefModalOpen(false)}
       />
 
-      <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} canEdit={canEdit} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />
+      <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} canEdit={canEdit} canManageSecurityFields={user?.role === 'admin'} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />
 
     </div>
   )

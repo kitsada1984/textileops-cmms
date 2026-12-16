@@ -47,6 +47,21 @@ describe('imageSearch QR exact-match boosts', () => {
     expect(result.bestMatch?.percent).toBe(100)
   })
 
+  it('B-8: blank AI confidence falls back to 95% instead of collapsing to 0%', async () => {
+    hoisted.qrData = ''
+    hoisted.identify.mockResolvedValue({
+      bestMatchCode: 'SP-AI',
+      confidence: '   ',
+      rankedCandidates: [],
+      reasoning: 'blank confidence',
+    })
+    const parts = [{ id: 'p-ai', Part_Code: 'SP-AI', Part_Name_EN: 'AI Part' }]
+    const result = await searchSimilarSparePartsByImage(pixels, parts, { topK: 5 })
+
+    expect(result.bestMatch?.part?.Part_Code).toBe('SP-AI')
+    expect(result.bestMatch?.percent).toBe(95)
+  })
+
   it('A-8: AI path still elevates an exact QR match not present in AI candidates', async () => {
     hoisted.identify.mockResolvedValue({
       bestMatchCode: 'SP-AI',
