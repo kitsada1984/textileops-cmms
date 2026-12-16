@@ -121,6 +121,16 @@ describe('SparePartCategories Domain Module', () => {
       expect(result).toEqual(['ลูกปืน', 'สายพาน'])
     })
 
+    it('BUG-030: rejects on cloud read error and requests strict cloud read', async () => {
+      vi.mocked(systemRepo.getSystemConfig).mockRejectedValueOnce(new Error('D1 read timeout'))
+
+      await expect(fetchSparePartCategories()).rejects.toThrow('D1 read timeout')
+      expect(systemRepo.getSystemConfig).toHaveBeenCalledWith(
+        SPARE_PART_CATEGORIES_CONFIG_KEY,
+        expect.objectContaining({ throwOnCloudError: true })
+      )
+    })
+
     it('saves exact cleaned list to SystemConfigRepository', async () => {
       vi.mocked(systemRepo.saveSystemConfig).mockResolvedValueOnce([])
 

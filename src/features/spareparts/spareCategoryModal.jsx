@@ -1,7 +1,9 @@
 import Modal from '../../components/ui/Modal'
 import { Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 
-export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, canEdit = true, canAdd = true, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
+export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, canEdit = true, canAdd = true, loadError = false, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
+  const effectiveCanEdit = canEdit && !loadError
+  const effectiveCanAdd = canAdd && !loadError
   return (
       <Modal
         open={categoryModalOpen}
@@ -13,7 +15,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
         size="md"
         footer={
           <div className="flex items-center justify-between w-full">
-            {canEdit ? (
+            {effectiveCanEdit ? (
               <button
                 type="button"
                 onClick={handleResetDefaults}
@@ -42,8 +44,14 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
             เพิ่ม ลบ หรือแก้ไขชื่อหมวดหมู่อะไหล่ในดรอปดาวน์ ระบบจะบันทึกและอัปเดตตัวเลือกทันที
           </p>
 
+          {loadError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300">
+              โหลดหมวดหมู่จากเซิร์ฟเวอร์ไม่สำเร็จ — ไม่สามารถเพิ่ม แก้ไข หรือลบได้จนกว่าจะโหลดใหม่
+            </div>
+          )}
+
           {/* Add Category Form */}
-          {canAdd && (
+          {effectiveCanAdd && (
             <form onSubmit={handleAddCategory} className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
               <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <Plus size={13} className="text-blue-500" />
@@ -157,7 +165,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                         {count} รายการ
                       </span>
 
-                      {canEdit && (
+                      {effectiveCanEdit && (
                         <>
                           <button
                             type="button"

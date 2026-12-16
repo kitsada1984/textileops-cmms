@@ -526,7 +526,10 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
   const [keeperSummary, setKeeperSummary] = useState('')
 
   useEffect(() => {
-    Promise.all([loadTelegramSettingsDB(), loadLineSettingsDB()])
+    Promise.all([
+      loadTelegramSettingsDB({ throwOnCloudError: true }),
+      loadLineSettingsDB({ throwOnCloudError: true }),
+    ])
       .then(([tg, line]) => {
         const tgKeepers = (tg?.needle_keepers || []).map((k) => k.name).filter(Boolean)
         const lineKeepers = (line?.needle_keepers || []).map((k) => k.name).filter(Boolean)
@@ -993,16 +996,48 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
   const initPromiseRef = useRef(null)
   const rulesRef = useRef(rules)
   const prepareSubmitRef = useRef(false)
+  const prepareVersionRef = useRef(Promise.resolve(null))
   useEffect(() => {
     rulesRef.current = rules
   }, [rules])
+
+  useEffect(() => {
+    if (!snr?.id) {
+      prepareVersionRef.current = Promise.resolve(null)
+      return
+    }
+    let cancelled = false
+    const fallback = snr?.updated_at || null
+    let versionPromise
+    if (typeof SpareNeedleRequestAPI?.getById === 'function') {
+      versionPromise = Promise.resolve()
+        .then(() => SpareNeedleRequestAPI.getById(snr.id, { withMeta: true }))
+        .then((live) => {
+          if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
+            return live.storedUpdatedAt ?? null
+          }
+          if (live === null) return null
+          return fallback
+        })
+        .catch(() => fallback)
+    } else {
+      versionPromise = Promise.resolve(fallback)
+    }
+    prepareVersionRef.current = versionPromise
+    versionPromise.then((version) => {
+      if (!cancelled) prepareVersionRef.current = Promise.resolve(version)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [snr?.id, snr?.updated_at])
 
   useEffect(() => {
     let mounted = true
     const initPromise = Promise.all([
       MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
       loadTrackNeedleConfigDB().catch(() => DEFAULT_TRACK_NEEDLE_RULES),
-      loadLineSettingsDB().catch(() => null),
+      loadLineSettingsDB({ throwOnCloudError: true }).catch(() => null),
     ]).then(([mcList, loadedRules, lineCfg]) => {
       const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
       const nextRules = Array.isArray(loadedRules) ? loadedRules : DEFAULT_TRACK_NEEDLE_RULES
@@ -1078,10 +1113,12 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             ? snr.issued_items
             : []
 
-      // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus)
+      // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus + stored version read at open)
+      const expectedVersion = await prepareVersionRef.current
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
         expectedStatus: snr?.status || 'PENDING',
+        ...(expectedVersion ? { expectedUpdatedAt: expectedVersion } : {}),
         issued_items: itemsToRecord,
         issuer_name: activeIssuer,
         issuer_comment: '',

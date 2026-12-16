@@ -48,6 +48,11 @@ describe('RepairIssueSettings load guards (A-21)', () => {
     vi.spyOn(repairIssueOptions, 'saveRepairIssueOptions').mockRejectedValue(new Error('write failed'))
     render(<RepairIssueSettings canEdit={true} />)
     await screen.findByText('เข็มหัก')
+    // Default issue options also contain 'เข็มหัก'; wait for the mocked load
+    // to replace them so only the loaded single option is rendered.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /บันทึกการตั้งค่าตัวเลือก/ })).not.toBeDisabled()
+    })
     fireEvent.click(screen.getByTitle('ลบตัวเลือกนี้'))
     await waitFor(() => {
       expect(repairIssueOptions.saveRepairIssueOptions).toHaveBeenCalled()

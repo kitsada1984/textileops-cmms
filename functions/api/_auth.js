@@ -159,6 +159,70 @@ function nextTokenIssuedAt(minIssuedAt = 0) {
   return candidate
 }
 
+function randomTokenId() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+  } catch {}
+  const bytes = new Uint8Array(16)
+  try {
+    crypto.getRandomValues(bytes)
+  } catch {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function utf8ToHex(value) {
+  const bytes = new TextEncoder().encode(String(value ?? ''))
+  let hex = ''
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0')
+  return hex
+}
+
+function revokedTokenPrefix(uid, issuedAt) {
+  return `auth_revoked:${utf8ToHex(uid)}:${normalizeTokenIssuedAt(issuedAt)}:`
+}
+
+export function buildRevokedTokenKey(uid, issuedAt, jti) {
+  return `${revokedTokenPrefix(uid, issuedAt)}${utf8ToHex(String(jti || '').trim())}`
+}
+
+/**
+ * Evaluates logout revocation for a verified token. A token strictly older
+ * than `tokens_revoked_before` is revoked. Tokens tied at the exact cutoff are
+ * disambiguated by their unique `jti` row so two isolates minting in the same
+ * millisecond cannot revoke each other. Tokens without `jti` and legacy cuts
+ * without any tracked jti row keep the old inclusive cutoff behavior; lookup
+ * failures fail closed.
+ */
+export async function isTokenRevokedByEpoch(db, auth, revokedBefore) {
+  const cutoff = normalizeTokenIssuedAt(revokedBefore)
+  if (!(cutoff > 0)) return false
+  const issuedAt = normalizeTokenIssuedAt(auth?.iat)
+  if (issuedAt < cutoff) return true
+  if (issuedAt > cutoff) return false
+  const jti = typeof auth?.jti === 'string' ? auth.jti.trim() : ''
+  if (!jti) return true
+  if (!db?.prepare || !auth?.uid) return true
+  const key = buildRevokedTokenKey(auth.uid, cutoff, jti)
+  try {
+    const exact = await db.prepare('SELECT 1 AS found FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
+    if (exact) return true
+    const marker = await db
+      .prepare('SELECT 1 AS found FROM appconfigs WHERE key LIKE ? AND key <> ? LIMIT 1')
+      .bind(`${revokedTokenPrefix(auth.uid, cutoff)}%`, key)
+      .first()
+    // If another token was recorded at this exact cutoff, this token is a
+    // same-millisecond collision sibling and must stay alive. With no tracked
+    // row, treat the cutoff as legacy/inclusive (revoked).
+    return !marker
+  } catch {
+    return true
+  }
+}
+
 /**
  * Reads the logout revocation epoch for a user (millisecond issued-at cutoff).
  * Tokens issued at or before this instant are revoked; logout records the
@@ -204,8 +268,10 @@ export async function getLiveTokenVersion(db, userId) {
 export async function createAuthToken(env, payload, options = {}) {
   const providedIat = normalizeTokenIssuedAt(payload?.iat)
   const minIssuedAt = normalizeTokenIssuedAt(options?.minIssuedAt)
+  const providedJti = typeof payload?.jti === 'string' ? payload.jti.trim() : ''
   const body = {
     ...payload,
+    jti: providedJti || randomTokenId(),
     iat: providedIat > 0 ? providedIat : nextTokenIssuedAt(minIssuedAt),
     exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
   }
@@ -261,8 +327,8 @@ export async function resolveLiveAuthUser(db, auth) {
     const liveVersion = normalizeTokenVersion(row.token_version)
     const tokenVersion = normalizeTokenVersion(auth.ver)
     const revokedBefore = normalizeTokenIssuedAt(row.tokens_revoked_before)
-    const tokenIssuedAt = normalizeTokenIssuedAt(auth.iat)
-    if (tokenVersion !== liveVersion || (revokedBefore > 0 && tokenIssuedAt <= revokedBefore)) {
+    const revoked = tokenVersion !== liveVersion || await isTokenRevokedByEpoch(db, auth, revokedBefore)
+    if (revoked) {
       return { ...auth, _inactive: true, _revoked: true }
     }
     let permissions = {}

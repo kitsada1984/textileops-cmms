@@ -810,6 +810,80 @@ async function claimLineNotificationOnce(db, claimKey) {
   }
 }
 
+async function buildLineTargetClaimKey(baseKey, targetId) {
+  const raw = String(targetId || '')
+  let digest = ''
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
+      digest = Array.from(new Uint8Array(buf))
+        .slice(0, 12)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+    }
+  } catch {}
+  if (!digest) {
+    // Deterministic non-PII fallback when Web Crypto is unavailable.
+    let h1 = 0x811c9dc5
+    let h2 = 0x9e3779b9
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw.charCodeAt(i)
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0
+      h2 = Math.imul(h2 ^ c, 2246822519) >>> 0
+    }
+    digest = `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+  }
+  return `${baseKey}:t:${digest}`
+}
+
+/**
+ * Per-target claim session for LINE notifications. The event-level claim keeps
+ * exact replay idempotency, while each recipient has its own claim key so a
+ * partial failure can retry only the failed targets. Successful target claims
+ * stay until the 30-day TTL cleanup, preventing duplicate sends.
+ */
+async function createLineDispatchSession(db, baseKey) {
+  const eventClaim = baseKey
+    ? await claimLineNotificationOnce(db, baseKey)
+    : { claimed: true, release: async () => {} }
+  let processed = 0
+  let skipped = 0
+  let failed = 0
+  return {
+    claimed: eventClaim.claimed,
+    get processed() { return processed },
+    get skipped() { return skipped },
+    get failed() { return failed },
+    release: () => eventClaim.release(),
+    async send(targetId, sendFn) {
+      if (!baseKey) {
+        const result = await sendFn()
+        processed += 1
+        if (!result?.ok) failed += 1
+        return { skipped: false, result }
+      }
+      const targetKey = await buildLineTargetClaimKey(baseKey, targetId)
+      const targetClaim = await claimLineNotificationOnce(db, targetKey)
+      if (!targetClaim.claimed) {
+        skipped += 1
+        return { skipped: true, result: null }
+      }
+      try {
+        const result = await sendFn()
+        processed += 1
+        if (!result?.ok) {
+          failed += 1
+          await targetClaim.release()
+        }
+        return { skipped: false, result }
+      } catch (err) {
+        await targetClaim.release()
+        throw err
+      }
+    },
+  }
+}
+
 /**
  * Main server-side dispatcher for Repair Request notifications.
  * Handles:
@@ -840,60 +914,128 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
   const claimKey = recordKey
     ? `line_notify:${eventType}:${recordKey}${lifecycleTag ? `:${lifecycleTag}` : ''}`
     : ''
-  const claim = recordKey
-    ? await claimLineNotificationOnce(db, claimKey)
-    : { claimed: true, release: async () => {} }
-  if (!claim.claimed) {
+  const session = await createLineDispatchSession(db, claimKey)
+  if (!session.claimed) {
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
   const finalizeRepairDispatch = async (result) => {
     const totalSent = (result?.sent?.supervisors || 0) + (result?.sent?.technician || 0)
-    if (totalSent <= 0) await claim.release()
+    const hasErrors = Array.isArray(result?.errors) && result.errors.length > 0
+    if (session.processed === 0 && session.skipped > 0 && !hasErrors) {
+      return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+    }
+    if (session.processed === 0 || totalSent <= 0 || session.failed > 0 || hasErrors) {
+      await session.release()
+    }
     return result
   }
 
-  const token = (env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
-  const notifyToken = (env?.LINE_NOTIFY_TOKEN || cfg.notify_token || '').trim()
-  const appBaseUrl = resolveSpareAppBaseUrl(
-    env?.APP_BASE_URL || cfg.app_base_url,
-    'https://textileops-cmms.pages.dev'
-  )
+  try {
+    const token = (env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
+    const notifyToken = (env?.LINE_NOTIFY_TOKEN || cfg.notify_token || '').trim()
+    const appBaseUrl = resolveSpareAppBaseUrl(
+      env?.APP_BASE_URL || cfg.app_base_url,
+      'https://textileops-cmms.pages.dev'
+    )
 
-  const meta = extractRepairMetadata(record.problem_description)
-  const isEasy =
-    record.repair_type === 'EASY' ||
-    meta.repairType === 'EASY' ||
-    record.status === 'APPROVED' ||
-    (record.approved_by && String(record.approved_by).includes('งานง่าย')) ||
-    (Boolean(record.technician_name) && record.status !== 'PENDING' && record.repair_type !== 'COMPLEX' && meta.repairType !== 'COMPLEX')
-  const results = { ok: true, sent: { supervisors: 0, technician: 0 }, errors: [] }
+    const meta = extractRepairMetadata(record.problem_description)
+    const isEasy =
+      record.repair_type === 'EASY' ||
+      meta.repairType === 'EASY' ||
+      record.status === 'APPROVED' ||
+      (record.approved_by && String(record.approved_by).includes('งานง่าย')) ||
+      (Boolean(record.technician_name) && record.status !== 'PENDING' && record.repair_type !== 'COMPLEX' && meta.repairType !== 'COMPLEX')
+    const results = { ok: true, sent: { supervisors: 0, technician: 0 }, errors: [] }
 
-  // Mode 1: LINE Messaging API (Flex Messages)
-  if (token) {
-    if (eventType === 'new_repair') {
-      if (isEasy) {
-        // SCENARIO 1: แจ้งซ่อมงานทั่วไป (EASY) พนักงานเลือกช่าง แจ้งซ่อมได้โดยตรง
-        // ยิงเข้าช่าง: ยิงตรงเข้า LINE ส่วนตัวช่าง: 1 เป้าหมาย
-        // ไม่ยิงเข้าหัวหน้าช่าง/กลุ่มช่าง
-        if (record.technician_name && cfg.notify_on_new_request !== false) {
+    // Mode 1: LINE Messaging API (Flex Messages)
+    if (token) {
+      if (eventType === 'new_repair') {
+        if (isEasy) {
+          // SCENARIO 1: แจ้งซ่อมงานทั่วไป (EASY) พนักงานเลือกช่าง แจ้งซ่อมได้โดยตรง
+          // ยิงเข้าช่าง: ยิงตรงเข้า LINE ส่วนตัวช่าง: 1 เป้าหมาย
+          // ไม่ยิงเข้าหัวหน้าช่าง/กลุ่มช่าง
+          if (record.technician_name && cfg.notify_on_new_request !== false) {
+            const techLineId = await resolveTechnicianLineIdServer(db, cfg, record.technician_name)
+            if (techLineId) {
+              const techFlex = buildServerTechnicianAssignedFlexMessage(record, appBaseUrl, true)
+              const outcome = await session.send(techLineId, () => sendLinePush(token, techLineId, techFlex))
+              if (!outcome.skipped) {
+                const pushRes = outcome.result || {}
+                if (pushRes.ok) {
+                  results.sent.technician++
+                } else {
+                  results.errors.push({ target: 'technician', error: pushRes.error })
+                  console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
+                }
+              }
+            } else {
+              console.warn(`[LINE Dispatch] Technician LINE ID not found for: ${record.technician_name}`)
+            }
+          } else if (cfg.notify_on_new_request !== false) {
+            const supervisorTargetId = resolveSupervisorPersonalLineIdServer(cfg)
+            if (supervisorTargetId) {
+              const supervisorFlex = buildServerRepairFlexMessage(record, cylinder, appBaseUrl, true)
+              const outcome = await session.send(supervisorTargetId, () => sendLinePush(token, supervisorTargetId, supervisorFlex))
+              if (!outcome.skipped) {
+                const pushRes = outcome.result || {}
+                if (pushRes.ok) {
+                  results.sent.supervisors++
+                } else {
+                  results.errors.push({ target: 'supervisor', error: pushRes.error })
+                }
+              }
+            }
+          }
+        } else {
+          // SCENARIO 2: แจ้งซ่อมงานยาก (COMPLEX) ขั้นที่ 1 - ยังไม่เลือกช่าง (รอหัวหน้าอนุมัติ)
+          // ยิงเข้าหัวหน้าช่าง: ยิงตรงเข้า LINE ส่วนตัวหัวหน้าช่าง: 1 เป้าหมาย กำหนดตายตัวไว้แล้วในระบบตั้งค่า
+          // ช่างเป้าหมาย: ไม่มีการยิงแจ้งเตือน (0 รายการ) ตาม Logic ที่ถูกต้อง
+          if (cfg.notify_on_new_request !== false) {
+            const supervisorTargetId = resolveSupervisorPersonalLineIdServer(cfg)
+            if (supervisorTargetId) {
+              const supervisorFlex = buildServerRepairFlexMessage(record, cylinder, appBaseUrl, false)
+              const outcome = await session.send(supervisorTargetId, () => sendLinePush(token, supervisorTargetId, supervisorFlex))
+              if (!outcome.skipped) {
+                const pushRes = outcome.result || {}
+                if (pushRes.ok) {
+                  results.sent.supervisors++
+                } else {
+                  results.errors.push({ target: 'supervisor', error: pushRes.error })
+                  console.warn(`[LINE Dispatch] Push to supervisor ${supervisorTargetId} failed:`, pushRes.error)
+                }
+              }
+            }
+          }
+        }
+      } else if (eventType === 'approve') {
+        // SCENARIO 3: งานยาก (COMPLEX) ขั้นที่ 2 - หัวหน้ากดอนุมัติ & มอบหมาย "วิชัย (ช่างเครื่อง)"
+        // ยิงตรงเข้า LINE ส่วนตัวช่าง: 1 เป้าหมาย
+        if (cfg.notify_on_approve !== false && record.technician_name) {
           const techLineId = await resolveTechnicianLineIdServer(db, cfg, record.technician_name)
           if (techLineId) {
-            const techFlex = buildServerTechnicianAssignedFlexMessage(record, appBaseUrl, true)
-            const pushRes = await sendLinePush(token, techLineId, techFlex)
-            if (pushRes.ok) {
-              results.sent.technician++
-            } else {
-              results.errors.push({ target: 'technician', error: pushRes.error })
-              console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
+            const techFlex = buildServerTechnicianAssignedFlexMessage(record, appBaseUrl, false)
+            const outcome = await session.send(techLineId, () => sendLinePush(token, techLineId, techFlex))
+            if (!outcome.skipped) {
+              const pushRes = outcome.result || {}
+              if (pushRes.ok) {
+                results.sent.technician++
+              } else {
+                results.errors.push({ target: 'technician', error: pushRes.error })
+                console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
+              }
             }
           } else {
             console.warn(`[LINE Dispatch] Technician LINE ID not found for: ${record.technician_name}`)
           }
-        } else if (cfg.notify_on_new_request !== false) {
-          const supervisorTargetId = resolveSupervisorPersonalLineIdServer(cfg)
-          if (supervisorTargetId) {
-            const supervisorFlex = buildServerRepairFlexMessage(record, cylinder, appBaseUrl, true)
-            const pushRes = await sendLinePush(token, supervisorTargetId, supervisorFlex)
+        }
+      } else if (eventType === 'complete') {
+        if (cfg.notify_on_complete !== false) {
+          const supIds = resolveSupervisorLineIdsServer(cfg)
+          const completeFlex = buildServerRepairCompletedFlexMessage(record, appBaseUrl)
+          for (const supId of supIds) {
+            const outcome = await session.send(supId, () => sendLinePush(token, supId, completeFlex))
+            if (outcome.skipped) continue
+            const pushRes = outcome.result || {}
             if (pushRes.ok) {
               results.sent.supervisors++
             } else {
@@ -901,128 +1043,96 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
             }
           }
         }
-      } else {
-        // SCENARIO 2: แจ้งซ่อมงานยาก (COMPLEX) ขั้นที่ 1 - ยังไม่เลือกช่าง (รอหัวหน้าอนุมัติ)
-        // ยิงเข้าหัวหน้าช่าง: ยิงตรงเข้า LINE ส่วนตัวหัวหน้าช่าง: 1 เป้าหมาย กำหนดตายตัวไว้แล้วในระบบตั้งค่า
-        // ช่างเป้าหมาย: ไม่มีการยิงแจ้งเตือน (0 รายการ) ตาม Logic ที่ถูกต้อง
-        if (cfg.notify_on_new_request !== false) {
-          const supervisorTargetId = resolveSupervisorPersonalLineIdServer(cfg)
-          if (supervisorTargetId) {
-            const supervisorFlex = buildServerRepairFlexMessage(record, cylinder, appBaseUrl, false)
-            const pushRes = await sendLinePush(token, supervisorTargetId, supervisorFlex)
-            if (pushRes.ok) {
-              results.sent.supervisors++
-            } else {
-              results.errors.push({ target: 'supervisor', error: pushRes.error })
-              console.warn(`[LINE Dispatch] Push to supervisor ${supervisorTargetId} failed:`, pushRes.error)
-            }
-          }
-        }
       }
-    } else if (eventType === 'approve') {
-      // SCENARIO 3: งานยาก (COMPLEX) ขั้นที่ 2 - หัวหน้ากดอนุมัติ & มอบหมาย "วิชัย (ช่างเครื่อง)"
-      // ยิงตรงเข้า LINE ส่วนตัวช่าง: 1 เป้าหมาย
-      if (cfg.notify_on_approve !== false && record.technician_name) {
-        const techLineId = await resolveTechnicianLineIdServer(db, cfg, record.technician_name)
-        if (techLineId) {
-          const techFlex = buildServerTechnicianAssignedFlexMessage(record, appBaseUrl, false)
-          const pushRes = await sendLinePush(token, techLineId, techFlex)
-          if (pushRes.ok) {
-            results.sent.technician++
-          } else {
-            results.errors.push({ target: 'technician', error: pushRes.error })
-            console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
-          }
-        } else {
-          console.warn(`[LINE Dispatch] Technician LINE ID not found for: ${record.technician_name}`)
-        }
+      const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
+      results.ok = totalSent > 0 && results.errors.length === 0
+      if (!results.ok && results.errors.length === 0) {
+        results.skipped = true
+        results.reason = results.reason || 'No LINE recipient or enabled event'
       }
-    } else if (eventType === 'complete') {
-      if (cfg.notify_on_complete !== false) {
-        const supIds = resolveSupervisorLineIdsServer(cfg)
-        const completeFlex = buildServerRepairCompletedFlexMessage(record, appBaseUrl)
-        for (const supId of supIds) {
-          const pushRes = await sendLinePush(token, supId, completeFlex)
-          if (pushRes.ok) {
-            results.sent.supervisors++
-          } else {
-            results.errors.push({ target: 'supervisor', error: pushRes.error })
-          }
-        }
-      }
+      return finalizeRepairDispatch(results)
     }
-    const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
-    results.ok = totalSent > 0 && results.errors.length === 0
-    if (!results.ok && results.errors.length === 0) {
-      results.skipped = true
-      results.reason = results.reason || 'No LINE recipient or enabled event'
-    }
-    return finalizeRepairDispatch(results)
-  }
 
-  // Mode 2: LINE Notify Fallback
-  if (notifyToken) {
-    if (cfg.notify_on_complete !== false && eventType === 'complete') {
-      const serial = record.cylinder_serial || '-'
-      const mc = record.machine_mc || '-'
-      const details = record.repair_details || 'ซ่อมบำรุงเรียบร้อย'
-      const parts = record.parts_used ? ` (อะไหล่: ${record.parts_used})` : ''
-      const tech = record.completed_by || record.technician_name || 'ช่างเทคนิค'
-      const link = `${appBaseUrl}/repair/${encodeURIComponent(serial || mc || 'unknown')}?req=${encodeURIComponent(record.id || '')}&openExternalBrowser=1`
-      const msg = `\n🎉 [ซ่อมเสร็จเรียบร้อย]\nเครื่อง: ${mc}\nกระบอก: ${serial}\nวิธีแก้ไข: ${details}${parts}\nช่างผู้ซ่อม: ${tech}\n👉 ดูประวัติงานซ่อม: ${link}`
-
-      try {
-        const params = new URLSearchParams()
-        params.append('message', msg)
-        const res = await fetch('https://notify-api.line.me/api/notify', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            Authorization: `Bearer ${notifyToken}`,
-          },
-          body: params.toString(),
+    // Mode 2: LINE Notify Fallback
+    if (notifyToken) {
+      if (cfg.notify_on_complete !== false && eventType === 'complete') {
+        const serial = record.cylinder_serial || '-'
+        const mc = record.machine_mc || '-'
+        const details = record.repair_details || 'ซ่อมบำรุงเรียบร้อย'
+        const parts = record.parts_used ? ` (อะไหล่: ${record.parts_used})` : ''
+        const tech = record.completed_by || record.technician_name || 'ช่างเทคนิค'
+        const link = `${appBaseUrl}/repair/${encodeURIComponent(serial || mc || 'unknown')}?req=${encodeURIComponent(record.id || '')}&openExternalBrowser=1`
+        const msg = `\n🎉 [ซ่อมเสร็จเรียบร้อย]\nเครื่อง: ${mc}\nกระบอก: ${serial}\nวิธีแก้ไข: ${details}${parts}\nช่างผู้ซ่อม: ${tech}\n👉 ดูประวัติงานซ่อม: ${link}`
+        let notifyError = ''
+        const outcome = await session.send('notify', async () => {
+          try {
+            const params = new URLSearchParams()
+            params.append('message', msg)
+            const res = await fetch('https://notify-api.line.me/api/notify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Authorization: `Bearer ${notifyToken}`,
+              },
+              body: params.toString(),
+            })
+            return { ok: Boolean(res.ok) }
+          } catch (err) {
+            notifyError = err.message
+            return { ok: false, error: err.message }
+          }
         })
-        if (res.ok) results.sent.supervisors++
-      } catch (err) {
-        results.errors.push({ target: 'notify', error: err.message })
-      }
-    } else if (cfg.notify_on_new_request !== false && eventType === 'new_repair') {
-      const serial = record.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '-'
-      const mc = record.machine_mc || cylinder?.NewMC || '-'
-      const prob = record.problem_description || 'ไม่มีรายละเอียด'
-      const rep = record.reported_by || 'เจ้าหน้าที่'
-      const techPart = (isEasy && record.technician_name) ? `\nช่างผู้รับผิดชอบ: ${record.technician_name}` : ''
-      const actionStep = isEasy ? 'view' : 'approve'
-      const link = `${appBaseUrl}/repair/${encodeURIComponent(serial)}?req=${encodeURIComponent(record.id || '')}&step=${actionStep}&openExternalBrowser=1`
-      const msg = `\n${isEasy ? '⚡ [แจ้งซ่อมทั่วไป - เลือกช่างตรง]' : '🚨 [แจ้งซ่อมใหม่]'}\nเครื่อง: ${mc}\nกระบอก: ${serial}${techPart}\nอาการ: ${prob}\nผู้แจ้ง: ${rep}\n👉 เปิดรับงาน PWA: ${link}`
-
-      try {
-        const params = new URLSearchParams()
-        params.append('message', msg)
-        const res = await fetch('https://notify-api.line.me/api/notify', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            Authorization: `Bearer ${notifyToken}`,
-          },
-          body: params.toString(),
+        if (!outcome.skipped) {
+          if (outcome.result?.ok) results.sent.supervisors++
+          else if (notifyError) results.errors.push({ target: 'notify', error: notifyError })
+        }
+      } else if (cfg.notify_on_new_request !== false && eventType === 'new_repair') {
+        const serial = record.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '-'
+        const mc = record.machine_mc || cylinder?.NewMC || '-'
+        const prob = record.problem_description || 'ไม่มีรายละเอียด'
+        const rep = record.reported_by || 'เจ้าหน้าที่'
+        const techPart = (isEasy && record.technician_name) ? `\nช่างผู้รับผิดชอบ: ${record.technician_name}` : ''
+        const actionStep = isEasy ? 'view' : 'approve'
+        const link = `${appBaseUrl}/repair/${encodeURIComponent(serial)}?req=${encodeURIComponent(record.id || '')}&step=${actionStep}&openExternalBrowser=1`
+        const msg = `\n${isEasy ? '⚡ [แจ้งซ่อมทั่วไป - เลือกช่างตรง]' : '🚨 [แจ้งซ่อมใหม่]'}\nเครื่อง: ${mc}\nกระบอก: ${serial}${techPart}\nอาการ: ${prob}\nผู้แจ้ง: ${rep}\n👉 เปิดรับงาน PWA: ${link}`
+        const outcome = await session.send('notify', async () => {
+          try {
+            const params = new URLSearchParams()
+            params.append('message', msg)
+            const res = await fetch('https://notify-api.line.me/api/notify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Authorization: `Bearer ${notifyToken}`,
+              },
+              body: params.toString(),
+            })
+            return res.ok
+              ? { ok: true }
+              : { ok: false, error: `LINE Notify HTTP ${res.status}` }
+          } catch (err) {
+            return { ok: false, error: err.message }
+          }
         })
-        if (res.ok) results.sent.supervisors++
-        else results.errors.push({ target: 'notify', error: `LINE Notify HTTP ${res.status}` })
-      } catch (err) {
-        results.errors.push({ target: 'notify', error: err.message })
+        if (!outcome.skipped) {
+          if (outcome.result?.ok) results.sent.supervisors++
+          else results.errors.push({ target: 'notify', error: outcome.result?.error || 'LINE Notify failed' })
+        }
       }
+      const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
+      results.ok = totalSent > 0 && results.errors.length === 0
+      if (!results.ok && results.errors.length === 0) {
+        results.skipped = true
+        results.reason = results.reason || 'No LINE recipient or enabled event'
+      }
+      return finalizeRepairDispatch(results)
     }
-    const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
-    results.ok = totalSent > 0 && results.errors.length === 0
-    if (!results.ok && results.errors.length === 0) {
-      results.skipped = true
-      results.reason = results.reason || 'No LINE recipient or enabled event'
-    }
-    return finalizeRepairDispatch(results)
-  }
 
-  return finalizeRepairDispatch({ ok: false, skipped: true, reason: 'No LINE token configured' })
+    return finalizeRepairDispatch({ ok: false, skipped: true, reason: 'No LINE token configured' })
+  } catch (err) {
+    await session.release()
+    throw err
+  }
 }
 
 /**
@@ -1634,53 +1744,71 @@ export async function dispatchServerSpareNeedleNotification(db, env = {}, eventT
     snr.updated_at || snr.acknowledged_at || snr.status || ''
   ).trim()
   const spareClaimKey = `line_notify:${eventType}:${snr.id}${spareLifecycleTag ? `:${spareLifecycleTag}` : ''}`
-  const claim = await claimLineNotificationOnce(db, spareClaimKey)
-  if (!claim.claimed) {
+  const session = await createLineDispatchSession(db, spareClaimKey)
+  if (!session.claimed) {
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
 
-  const token = String(env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
-  const notifyToken = String(cfg.needle_keeper_notify_token || cfg.notify_token || '').trim()
-  const appBaseUrl = resolveSpareAppBaseUrl(cfg.app_base_url, origin)
-  const text = buildSpareNeedleText(eventType, snr, appBaseUrl)
-  const supervisorIds = listSpareSupervisorIds(cfg)
-  const keeperIds = listSpareNeedleKeeperIds(cfg)
+  try {
+    const token = String(env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
+    const notifyToken = String(cfg.needle_keeper_notify_token || cfg.notify_token || '').trim()
+    const appBaseUrl = resolveSpareAppBaseUrl(cfg.app_base_url, origin)
+    const text = buildSpareNeedleText(eventType, snr, appBaseUrl)
+    const supervisorIds = listSpareSupervisorIds(cfg)
+    const keeperIds = listSpareNeedleKeeperIds(cfg)
 
-  let flex
-  let targetIds
-  let pushMode = Boolean(token)
-  if (eventType === 'spare_needle_new') {
-    flex = buildServerSpareNeedleRequestFlexMessage(snr, appBaseUrl)
-    targetIds = keeperIds
-  } else if (eventType === 'spare_needle_prepared') {
-    const techId = await resolveTechnicianLineIdServer(db, cfg, snr.technician_name)
-    flex = buildServerSpareNeedlePreparedFlexMessage(snr, appBaseUrl)
-    targetIds = [...new Set([techId, ...supervisorIds, ...keeperIds].filter(Boolean))]
-    pushMode = pushMode && (cfg.provider === 'line_oa' || !cfg.notify_token)
-  } else {
-    flex = buildServerSpareNeedleReceivedFlexMessage(snr, appBaseUrl)
-    targetIds = [...new Set([...supervisorIds, ...keeperIds])]
-    pushMode = pushMode && (cfg.provider === 'line_oa' || (!cfg.notify_token && !cfg.needle_keeper_notify_token))
-  }
+    let flex
+    let targetIds
+    let pushMode = Boolean(token)
+    if (eventType === 'spare_needle_new') {
+      flex = buildServerSpareNeedleRequestFlexMessage(snr, appBaseUrl)
+      targetIds = keeperIds
+    } else if (eventType === 'spare_needle_prepared') {
+      const techId = await resolveTechnicianLineIdServer(db, cfg, snr.technician_name)
+      flex = buildServerSpareNeedlePreparedFlexMessage(snr, appBaseUrl)
+      targetIds = [...new Set([techId, ...supervisorIds, ...keeperIds].filter(Boolean))]
+      pushMode = pushMode && (cfg.provider === 'line_oa' || !cfg.notify_token)
+    } else {
+      flex = buildServerSpareNeedleReceivedFlexMessage(snr, appBaseUrl)
+      targetIds = [...new Set([...supervisorIds, ...keeperIds])]
+      pushMode = pushMode && (cfg.provider === 'line_oa' || (!cfg.notify_token && !cfg.needle_keeper_notify_token))
+    }
 
-  const outcomes = []
-  if (pushMode && targetIds.length > 0) {
-    outcomes.push(...(await Promise.all(targetIds.map((targetId) => pushSpareCard(token, targetId, flex, text)))))
-  }
-  if (notifyToken && (eventType === 'spare_needle_new' || !pushMode)) {
-    outcomes.push(await sendSpareLineNotify(notifyToken, text))
-  }
+    const outcomes = []
+    if (pushMode && targetIds.length > 0) {
+      const settled = await Promise.allSettled(
+        targetIds.map((targetId) =>
+          session.send(targetId, () => pushSpareCard(token, targetId, flex, text))
+        )
+      )
+      const rejected = settled.find((entry) => entry.status === 'rejected')
+      if (rejected) throw rejected.reason
+      for (const entry of settled) {
+        if (!entry.value.skipped) outcomes.push(entry.value.result)
+      }
+    }
+    if (notifyToken && (eventType === 'spare_needle_new' || !pushMode)) {
+      const outcome = await session.send('notify', () => sendSpareLineNotify(notifyToken, text))
+      if (!outcome.skipped) outcomes.push(outcome.result)
+    }
 
-  if (outcomes.length === 0) {
-    await claim.release()
-    return { ok: false, skipped: true, reason: 'No LINE token or recipients configured' }
+    if (outcomes.length === 0) {
+      if (session.skipped > 0) {
+        return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+      }
+      await session.release()
+      return { ok: false, skipped: true, reason: 'No LINE token or recipients configured' }
+    }
+    const sent = outcomes.filter((o) => o.ok).length
+    const failed = outcomes.length - sent
+    if (session.failed > 0 || failed > 0 || sent <= 0) await session.release()
+    return sent > 0
+      ? { ok: true, sent, failed }
+      : { ok: false, sent, failed, error: 'ส่งการแจ้งเตือน LINE ไม่สำเร็จ' }
+  } catch (err) {
+    await session.release()
+    throw err
   }
-  const sent = outcomes.filter((o) => o.ok).length
-  const failed = outcomes.length - sent
-  if (sent <= 0) await claim.release()
-  return sent > 0
-    ? { ok: true, sent, failed }
-    : { ok: false, sent, failed, error: 'ส่งการแจ้งเตือน LINE ไม่สำเร็จ' }
 }
 
 /**
@@ -1847,21 +1975,31 @@ export async function dispatchServerPMNotification(db, env, pmRecord = {}) {
   const pmLifecycleTag = String(
     pmRecord.updated_at || pmRecord.completed_at || pmRecord.status || ''
   ).trim()
-  const pmClaim = pmRecordKey
-    ? await claimLineNotificationOnce(db, `line_notify:pm:${pmRecordKey}${pmLifecycleTag ? `:${pmLifecycleTag}` : ''}`)
-    : { claimed: true, release: async () => {} }
-  if (!pmClaim.claimed) {
+  const pmClaimKey = pmRecordKey
+    ? `line_notify:pm:${pmRecordKey}${pmLifecycleTag ? `:${pmLifecycleTag}` : ''}`
+    : ''
+  const session = await createLineDispatchSession(db, pmClaimKey)
+  if (!session.claimed) {
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
 
-  const flexMessages = buildServerPMFlexMessage(pmRecord, appBaseUrl)
-  const pushRes = await sendLinePush(token, supervisorId, flexMessages)
-  if (!pushRes.ok) await pmClaim.release()
+  try {
+    const flexMessages = buildServerPMFlexMessage(pmRecord, appBaseUrl)
+    const outcome = await session.send(supervisorId, () => sendLinePush(token, supervisorId, flexMessages))
+    if (outcome.skipped) {
+      return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+    }
+    const pushRes = outcome.result || { ok: false }
+    if (!pushRes.ok) await session.release()
 
-  return {
-    ok: pushRes.ok,
-    sent_to: supervisorId,
-    error: pushRes.error,
+    return {
+      ok: pushRes.ok,
+      sent_to: supervisorId,
+      error: pushRes.error,
+    }
+  } catch (err) {
+    await session.release()
+    throw err
   }
 }
 

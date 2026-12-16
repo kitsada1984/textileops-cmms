@@ -358,7 +358,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 
   useEffect(() => {
     Promise.allSettled([
-      loadTelegramSettingsDB(),
+      loadTelegramSettingsDB({ throwOnCloudError: true }),
       TechnicianAPI.list(),
       WorkOrderAPI.list(),
       RepairRequestAPI.list(),

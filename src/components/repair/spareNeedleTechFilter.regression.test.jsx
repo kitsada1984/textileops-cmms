@@ -78,6 +78,14 @@ describe('SpareNeedle modals exclude INACTIVE technicians (#23)', () => {
     expect(screen.queryByText('ช่างออกแล้ว')).toBeNull()
   })
 
+  it('BUG-028: CreateSpareNeedleModal loads keeper summary with strict cloud options', async () => {
+    const tgUtils = await import('../../utils/telegram')
+    const lineUtils = await import('../../utils/line')
+    render(<CreateSpareNeedleModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} currentUser={{}} />)
+    await waitFor(() => expect(lineUtils.loadLineSettingsDB).toHaveBeenCalledWith({ throwOnCloudError: true }))
+    expect(tgUtils.loadTelegramSettingsDB).toHaveBeenCalledWith({ throwOnCloudError: true })
+  })
+
   it('B-4/C-5: NeedleKeeperConfigModal locks secret tokens for non-admin and uses strict DB reads', async () => {
     const tgUtils = await import('../../utils/telegram')
     const lineUtils = await import('../../utils/line')

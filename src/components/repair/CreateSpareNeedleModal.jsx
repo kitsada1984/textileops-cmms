@@ -101,7 +101,10 @@ export default function CreateSpareNeedleModal({ isOpen, onClose, onSuccess, cur
       }
     }).catch(() => {})
 
-    Promise.all([loadTelegramSettingsDB(), loadLineSettingsDB()])
+    Promise.all([
+      loadTelegramSettingsDB({ throwOnCloudError: true }),
+      loadLineSettingsDB({ throwOnCloudError: true }),
+    ])
       .then(([tg, line]) => {
         const tgKeepers = (tg?.needle_keepers || []).map((k) => k.name).filter(Boolean)
         const lineKeepers = (line?.needle_keepers || []).map((k) => k.name).filter(Boolean)

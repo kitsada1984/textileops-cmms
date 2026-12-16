@@ -104,8 +104,13 @@ export const saveLineSettings = (cfg) => {
   rememberLineBaseline(cfg)
 }
 
+const LINE_NOTIFY_LOAD_OPTIONS = { throwOnCloudError: true, fallbackOnUnauthorized: true }
+
 export const loadLineSettingsDB = async (options = {}) => {
   const throwOnCloudError = Boolean(options?.throwOnCloudError)
+  const fallbackOnUnauthorized = Boolean(options?.fallbackOnUnauthorized)
+  const shouldThrowCloudError = (err) =>
+    throwOnCloudError && !(fallbackOnUnauthorized && Number(err?.status) === 401)
   try {
     const { data, error } = await db
       .from('appconfigs')
@@ -114,7 +119,7 @@ export const loadLineSettingsDB = async (options = {}) => {
       .maybeSingle()
 
     if (error) {
-      if (throwOnCloudError) {
+      if (shouldThrowCloudError(error)) {
         throw error instanceof Error ? error : new Error(error.message || 'โหลดการตั้งค่า LINE ไม่สำเร็จ')
       }
     } else if (data?.value) {
@@ -131,7 +136,7 @@ export const loadLineSettingsDB = async (options = {}) => {
       return merged
     }
   } catch (e) {
-    if (throwOnCloudError) throw e
+    if (shouldThrowCloudError(e)) throw e
     console.warn('LINE settings DB load warning:', e)
   }
   return loadLineSettings()
@@ -344,7 +349,7 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
       return { ok: true, skipped: true, reason: 'Already notified by server' }
     }
 
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (cfg.is_enabled === false || cfg.notify_on_new_request === false) {
       return { ok: false, skipped: true, reason: 'LINE notification disabled' }
     }
@@ -446,7 +451,7 @@ export async function notifyLineTechnician(request) {
       return { ok: false, skipped: true, reason: 'No technician name specified' }
     }
 
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (cfg.is_enabled === false || cfg.notify_on_approve === false) {
       return { ok: false, skipped: true, reason: 'LINE notification on approve disabled' }
     }
@@ -513,7 +518,7 @@ export async function notifyLineTechnician(request) {
  */
 export async function notifyLineCompleted(request) {
   try {
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (!cfg.is_enabled || !cfg.notify_on_complete) {
       return { ok: false, skipped: true, reason: 'LINE notification on complete disabled' }
     }
@@ -577,7 +582,7 @@ export async function notifyLineCompleted(request) {
  * Test LINE notification trigger for Settings Page
  */
 export async function testLineNotification() {
-  const cfg = await loadLineSettingsDB()
+  const cfg = await loadLineSettingsDB({ throwOnCloudError: true })
   if (!cfg.is_enabled) {
     return { ok: false, error: 'กรุณาเปิดสวิตช์ใช้งานการแจ้งเตือน LINE ก่อนทดสอบ' }
   }
@@ -628,7 +633,7 @@ export async function testLineNotification() {
  */
 export async function testNeedleKeeperLineNotification(customTargetId) {
   try {
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB({ throwOnCloudError: true })
     if (!cfg.is_enabled) {
       return { ok: false, error: 'กรุณาเปิดสวิตช์ใช้งานการแจ้งเตือน LINE ก่อน' }
     }
@@ -684,7 +689,7 @@ export async function testNeedleKeeperLineNotification(customTargetId) {
  */
 export async function notifyLineSpareNeedleRequested(snr, cylinder) {
   try {
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (!cfg.is_enabled) return { ok: false, skipped: true }
 
     const appUrl = resolveAppBaseUrl(cfg.app_base_url)
@@ -789,7 +794,7 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
  */
 export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
   try {
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (!cfg.is_enabled) return { ok: false, skipped: true }
 
     const appUrl = resolveAppBaseUrl(cfg.app_base_url)
@@ -865,7 +870,7 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
  */
 export async function notifyLineSpareNeedleReceived(snr, cylinder) {
   try {
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB(LINE_NOTIFY_LOAD_OPTIONS)
     if (!cfg.is_enabled) return { ok: false, skipped: true }
 
     const textMessage = [
@@ -1237,7 +1242,17 @@ export async function notifyLineWorkOrderAssigned(jobData, assignedTechNames = [
       return { ok: false, skipped: true, reason: 'No technicians assigned to work order' }
     }
 
-    const cfg = await loadLineSettingsDB()
+    let cfg
+    try {
+      cfg = await loadLineSettingsDB({ throwOnCloudError: true })
+    } catch (loadErr) {
+      let localCfg = null
+      try { localCfg = loadLineSettings() } catch {}
+      if (localCfg && (localCfg.is_enabled === false || localCfg.notify_on_workorder === false)) {
+        return { ok: false, skipped: true, reason: 'LINE notification for work orders disabled' }
+      }
+      return { ok: false, error: loadErr?.message || 'โหลดการตั้งค่า LINE ไม่สำเร็จ' }
+    }
     if (!cfg.is_enabled || cfg.notify_on_workorder === false) {
       return { ok: false, skipped: true, reason: 'LINE notification for work orders disabled' }
     }
@@ -1444,7 +1459,7 @@ export async function notifyLineInterruptionAssigned({
       return { ok: false, skipped: true, reason: 'No technicians pulled for interruption' }
     }
 
-    const cfg = await loadLineSettingsDB()
+    const cfg = await loadLineSettingsDB({ throwOnCloudError: true })
     if (!cfg.is_enabled) {
       return { ok: false, skipped: true, reason: 'LINE notification disabled' }
     }

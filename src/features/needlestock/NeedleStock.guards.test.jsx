@@ -817,4 +817,16 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(screen.queryByTitle('ลบใบเบิกและคืนเข็มเข้าคลังสต็อกอัตโนมัติ')).not.toBeInTheDocument()
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
   })
+
+  it('BUG-029: add-only needlestock user cannot open stock transactions that require edit', async () => {
+    mocks.perms = { canAdd: true, canEdit: false, canDelete: false }
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    // Stock transaction entry points (header/card/table/FAB) require edit.
+    expect(screen.queryAllByTitle(/ทำรายการสต็อก/)).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: /ทำรายการสต็อก/ })).toHaveLength(0)
+    // Add-new-set remains available for add-only users (backend insert allows add).
+    expect(screen.getByText('เพิ่มชุดเข็มใหม่')).toBeInTheDocument()
+  })
 })

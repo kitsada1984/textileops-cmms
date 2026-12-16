@@ -1066,6 +1066,7 @@ export default function NeedleStock() {
 
   // Open Stock Modal
   const openStockModal = (set = null) => {
+    if (!canEdit) return
     setCurrentStockSet(set || needleSets[0] || null)
     setStockModalOpen(true)
   }
@@ -1116,27 +1117,27 @@ export default function NeedleStock() {
             <span>Export CSV</span>
           </button>
 
-          {canAdd && (
-            <>
-              <button
-                type="button"
-                onClick={() => openStockModal(null)}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-2 min-h-[44px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition shadow-blue-500/20 cursor-pointer flex-shrink-0"
-                title="ทำรายการสต็อกเข็ม (เบิกออก / รับเข้า / ตัดยอด / ตัดทิ้ง)"
-              >
-                <ArrowLeftRight className="w-4 h-4" />
-                <span>ทำรายการสต็อก</span>
-              </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => openStockModal(null)}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 min-h-[44px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition shadow-blue-500/20 cursor-pointer flex-shrink-0"
+              title="ทำรายการสต็อกเข็ม (เบิกออก / รับเข้า / ตัดยอด / ตัดทิ้ง)"
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span>ทำรายการสต็อก</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(true)}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-2 min-h-[44px] bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold shadow-xs transition shadow-sky-600/30 cursor-pointer flex-shrink-0 hidden sm:inline-flex"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>เพิ่มชุดเข็มใหม่</span>
-              </button>
-            </>
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(true)}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 min-h-[44px] bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold shadow-xs transition shadow-sky-600/30 cursor-pointer flex-shrink-0 hidden sm:inline-flex"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>เพิ่มชุดเข็มใหม่</span>
+            </button>
           )}
         </div>
       </div>
@@ -1367,7 +1368,7 @@ export default function NeedleStock() {
                         </button>
 
                         <div className="flex items-center space-x-1.5">
-                          {(canAdd || canEdit) && (
+                          {canEdit && (
                             <button
                               type="button"
                               onClick={() => openStockModal(item)}
@@ -1482,7 +1483,7 @@ export default function NeedleStock() {
                             </td>
                             <td className="p-3.5 text-center">
                               <div className="inline-flex items-center space-x-1">
-                                {(canAdd || canEdit) && (
+                                {canEdit && (
                                   <button
                                     type="button"
                                     onClick={() => openStockModal(item)}

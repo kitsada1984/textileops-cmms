@@ -1,7 +1,7 @@
 // functions/api/d1/auth/me.js
 // Cloudflare Pages Function: verify Bearer token and return current user info from D1
 
-import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken, createAuthToken, getLiveTokenVersion, normalizeTokenVersion, getLiveTokenRevokedBefore, normalizeTokenIssuedAt } from '../../_auth.js'
+import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken, createAuthToken, getLiveTokenVersion, normalizeTokenVersion, getLiveTokenRevokedBefore, isTokenRevokedByEpoch } from '../../_auth.js'
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -30,10 +30,9 @@ export async function onRequestGet(context) {
     // clears local state instead of looping on 401s.
     const liveVersion = await getLiveTokenVersion(db, payload.uid)
     const revokedBefore = await getLiveTokenRevokedBefore(db, payload.uid)
-    const issuedAt = normalizeTokenIssuedAt(payload.iat)
     if (
       normalizeTokenVersion(payload.ver) !== liveVersion
-      || (revokedBefore > 0 && issuedAt <= revokedBefore)
+      || await isTokenRevokedByEpoch(db, payload, revokedBefore)
     ) {
       return jr({ ok: false, error: 'Token revoked' }, 401)
     }

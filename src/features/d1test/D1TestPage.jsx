@@ -129,7 +129,7 @@ export default function D1TestPage({ initialTab }) {
 
   useEffect(() => {
     let isMounted = true
-    loadLineSettingsDB()
+    loadLineSettingsDB({ throwOnCloudError: true })
       .then((cfg) => {
         if (isMounted && cfg) {
           lineConfigRef.current = cfg

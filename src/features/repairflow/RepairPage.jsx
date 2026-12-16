@@ -161,7 +161,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
 
   useEffect(() => {
     Promise.allSettled([
-      loadTelegramSettingsDB(),
+      loadTelegramSettingsDB({ throwOnCloudError: true }),
       TechnicianAPI.list(),
       WorkOrderAPI.list(),
       RepairRequestAPI.list(),

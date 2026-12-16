@@ -11,6 +11,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
   normalizeTokenIssuedAt,
+  buildRevokedTokenKey,
 } from '../../_auth.js'
 
 export async function onRequestOptions(context) {
@@ -41,11 +42,13 @@ export async function onRequestPost(context) {
     : 0
   const cutoff = issuedAt > 0 ? issuedAt : (legacyIssuedAt > 0 ? legacyIssuedAt : Date.now())
 
+  let cutoffUpdated = false
   try {
     await db
       .prepare('UPDATE users SET tokens_revoked_before = MAX(COALESCE(tokens_revoked_before, 0), ?), updated_at = ? WHERE id = ?')
       .bind(cutoff, new Date().toISOString(), payload.uid)
       .run()
+    cutoffUpdated = true
   } catch (err) {
     if (!/no such column[^]*tokens_revoked_before/i.test(String(err?.message || ''))) throw err
     // Pre-migration deployment: fall back to the legacy global token_version
@@ -57,6 +60,26 @@ export async function onRequestPost(context) {
         .run()
     } catch (legacyErr) {
       if (!/no such column[^]*token_version/i.test(String(legacyErr?.message || ''))) throw legacyErr
+    }
+  }
+
+  // Record the exact token id at this cutoff so another isolate that minted a
+  // token in the same millisecond is not revoked by the inclusive <= cutoff.
+  // If this best-effort row fails, the cutoff still revokes the caller token
+  // (legacy inclusive fallback), so logout remains effective.
+  const jti = typeof payload.jti === 'string' ? payload.jti.trim() : ''
+  if (cutoffUpdated && jti && issuedAt > 0) {
+    try {
+      const revokedKey = buildRevokedTokenKey(payload.uid, cutoff, jti)
+      await db
+        .prepare("INSERT OR REPLACE INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, '1', datetime('now'))")
+        .bind(`cfg_${revokedKey}`, revokedKey)
+        .run()
+      await db
+        .prepare("DELETE FROM appconfigs WHERE key LIKE 'auth_revoked:%' AND updated_at < datetime('now', '-8 days')")
+        .run()
+    } catch (err) {
+      console.warn('Logout token id tracking failed:', err?.message)
     }
   }
 

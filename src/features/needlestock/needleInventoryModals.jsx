@@ -45,7 +45,7 @@ export async function recordOpeningStockLog({ newSet, user, needleHistoryApi, se
   }
 }
 
-export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, currentStockSet, needleSets, comboboxStore, learnValues, addModalOpen, setAddModalOpen, updateModalOpen, setUpdateModalOpen, currentUpdateSet, historyModalOpen, setHistoryModalOpen, currentHistorySet, galleryModalOpen, setGalleryModalOpen, galleryImages, openStockModal, activeGalleryIndex, setActiveGalleryIndex, currentGallerySet, galleryTitle, setGalleryTitle, gallerySubtitle, setGallerySubtitle, galleryZoom, setGalleryZoom, setGalleryImages, historyLogs, setHistoryLogs, setNeedleSets, NeedleHistoryAPI, openUpdate, canAdd, user, toast }) {
+export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, currentStockSet, needleSets, comboboxStore, learnValues, addModalOpen, setAddModalOpen, updateModalOpen, setUpdateModalOpen, currentUpdateSet, historyModalOpen, setHistoryModalOpen, currentHistorySet, galleryModalOpen, setGalleryModalOpen, galleryImages, openStockModal, activeGalleryIndex, setActiveGalleryIndex, currentGallerySet, galleryTitle, setGalleryTitle, gallerySubtitle, setGallerySubtitle, galleryZoom, setGalleryZoom, setGalleryImages, historyLogs, setHistoryLogs, setNeedleSets, NeedleHistoryAPI, openUpdate, canAdd, canEdit = true, user, toast }) {
   return (
     <>
       {/* 1. STOCK TRANSACTION MODAL */}
@@ -175,7 +175,7 @@ export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, curre
       )}
 
       {/* Mobile Floating Action Button (FAB) for Needle Stock */}
-      {canAdd && (
+      {canEdit && (
         <button
           type="button"
           onClick={() => openStockModal(null)}

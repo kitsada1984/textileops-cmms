@@ -172,18 +172,58 @@ export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen
     PM: normalizePositiveKpi(draftKpi?.PM, 2.0),
     SETUP: normalizePositiveKpi(draftKpi?.SETUP, 1.0),
   }
+  const kpiRows = [
+    { key: 'kpi_target_repair', value: normalizedKpi.REPAIR },
+    { key: 'kpi_target_design', value: normalizedKpi.DESIGN },
+    { key: 'kpi_target_pm', value: normalizedKpi.PM },
+    { key: 'kpi_target_setup', value: normalizedKpi.SETUP },
+  ]
+  const conflictError = () => Object.assign(
+    new Error('เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง'),
+    { code: 'KPI_SETTINGS_CONFLICT' }
+  )
   try {
-    await Promise.all([
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_repair', Value: String(normalizedKpi.REPAIR) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_design', Value: String(normalizedKpi.DESIGN) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_pm',     Value: String(normalizedKpi.PM) }),
-      KpiSettingsAPI.upsertBy('Key', { Key: 'kpi_target_setup',  Value: String(normalizedKpi.SETUP) }),
-    ])
+    const existingRows = await KpiSettingsAPI.list()
+    if (!Array.isArray(existingRows)) throw new Error('โหลดเป้าหมาย KPI ไม่สำเร็จ')
+    const existingByKey = new Map(
+      existingRows.map((row) => [String(row?.Key ?? row?.key ?? ''), row])
+    )
+    await Promise.all(kpiRows.map(async ({ key, value }) => {
+      const existing = existingByKey.get(key)
+      const payload = { Key: key, Value: String(value) }
+      if (!existing) {
+        try {
+          await KpiSettingsAPI.create(payload)
+        } catch (err) {
+          if (/unique|duplicate|constraint/i.test(String(err?.message || err))) throw conflictError()
+          throw err
+        }
+        return
+      }
+      const rowId = existing.id || existing._id
+      if (!rowId) {
+        await KpiSettingsAPI.upsertBy('Key', payload)
+        return
+      }
+      if (existing.updated_at && typeof KpiSettingsAPI.updateCas === 'function') {
+        await KpiSettingsAPI.updateCas(rowId, payload, {
+          expectedUpdatedAt: existing.updated_at,
+          conflictCode: 'KPI_SETTINGS_CONFLICT',
+          conflictMessage: conflictError().message,
+        })
+      } else {
+        await KpiSettingsAPI.update(rowId, payload)
+      }
+    }))
     try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
     setKpiTargets({ ...normalizedKpi })
     toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
     setKpiModalOpen(false)
   } catch (err) {
+    if (err?.code === 'KPI_SETTINGS_CONFLICT') {
+      toast?.error?.('บันทึกเป้าหมาย KPI ไม่สำเร็จ', err?.message || 'เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
+      return
+    }
     try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
     setKpiTargets({ ...normalizedKpi })
     if (typeof toast?.warning === 'function') {

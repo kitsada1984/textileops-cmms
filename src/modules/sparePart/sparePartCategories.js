@@ -137,21 +137,17 @@ export function mergeSparePartCategories(storedCategories = null, dataRows = [])
  * @returns {Promise<string[]|null>}
  */
 export async function fetchSparePartCategories() {
-  try {
-    const raw = await getSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, {
-      legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
-      localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
-      defaultValue: null,
-    })
+  const raw = await getSystemConfig(SPARE_PART_CATEGORIES_CONFIG_KEY, {
+    legacyWorkOrderId: SPARE_PART_CATEGORIES_LEGACY_WO_ID,
+    localCacheKey: SPARE_PART_CATEGORIES_CACHE_KEY,
+    defaultValue: null,
+    throwOnCloudError: true,
+  })
 
-    if (Array.isArray(raw)) {
-      return raw.map(cleanCategoryName).filter(Boolean)
-    }
-    return null
-  } catch (err) {
-    console.warn('[SparePartCategories] Failed to fetch categories:', err)
-    return null
+  if (Array.isArray(raw)) {
+    return raw.map(cleanCategoryName).filter(Boolean)
   }
+  return null
 }
 
 /**

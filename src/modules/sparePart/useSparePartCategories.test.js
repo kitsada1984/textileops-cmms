@@ -72,6 +72,37 @@ describe('useSparePartCategories persistence failures', () => {
     expect(view.result.current.categories).toContain('สายพาน')
   })
 
+  it('BUG-030: blocks add/edit/delete/reset when initial category load failed', async () => {
+    fetchSparePartCategories.mockRejectedValueOnce(new Error('D1 read timeout'))
+    const view = await renderLoaded()
+
+    expect(view.result.current.loadError).toBeTruthy()
+    expect(view.result.current.loading).toBe(false)
+
+    let addRes
+    await act(async () => {
+      addRes = await view.result.current.addCategory('ลูกปืน')
+    })
+    expect(addRes).toMatchObject({ success: false })
+
+    let editRes
+    await act(async () => {
+      editRes = await view.result.current.editCategory('สายพาน', 'สายพานใหม่')
+    })
+    expect(editRes).toMatchObject({ success: false })
+
+    let deleteRes
+    await act(async () => {
+      deleteRes = await view.result.current.deleteCategory('สายพาน')
+    })
+    expect(deleteRes).toMatchObject({ success: false })
+
+    await act(async () => {
+      await expect(view.result.current.resetToDefaults()).rejects.toThrow(/โหลดหมวดหมู่/)
+    })
+    expect(saveSparePartCategories).not.toHaveBeenCalled()
+  })
+
   it('keeps a configured empty list instead of re-adding defaults', async () => {
     fetchSparePartCategories.mockResolvedValueOnce([])
 

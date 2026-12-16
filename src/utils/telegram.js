@@ -59,13 +59,18 @@ export const saveTelegramSettings = (cfg) => {
   rememberTelegramBaseline(cfg)
 }
 
+const TELEGRAM_NOTIFY_LOAD_OPTIONS = { throwOnCloudError: true, fallbackOnUnauthorized: true }
+
 export const loadTelegramSettingsDB = async (options = {}) => {
   const throwOnCloudError = Boolean(options?.throwOnCloudError)
+  const fallbackOnUnauthorized = Boolean(options?.fallbackOnUnauthorized)
+  const shouldThrowCloudError = (err) =>
+    throwOnCloudError && !(fallbackOnUnauthorized && Number(err?.status) === 401)
   try {
     const { data, error } = await db
       .from('appconfigs').select('value').eq('key', DB_KEY).maybeSingle()
     if (error) {
-      if (throwOnCloudError) {
+      if (shouldThrowCloudError(error)) {
         throw error instanceof Error ? error : new Error(error.message || 'โหลดการตั้งค่า Telegram ไม่สำเร็จ')
       }
     } else if (data?.value) {
@@ -80,7 +85,8 @@ export const loadTelegramSettingsDB = async (options = {}) => {
       return result
     }
   } catch (e) {
-    if (throwOnCloudError) throw e
+    if (shouldThrowCloudError(e)) throw e
+    console.warn('Telegram settings DB load warning:', e)
   }
   return loadTelegramSettings()
 }
@@ -257,7 +263,7 @@ function buildRepairDetailLines(request, cylinder) {
 }
 
 export async function notifySupervisor(request, cylinder, isEasyRepair = false) {
-  const cfg     = await loadTelegramSettingsDB()
+  const cfg     = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const baseUrl = getAppBaseUrl()
   const serial  = encodeURIComponent(request.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || request.machine_mc || 'unknown')
   const reqId   = encodeURIComponent(request.id || request._id || '')
@@ -287,7 +293,7 @@ export async function notifySupervisor(request, cylinder, isEasyRepair = false) 
 }
 
 export async function notifyTechnician(request) {
-  const cfg      = await loadTelegramSettingsDB()
+  const cfg      = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const baseUrl  = getAppBaseUrl()
   const serial   = encodeURIComponent(request.cylinder_serial || request.machine_mc || 'unknown')
   const reqId    = encodeURIComponent(request.id || request._id || '')
@@ -307,7 +313,7 @@ export async function notifyTechnician(request) {
 }
 
 export async function notifyCompleted(request) {
-  const cfg = await loadTelegramSettingsDB()
+  const cfg = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const text = [
     `🎉 <b>ซ่อมเสร็จแล้ว</b>`,
     ``,
@@ -326,7 +332,7 @@ export async function notifyCompleted(request) {
 }
 
 export async function testTelegram() {
-  const cfg = await loadTelegramSettingsDB()
+  const cfg = await loadTelegramSettingsDB({ throwOnCloudError: true })
   const text = '✅ TextileOps CMMS — ทดสอบการเชื่อมต่อ Telegram สำเร็จ!'
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
@@ -358,7 +364,7 @@ function formatTracksSummary(tracks = {}) {
 }
 
 export async function notifySpareNeedleRequested(snr, cylinder) {
-  const cfg = await loadTelegramSettingsDB()
+  const cfg = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const baseUrl = getAppBaseUrl()
   const serial = encodeURIComponent(snr.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '')
   const reqId = encodeURIComponent(snr.id || '')
@@ -388,7 +394,7 @@ export async function notifySpareNeedleRequested(snr, cylinder) {
 }
 
 export async function notifySpareNeedlePrepared(snr, cylinder) {
-  const cfg = await loadTelegramSettingsDB()
+  const cfg = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const baseUrl = getAppBaseUrl()
   const serial = encodeURIComponent(snr.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '')
   const reqId = encodeURIComponent(snr.id || '')
@@ -427,7 +433,7 @@ export async function notifySpareNeedlePrepared(snr, cylinder) {
 }
 
 export async function notifySpareNeedleReceived(snr, cylinder) {
-  const cfg = await loadTelegramSettingsDB()
+  const cfg = await loadTelegramSettingsDB(TELEGRAM_NOTIFY_LOAD_OPTIONS)
   const text = [
     `🎉 <b>[รับเข็ม Spare เรียบร้อย - ปิดงาน]</b>`,
     ``,
@@ -467,6 +473,8 @@ export async function notifySystemCrash({ error, path, url, version, user }) {
     lastCrashAlertTime = now
     lastCrashMessage = errMsg
 
+    // Crash reporting is best-effort: keep the offline local-config fallback so
+    // an alert can still go out when the cloud settings lookup fails.
     const cfg = await loadTelegramSettingsDB()
     if (!cfg?.bot_token) return { ok: false, error: 'ไม่มี Telegram Bot Token' }
 

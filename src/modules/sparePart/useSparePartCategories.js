@@ -20,6 +20,7 @@ import {
 export function useSparePartCategories(sparePartsData = []) {
   const [storedCategories, setStoredCategories] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   // Load persisted categories on mount
   useEffect(() => {
@@ -31,6 +32,12 @@ export function useSparePartCategories(sparePartsData = []) {
           // null = never configured (keep merging data rows); [] = configured
           // empty (the operator deleted every category — trust it).
           setStoredCategories(Array.isArray(fetched) ? fetched : null)
+          setLoadError(false)
+        }
+      } catch {
+        if (active) {
+          setStoredCategories(null)
+          setLoadError(true)
         }
       } finally {
         if (active) {
@@ -68,6 +75,9 @@ export function useSparePartCategories(sparePartsData = []) {
       if (!clean) {
         return { success: false, error: 'กรุณากรอกชื่อหมวดหมู่' }
       }
+      if (loadError) {
+        return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
+      }
 
       const lower = clean.toLowerCase()
       const currentList = storedCategories || allCategories
@@ -91,7 +101,7 @@ export function useSparePartCategories(sparePartsData = []) {
 
       return { success: true, name: clean, existed: false }
     },
-    [allCategories, storedCategories]
+    [allCategories, storedCategories, loadError]
   )
 
   // 2. Edit Category (Rename)
@@ -107,6 +117,9 @@ export function useSparePartCategories(sparePartsData = []) {
       if (cleanOld.toLowerCase() === cleanNew.toLowerCase()) {
         return { success: true, oldName: cleanOld, newName: cleanNew, unchanged: true }
       }
+      if (loadError) {
+        return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
+      }
 
       const currentList = storedCategories || allCategories
       const next = renameCategoryInList(currentList, cleanOld, cleanNew)
@@ -120,7 +133,7 @@ export function useSparePartCategories(sparePartsData = []) {
 
       return { success: true, oldName: cleanOld, newName: cleanNew }
     },
-    [allCategories, storedCategories]
+    [allCategories, storedCategories, loadError]
   )
 
   // 3. Delete Category
@@ -129,6 +142,9 @@ export function useSparePartCategories(sparePartsData = []) {
       const clean = cleanCategoryName(rawName)
       if (!clean) {
         return { success: false, error: 'ชื่อหมวดหมู่ไม่ถูกต้อง' }
+      }
+      if (loadError) {
+        return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
       }
 
       const currentList = storedCategories || allCategories
@@ -143,11 +159,12 @@ export function useSparePartCategories(sparePartsData = []) {
 
       return { success: true, name: clean }
     },
-    [allCategories, storedCategories]
+    [allCategories, storedCategories, loadError]
   )
 
   // 4. Reset to Default Categories
   const resetToDefaults = useCallback(async () => {
+    if (loadError) throw new Error('โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข')
     setStoredCategories(DEFAULT_SPARE_PART_CATEGORIES)
     try {
       await saveSparePartCategories(DEFAULT_SPARE_PART_CATEGORIES)
@@ -156,7 +173,7 @@ export function useSparePartCategories(sparePartsData = []) {
       throw err
     }
     return { success: true }
-  }, [storedCategories])
+  }, [storedCategories, loadError])
 
   return {
     categories: allCategories,
@@ -164,6 +181,7 @@ export function useSparePartCategories(sparePartsData = []) {
     storedCategories,
     categoryCounts,
     loading,
+    loadError,
     addCategory,
     editCategory,
     deleteCategory,
