@@ -229,10 +229,51 @@ describe('Recurring Bug Fixes Batch A (Items #1, #5, #6, #7, #8, #9, #10)', () =
     })
   })
 
+  describe('A-20 failed new RECEIVED PO removes the ORDERED draft', () => {
+    it('deletes the intermediate ORDERED draft when the receive save fails', async () => {
+      mockState.orders = []
+      mockState.parts = [
+        { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 1 },
+      ]
+      mockSavePO
+        .mockResolvedValueOnce({ id: 'po-draft-orphan' })
+        .mockRejectedValueOnce(new Error('receive save failed'))
+
+      render(
+        <MemoryRouter>
+          <Purchasing />
+        </MemoryRouter>
+      )
+
+      fireEvent.click((await screen.findAllByText('สร้างใบสั่งซื้อ'))[0])
+      const poInput = await screen.findByDisplayValue(/^PO-/)
+      fireEvent.change(poInput, { target: { value: 'PO-REC-NEW' } })
+      const statusSelect = Array.from(document.querySelectorAll('select'))
+        .find((s) => Array.from(s.options).some((o) => o.value === 'RECEIVED'))
+      fireEvent.change(statusSelect, { target: { value: 'RECEIVED' } })
+      const codeInput = screen.getByPlaceholderText('เช่น SP-001...')
+      fireEvent.change(codeInput, { target: { value: 'SP-001' } })
+      const qtyInput = screen.getAllByPlaceholderText('1')[0]
+      fireEvent.change(qtyInput, { target: { value: '2' } })
+      const priceInput = screen.getAllByPlaceholderText('0.00')[0]
+      fireEvent.change(priceInput, { target: { value: '10' } })
+
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => {
+        expect(mockRemovePO).toHaveBeenCalledWith('po-draft-orphan')
+      })
+      expect(mockToast.error).toHaveBeenCalledWith('เกิดข้อผิดพลาด', 'receive save failed')
+    })
+  })
+
   describe('Item #5 telegram.js localStorage.setItem quota/private-mode guard', () => {
     it('does not throw from saveTelegramSettings or saveTelegramSettingsDB when localStorage.setItem throws', async () => {
       const upsertMock = vi.fn().mockResolvedValue({ data: null, error: null })
-      const fromMock = vi.fn(() => ({ upsert: upsertMock }))
+      const fromMock = vi.fn(() => ({
+        upsert: upsertMock,
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+      }))
       vi.spyOn(supabase, 'from').mockImplementation(fromMock)
       vi.spyOn(d1, 'from').mockImplementation(fromMock)
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

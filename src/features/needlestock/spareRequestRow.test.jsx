@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { SpareRequestRow } from './spareRequestRow'
 
@@ -60,5 +60,23 @@ describe('SpareRequestRow characterization', () => {
 
     fireEvent.click(screen.getByTitle('ลบใบเบิก'))
     expect(h.setSelectedDeleteReq).toHaveBeenCalledWith(req)
+  })
+
+  it('B-08: shows a DELETING status badge and hides edit/prepare actions while keeping stale-claim delete recovery', () => {
+    const h = renderRow()
+    cleanup()
+    const deletingReq = { ...req, id: 'r-del', status: 'DELETING' }
+    render(
+      <table>
+        <tbody>
+          <SpareRequestRow req={deletingReq} {...h} />
+        </tbody>
+      </table>
+    )
+
+    expect(screen.getByText(/กำลังถูกลบ/)).toBeInTheDocument()
+    expect(screen.queryByTitle('แก้ไขข้อมูลใบเบิกเข็ม')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('จัดเตรียมเข็มและตัดสต็อกออกจากคลัง')).not.toBeInTheDocument()
+    expect(screen.getByTitle('ลบใบเบิก')).toBeInTheDocument()
   })
 })

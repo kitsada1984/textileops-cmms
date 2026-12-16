@@ -20,6 +20,7 @@ vi.mock('../../api/entities', async (importOriginal) => {
     },
     SpareNeedleRequestAPI: {
       ...actual.SpareNeedleRequestAPI,
+      getById: vi.fn(),
       update: vi.fn(),
     },
     NeedleHistoryAPI: {
@@ -87,6 +88,7 @@ describe('SpareNeedleFlow Components', () => {
       <StepAcknowledgeSpareNeedle
         snr={snr}
         cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge
         onAcknowledged={onAcknowledged}
       />
     )
@@ -350,6 +352,7 @@ describe('SpareNeedleFlow Components', () => {
       <StepAcknowledgeSpareNeedle
         snr={snr}
         cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge
         onAcknowledged={vi.fn()}
       />
     )
@@ -443,6 +446,146 @@ describe('SpareNeedleFlow Components', () => {
     // Allow catch block to settle and assert it did NOT revert back to PENDING
     await new Promise((r) => setTimeout(r, 30))
     expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('A-19: StepAcknowledgeSpareNeedle hides the acknowledge action without edit permission', () => {
+    const snr = {
+      id: 'SNR-PERM-1',
+      request_no: 'SNR-PERM-1',
+      machine_mc: 'DG-341M',
+      status: 'PREPARED',
+      issued_items: [{ setId: 'NS-1', needleModel: 'VO 104.41', gauge: '28G', grade: 'เกรด A', quantity: 10 }],
+    }
+    render(
+      <StepAcknowledgeSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge={false}
+        onAcknowledged={vi.fn()}
+        onHome={vi.fn()}
+      />
+    )
+    expect(screen.queryByText(/ได้รับเข็มเรียบร้อย/i)).toBeNull()
+  })
+
+  it('StepAcknowledgeSpareNeedle guards acknowledge with expectedStatus PREPARED (B-06)', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-ACK-1', status: 'COMPLETED' })
+    const onAcknowledged = vi.fn()
+    render(
+      <StepAcknowledgeSpareNeedle
+        snr={{ id: 'SNR-ACK-1', request_no: 'SNR-ACK-1', machine_mc: 'DG-341M', status: 'PREPARED', issued_items: [] }}
+        cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge
+        onAcknowledged={onAcknowledged}
+      />
+    )
+    fireEvent.click(screen.getByText(/ได้รับเข็มเรียบร้อย/i))
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+        'SNR-ACK-1',
+        expect.objectContaining({ status: 'COMPLETED', expectedStatus: 'PREPARED' })
+      )
+    })
+  })
+
+  it('StepAcknowledgeSpareNeedle does not offer acknowledge while request is DELETING (B-06)', () => {
+    render(
+      <StepAcknowledgeSpareNeedle
+        snr={{ id: 'SNR-DEL-1', request_no: 'SNR-DEL-1', machine_mc: 'DG-341M', status: 'DELETING', issued_items: [] }}
+        cylinder={{ Machine: 'DG-341M' }}
+      />
+    )
+    expect(screen.queryByText(/ได้รับเข็มเรียบร้อย/i)).toBeNull()
+  })
+
+  it('StepPrepareSpareNeedle rolls back on a non-duplicate constraint error (A-09)', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-CHK-1', status: 'PREPARED', updated_at: 'U2' })
+    NeedleHistoryAPI.create.mockRejectedValueOnce(new Error('CHECK constraint failed: something'))
+    const snr = {
+      id: 'SNR-CHK-1',
+      request_no: 'SNR-CHK-1',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(2)
+    })
+    expect(SpareNeedleRequestAPI.update).toHaveBeenLastCalledWith(
+      'SNR-CHK-1',
+      expect.objectContaining({ status: 'PENDING', expectedStatus: 'PREPARED' })
+    )
+  })
+
+
+  it('StepPrepareSpareNeedle does not overwrite a DELETING request (B-06)', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    render(
+      <StepPrepareSpareNeedle
+        snr={{
+          id: 'SNR-DEL-PREP',
+          request_no: 'SNR-DEL-PREP',
+          machine_mc: 'DG-341M',
+          gauge: '18G',
+          status: 'DELETING',
+          technician_name: 'ช่างหนึ่ง',
+          shift: 'กะเช้า',
+          created_at: new Date().toISOString(),
+          tracks_requested: { cylinder: { t1: 50 } },
+        }}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    const btn = await screen.findByTestId('one-click-confirm-prepare-btn')
+    fireEvent.click(btn)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+  })
+
+  it('B9: legacy versionless PREPARED request omits fabricated expectedUpdatedAt when acknowledging', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    SpareNeedleRequestAPI.getById.mockResolvedValueOnce({
+      record: { id: 'SNR-LEGACY-1', status: 'PREPARED', updated_at: 'fabricated' },
+      storedUpdatedAt: null,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-LEGACY-1', status: 'COMPLETED' })
+    render(
+      <StepAcknowledgeSpareNeedle
+        snr={{
+          id: 'SNR-LEGACY-1',
+          request_no: 'SNR-LEGACY-1',
+          machine_mc: 'DG-341M',
+          status: 'PREPARED',
+          updated_at: 'fabricated',
+          issued_items: [],
+        }}
+        cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge
+      />
+    )
+    fireEvent.click(screen.getByText(/ได้รับเข็มเรียบร้อย/i))
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalled())
+    const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
+    expect(payload).toEqual(expect.objectContaining({ status: 'COMPLETED', expectedStatus: 'PREPARED' }))
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
   })
 })
 

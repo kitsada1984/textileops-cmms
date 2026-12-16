@@ -96,6 +96,27 @@ describe('LineQuotaMonitor Component', () => {
     })
   })
 
+  it('A-24: view-only users can read quota data but cannot change thresholds or send test alerts', async () => {
+    vi.spyOn(lineUtils, 'fetchLineQuota').mockResolvedValue({
+      ok: true,
+      is_unlimited: false,
+      limit: 300,
+      used: 20,
+      remaining: 280,
+      percent: 6.7,
+      level: 'normal',
+      last_updated: '2026-11-10T12:00:00Z',
+    })
+    const testSpy = vi.spyOn(lineUtils, 'sendLineQuotaAlertTest').mockResolvedValue({ ok: true })
+
+    render(<LineQuotaMonitor isEnabled={true} canEdit={false} line={{ quota_warning_threshold: 15 }} setLine={vi.fn()} />)
+
+    expect(await screen.findByText('สถานะโควต้า LINE Messaging API')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ส่งทดสอบแจ้งเตือน/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /20%/ })).not.toBeInTheDocument()
+    expect(testSpy).not.toHaveBeenCalled()
+  })
+
   it('allows selecting threshold and sending test quota alert to supervisor', async () => {
     vi.spyOn(lineUtils, 'fetchLineQuota').mockResolvedValue({
       ok: true,

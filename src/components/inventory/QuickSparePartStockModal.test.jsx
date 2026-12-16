@@ -188,6 +188,36 @@ describe('QuickSparePartStockModal', () => {
     })
   })
 
+  it('A-3: follows live part stock updates while the user has not edited the count', async () => {
+    const onClose = vi.fn()
+    const { rerender } = render(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={currentPart}
+        allPartsData={allParts}
+      />
+    )
+    const countInput = screen.getByLabelText('ยอดตรวจนับได้จริง')
+    expect(countInput).toHaveValue(5)
+
+    const updatedPart = { ...currentPart, Stock_Qty: 8 }
+    SparePartAPI.get.mockResolvedValue(updatedPart)
+    rerender(
+      <QuickSparePartStockModal
+        open={true}
+        onClose={onClose}
+        part={updatedPart}
+        allPartsData={allParts}
+      />
+    )
+
+    await waitFor(() => expect(countInput).toHaveValue(8))
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันยอดสต็อกถูกต้อง/ }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+  })
+
   it('submits physical stock adjustment when deficit (countedStock < currentStock)', async () => {
     const onClose = vi.fn()
     const onSuccess = vi.fn()

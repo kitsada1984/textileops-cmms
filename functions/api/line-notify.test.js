@@ -160,7 +160,7 @@ const LINE_SETTINGS = {
 
 function makeAllowlistDb({
   settings = LINE_SETTINGS,
-  liveUser = { role: 'technician', status: 'active' },
+  liveUser = { role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }) },
   users = [{ line_user_id: USERS_TABLE_LINE_ID }],
   repairRow = null,
   workorderRow = null,
@@ -459,5 +459,92 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(verified.status).toBe(200)
     expect((await verified.json()).skipped).toBe(true)
     expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('A-06: denies a non-admin with no work-order write permission from sending arbitrary LINE content', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({ liveUser: { role: 'technician', status: 'active', permissions: '{}' } }),
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'text', targetId: TECH_LINE_ID, textMessage: 'arbitrary' }, token),
+      env,
+    })
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('A-06: denies a view-only work-order user from arbitrary LINE content', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({ liveUser: { role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view'] }) } }),
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'flex', targetId: TECH_LINE_ID, textMessage: 'arbitrary' }, token),
+      env,
+    })
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('A-06: denies authenticated repair_new for an existing record when the user lacks work-order write permission', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        liveUser: { role: 'technician', status: 'active', permissions: '{}' },
+        repairRow: { id: 'rr-1', status: 'PENDING', technician_name: 'ช่างหนึ่ง' },
+      }),
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+    const res = await onRequestPost({
+      request: genericRequest({ type: 'repair_new', request: { id: 'rr-1' } }, token),
+      env,
+    })
+    expect(res.status).toBe(403)
+    expect(lineFetch).not.toHaveBeenCalled()
+  })
+
+  it('C-04: public repair_new ignores client-supplied body.cylinder and only dispatches the stored repair row', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        repairRow: {
+          id: 'rr-open',
+          request_no: 'RR202612-0099',
+          cylinder_serial: 'REAL-SERIAL',
+          machine_mc: 'REAL-MC',
+          problem_description: 'เข็มหัก',
+          reported_by: 'ผู้แจ้ง',
+          status: 'PENDING',
+          repair_type: 'COMPLEX',
+        },
+        settings: {
+          ...LINE_SETTINGS,
+          channel_access_token: 'org-line-token',
+        },
+      }),
+    }
+    const res = await onRequestPost({
+      request: makeRequest({
+        type: 'repair_new',
+        request: { id: 'rr-open' },
+        cylinder: {
+          Serial_NOW: 'SPOOF-SERIAL',
+          NewMC: 'SPOOF-MC',
+          Location: 'SPOOF-LOCATION',
+          Design: 'SPOOF-DESIGN',
+          KI: 'SPOOF-KI',
+        },
+      }),
+      env,
+    })
+
+    expect(res.status).toBe(200)
+    expect(lineFetch).toHaveBeenCalledTimes(1)
+    const payload = JSON.stringify(JSON.parse(lineFetch.mock.calls[0][1].body))
+    expect(payload).toContain('REAL-SERIAL')
+    expect(payload).not.toContain('SPOOF')
   })
 })

@@ -21,7 +21,7 @@ describe('Batch 1 — Auth Live Role, TechnicianAPI IDs, StockMC NaN & PDF Orien
       prepare: (sql) => ({
         bind: (...args) => ({
           first: async () => {
-            if (sql.includes('FROM users WHERE id = ?')) return { id: 'u1', username: 'line1', full_name: 'Line 1', role: 'technician', status: 'active', permissions: '{}' }
+            if (sql.includes('FROM users WHERE id = ?')) return { id: 'u1', username: 'line1', full_name: 'Line 1', role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }) }
             return null
           },
           all: async () => ({ results: [{ id: 'wo-1', Job_ID: 'JOB-1' }] }),

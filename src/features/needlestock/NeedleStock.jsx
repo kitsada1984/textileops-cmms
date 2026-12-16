@@ -283,6 +283,7 @@ export default function NeedleStock() {
       }
 
       try {
+        const voidSetUpdatedAt = setRecord.updated_at || setRecord.Updated_At || undefined
         await NeedleSetAPI.updateStockCas({
           id: setRecord.id || setRecord.setId,
           expectedQty: voidLiveQty,
@@ -294,6 +295,7 @@ export default function NeedleStock() {
             status: nextStatus,
             Status: nextStatus,
           },
+          ...(voidSetUpdatedAt ? { expectedUpdatedAt: voidSetUpdatedAt } : {}),
         })
       } catch (casErr) {
         // Only this attempt's marker is removed, and only when the CAS definitely
@@ -357,6 +359,41 @@ export default function NeedleStock() {
     }
   }
 
+  const SPARE_DELETE_CLAIM_TTL_MS = 2 * 60 * 1000
+  const spareReturnMarkerKey = (reqId, setId) => `txops_spare_return_pending:${reqId}:${setId}`
+  const readSpareReturnMarker = (reqId, setId) => {
+    try {
+      const raw = localStorage.getItem(spareReturnMarkerKey(reqId, setId))
+      return raw ? JSON.parse(raw) : null
+    } catch { return null }
+  }
+  const writeSpareReturnMarker = (reqId, setId, marker) => {
+    try { localStorage.setItem(spareReturnMarkerKey(reqId, setId), JSON.stringify(marker)) } catch {}
+  }
+  const clearSpareReturnMarker = (reqId, setId) => {
+    try { localStorage.removeItem(spareReturnMarkerKey(reqId, setId)) } catch {}
+  }
+  const SPARE_RETURN_SERVER_TAG = '__SPARE_RETURN_PENDING__:'
+  const parseServerReturnMarkers = (issuerComment) => {
+    const text = String(issuerComment || '')
+    const idx = text.indexOf(SPARE_RETURN_SERVER_TAG)
+    if (idx < 0) return { original: text, pending: {} }
+    try {
+      const parsed = JSON.parse(text.slice(idx + SPARE_RETURN_SERVER_TAG.length))
+      return {
+        original: typeof parsed?.original === 'string' ? parsed.original : '',
+        pending: parsed?.pending && typeof parsed.pending === 'object' ? parsed.pending : {},
+      }
+    } catch {
+      return { original: text, pending: {} }
+    }
+  }
+  const encodeServerReturnMarkers = (original, pending) => {
+    const keys = pending && typeof pending === 'object' ? Object.keys(pending) : []
+    if (keys.length === 0) return original || ''
+    return `${SPARE_RETURN_SERVER_TAG}${JSON.stringify({ original: original || '', pending })}`
+  }
+
   // Handle Delete Spare Needle Request (with Automatic Stock Refund)
   const handleConfirmDeleteSpareRequest = async () => {
     if (!canDelete) return
@@ -366,8 +403,16 @@ export default function NeedleStock() {
     setDeleteLoading(true)
     const setRollbacks = []
     const createdLogIds = []
+    let claimApplied = false
+    let claimVersionAfter = null
+    let requestDeleted = false
+    let originalClaimStatus = ''
+    let originalIssuerComment = ''
+    let serverPendingMarkers = {}
+    let serverMarkersDirty = false
+    let nonStockLogSnapshot = []
+    let req = initialReq
     try {
-      let req = initialReq
       let storedUpdatedAt
       const fetchLiveReq = SpareNeedleRequestAPI?.getById || SpareNeedleRequestAPI?.get
       if (typeof fetchLiveReq === 'function') {
@@ -384,6 +429,29 @@ export default function NeedleStock() {
         req = liveReq
       }
 
+      const claimVersion = storedUpdatedAt !== undefined ? storedUpdatedAt : req.updated_at
+      if (String(req.status || '').trim().toUpperCase() === 'DELETING') {
+        const claimTimeSource = claimVersion || req.prepared_at || req.created_at || req.acknowledged_at
+        const claimedAtMs = claimTimeSource ? Date.parse(String(claimTimeSource)) : NaN
+        const isStaleClaim = Number.isFinite(claimedAtMs)
+          && (Date.now() - claimedAtMs >= SPARE_DELETE_CLAIM_TTL_MS)
+        if (!isStaleClaim) {
+          toast.warning('ใบเบิกนี้กำลังถูกลบโดยผู้ใช้อื่น', 'กรุณารอสักครู่แล้วโหลดใหม่ก่อนลองอีกครั้ง')
+          setDeleteConfirmModalOpen(false)
+          setSelectedDeleteReq(null)
+          loadData(true)
+          return
+        }
+        req = {
+          ...req,
+          status: req.acknowledged_at
+            ? 'COMPLETED'
+            : (req.prepared_at || (Array.isArray(req.issued_items) && req.issued_items.length > 0)
+                ? 'PREPARED'
+                : 'PENDING'),
+        }
+      }
+
       const issuedItems = Array.isArray(req.issued_items) ? req.issued_items : []
       const inSystemItems = getInSystemIssuedItems(issuedItems)
 
@@ -396,12 +464,22 @@ export default function NeedleStock() {
       }
 
       // Claim the request (CAS on its live updated_at) before any stock or log
-      // write. Without it, two tabs could both refund every issued set.
-      const claimVersion = storedUpdatedAt !== undefined ? storedUpdatedAt : req.updated_at
+      // write. The DELETING status makes the claim exclusive even for a tab
+      // that starts after this bump and reads the new updated_at.
+      originalClaimStatus = req.status
       if (claimVersion) {
         try {
-          const claimed = await SpareNeedleRequestAPI.update(req.id, { expectedUpdatedAt: claimVersion })
-          if (claimed) req = claimed
+          const claimed = await SpareNeedleRequestAPI.update(req.id, {
+            status: 'DELETING',
+            expectedUpdatedAt: claimVersion,
+          })
+          claimApplied = true
+          claimVersionAfter = claimed?.updated_at ?? null
+          if (claimed) {
+            req = String(claimed.status || '').trim().toUpperCase() === 'DELETING'
+              ? { ...req, ...claimed, status: originalClaimStatus }
+              : { ...req, ...claimed }
+          }
         } catch (e) {
           if (e?.code === 'SPARE_REQUEST_CLAIM_CONFLICT') {
             toast.warning('ใบเบิกนี้กำลังถูกลบโดยผู้ใช้อื่น', 'กรุณารอสักครู่แล้วโหลดใหม่ก่อนลองอีกครั้ง')
@@ -416,6 +494,21 @@ export default function NeedleStock() {
         // Legacy row with no stored version: keep the live-read guard instead of
         // fabricating a version normalize() invented locally.
         console.warn('SpareNeedleRequest: stored updated_at is empty; skipping the atomic claim on delete', { id: req.id })
+      }
+
+      const parsedServerMarkers = parseServerReturnMarkers(req?.issuer_comment)
+      originalIssuerComment = parsedServerMarkers.original
+      serverPendingMarkers = { ...parsedServerMarkers.pending }
+      const persistServerMarkers = async () => {
+        if (!claimApplied || !req?.id) return
+        const nextComment = encodeServerReturnMarkers(originalIssuerComment, serverPendingMarkers)
+        const updated = await SpareNeedleRequestAPI.update(req.id, {
+          issuer_comment: nextComment,
+          ...(claimVersionAfter ? { expectedUpdatedAt: claimVersionAfter } : {}),
+        })
+        if (updated?.updated_at) claimVersionAfter = updated.updated_at
+        req = { ...req, issuer_comment: nextComment }
+        serverMarkersDirty = true
       }
 
       let returnedCount = 0
@@ -446,7 +539,21 @@ export default function NeedleStock() {
           // its existence proves a previous attempt (crash/retry) already refunded
           // this set — skip the refund instead of double-adding stock.
           const existingReturn = findSpareReturnLog(liveLogs, req, targetSetId)
-          if (existingReturn) continue
+          if (existingReturn) {
+            clearSpareReturnMarker(req.id, targetSetId)
+            if (serverPendingMarkers[targetSetId]) {
+              delete serverPendingMarkers[targetSetId]
+              await persistServerMarkers().catch(() => {})
+            }
+            continue
+          }
+          const pendingReturn = readSpareReturnMarker(req.id, targetSetId) || serverPendingMarkers[targetSetId] || null
+          if (pendingReturn && claimApplied && !serverPendingMarkers[targetSetId]) {
+            // Sync a device-local marker to the shared request row before the
+            // refund so another device cannot refund the same set after a crash.
+            serverPendingMarkers[targetSetId] = pendingReturn
+            await persistServerMarkers()
+          }
 
           let setRecord = undefined
           try { setRecord = await NeedleSetAPI.getById(targetSetId) } catch {}
@@ -459,22 +566,70 @@ export default function NeedleStock() {
           }
           const currentBal = parseInt(setRecord.quantity, 10) || 0
           const newBal = currentBal + totalReturnQty
-          const nextStatus = needleStatusForQuantity(newBal)
-          returnedCount += totalReturnQty
-
+          if (pendingReturn) {
+            if (currentBal === pendingReturn.nextBal) {
+              // A previous attempt already committed the refund CAS but crashed
+              // before creating the RETURN_SPARE log. Do not refund again.
+            } else if (currentBal !== pendingReturn.prevBal) {
+              throw new Error(`ยอดสต็อกชุดเข็ม ${targetSetId} เปลี่ยนไประหว่างการคืนย้อนหลัง กรุณาตรวจสอบก่อนลองใหม่`)
+            }
+          }
+          const alreadyRefunded = Boolean(pendingReturn && currentBal === pendingReturn.nextBal)
+          const effectiveNewBal = alreadyRefunded ? pendingReturn.nextBal : newBal
+          const nextStatus = needleStatusForQuantity(effectiveNewBal)
           const setTargetId = setRecord.id || targetSetId
-          await NeedleSetAPI.updateStockCas({
-            id: setTargetId,
-            expectedQty: currentBal,
-            nextQty: newBal,
-            fields: {
-              ...setRecord,
-              quantity: newBal,
-              Quantity: newBal,
-              status: nextStatus,
-              Status: nextStatus,
-            },
-          })
+          let refundedSet = null
+          if (!alreadyRefunded) {
+            returnedCount += totalReturnQty
+            if (!pendingReturn) {
+              const marker = {
+                prevBal: currentBal,
+                nextBal: newBal,
+              }
+              writeSpareReturnMarker(req.id, targetSetId, marker)
+              if (claimApplied) {
+                serverPendingMarkers[targetSetId] = marker
+                await persistServerMarkers()
+              }
+            }
+            try {
+              const setUpdatedAt = setRecord.updated_at || setRecord.Updated_At || undefined
+              refundedSet = await NeedleSetAPI.updateStockCas({
+                id: setTargetId,
+                expectedQty: currentBal,
+                nextQty: newBal,
+                fields: {
+                  ...setRecord,
+                  quantity: effectiveNewBal,
+                  Quantity: effectiveNewBal,
+                  status: nextStatus,
+                  Status: nextStatus,
+                },
+                ...(setUpdatedAt ? { expectedUpdatedAt: setUpdatedAt } : {}),
+              })
+            } catch (casErr) {
+              const definiteCasFailure =
+                casErr?.code === 'NEEDLE_STOCK_CONFLICT' ||
+                casErr?.code === 'NEEDLE_SET_NOT_MIGRATED' ||
+                casErr?.status === 400 ||
+                casErr?.status === 409
+              if (definiteCasFailure && !alreadyRefunded) {
+                clearSpareReturnMarker(req.id, targetSetId)
+              }
+              throw casErr
+            }
+          } else {
+            returnedCount += totalReturnQty
+          }
+          const previousForRollback = alreadyRefunded && pendingReturn
+            ? {
+                ...setRecord,
+                quantity: pendingReturn.prevBal,
+                Quantity: pendingReturn.prevBal,
+                status: needleStatusForQuantity(pendingReturn.prevBal),
+                Status: needleStatusForQuantity(pendingReturn.prevBal),
+              }
+            : setRecord
           // Deterministic id: a retry can find this row and skip the refund above.
           let returnLogId = buildSpareReturnLogId(req, targetSetId)
           if (!returnLogId) {
@@ -498,7 +653,7 @@ export default function NeedleStock() {
             remarks: `ยกเลิก/ลบใบเบิก ${req.request_no || req.id} คืนเข็ม Spare เข้าคลังสต็อกอัตโนมัติ${req.status === 'COMPLETED' ? ' (ยืนยันรับคืนจากช่างแล้ว)' : ''}`,
             targetMachine: req.machine_mc,
             qtyChange: `+${totalReturnQty}`,
-            balanceAfter: newBal,
+            balanceAfter: effectiveNewBal,
             stockDetail: 'SPARE',
             requestId: req.id,
             requestNo: req.request_no,
@@ -507,13 +662,18 @@ export default function NeedleStock() {
           }
           setRollbacks.push({
             id: setTargetId,
-            prev: setRecord,
-            applied: newBal,
+            prev: previousForRollback,
+            applied: effectiveNewBal,
+            updatedAtAfter: refundedSet?.updated_at || refundedSet?.Updated_At || null,
             logId: returnLogId,
             logPayload: returnLogPayload,
           })
 
           const createdLog = await NeedleHistoryAPI.create(returnLogPayload)
+          clearSpareReturnMarker(req.id, targetSetId)
+          if (serverPendingMarkers[targetSetId]) {
+            delete serverPendingMarkers[targetSetId]
+          }
           if (createdLog?.id || createdLog?.logId) {
             createdLogIds.push(createdLog.id || createdLog.logId)
           }
@@ -527,12 +687,21 @@ export default function NeedleStock() {
         .map((log) => log.id || log.logId)
         .filter(Boolean)
       if (nonStockLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
+        nonStockLogSnapshot = liveLogs
+          .filter((log) => nonStockLogIds.includes(log.id || log.logId))
+          .map((log) => ({ ...log }))
         await NeedleHistoryAPI.deleteManyByIds(nonStockLogIds)
         setHistoryLogs((prev) => prev.filter((l) => !nonStockLogIds.includes(l.id) && !nonStockLogIds.includes(l.logId)))
       }
 
       // 3. Delete the request only after stock refund & log cleanup succeed
       await SpareNeedleRequestAPI.delete(req.id)
+      if (Array.isArray(req.issued_items)) {
+        for (const item of req.issued_items) {
+          if (item?.setId) clearSpareReturnMarker(req.id, item.setId)
+        }
+      }
+      requestDeleted = true
 
       setSpareRequests((prev) => prev.filter((r) => r.id !== req.id))
       setDeleteConfirmModalOpen(false)
@@ -560,10 +729,18 @@ export default function NeedleStock() {
             expectedQty: rb.applied,
             nextQty: parseInt(rb.prev.quantity, 10) || 0,
             fields: rb.prev,
+            ...(rb.updatedAtAfter ? { expectedUpdatedAt: rb.updatedAtAfter } : {}),
           })
         } catch (rollbackErr) {
           failedRollbacks.push(rb)
           console.warn('Spare needle refund rollback failed:', rollbackErr)
+        }
+      }
+      const failedRollbackIds = new Set(failedRollbacks.map((rb) => rb.id))
+      for (const rb of setRollbacks) {
+        if (!failedRollbackIds.has(rb.id)) {
+          clearSpareReturnMarker(req.id, rb.id)
+          delete serverPendingMarkers[rb.id]
         }
       }
       const keepLogIds = new Set(failedRollbacks.map((rb) => rb.logId).filter(Boolean))
@@ -584,6 +761,39 @@ export default function NeedleStock() {
           'คืนยอดสต็อกอัตโนมัติไม่สำเร็จ',
           `ไม่สามารถคืนยอดชุดเข็ม ${failedRollbacks.map((rb) => rb.id).join(', ')} ได้ — ระบบเก็บประวัติการคืนไว้เพื่อกันการคืนซ้ำ กรุณาตรวจสอบยอดคงเหลือ`
         )
+      }
+      if (!requestDeleted && nonStockLogSnapshot.length > 0) {
+        for (const log of nonStockLogSnapshot) {
+          try {
+            await NeedleHistoryAPI.create(log)
+          } catch (restoreLogErr) {
+            console.warn('Spare needle non-stock history restore failed:', restoreLogErr)
+          }
+        }
+        setHistoryLogs((prev) => {
+          const seen = new Set(prev.map((l) => l.id || l.logId))
+          return [...nonStockLogSnapshot.filter((l) => !seen.has(l.id || l.logId)), ...prev]
+        })
+      }
+      if (claimApplied && !requestDeleted && req?.id) {
+        try {
+          const hasLeftoverMarkers = Object.keys(serverPendingMarkers).length > 0
+          const restoredComment = encodeServerReturnMarkers(originalIssuerComment, serverPendingMarkers)
+          await SpareNeedleRequestAPI.update(req.id, {
+            status: originalClaimStatus,
+            expectedStatus: 'DELETING',
+            ...(claimVersionAfter ? { expectedUpdatedAt: claimVersionAfter } : {}),
+            ...((serverMarkersDirty || hasLeftoverMarkers || restoredComment !== (req.issuer_comment || originalIssuerComment))
+              ? { issuer_comment: restoredComment }
+              : {}),
+          })
+        } catch (restoreErr) {
+          console.warn('Spare needle request status restore failed:', restoreErr)
+          toast.warning(
+            'คืนสถานะใบเบิกไม่สำเร็จ',
+            `ใบเบิก ${req.request_no || req.id} อาจค้างสถานะกำลังลบ กรุณาลองลบใหม่ภายหลัง`
+          )
+        }
       }
       console.error('Delete spare needle request error:', err)
       toast.error('ไม่สามารถลบใบเบิกได้: ' + (err.message || err))
@@ -1650,6 +1860,7 @@ export default function NeedleStock() {
                     { key: 'PENDING', label: '⏳ รอจัดเตรียม (รอจ่าย)', count: spareRequests.filter(r => r.status === 'PENDING').length, activeClass: 'bg-amber-600 text-white' },
                     { key: 'PREPARED', label: '📦 จัดเตรียมแล้ว (รอรับ)', count: spareRequests.filter(r => r.status === 'PREPARED').length, activeClass: 'bg-blue-600 text-white' },
                     { key: 'COMPLETED', label: '✅ รับเข็มเรียบร้อย', count: spareRequests.filter(r => r.status === 'COMPLETED').length, activeClass: 'bg-emerald-600 text-white' },
+                    { key: 'DELETING', label: '⏳ กำลังถูกลบ (กู้คืน)', count: spareRequests.filter(r => r.status === 'DELETING').length, activeClass: 'bg-rose-600 text-white' },
                   ].map(tab => (
                     <button
                       key={tab.key}
@@ -1798,7 +2009,7 @@ export default function NeedleStock() {
         onClose={() => setGrozRefModalOpen(false)}
       />
 
-      <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />
+      <NeedleModals prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} keeperConfigModalOpen={keeperConfigModalOpen} setKeeperConfigModalOpen={setKeeperConfigModalOpen} createSpareModalOpen={createSpareModalOpen} setCreateSpareModalOpen={setCreateSpareModalOpen} editSpareModalOpen={editSpareModalOpen} setEditSpareModalOpen={setEditSpareModalOpen} selectedDeleteReq={selectedDeleteReq} deleteConfirmModalOpen={deleteConfirmModalOpen} setDeleteConfirmModalOpen={setDeleteConfirmModalOpen} handleConfirmDeleteSpareRequest={handleConfirmDeleteSpareRequest} stockModalOpen={stockModalOpen} currentStockSet={currentStockSet} needleSets={needleSets} comboboxStore={comboboxStore} addModalOpen={addModalOpen} setAddModalOpen={setAddModalOpen} updateModalOpen={updateModalOpen} setUpdateModalOpen={setUpdateModalOpen} currentUpdateSet={currentUpdateSet} historyModalOpen={historyModalOpen} setHistoryModalOpen={setHistoryModalOpen} currentHistorySet={currentHistorySet} galleryModalOpen={galleryModalOpen} setGalleryModalOpen={setGalleryModalOpen} galleryImages={galleryImages} openStockModal={openStockModal} toast={toast} voidTarget={voidTarget} setVoidTarget={setVoidTarget} voidReason={voidReason} setVoidReason={setVoidReason} voidSaving={voidSaving} handleConfirmVoidLedger={handleConfirmVoidLedger} needleActionLabel={needleActionLabel} formatSignedQty={formatSignedQty} activeGalleryIndex={activeGalleryIndex} setActiveGalleryIndex={setActiveGalleryIndex} currentGallerySet={currentGallerySet} galleryTitle={galleryTitle} setGalleryTitle={setGalleryTitle} gallerySubtitle={gallerySubtitle} setGallerySubtitle={setGallerySubtitle} galleryZoom={galleryZoom} setGalleryZoom={setGalleryZoom} setGalleryImages={setGalleryImages} historyLogs={historyLogs} setHistoryLogs={setHistoryLogs} deleteAckReturned={deleteAckReturned} setDeleteAckReturned={setDeleteAckReturned} deleteLoading={deleteLoading} openUpdate={openUpdate} selectedEditReq={selectedEditReq} setSelectedEditReq={setSelectedEditReq} canAdd={canAdd} canEdit={canEdit} learnValues={learnValues} loadData={loadData} setNeedleSets={setNeedleSets} setSpareRequests={setSpareRequests} setStockModalOpen={setStockModalOpen} user={user} NeedleHistoryAPI={NeedleHistoryAPI} />
 
     </div>
   )

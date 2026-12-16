@@ -139,6 +139,47 @@ export function normalizeTokenVersion(value) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
 }
 
+export function normalizeTokenIssuedAt(value) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
+}
+
+let lastTokenIssuedAt = 0
+// Each wall-clock millisecond gets sub-millisecond slots so two isolates that
+// mint a token in the same millisecond do not stamp an identical `iat`.
+const TOKEN_IAT_SLOTS = 4096
+
+function nextTokenIssuedAt(minIssuedAt = 0) {
+  const base = Date.now() * TOKEN_IAT_SLOTS
+  const entropy = Math.floor(Math.random() * TOKEN_IAT_SLOTS)
+  const floor = Math.max(lastTokenIssuedAt, normalizeTokenIssuedAt(minIssuedAt))
+  let candidate = base + entropy
+  if (candidate <= floor) candidate = floor + 1
+  lastTokenIssuedAt = candidate
+  return candidate
+}
+
+/**
+ * Reads the logout revocation epoch for a user (millisecond issued-at cutoff).
+ * Tokens issued at or before this instant are revoked; logout records the
+ * specific token's issued-at instead of bumping token_version globally, so a
+ * late logout request cannot revoke a newer login session. Pre-migration
+ * deployments without the column degrade to no logout-epoch revocation.
+ */
+export async function getLiveTokenRevokedBefore(db, userId) {
+  if (!db?.prepare || !userId) return 0
+  try {
+    const stmt = db.prepare('SELECT tokens_revoked_before FROM users WHERE id = ?')
+    const bound = stmt?.bind?.(userId)
+    if (typeof bound?.first !== 'function') return 0
+    const row = await bound.first()
+    return normalizeTokenIssuedAt(row?.tokens_revoked_before)
+  } catch (err) {
+    if (/no such column/i.test(String(err?.message || ''))) return 0
+    throw err
+  }
+}
+
 /**
  * Reads the live `users.token_version` for a user. Returns 0 when the column
  * (or the user) is missing so a deployment that lands before the migration
@@ -160,8 +201,14 @@ export async function getLiveTokenVersion(db, userId) {
   }
 }
 
-export async function createAuthToken(env, payload) {
-  const body = { ...payload, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS }
+export async function createAuthToken(env, payload, options = {}) {
+  const providedIat = normalizeTokenIssuedAt(payload?.iat)
+  const minIssuedAt = normalizeTokenIssuedAt(options?.minIssuedAt)
+  const body = {
+    ...payload,
+    iat: providedIat > 0 ? providedIat : nextTokenIssuedAt(minIssuedAt),
+    exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
+  }
   const data = bytesToB64Url(new TextEncoder().encode(JSON.stringify(body)))
   const sig = await hmacSign(getSecret(env), data)
   return `${data}.${sig}`
@@ -205,7 +252,7 @@ export async function resolveLiveAuthUser(db, auth) {
   if (!auth.uid) return auth
   if (!db?.prepare) return auth
   try {
-    const stmt = db.prepare('SELECT role, status, permissions, token_version FROM users WHERE id = ?')
+    const stmt = db.prepare('SELECT role, status, permissions, token_version, tokens_revoked_before FROM users WHERE id = ?')
     const bound = stmt?.bind?.(auth.uid)
     if (typeof bound?.first !== 'function') return auth
     const row = await bound.first()
@@ -213,7 +260,9 @@ export async function resolveLiveAuthUser(db, auth) {
     if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
     const liveVersion = normalizeTokenVersion(row.token_version)
     const tokenVersion = normalizeTokenVersion(auth.ver)
-    if (tokenVersion !== liveVersion) {
+    const revokedBefore = normalizeTokenIssuedAt(row.tokens_revoked_before)
+    const tokenIssuedAt = normalizeTokenIssuedAt(auth.iat)
+    if (tokenVersion !== liveVersion || (revokedBefore > 0 && tokenIssuedAt <= revokedBefore)) {
       return { ...auth, _inactive: true, _revoked: true }
     }
     let permissions = {}
@@ -230,17 +279,23 @@ export async function resolveLiveAuthUser(db, auth) {
       status: row.status || 'active',
       permissions: permissions && typeof permissions === 'object' ? permissions : {},
     }
-  } catch {
-    // The token_version column may be missing on a pre-migration deployment,
-    // or the DB may be temporarily unavailable. Try the pre-version query so
-    // role/status are still enforced; if even that fails, fail closed instead
-    // of accepting a token whose live state cannot be verified.
+  } catch (err) {
+    if (!/no such column[^]*(tokens_revoked_before|token_version)/i.test(String(err?.message || ''))) {
+      return { ...auth, _inactive: true }
+    }
+    // First retry without the new `tokens_revoked_before` column, while still
+    // enforcing `token_version` so a pre-migration deployment cannot silently
+    // accept revoked tokens.
     try {
-      const fallbackStmt = db.prepare('SELECT role, status, permissions FROM users WHERE id = ?')
-      const fallbackBound = fallbackStmt?.bind?.(auth.uid)
-      const row = typeof fallbackBound?.first === 'function' ? await fallbackBound.first() : undefined
+      const midStmt = db.prepare('SELECT role, status, permissions, token_version FROM users WHERE id = ?')
+      const midBound = midStmt?.bind?.(auth.uid)
+      const row = typeof midBound?.first === 'function' ? await midBound.first() : undefined
       if (row === undefined) return { ...auth, _inactive: true }
       if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+      const liveVersion = normalizeTokenVersion(row.token_version)
+      if (normalizeTokenVersion(auth.ver) !== liveVersion) {
+        return { ...auth, _inactive: true, _revoked: true }
+      }
       let permissions = {}
       try {
         permissions = typeof row.permissions === 'string'
@@ -255,10 +310,71 @@ export async function resolveLiveAuthUser(db, auth) {
         status: row.status || 'active',
         permissions: permissions && typeof permissions === 'object' ? permissions : {},
       }
-    } catch {
-      return { ...auth, _inactive: true }
+    } catch (midErr) {
+      if (!/no such column[^]*token_version/i.test(String(midErr?.message || ''))) {
+        return { ...auth, _inactive: true }
+      }
+      // The token_version column may be missing on a pre-migration deployment.
+      // Try the pre-version query so role/status are still enforced; if even
+      // that fails, fail closed instead of accepting a token whose live state
+      // cannot be verified.
+      try {
+        const fallbackStmt = db.prepare('SELECT role, status, permissions FROM users WHERE id = ?')
+        const fallbackBound = fallbackStmt?.bind?.(auth.uid)
+        const row = typeof fallbackBound?.first === 'function' ? await fallbackBound.first() : undefined
+        if (row === undefined) return { ...auth, _inactive: true }
+        if (!row || row.status === 'inactive') return { ...auth, _inactive: true }
+        let permissions = {}
+        try {
+          permissions = typeof row.permissions === 'string'
+            ? JSON.parse(row.permissions)
+            : (row.permissions || {})
+        } catch {
+          permissions = {}
+        }
+        return {
+          ...auth,
+          role: row.role || auth.role,
+          status: row.status || 'active',
+          permissions: permissions && typeof permissions === 'object' ? permissions : {},
+        }
+      } catch {
+        return { ...auth, _inactive: true }
+      }
     }
   }
+}
+
+/**
+ * Shared menu-permission gate for Pages Functions outside /api/d1/query.
+ * Admin always passes; privileged role names never bypass a missing grant.
+ */
+export function hasMenuWritePermission(auth, menuKeys = []) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  let permissions = auth.permissions
+  if (typeof permissions === 'string') {
+    try { permissions = JSON.parse(permissions) } catch { permissions = {} }
+  }
+  if (!permissions || typeof permissions !== 'object') return false
+  const keys = Array.isArray(menuKeys) ? menuKeys : [menuKeys]
+  return keys.some((menu) => {
+    const actions = permissions[menu]
+    return Array.isArray(actions) && (actions.includes('add') || actions.includes('edit'))
+  })
+}
+
+export function hasAnyMenuWritePermission(auth) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  let permissions = auth.permissions
+  if (typeof permissions === 'string') {
+    try { permissions = JSON.parse(permissions) } catch { permissions = {} }
+  }
+  if (!permissions || typeof permissions !== 'object') return false
+  return Object.values(permissions).some((actions) => (
+    Array.isArray(actions) && actions.some((a) => a === 'add' || a === 'edit' || a === 'delete')
+  ))
 }
 
 export function getBearerToken(request) {

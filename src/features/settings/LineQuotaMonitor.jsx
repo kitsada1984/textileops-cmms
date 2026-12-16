@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { fetchLineQuota, sendLineQuotaAlertTest } from '../../utils/line'
 
-export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
+export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast, canEdit = true }) {
   const [quota, setQuota] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -41,6 +41,7 @@ export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
   }
 
   const handleTestAlert = async () => {
+    if (!canEdit) return
     setTestLoading(true)
     setTestFeedback(null)
     try {
@@ -235,6 +236,7 @@ export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
           </div>
 
           {/* ── Quota Alert Configuration & Supervisor Test Push ── */}
+          {canEdit && (
           <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -256,7 +258,9 @@ export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
                     <button
                       key={th}
                       type="button"
+                      disabled={!canEdit}
                       onClick={() => {
+                        if (!canEdit) return
                         if (setLine) {
                           setLine((p) => ({ ...p, quota_warning_threshold: th }))
                         }
@@ -279,7 +283,9 @@ export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
                 <input
                   type="checkbox"
                   checked={line?.quota_notify_supervisor ?? true}
+                  disabled={!canEdit}
                   onChange={(e) => {
+                    if (!canEdit) return
                     if (setLine) {
                       setLine((p) => ({ ...p, quota_notify_supervisor: e.target.checked }))
                     }
@@ -320,6 +326,7 @@ export function LineQuotaMonitor({ isEnabled = true, line, setLine, toast }) {
               </div>
             )}
           </div>
+          )}
 
           {/* ── Bot Identity Badge ── */}
           {quota.bot_info?.display_name && (

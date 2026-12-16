@@ -8,11 +8,11 @@ import CreateSpareNeedleModal from '../../components/repair/CreateSpareNeedleMod
 import EditSpareNeedleModal from '../../components/repair/EditSpareNeedleModal'
 import { getInSystemIssuedItems } from '../../utils/needleLedger'
 
-export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, keeperConfigModalOpen, setKeeperConfigModalOpen, createSpareModalOpen, setCreateSpareModalOpen, editSpareModalOpen, setEditSpareModalOpen, selectedDeleteReq, deleteConfirmModalOpen, setDeleteConfirmModalOpen, handleConfirmDeleteSpareRequest, voidTarget, setVoidTarget, voidReason, setVoidReason, voidSaving, handleConfirmVoidLedger, needleActionLabel, formatSignedQty, deleteAckReturned, setDeleteAckReturned, deleteLoading, selectedEditReq, setSelectedEditReq, user, toast, needleSets, setSpareRequests, loadData }) {
+export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, keeperConfigModalOpen, setKeeperConfigModalOpen, createSpareModalOpen, setCreateSpareModalOpen, editSpareModalOpen, setEditSpareModalOpen, selectedDeleteReq, deleteConfirmModalOpen, setDeleteConfirmModalOpen, handleConfirmDeleteSpareRequest, voidTarget, setVoidTarget, voidReason, setVoidReason, voidSaving, handleConfirmVoidLedger, needleActionLabel, formatSignedQty, deleteAckReturned, setDeleteAckReturned, deleteLoading, selectedEditReq, setSelectedEditReq, user, toast, needleSets, setSpareRequests, loadData, canEdit }) {
   const inSystemIssuedItems = getInSystemIssuedItems(selectedDeleteReq?.issued_items)
   return (
     <>
-      <SparePrepareModal prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} setSpareRequests={setSpareRequests} loadData={loadData} toast={toast} />
+      <SparePrepareModal prepareModalOpen={prepareModalOpen} setPrepareModalOpen={setPrepareModalOpen} selectedSpareReq={selectedSpareReq} setSpareRequests={setSpareRequests} loadData={loadData} toast={toast} canEdit={canEdit} />
 
 
       {/* 0. NEEDLE KEEPER CONFIG MODAL */}
@@ -84,6 +84,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
                   {selectedDeleteReq.status === 'PENDING' && '⏳ รอจัดเตรียม'}
                   {selectedDeleteReq.status === 'PREPARED' && '📦 เตรียมแล้ว (รอรับ)'}
                   {selectedDeleteReq.status === 'COMPLETED' && '✅ รับเข็มเรียบร้อย'}
+                  {selectedDeleteReq.status === 'DELETING' && '⏳ กำลังถูกลบ (กู้คืนรายการค้าง)'}
                 </span>
               </div>
             </div>
@@ -113,7 +114,7 @@ export function NeedleSpareModals({ prepareModalOpen, setPrepareModalOpen, selec
               </p>
             )}
 
-            {selectedDeleteReq.status === 'COMPLETED' && inSystemIssuedItems.length > 0 && (
+            {(selectedDeleteReq.status === 'COMPLETED' || (selectedDeleteReq.status === 'DELETING' && selectedDeleteReq.acknowledged_at)) && inSystemIssuedItems.length > 0 && (
               <div className="bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-900 dark:text-rose-200 space-y-2 mb-5">
                 <div className="flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
                   <AlertTriangle className="w-4 h-4" />

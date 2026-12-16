@@ -108,7 +108,8 @@ export function buildCylinderInspectionSync({
     if (checkAtIso) fields.Last_Check_At = checkAtIso
   }
 
-  const status = String(inspectionStatus || '').trim()
+  const rawStatus = String(inspectionStatus || '').trim()
+  const status = NEEDLE_STATUS_ALIASES[rawStatus.toUpperCase()] || rawStatus
   const isWorn = forceWorn || WORN_NEEDLE_STATUSES.includes(status)
 
   if (isWorn) {

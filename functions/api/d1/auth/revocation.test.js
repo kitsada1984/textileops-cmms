@@ -38,6 +38,7 @@ function liveDb(version, overrides = {}) {
     status: 'active',
     permissions: '{}',
     token_version: version,
+    tokens_revoked_before: 0,
     ...overrides,
   }
   const updates = []
@@ -48,8 +49,14 @@ function liveDb(version, overrides = {}) {
         all: vi.fn(async () => ({ results: [] })),
         run: vi.fn(async () => {
           updates.push({ sql, args })
-          if (sql.includes('token_version')) {
+          if (sql.includes('token_version') && sql.includes('+ 1')) {
             row.token_version = Number(row.token_version || 0) + 1
+          }
+          if (sql.includes('tokens_revoked_before')) {
+            row.tokens_revoked_before = Math.max(
+              Number(row.tokens_revoked_before || 0),
+              Number(args[0] || 0)
+            )
           }
           return {}
         }),
@@ -144,13 +151,31 @@ describe('token_version revocation (A5)', () => {
     expect(body.ok).toBe(true)
 
     const update = updates.find((u) => u.sql.startsWith('UPDATE users'))
-    expect(update.sql).toContain('COALESCE(token_version, 0) + 1')
+    expect(update.sql).toContain('tokens_revoked_before')
 
     const payload = await verifyAuthToken(ENV, token)
-    const { db: liveAfter } = liveDb(1)
+    const { db: liveAfter } = liveDb(0, { tokens_revoked_before: payload.iat })
     const revoked = await resolveLiveAuthUser(liveAfter, payload)
     expect(revoked._inactive).toBe(true)
     expect(revoked._revoked).toBe(true)
+  })
+
+  it('A-20: a late fire-and-forget logout does not revoke a newly minted session', async () => {
+    const oldToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0, iat: 1000 })
+    const freshToken = await createAuthToken(ENV, { uid: 'u1', username: 'alice', role: 'admin', ver: 0, iat: 2000 })
+    const { db } = liveDb(0, { tokens_revoked_before: 0 })
+
+    // The old logout request lands after the fresh login already minted its token.
+    const res = await logoutPost({ request: postRequest({}, oldToken), env: { ...ENV, DB: db } })
+    expect(res.status).toBe(200)
+
+    const oldPayload = await verifyAuthToken(ENV, oldToken)
+    const freshPayload = await verifyAuthToken(ENV, freshToken)
+    const { db: liveAfter } = liveDb(0, { tokens_revoked_before: 1000 })
+    expect((await resolveLiveAuthUser(liveAfter, oldPayload))._revoked).toBe(true)
+    const freshAuth = await resolveLiveAuthUser(liveAfter, freshPayload)
+    expect(freshAuth._inactive).toBeUndefined()
+    expect(freshAuth.role).toBe('admin')
   })
 
   it('accepts tokens without ver for legacy users at token_version 0', async () => {

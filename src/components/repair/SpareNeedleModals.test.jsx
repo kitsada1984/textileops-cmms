@@ -159,10 +159,51 @@ describe('EditSpareNeedleModal', () => {
         'SNR-260924-1234',
         expect.objectContaining({
           request_comment: 'เข็มหักหลายตัว',
+          expectedStatus: 'PENDING',
         })
       )
       expect(handleSuccess).toHaveBeenCalled()
     })
+  })
+
+  it('A-5: surfaces a server status conflict instead of reporting a successful stale edit', async () => {
+    const mockReq = {
+      id: 'SNR-STALE-1',
+      request_no: 'SNR-STALE-1',
+      machine_mc: 'DG-341M',
+      gauge: '28G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PENDING',
+      tracks_requested: { dial: { t1: 50 }, cylinder: { t1: 50 } },
+      request_comment: 'old',
+    }
+    SpareNeedleRequestAPI.update.mockRejectedValueOnce(new Error('คำขอเบิกเข็มนี้ถูกดำเนินการไปแล้ว หรือสถานะเปลี่ยนไปแล้ว'))
+    const handleSuccess = vi.fn()
+    const handleClose = vi.fn()
+
+    render(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={mockReq}
+        onClose={handleClose}
+        onSuccess={handleSuccess}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/i }))
+
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+        'SNR-STALE-1',
+        expect.objectContaining({
+          expectedStatus: 'PENDING',
+          tracks_requested: expect.any(Object),
+        })
+      )
+      expect(screen.getByText(/สถานะเปลี่ยนไปแล้ว/)).toBeInTheDocument()
+    })
+    expect(handleSuccess).not.toHaveBeenCalled()
+    expect(handleClose).not.toHaveBeenCalled()
   })
 
   it('displays warning when editing PREPARED request with issued items', () => {

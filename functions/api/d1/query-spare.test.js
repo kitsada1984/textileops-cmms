@@ -191,7 +191,7 @@ describe('functions/api/d1/query.js - anonymous spare-needle requisition', () =>
   })
 
   it('leaves authenticated spare inserts unchanged, keeping the client-supplied id', async () => {
-    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ username: 'store', role: 'user' })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValueOnce({ username: 'store', role: 'user', permissions: { needlestock: ['add'] } })
     const { DB, calls } = mockSpareDb()
     const res = await onRequestPost({
       request: new Request(`${ORIGIN}/api/d1/query`, {

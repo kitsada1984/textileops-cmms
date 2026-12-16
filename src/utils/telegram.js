@@ -1,8 +1,25 @@
 import { db } from '../api/dbClient'
-import { mergeChannelTechnicians, readLiveChannelTechnicians } from './technicianRosterMerge'
+import { mergeChannelListChange } from './technicianRosterMerge'
+import { saveAppConfigWithCas } from './appConfigVersionedSave'
 
 const STORAGE_KEY = 'telegram_settings'
 const DB_KEY      = 'telegram_settings'
+const BASELINE_KEY = 'telegram_settings_baseline_v1'
+
+const rememberTelegramBaseline = (cfg) => {
+  try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg)) } catch {}
+}
+
+const readTelegramBaseline = () => {
+  try {
+    const raw = sessionStorage.getItem(BASELINE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
 
 const DEFAULTS = {
   bot_token:   '',
@@ -14,21 +31,26 @@ const DEFAULTS = {
 }
 
 export const loadTelegramSettings = () => {
+  let result = { ...DEFAULTS }
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (!saved) return { ...DEFAULTS }
-    return {
-      ...DEFAULTS,
-      ...saved,
-      admins: Array.isArray(saved.admins) ? saved.admins : (saved.supervisors || DEFAULTS.admins),
+    if (saved) {
+      result = {
+        ...DEFAULTS,
+        ...saved,
+        admins: Array.isArray(saved.admins) ? saved.admins : (saved.supervisors || DEFAULTS.admins),
+      }
     }
-  } catch { return { ...DEFAULTS } }
+  } catch {}
+  rememberTelegramBaseline(result)
+  return result
 }
 
 export const saveTelegramSettings = (cfg) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
   } catch {}
+  rememberTelegramBaseline(cfg)
 }
 
 export const loadTelegramSettingsDB = async () => {
@@ -38,33 +60,53 @@ export const loadTelegramSettingsDB = async () => {
     if (data?.value) {
       const parsed = JSON.parse(data.value)
       try { localStorage.setItem(STORAGE_KEY, data.value) } catch {}
-      return {
+      const result = {
         ...DEFAULTS,
         ...parsed,
         admins: Array.isArray(parsed.admins) ? parsed.admins : (parsed.supervisors || DEFAULTS.admins),
       }
+      rememberTelegramBaseline(result)
+      return result
     }
   } catch {}
   return loadTelegramSettings()
 }
 
 export const saveTelegramSettingsDB = async (cfg) => {
-  // Merge the live roster so technicians added after this tab mounted survive
-  // the whole-blob upsert.
-  let nextCfg = cfg
-  const liveTechnicians = await readLiveChannelTechnicians(db, DB_KEY)
-  if (liveTechnicians) {
-    nextCfg = { ...cfg, technicians: mergeChannelTechnicians(liveTechnicians, cfg.technicians) }
-  }
-  const payload = JSON.stringify(nextCfg)
-  const res = await db.from('appconfigs')
-    .upsert({ key: DB_KEY, value: payload, updated_at: new Date().toISOString() }, { onConflict: 'key' })
-  if (res?.error) {
-    throw new Error(res.error.message || 'บันทึกการตั้งค่า Telegram ลงฐานข้อมูลไม่สำเร็จ')
-  }
+  const localCfg = cfg && typeof cfg === 'object' ? cfg : {}
+  const baseCfg = readTelegramBaseline() || loadTelegramSettings()
+  const saved = await saveAppConfigWithCas({
+    db,
+    key: DB_KEY,
+    conflictMessage: 'มีการแก้ไขการตั้งค่า Telegram พร้อมกัน กรุณาลองใหม่อีกครั้ง',
+    buildNext: ({ liveValue, liveRow }) => {
+      if (!liveRow) return localCfg
+      const liveCfg = liveValue && typeof liveValue === 'object' && !Array.isArray(liveValue) ? liveValue : {}
+      const merged = { ...liveCfg }
+      for (const [field, value] of Object.entries(localCfg)) {
+        const hasBase = Object.prototype.hasOwnProperty.call(baseCfg, field)
+        const baseValue = hasBase ? baseCfg[field] : undefined
+        const changed = !hasBase || JSON.stringify(value) !== JSON.stringify(baseValue)
+        if (
+          Array.isArray(value)
+          && ['admins', 'supervisors', 'needle_keepers', 'technicians'].includes(field)
+        ) {
+          const liveList = Array.isArray(liveCfg[field])
+            ? liveCfg[field]
+            : (Array.isArray(baseValue) ? baseValue : (Array.isArray(merged[field]) ? merged[field] : []))
+          merged[field] = mergeChannelListChange(baseValue, value, liveList)
+          continue
+        }
+        if (changed || !Object.prototype.hasOwnProperty.call(merged, field)) merged[field] = value
+      }
+      return merged
+    },
+  })
+  const payload = JSON.stringify(saved)
   try {
     localStorage.setItem(STORAGE_KEY, payload)
   } catch {}
+  rememberTelegramBaseline(saved)
 }
 
 // The old deployment host (Vercel + Supabase era). QR codes and notification
@@ -145,9 +187,7 @@ export function getTechnicianChatId(cfg, technicianName) {
     if (reg?.Telegram_ID || reg?.telegram_id || reg?.chat_id) return reg.Telegram_ID || reg.telegram_id || reg.chat_id
   } catch {}
   if (cfg.technician_chat_id) return cfg.technician_chat_id
-  // fallback to first supervisor
-  const supers = getSupervisorIds(cfg)
-  return supers[0] || null
+  return null
 }
 
 export function escapeHtml(str) {

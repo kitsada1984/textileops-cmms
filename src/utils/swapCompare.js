@@ -114,23 +114,41 @@ export function buildCompareRow(col, ctx) {
   }
 }
 
+function normalizeIdentity(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+function sameIdentity(value, target) {
+  const a = normalizeIdentity(value)
+  const b = normalizeIdentity(target)
+  return Boolean(a && b && a === b)
+}
+
+function containsExactToken(haystack, needle) {
+  const text = normalizeIdentity(haystack)
+  const target = normalizeIdentity(needle)
+  if (!text || !target) return false
+  if (text === target) return true
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[^a-z0-9._-])${escaped}(?=$|[^a-z0-9._-])`, 'i').test(text)
+}
+
 export function matchSwapHistoryEntry(parsed, rawRecordId, { targetSerial, targetMc, targetId }) {
   const p = parsed || {}
   const inn = p.in || {}
   const out = p.out || {}
-  const inSerial = String(inn.serial || '').toLowerCase()
-  const outSerial = String(out.serial || '').toLowerCase()
-  const inMc = String(inn.mc || '').toLowerCase()
-  const outMc = String(out.mc || '').toLowerCase()
+  const inSerial = inn.serial || ''
+  const outSerial = out.serial || ''
+  const inMc = inn.mc || ''
+  const outMc = out.mc || ''
   const inId = String(inn.id || '')
   const outId = String(out.id || '')
-  const commentLower = String(p.comment || '').toLowerCase()
-  const recordIdLower = String(rawRecordId || '').toLowerCase()
+  const comment = p.comment || ''
 
-  if (targetSerial && (inSerial.includes(targetSerial) || outSerial.includes(targetSerial) || recordIdLower.includes(targetSerial) || commentLower.includes(targetSerial))) {
+  if (targetSerial && (sameIdentity(inSerial, targetSerial) || sameIdentity(outSerial, targetSerial) || containsExactToken(rawRecordId, targetSerial) || containsExactToken(comment, targetSerial))) {
     return true
   }
-  if (targetMc && (inMc.includes(targetMc) || outMc.includes(targetMc) || commentLower.includes(targetMc))) {
+  if (targetMc && (sameIdentity(inMc, targetMc) || sameIdentity(outMc, targetMc) || containsExactToken(comment, targetMc))) {
     return true
   }
   if (targetId && (inId === targetId || outId === targetId)) {
@@ -142,18 +160,18 @@ export function matchSwapHistoryEntry(parsed, rawRecordId, { targetSerial, targe
 export function matchUpdateHistoryEntry(parsed, rawRecordId, { targetSerial, targetMc, targetId }) {
   const p = parsed || {}
   // UPDATE or CREATE
-  const entrySerial = String(p.serial || rawRecordId || '').toLowerCase()
-  const mcFrom = String(p.mcFrom || '').toLowerCase()
-  const mcTo = String(p.mcTo || '').toLowerCase()
-  const commentLower = String(p.comment || '').toLowerCase()
+  const entrySerial = p.serial || rawRecordId || ''
+  const mcFrom = p.mcFrom || ''
+  const mcTo = p.mcTo || ''
+  const comment = p.comment || ''
 
-  if (targetSerial && (entrySerial.includes(targetSerial) || commentLower.includes(targetSerial))) {
+  if (targetSerial && (sameIdentity(entrySerial, targetSerial) || containsExactToken(comment, targetSerial))) {
     return true
   }
-  if (targetMc && (mcFrom.includes(targetMc) || mcTo.includes(targetMc) || commentLower.includes(targetMc))) {
+  if (targetMc && (sameIdentity(mcFrom, targetMc) || sameIdentity(mcTo, targetMc) || containsExactToken(comment, targetMc))) {
     return true
   }
-  if (targetId && String(rawRecordId || '').includes(targetId)) {
+  if (targetId && containsExactToken(rawRecordId, targetId)) {
     return true
   }
   return false

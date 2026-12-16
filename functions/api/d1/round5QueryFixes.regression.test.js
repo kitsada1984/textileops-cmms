@@ -1,0 +1,358 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { onRequestPost, canWriteTable, mergeSecretAppConfigValue, projectPublicTechnicians } from './query'
+import * as authModule from '../_auth'
+
+function makeRequest(body, token = 'test-token') {
+  return new Request('https://test/api/d1/query', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  })
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('round 5 query fixes', () => {
+  it('A-20: allows settings managers to write LINE/Telegram/Gemini keys but not admin-only secrets', () => {
+    expect(canWriteTable(
+      'technician', 'appconfigs', 'upsert', { key: 'line_settings' }, [],
+      { settings: ['view', 'edit'] }
+    )).toBe(true)
+    expect(canWriteTable(
+      'technician', 'appconfigs', 'update', { key: 'telegram_settings' }, [],
+      { settings: ['view', 'add'] }
+    )).toBe(false)
+    expect(canWriteTable(
+      'technician', 'appconfigs', 'upsert', { key: 'line_settings' }, [],
+      { settings: ['view', 'add'] }
+    )).toBe(false)
+    expect(canWriteTable(
+      'technician', 'appconfigs', 'upsert', { key: 'cfg_cloudflare_api_token' }, [],
+      { settings: ['view', 'add', 'edit', 'delete'] }
+    )).toBe(false)
+    expect(canWriteTable(
+      'technician', 'appconfigs', 'upsert', { key: 'line_login_session_abc' }, [],
+      { settings: ['view', 'add', 'edit', 'delete'] }
+    )).toBe(false)
+  })
+
+  it('A-20: merges redacted secret fields from the stored settings row on non-admin update', async () => {
+    const storedValue = JSON.stringify({
+      channel_access_token: 'stored-token',
+      channel_secret: 'stored-secret',
+      notify_token: 'stored-notify',
+      admins: ['old'],
+    })
+    const captured = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            captured.push(rec)
+            return bound
+          },
+          first: async () => ({ role: 'technician', status: 'active', permissions: {} }),
+          all: async () => {
+            if (sql.startsWith('SELECT * FROM "appconfigs"')) {
+              return { results: [{ id: 'cfg-line', key: 'line_settings', value: storedValue, updated_at: 'V1' }] }
+            }
+            if (sql.startsWith('SELECT "key", "value" FROM "appconfigs"')) {
+              return { results: [{ key: 'line_settings', value: storedValue }] }
+            }
+            if (sql.startsWith('UPDATE "appconfigs"')) {
+              return { results: [{ id: 'cfg-line', key: 'line_settings', value: rec.args[0], updated_at: rec.args[1] }] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-settings',
+      role: 'technician',
+      permissions: { settings: ['view', 'edit'] },
+    })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'key', op: 'eq', value: 'line_settings' }],
+        data: { value: JSON.stringify({ channel_access_token: '', channel_secret: '', admins: ['new'] }) },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    const updateCall = captured.find((c) => c.sql.startsWith('UPDATE "appconfigs"'))
+    expect(updateCall).toBeTruthy()
+    const written = JSON.parse(updateCall.args[0])
+    expect(written.admins).toEqual(['new'])
+    expect(written.channel_access_token).toBe('stored-token')
+    expect(written.channel_secret).toBe('stored-secret')
+    expect(written.notify_token).toBe('stored-notify')
+  })
+
+  it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
+    const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
+    let upsertBind = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            return bound
+          },
+          first: async () => {
+            if (sql.startsWith('SELECT "key", "value" FROM "appconfigs"')) {
+              return { key: 'line_settings', value: storedValue }
+            }
+            if (sql.startsWith('INSERT INTO "appconfigs"')) {
+              upsertBind = rec.args
+              return { id: 'cfg-line', key: 'line_settings', value: rec.args[rec.args.length - 2] }
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-settings',
+      role: 'technician',
+      permissions: { settings: ['view', 'edit'] },
+    })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'upsert',
+        onConflict: 'key',
+        data: { key: 'line_settings', value: JSON.stringify({ channel_access_token: '', admins: ['new'] }) },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(upsertBind.length).toBeGreaterThan(0)
+    const written = JSON.parse(upsertBind[1])
+    expect(written.admins).toEqual(['new'])
+    expect(written.channel_access_token).toBe('stored-token')
+  })
+
+  it('A-20: mergeSecretAppConfigValue keeps a new non-empty secret and restores missing ones', () => {
+    const stored = JSON.stringify({ apiKey: 'old-key', model: 'old-model' })
+    expect(JSON.parse(mergeSecretAppConfigValue('gemini_settings', JSON.stringify({ model: 'new-model' }), stored)))
+      .toEqual({ apiKey: 'old-key', model: 'new-model' })
+    expect(JSON.parse(mergeSecretAppConfigValue('gemini_settings', JSON.stringify({ apiKey: 'new-key', model: 'new-model' }), stored)))
+      .toEqual({ apiKey: 'new-key', model: 'new-model' })
+  })
+
+  it('A-12: malformed public technician JSON is projected to an empty array instead of raw leak', () => {
+    expect(projectPublicTechnicians('not-json-Phone:081-000-0001')).toBe('[]')
+    expect(projectPublicTechnicians('{"Phone":"081"}')).toBe('[]')
+  })
+
+  it('A-6: generic spareparts update bumps the server-owned Cas_Version token', async () => {
+    const captured = []
+    const oldRow = { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Old', Cas_Version: 'OLD-CAS' }
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            captured.push(rec)
+            return bound
+          },
+          first: async () => null,
+          all: async () => {
+            if (sql.startsWith('SELECT * FROM "spareparts"')) return { results: [oldRow] }
+            if (sql.startsWith('UPDATE "spareparts"')) {
+              return { results: [{ ...oldRow, Part_Name_EN: rec.args[0], Cas_Version: rec.args[1] }] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ user: 'admin-1', role: 'admin', permissions: {} })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'spareparts',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'sp-1' }],
+        data: { Part_Name_EN: 'New' },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    const updateCall = captured.find((c) => c.sql.startsWith('UPDATE "spareparts"'))
+    expect(updateCall.sql).toContain('"Cas_Version" = ?')
+    expect(updateCall.args[1]).not.toBe('OLD-CAS')
+    expect(updateCall.args[1]).toMatch(/_/)
+  })
+
+  it('A-6: fails closed when the spareparts pre-read fails before a generic update', async () => {
+    const db = {
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => null,
+          all: async () => {
+            if (sql.startsWith('SELECT * FROM "spareparts"')) throw new Error('D1 read down')
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ user: 'admin-1', role: 'admin', permissions: {} })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'spareparts',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'sp-1' }],
+        data: { Part_Name_EN: 'New' },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(503)
+  })
+
+  it('A-16: batch upsert runs promotions before guarded demotions so one batch can swap admins', async () => {
+    const batchStatements = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          sql,
+          get args() { return rec.args },
+          bind: (...args) => {
+            rec.args = args
+            return bound
+          },
+          first: async () => null,
+          all: async () => {
+            if (sql.includes("SELECT id, username, role, status FROM users WHERE role = 'admin'")) {
+              return { results: [{ id: 'admin-1', username: 'a1', role: 'admin', status: 'active' }] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+      batch: async (statements) => {
+        batchStatements.push(...statements)
+        return statements.map((stmt) => ({
+          results: [{
+            id: stmt.args[0],
+            username: stmt.args[1],
+            role: stmt.args[2],
+          }],
+        }))
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ user: 'admin-1', role: 'admin', permissions: {} })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'users',
+        action: 'upsert',
+        onConflict: 'id',
+        data: [
+          { id: 'admin-1', username: 'a1', role: 'viewer' },
+          { id: 'user-2', username: 'u2', role: 'admin' },
+        ],
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(batchStatements).toHaveLength(2)
+    expect(batchStatements[0].args).toContain('user-2')
+    expect(batchStatements[1].args).toContain('admin-1')
+    expect(batchStatements[1].sql).toContain('last_admin_guard')
+  })
+
+  it('C-2: retries a public repair insert when a concurrent request takes the same request_no', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue(null)
+    let repairInsertAttempts = 0
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            return bound
+          },
+          all: async () => ({ results: [] }),
+          run: async () => ({}),
+          first: async () => {
+            if (sql.includes('SELECT count, window_start FROM rate_limits')) return null
+            if (sql.startsWith('INSERT INTO rate_limits')) return { count: 1, window_start: 0 }
+            if (sql.includes('SELECT request_no FROM repair_requests')) return null
+            if (sql.includes('SELECT id FROM repair_requests WHERE request_no')) return null
+            if (sql.startsWith('INSERT INTO "repair_requests"')) {
+              repairInsertAttempts += 1
+              if (repairInsertAttempts === 1) {
+                throw new Error('D1_ERROR: UNIQUE constraint failed: repair_requests.request_no: SQLITE_CONSTRAINT')
+              }
+              const cols = (sql.match(/INSERT INTO "repair_requests" \(([^)]+)\) VALUES/) || [])[1]
+              const row = {}
+              cols.split(',')
+                .map((c) => c.trim().replace(/^"|"$/g, ''))
+                .forEach((col, i) => { row[col] = rec.args[i] })
+              return row
+            }
+            return null
+          },
+        }
+        return bound
+      },
+    }
+
+    const res = await onRequestPost({
+      request: new Request('https://test/api/d1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.7' },
+        body: JSON.stringify({
+          table: 'repair_requests',
+          action: 'insert',
+          data: {
+            problem_description: 'broken',
+            reported_by: 'worker',
+            cylinder_serial: 'CYL-1',
+            status: 'PENDING',
+          },
+        }),
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    expect(repairInsertAttempts).toBe(2)
+    const json = await res.json()
+    expect(json.data.request_no).toMatch(/-0002$/)
+  })
+})

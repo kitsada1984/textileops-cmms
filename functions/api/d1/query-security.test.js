@@ -33,6 +33,7 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(isSecretAppConfigKey('google_api_key')).toBe(true)
     expect(isSecretAppConfigKey('line_login_session_abc')).toBe(true)
     expect(isSecretAppConfigKey('line_magic_xyz')).toBe(true)
+    expect(isSecretAppConfigKey('line_exchange_abc')).toBe(true)
     expect(isSecretAppConfigKey('cfg_line_login_session_123')).toBe(true)
     expect(isSecretAppConfigKey('technicians')).toBe(false)
     expect(isSecretAppConfigKey('center_checks')).toBe(false)
@@ -77,7 +78,8 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('technician', 'stocktransactions', 'insert', {}, [], { stock: ['view'] })).toBe(false)
     expect(canWriteTable('viewer', 'spareparts', 'update')).toBe(false)
     expect(canWriteTable('technician', 'appconfigs', 'upsert', ['line_settings'])).toBe(false)
-    expect(canWriteTable('technician', 'appconfigs', 'upsert', ['technicians'])).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'upsert', ['technicians'])).toBe(false)
+    expect(canWriteTable('technician', 'appconfigs', 'upsert', ['technicians'], [], { workorders: ['edit'] })).toBe(true)
     expect(canWriteTable('admin', 'appconfigs', 'upsert', ['line_settings'])).toBe(true)
   })
 
@@ -96,7 +98,7 @@ describe('query.js server-side data guards (TDD)', () => {
 
   it('extracts secret keys from array payloads instead of stringifying records', () => {
     expect(canWriteTable('technician', 'appconfigs', 'insert', [{ key: 'line_settings', value: '{}' }])).toBe(false)
-    expect(canWriteTable('technician', 'appconfigs', 'insert', [{ key: 'technicians', value: '[]' }])).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', [{ key: 'technicians', value: '[]' }], [], { workorders: ['add'] })).toBe(true)
   })
 
   it('redacts technician and line-contact PII for non-admin readers', () => {
@@ -437,7 +439,7 @@ function techniciansDb({ liveRows, liveValue, role = 'technician' }) {
       }
       const respond = () => ({
         all: vi.fn(async () => rows()),
-        first: vi.fn(async () => (sql.includes('FROM users') ? { role, status: 'active', permissions: '{}', token_version: 0 } : undefined)),
+        first: vi.fn(async () => (sql.includes('FROM users') ? { role, status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit', 'delete'], machines: ['view', 'add', 'edit', 'delete'], cylinders: ['view', 'add', 'edit', 'delete'], pm: ['view', 'add', 'edit', 'delete'], designbom: ['view', 'add', 'edit', 'delete'], needlestock: ['view', 'add', 'edit', 'delete'], spareparts: ['view', 'add', 'edit', 'delete'], purchasing: ['view', 'add', 'edit', 'delete'], stock: ['view', 'add', 'edit', 'delete'], settings: ['view', 'add', 'edit', 'delete'], webbuilder: ['view', 'add', 'edit', 'delete'], reports: ['view', 'add', 'edit', 'delete'], logs: ['view', 'add', 'edit', 'delete'] }), token_version: 0 } : undefined)),
         run: vi.fn(async () => ({})),
       })
       return {
@@ -582,7 +584,7 @@ function apiDb(role, handler) {
       statements.push(record)
       const call = (method) => async () => {
         if (method === 'first' && sql.includes('FROM users')) {
-          return { role, status: 'active', permissions: {}, token_version: 0 }
+          return { role, status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit', 'delete'], machines: ['view', 'add', 'edit', 'delete'], cylinders: ['view', 'add', 'edit', 'delete'], pm: ['view', 'add', 'edit', 'delete'], designbom: ['view', 'add', 'edit', 'delete'], needlestock: ['view', 'add', 'edit', 'delete'], spareparts: ['view', 'add', 'edit', 'delete'], purchasing: ['view', 'add', 'edit', 'delete'], stock: ['view', 'add', 'edit', 'delete'], settings: ['view', 'add', 'edit', 'delete'], webbuilder: ['view', 'add', 'edit', 'delete'], reports: ['view', 'add', 'edit', 'delete'], logs: ['view', 'add', 'edit', 'delete'] }), token_version: 0 }
         }
         const answer = handler?.({ sql, args: record.args, method })
         if (answer !== undefined) return answer
@@ -884,14 +886,14 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
     expect(upsertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
   })
 
-  it('still lets a non-technicians appconfigs write proceed when the guard read fails', async () => {
+  it('fails closed with 503 when any non-admin appconfigs target guard read fails', async () => {
     const { db, statements } = apiDb('technician', ({ sql, method }) => {
       if (sql.startsWith('SELECT "key"')) throw new Error('D1_ERROR: network unavailable')
       if (sql.startsWith('UPDATE "appconfigs"')) return { results: [{ id: 'cfg-checks', key: 'center_checks', value: '[]' }] }
       return method === 'first' ? undefined : { results: [] }
     })
 
-    const { res } = await postQuery({
+    const { res, json } = await postQuery({
       db,
       body: {
         table: 'appconfigs',
@@ -901,8 +903,9 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
       },
     })
 
-    expect(res.status).toBe(200)
-    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(true)
+    expect(res.status).toBe(503)
+    expect(json.error).toContain('ไม่อนุญาต')
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(false)
   })
 
   it('fails closed with 503 when the workorders pre-read fails on a non-admin Comment update', async () => {
@@ -1016,7 +1019,7 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
         const respond = () => ({
           all: vi.fn(async () => ({ results: [] })),
           first: vi.fn(async () => {
-            if (sql.includes('FROM users')) return { role: 'technician', status: 'active', permissions: {}, token_version: 0 }
+            if (sql.includes('FROM users')) return { role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit', 'delete'], machines: ['view', 'add', 'edit', 'delete'], cylinders: ['view', 'add', 'edit', 'delete'], pm: ['view', 'add', 'edit', 'delete'], designbom: ['view', 'add', 'edit', 'delete'], needlestock: ['view', 'add', 'edit', 'delete'], spareparts: ['view', 'add', 'edit', 'delete'], purchasing: ['view', 'add', 'edit', 'delete'], stock: ['view', 'add', 'edit', 'delete'], settings: ['view', 'add', 'edit', 'delete'], webbuilder: ['view', 'add', 'edit', 'delete'], reports: ['view', 'add', 'edit', 'delete'], logs: ['view', 'add', 'edit', 'delete'] }), token_version: 0 }
             if (sql.startsWith(LEGACY_COMMENT_READ)) return { Comment: SYS_COMMENT_RAW }
             return undefined
           }),
@@ -1119,7 +1122,7 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
     expect(insertCase.statements.some((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))).toBe(false)
   })
 
-  it('does not fail closed on a PM-schedule-shaped appconfigs write when the guard read fails', async () => {
+  it('fails closed with 503 for a PM-schedule-shaped appconfigs write when the guard read fails', async () => {
     const pmValue = JSON.stringify([
       { id: 'PMSCH-202612-01', mc: 'DA-306M', status: 'SCHEDULED', plannedStartDate: '2026-12-01' },
     ])
@@ -1141,9 +1144,9 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
       },
     })
 
-    expect(res.status).toBe(200)
-    expect(json.error).toBeNull()
-    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(true)
+    expect(res.status).toBe(503)
+    expect(json.error).toContain('ไม่อนุญาต')
+    expect(statements.some((s) => s.sql.startsWith('UPDATE "appconfigs"'))).toBe(false)
   })
 
   it('detects and merges a legacy {id, Name} roster', async () => {
@@ -1243,5 +1246,42 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
     expect(json.error).toContain('ไม่สามารถตรวจสอบข้อมูลใบสั่งงาน')
     expect(json.error).not.toContain('ทะเบียนช่าง')
     expect(statements.some((s) => s.sql.startsWith('UPDATE "workorders"'))).toBe(false)
+  })
+})
+
+
+describe('fail-closed menu permissions for all operational tables (A-02)', () => {
+  it('requires the matching menu write action for machines, workorders, pm, needlestock and designbom', () => {
+    expect(canWriteTable('technician', 'machines', 'update')).toBe(false)
+    expect(canWriteTable('technician', 'machines', 'update', {}, [], { machines: ['view'] })).toBe(false)
+    expect(canWriteTable('technician', 'machines', 'update', {}, [], { machines: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'machines', 'insert', {}, [], { machines: ['view', 'add'] })).toBe(true)
+    expect(canWriteTable('technician', 'machines', 'delete', {}, [], { machines: ['view', 'edit'] })).toBe(false)
+    expect(canWriteTable('technician', 'workorders', 'update')).toBe(false)
+    expect(canWriteTable('technician', 'workorders', 'update', {}, [], { workorders: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'repair_requests', 'update', {}, [], { workorders: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'repair_requests', 'update', {}, [], { machines: ['edit'] })).toBe(false)
+    expect(canWriteTable('technician', 'pmplans', 'update', {}, [], { pm: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'center_checks', 'insert', {}, [], { pm: ['add'] })).toBe(true)
+    expect(canWriteTable('technician', 'needle_conditions', 'delete', {}, [], { pm: ['delete'] })).toBe(true)
+    expect(canWriteTable('technician', 'needle_sets', 'update', {}, [], { needlestock: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'needle_history_logs', 'insert', {}, [], { needlestock: ['add'] })).toBe(true)
+    expect(canWriteTable('technician', 'spare_needle_requests', 'update', {}, [], { needlestock: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'design_bom', 'update', {}, [], { designbom: ['edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'design_bom', 'update', {}, [], { workorders: ['edit'] })).toBe(false)
+  })
+
+  it('does not allow an arbitrary non-viewer to write unpermitted tables or secret config keys', () => {
+    expect(canWriteTable('technician', 'cylinders', 'update', {}, [], {})).toBe(false)
+    expect(canWriteTable('technician', 'cylinders', 'update', {}, [], null)).toBe(false)
+    expect(canWriteTable('technician', 'center_checks', 'update', {}, [], { workorders: ['edit'] })).toBe(false)
+  })
+
+  it('B-09: an editor-only menu grant may create a missing appconfigs row (settings/needlestock/workorders)', () => {
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'track_needle_config', value: '{}' }, [], { needlestock: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'pm_monthly_schedule_2026-11', value: '[]' }, [], { pm: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'line_settings', value: '{}' }, [], { settings: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'technicians', value: '[]' }, [], { workorders: ['view', 'edit'] })).toBe(true)
+    expect(canWriteTable('technician', 'appconfigs', 'insert', { key: 'track_needle_config', value: '{}' }, [], { needlestock: ['view'] })).toBe(false)
   })
 })

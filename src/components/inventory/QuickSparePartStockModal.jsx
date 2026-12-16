@@ -54,6 +54,7 @@ export default function QuickSparePartStockModal({
   const unitPrice = toNumber(part?.Unit_Price)
 
   const [countedStock, setCountedStock] = useState(currentStock)
+  const [countTouched, setCountTouched] = useState(false)
   const [note, setNote] = useState('นับสต๊อกจริงประจำงวด')
   const [performedBy, setPerformedBy] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -64,17 +65,27 @@ export default function QuickSparePartStockModal({
   useEffect(() => {
     if (open && part) {
       setCountedStock(toNumber(part.Stock_Qty))
+      setCountTouched(false)
       setNote('นับสต๊อกจริงประจำงวด')
       setPerformedBy(userName)
       setSubmitting(false)
     }
   }, [open, partIdentifier, userName])
 
+  // Follow live stock updates while the user has not entered their own count,
+  // so a concurrent stock change is not overwritten by the opening snapshot.
+  useEffect(() => {
+    if (open && !countTouched) {
+      setCountedStock(currentStock)
+    }
+  }, [open, currentStock, countTouched])
+
   const diff = countedStock - currentStock
   const isDiscrepant = diff !== 0
 
   const handleCountChange = (val) => {
     const num = Math.max(0, toNumber(val))
+    setCountTouched(true)
     setCountedStock(num)
   }
 

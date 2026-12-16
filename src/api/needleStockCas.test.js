@@ -75,6 +75,10 @@ vi.mock('../modules/systemConfig', () => ({
     mocks.systemConfigStore[key] = val
     return true
   }),
+  saveSystemConfigVersioned: vi.fn(async (key, val) => {
+    mocks.systemConfigStore[key] = val
+    return true
+  }),
   deleteSystemConfig: vi.fn(async (key) => {
     delete mocks.systemConfigStore[key]
     return true
@@ -298,6 +302,28 @@ describe('NeedleSetAPI.updateStockCas', () => {
     await expect(
       NeedleSetAPI.updateStockCas({ id: 'NS-BLOB', expectedQty: 7, nextQty: 4, fields: { id: 'NS-BLOB' } })
     ).rejects.toMatchObject({ code: 'NEEDLE_SET_NOT_MIGRATED' })
+  })
+
+  it('A-05: stock-changing writes honor expectedUpdatedAt and reject stale metadata snapshots', async () => {
+    mocks.tableRows = [{ id: 'NS-1', Set_ID: 'NS-1', Quantity: 5, updated_at: 'V2', Grade: 'เกรดใหม่' }]
+    mocks.probeRow = { id: 'NS-1' }
+
+    await expect(
+      NeedleSetAPI.updateStockCas({
+        id: 'NS-1',
+        expectedQty: 5,
+        nextQty: 4,
+        fields: { id: 'NS-1', setId: 'NS-1', grade: 'เกรดเก่า', quantity: 4, Quantity: 4 },
+        expectedUpdatedAt: 'V1',
+      })
+    ).rejects.toMatchObject({ code: 'NEEDLE_STOCK_CONFLICT' })
+    expect(mocks.tableRows[0].Quantity).toBe(5)
+    expect(mocks.tableRows[0].Grade).toBe('เกรดใหม่')
+    expect(mocks.updateCalls[0].filters).toEqual(expect.arrayContaining([
+      { column: 'id', value: 'NS-1' },
+      { column: 'Quantity', value: 5 },
+      { column: 'updated_at', value: 'V1' },
+    ]))
   })
 
   it('rejects a write with no set id or a negative next quantity', async () => {

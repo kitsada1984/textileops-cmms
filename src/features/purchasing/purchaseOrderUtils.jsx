@@ -174,6 +174,18 @@ export function parsePOItems(row = {}) {
   return []
 }
 
+function parsePOAmount(value, fallback = 0) {
+  if (value === undefined || value === null || value === '') return fallback
+  const raw = typeof value === 'string' ? value.trim() : value
+  if (raw === '') return fallback
+  let normalized = raw
+  if (typeof raw === 'string' && /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw)) {
+    normalized = raw.replace(/,/g, '')
+  }
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
 export function calculatePOTotals(items = []) {
   if (!Array.isArray(items) || items.length === 0) {
     return { totalQty: 0, totalAmount: 0 }
@@ -181,15 +193,16 @@ export function calculatePOTotals(items = []) {
   let totalQty = 0
   let totalAmount = 0
   items.forEach((item) => {
-    const q = Number(item.Qty) || 0
-    const p = Number(item.UnitPrice) || 0
-    const rowTotal = item.Total_Amount !== undefined && item.Total_Amount !== null && item.Total_Amount !== ''
-      ? Number(item.Total_Amount)
-      : (q * p)
+    const q = parsePOAmount(item?.Qty, 0)
+    const p = parsePOAmount(item?.UnitPrice, 0)
+    const fallbackRowTotal = q * p
+    const rowTotal = item?.Total_Amount !== undefined && item?.Total_Amount !== null && item?.Total_Amount !== ''
+      ? parsePOAmount(item.Total_Amount, fallbackRowTotal)
+      : fallbackRowTotal
     totalQty += q
-    totalAmount += rowTotal
+    totalAmount += Number.isFinite(rowTotal) ? rowTotal : 0
   })
-  return { totalQty, totalAmount }
+  return { totalQty, totalAmount: Number.isFinite(totalAmount) ? totalAmount : 0 }
 }
 
 export function getPOItemApplyKey(item = {}, po = {}) {
@@ -596,6 +609,32 @@ export function buildPOReverseKey({ poId = '', applyKey = '', prevAppliedQty = 0
     prevAppliedQty,
     targetQty,
   })
+}
+
+/**
+ * Stable reverse-cycle discriminator derived from the persisted PO row.
+ * Retrying the same failed edit reads the same row version/fingerprint, so it
+ * rebuilds the original reverse key and replays the pending marker; a later
+ * completed edit gets a new version (or changed state fingerprint).
+ */
+export function resolvePOReverseCycleId(po = {}) {
+  const source = po && typeof po === 'object' ? po : {}
+  const version = String(
+    source.updated_at ?? source.Updated_At ?? source.updatedAt ?? source.LastUpdated ?? ''
+  ).trim()
+  if (version) return version.replace(/#/g, '_')
+  const sourceText = JSON.stringify({
+    id: source.id ?? source._id ?? '',
+    status: source.Status ?? source.status ?? '',
+    receivedDate: source.Received_Date ?? source.received_date ?? '',
+    items: source.Items ?? null,
+    note: source.Note ?? source.note ?? '',
+  })
+  let hash = 5381
+  for (let i = 0; i < sourceText.length; i += 1) {
+    hash = ((hash * 33) ^ sourceText.charCodeAt(i)) >>> 0
+  }
+  return `rev-${hash.toString(36)}`
 }
 
 /**

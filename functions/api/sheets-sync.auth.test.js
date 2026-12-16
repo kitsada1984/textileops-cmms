@@ -42,7 +42,7 @@ describe('sheets-sync auth gate (TDD)', () => {
   })
 
   it('proxies sync with a non-viewer token and rejects viewer with 403', async () => {
-    const techToken = await createAuthToken(ENV, { uid: 'u1', role: 'technician' })
+    const techToken = await createAuthToken(ENV, { uid: 'u1', role: 'technician', permissions: { workorders: ['view', 'edit'] } })
     const viewerToken = await createAuthToken(ENV, { uid: 'u2', role: 'viewer' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })))
     const viewerRes = await onRequestPost({ request: makeRequest(goodBody, viewerToken), env: ENV })
@@ -83,5 +83,30 @@ describe('sheets-sync auth gate (TDD)', () => {
       env: { ...ENV, DB: makeLiveDb({ role: 'viewer', status: 'active' }) },
     })
     expect(viewerUpload.status).toBe(403)
+  })
+
+  it('A-06: requires a real menu write permission for sheets-sync and drive-upload', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, webViewLink: 'https://x.test/a.jpg' }), { status: 200 })))
+    const noPermsToken = await createAuthToken(ENV, { uid: 'u-none', role: 'technician', permissions: {} })
+    const viewOnlyToken = await createAuthToken(ENV, { uid: 'u-viewonly', role: 'technician', permissions: { workorders: ['view'] } })
+    const editorToken = await createAuthToken(ENV, { uid: 'u-editor', role: 'technician', permissions: { workorders: ['view', 'edit'] } })
+
+    for (const token of [noPermsToken, viewOnlyToken]) {
+      const syncRes = await onRequestPost({ request: makeRequest(goodBody, token), env: ENV })
+      expect(syncRes.status).toBe(403)
+      const uploadRes = await onDriveUploadPost({
+        request: makeRequest({ base64: 'YWJj', filename: 'a.jpg' }, token),
+        env: ENV,
+      })
+      expect(uploadRes.status).toBe(403)
+    }
+
+    const okSync = await onRequestPost({ request: makeRequest(goodBody, editorToken), env: ENV })
+    expect(okSync.status).toBe(200)
+    const okUpload = await onDriveUploadPost({
+      request: makeRequest({ base64: 'YWJj', filename: 'a.jpg' }, editorToken),
+      env: ENV,
+    })
+    expect(okUpload.status).toBe(200)
   })
 })

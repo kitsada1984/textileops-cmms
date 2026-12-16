@@ -137,6 +137,47 @@ describe('System Configuration Repository & Seam', () => {
     expect(localStorage.getItem('txops_center_check_standards')).toBe(JSON.stringify(legacyData))
   })
 
+  it('self-heals legacy config with insert-if-absent, never blind upsert over a concurrent row (A-04)', async () => {
+    const legacyData = [{ id: 'T1', Name: 'Legacy Tech' }]
+    const insertSpy = vi.fn().mockResolvedValue({ data: null, error: { message: 'UNIQUE constraint failed: appconfigs.key' } })
+    const upsertSpy = vi.fn().mockResolvedValue({ data: null, error: null })
+    vi.spyOn(supabase, 'from').mockImplementation((table) => {
+      if (table === 'appconfigs') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+            }),
+          }),
+          insert: insertSpy,
+          upsert: upsertSpy,
+        }
+      }
+      if (table === 'workorders') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { Comment: JSON.stringify(legacyData) },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      return {}
+    })
+
+    const result = await getSystemConfig('technicians', {
+      legacyWorkOrderId: 'SYS_TECHNICIANS',
+      defaultValue: [],
+    })
+    await Promise.resolve()
+    expect(result).toEqual(legacyData)
+    expect(insertSpy).toHaveBeenCalled()
+    expect(upsertSpy).not.toHaveBeenCalled()
+  })
+
   it('falls back to localStorage if network / cloud throws error', async () => {
     const cachedData = ['Tech A', 'Tech B']
     localStorage.setItem('txops_tbl_technicians', JSON.stringify(cachedData))
@@ -223,6 +264,32 @@ describe('System Configuration Repository & Seam', () => {
 
     expect(localStorage.getItem('txops_key')).toBeNull()
     expect(deleteSpy).toHaveBeenCalled()
+  })
+
+  it('A-18: leaves localStorage untouched when saveSystemConfig cloud write fails', async () => {
+    localStorage.setItem('cache_a18', JSON.stringify({ old: true }))
+    vi.spyOn(supabase, 'from').mockImplementation(() => ({
+      upsert: vi.fn().mockRejectedValue(new Error('network down')),
+    }))
+
+    await expect(
+      saveSystemConfig('test_a18', { new: true }, { localCacheKey: 'cache_a18' })
+    ).rejects.toThrow('network down')
+    expect(localStorage.getItem('cache_a18')).toBe(JSON.stringify({ old: true }))
+  })
+
+  it('A-18: leaves localStorage untouched when deleteSystemConfig cloud delete fails', async () => {
+    localStorage.setItem('cache_a18_del', JSON.stringify({ keep: true }))
+    vi.spyOn(supabase, 'from').mockImplementation(() => ({
+      delete: vi.fn().mockReturnValue({
+        eq: vi.fn().mockResolvedValue({ error: { message: 'network down' } }),
+      }),
+    }))
+
+    await expect(
+      deleteSystemConfig('test_a18_del', { localCacheKey: 'cache_a18_del' })
+    ).rejects.toThrow('network down')
+    expect(localStorage.getItem('cache_a18_del')).toBe(JSON.stringify({ keep: true }))
   })
 
   it('clears stale localStorage when cloud is online and confirms config is absent, preventing PC/Mobile drift', async () => {

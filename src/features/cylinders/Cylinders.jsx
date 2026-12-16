@@ -780,14 +780,24 @@ export default function Cylinders() {
     }
   }
 
-  const updateCylinderWithImageFallback = async (id, payload) => {
-    try {
-      const res = await CylinderAPI.update(id, payload)
+  const updateCylinderWithImageFallback = async (id, payload, options = {}) => {
+    const runUpdate = async (nextPayload) => {
+      if (options?.expectedUpdatedAt && typeof CylinderAPI.updateCas === 'function') {
+        const res = await CylinderAPI.updateCas(id, nextPayload, {
+          expectedUpdatedAt: options.expectedUpdatedAt,
+        })
+        if (res?.error) throw new Error(res.error?.message || String(res.error))
+        return res
+      }
+      const res = await CylinderAPI.update(id, nextPayload)
       if (res?.error) throw new Error(res.error?.message || String(res.error))
       return res
+    }
+    try {
+      return await runUpdate(payload)
     } catch (error) {
       if (getMissingCylinderColumn(error) === 'ImageUrl') {
-        const resFallback = await CylinderAPI.update(id, {
+        const resFallback = await runUpdate({
           ...omitKeys(payload, ['ImageUrl']),
           Comment: appendCylinderImageMeta(payload.Comment, payload.ImageUrl),
         })
@@ -895,10 +905,16 @@ export default function Cylinders() {
         }
       }
 
-      await saveWithImageFallback({
+      const editPayload = {
         ...formToSave,
         Comment: appendCylinderImageMeta(formToSave.Comment, formToSave.ImageUrl),
-      })
+      }
+      const editVersion = origCyl?.updated_at || null
+      if (isEdit && editVersion) {
+        await updateCylinderWithImageFallback(editId, editPayload, { expectedUpdatedAt: editVersion })
+      } else {
+        await saveWithImageFallback(editPayload)
+      }
 
       if (isEdit && origCyl) {
         const mcChanged = (origCyl.NewMC || '') !== (formToSave.NewMC || '')
@@ -1030,13 +1046,18 @@ export default function Cylinders() {
       const inId = payload.newIn.id || payload.newIn._id
       const outId = payload.newOut.id || payload.newOut._id
 
-      await updateCylinderWithImageFallback(inId, payload.newIn)
+      const inCasOptions = origIn?.updated_at ? { expectedUpdatedAt: origIn.updated_at } : {}
+      const outCasOptions = origOut?.updated_at ? { expectedUpdatedAt: origOut.updated_at } : {}
+      const savedIn = await updateCylinderWithImageFallback(inId, payload.newIn, inCasOptions)
       try {
-        await updateCylinderWithImageFallback(outId, payload.newOut)
+        await updateCylinderWithImageFallback(outId, payload.newOut, outCasOptions)
       } catch (err) {
         if (origIn) {
           try {
-            await updateCylinderWithImageFallback(inId, origIn)
+            const rollbackOptions = (savedIn?.updated_at || origIn.updated_at)
+              ? { expectedUpdatedAt: savedIn?.updated_at || origIn.updated_at }
+              : {}
+            await updateCylinderWithImageFallback(inId, origIn, rollbackOptions)
           } catch (rollbackErr) {
             console.error('[handleSwap] Rollback of cylIn failed:', rollbackErr)
             toast.error('สลับกระบอกล้มเหลว (กรุณาตรวจสอบข้อมูลกระบอก)', `คืนค่ากระบอก ${origIn.Serial_NOW || inId} ไม่สำเร็จ: ${rollbackErr.message}`)

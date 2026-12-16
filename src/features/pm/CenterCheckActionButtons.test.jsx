@@ -139,6 +139,13 @@ describe('CenterCheckActionButtons component', () => {
     expect(screen.getByText(/ฟอร์มบันทึกใหม่ \(Single Jersey\)/)).toBeInTheDocument()
   })
 
+  it('A-22: requires edit permission (not add) for the standards settings button', () => {
+    const { rerender } = render(<CenterCheckActionButtons {...defaultProps} canAdd={true} canEdit={false} />)
+    expect(screen.queryByRole('button', { name: /ตั้งค่ามาตรฐาน/ })).not.toBeInTheDocument()
+    rerender(<CenterCheckActionButtons {...defaultProps} canAdd={false} canEdit={true} />)
+    expect(screen.getByRole('button', { name: /ตั้งค่ามาตรฐาน/ })).toBeInTheDocument()
+  })
+
   it('handles loading state for refresh button', () => {
     render(<CenterCheckActionButtons {...defaultProps} recordsLoading={true} />)
 

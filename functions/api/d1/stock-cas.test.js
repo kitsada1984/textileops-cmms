@@ -19,20 +19,36 @@ function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {}
   }
 
   function executeUpdate(sql, args) {
-    const id = args[args.length - 2]
-    const expectedStock = args[args.length - 1]
-    const updatedAt = args[args.length - 3]
+    const hasExpectedVersion = sql.includes('AND updated_at = ?')
+    const hasVersionPredicate = /\b(Cas_Version|updated_at) IS \?/.test(sql)
+    const versionColumn = sql.includes('Cas_Version IS ?') ? 'Cas_Version' : 'updated_at'
     const stockQty = args[0]
     const nextStatus = args[1]
-    const fieldKeys = [...sql.matchAll(/"([A-Za-z_]+)" = \?/g)].map((m) => m[1])
-    const fieldValues = args.slice(2, args.length - 3)
+    const fieldKeys = [...sql.matchAll(/"([A-Za-z_]+)" = \?/g)]
+      .map((m) => m[1])
+      .filter((key) => key !== 'Cas_Version')
+    let cursor = 2
+    const fieldValues = args.slice(cursor, cursor + fieldKeys.length)
+    cursor += fieldKeys.length
+    const casToken = sql.includes('"Cas_Version" = ?') ? args[cursor++] : null
+    const updatedAt = args[cursor++]
+    const id = args[cursor++]
+    const expectedStock = args[cursor++]
+    const liveVersionValue = hasVersionPredicate ? args[cursor++] : null
+    const expectedVersion = hasExpectedVersion ? args[args.length - 1] : null
     const row = selectRow(id)
-    if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
+    if (
+      !row ||
+      Number(row.Stock_Qty) !== Number(expectedStock) ||
+      (hasExpectedVersion && String(row.updated_at ?? '') !== String(expectedVersion)) ||
+      (hasVersionPredicate && String(row[versionColumn] ?? '') !== String(liveVersionValue ?? ''))
+    ) {
       return { results: [], meta: { changes: 0 } }
     }
     row.Stock_Qty = stockQty
     row.Status = nextStatus
     row.updated_at = updatedAt
+    if (casToken !== null) row.Cas_Version = casToken
     fieldKeys.forEach((key, idx) => {
       row[key] = fieldValues[idx]
     })
@@ -146,6 +162,7 @@ function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {}
     },
     async batch(statements) {
       state.batchCalls.push(statements.map((stmt) => stmt.sql))
+      if (typeof state.beforeBatch === 'function') state.beforeBatch()
       return statements.map((stmt) => executeStatement(stmt.sql, stmt.args))
     },
   }
@@ -472,5 +489,138 @@ describe('stock-cas endpoint', () => {
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
     const { res } = await post({ id: 'gone', expectedStock: 1, stockQty: 0, status: 'OUT_OF_STOCK' }, db, token)
     expect(res.status).toBe(404)
+  })
+
+  it('A-07: guards metadata fields with expectedUpdatedAt and rejects a stale version with 409', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Stock_Qty: 10, Stock_Status: 'IN_STOCK', Status: 'IN_STOCK', Part_Name_EN: 'Old', updated_at: 'V2' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    const { res, body } = await post(
+      {
+        id: 'sp-1',
+        expectedStock: 10,
+        stockQty: 10,
+        status: 'IN_STOCK',
+        fields: { Part_Name_EN: 'Stale overwrite' },
+        expectedUpdatedAt: 'V1',
+      },
+      db,
+      token
+    )
+
+    expect(res.status).toBe(409)
+    expect(body.current?.Part_Name_EN).toBe('Old')
+    expect(state.rows[0].Part_Name_EN).toBe('Old')
+    expect(state.auditLogs).toHaveLength(0)
+  })
+
+  it('A-07: updates with a matching expectedUpdatedAt and puts the version in the WHERE clause', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Stock_Qty: 10, Status: 'IN_STOCK', Part_Name_EN: 'Old', updated_at: 'V1' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    const { res } = await post(
+      {
+        id: 'sp-1',
+        expectedStock: 10,
+        stockQty: 9,
+        status: 'IN_STOCK',
+        fields: { Part_Name_EN: 'New' },
+        expectedUpdatedAt: 'V1',
+      },
+      db,
+      token
+    )
+
+    expect(res.status).toBe(200)
+    expect(state.rows[0].Part_Name_EN).toBe('New')
+    const updateSql = state.prepared.find((sql) => sql.startsWith('UPDATE spareparts'))
+    expect(updateSql).toContain('AND updated_at = ?')
+  })
+
+
+  it('A-6: fails closed when the spareparts version read fails instead of updating without a Cas_Version guard', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Cas_Version: 'V1' }],
+    })
+    const originalPrepare = db.prepare
+    db.prepare = (sql) => {
+      if (sql.startsWith('SELECT * FROM spareparts WHERE id')) {
+        return { bind: () => ({ first: async () => { throw new Error('D1 read down') } }) }
+      }
+      return originalPrepare(sql)
+    }
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    const { res } = await post({ id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK' }, db, token)
+
+    expect(res.status).toBe(503)
+    expect(state.rows[0].Stock_Qty).toBe(10)
+    expect(state.batchCalls).toHaveLength(0)
+  })
+
+  it('A-6: bumps spareparts.Cas_Version on a successful stock CAS when the column exists', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Cas_Version: 'OLD-CAS', updated_at: '2026-12-15T00:00:00.000Z' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    const { res } = await post({ id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK' }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(state.rows[0].Cas_Version).not.toBe('OLD-CAS')
+    expect(state.rows[0].Cas_Version).toMatch(/_/)
+    expect(state.rows[0].Cas_Version.startsWith(state.rows[0].updated_at)).toBe(true)
+  })
+
+  it('A-22: rejects null, blank, or non-numeric expectedStock/stockQty instead of coercing to 0', async () => {
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    for (const bad of [
+      { id: 'sp-1', expectedStock: null, stockQty: 9, status: 'IN_STOCK' },
+      { id: 'sp-1', expectedStock: '', stockQty: 9, status: 'IN_STOCK' },
+      { id: 'sp-1', expectedStock: '   ', stockQty: 9, status: 'IN_STOCK' },
+      { id: 'sp-1', expectedStock: 10, stockQty: null, status: 'IN_STOCK' },
+      { id: 'sp-1', expectedStock: 10, stockQty: '', status: 'OUT_OF_STOCK' },
+      { id: 'sp-1', expectedStock: 10, stockQty: '   ', status: 'OUT_OF_STOCK' },
+      { id: 'sp-1', expectedStock: 10, stockQty: '12abc', status: 'IN_STOCK' },
+    ]) {
+      const { db, state } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 10 }] })
+      const { res } = await post(bad, db, token)
+      expect(res.status).toBe(400)
+      expect(state.batchCalls).toHaveLength(0)
+    }
+  })
+
+  it('A-22 characterization: accepts numeric strings', async () => {
+    const { db } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 10 }] })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    const { res } = await post({ id: 'sp-1', expectedStock: '10', stockQty: '9', status: 'IN_STOCK' }, db, token)
+    expect(res.status).toBe(200)
+  })
+
+  it('C-02: guards the stock UPDATE with the live Cas_Version so a concurrent metadata edit is not overwritten', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Part_Name_EN: 'Old', Cas_Version: 'V1' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
+    let mutated = false
+    state.beforeBatch = () => {
+      if (!mutated) {
+        mutated = true
+        state.rows[0].Part_Name_EN = 'Concurrent'
+        state.rows[0].Cas_Version = 'OTHER_WRITER'
+      }
+    }
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 10,
+      status: 'IN_STOCK',
+      fields: { Part_Name_EN: 'Stale' },
+    }, db, token)
+
+    expect(res.status).toBe(409)
+    expect(state.rows[0].Part_Name_EN).toBe('Concurrent')
+    const updateSql = state.prepared.find((sql) => sql.startsWith('UPDATE spareparts'))
+    expect(updateSql).toMatch(/Cas_Version IS \?/)
   })
 })

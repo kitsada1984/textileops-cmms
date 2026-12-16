@@ -138,6 +138,12 @@ vi.mock('../../api/entities', async (importOriginal) => {
       list: vi.fn(async () => mockState.cylinders),
       get: vi.fn(async () => mockState.liveCylinder),
       update: vi.fn(async () => ({})),
+      updateCas: vi.fn(async (_id, _fields, options) => {
+        if (!options || typeof options !== 'object' || !options.expectedUpdatedAt) {
+          throw Object.assign(new Error('missing version'), { code: 'RECORD_VERSION_MISSING' })
+        }
+        return {}
+      }),
     },
     MachineAPI: { ...orig.MachineAPI, __kind: 'machine', list: vi.fn(async () => []) },
     TechnicianAPI: { ...orig.TechnicianAPI, __kind: 'technician', list: vi.fn(async () => []) },
@@ -385,6 +391,51 @@ describe('inspection → cylinder live-read guards', () => {
     })
     expect(PMPlanAPI.update).not.toHaveBeenCalledWith('pm-by-mc', expect.anything())
   }, 20000)
+
+  it('CenterCheck passes { expectedUpdatedAt } to CylinderAPI.updateCas when live cylinder has updated_at (B-01)', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: '2026-01-01',
+      updated_at: 'CYL-U1',
+    }
+
+    render(<CenterCheck />)
+    fireEvent.click(await screen.findByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+    fireEvent.change(await screen.findByPlaceholderText('เช่น MC-01, M05'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกใบบันทึกเช็คศูนย์/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.updateCas).toHaveBeenCalledWith(
+        'cyl-1',
+        expect.objectContaining({ Last_Check_Date: todayStr() }),
+        { expectedUpdatedAt: 'CYL-U1' }
+      )
+    })
+    expect(CylinderAPI.update).not.toHaveBeenCalled()
+  }, 20000)
+
+  it('NeedleCondition passes { expectedUpdatedAt } to CylinderAPI.updateCas when live cylinder has updated_at (B-01)', async () => {
+    mockState.liveCylinder = {
+      ...baseCylinder(),
+      Last_Check_Date: '2026-01-01',
+      updated_at: 'CYL-U1',
+    }
+
+    render(<NeedleCondition />)
+    fireEvent.click(await screen.findByTitle('กรอกบันทึกสภาพเข็มด้วยตัวเอง'))
+    await screen.findByText(/บันทึกสภาพเข็ม \(Needle Inspection\)/)
+    fireEvent.change(screen.getByPlaceholderText('เช่น MC-01'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกข้อมูลล่าสุด/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.updateCas).toHaveBeenCalledWith(
+        'cyl-1',
+        expect.objectContaining({ Last_Check_Date: todayStr() }),
+        { expectedUpdatedAt: 'CYL-U1' }
+      )
+    })
+    expect(CylinderAPI.update).not.toHaveBeenCalled()
+  })
 
   it('NeedleCondition does not overwrite a cylinder whose live Last_Check_Date is newer', async () => {
     mockState.liveCylinder = { ...baseCylinder(), Last_Check_Date: '2099-01-01' }

@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: LINE OAuth Callback Handler
 // Exchanges code for profile, upserts user in D1, issues session token, and redirects back
 
-import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion } from '../../_auth.js'
+import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -17,6 +17,17 @@ async function getConfigValue(db, key) {
   } catch {
     return null
   }
+}
+
+async function saveConfigValue(db, key, value) {
+  if (!db) return
+  await db
+    .prepare(
+      'INSERT INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+    .bind(`cfg_${key}`, key, JSON.stringify(value), new Date().toISOString())
+    .run()
 }
 
 export const VIEWER_DEFAULT_PERMISSIONS = {
@@ -71,6 +82,11 @@ export async function onRequestGet(context) {
 
   // Load LINE configuration
   const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+  if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
+    const redirectUrl = new URL('/', urlObj.origin)
+    redirectUrl.searchParams.set('line_error', 'LINE Login ถูกปิดใช้งานโดยผู้ดูแลระบบ')
+    return Response.redirect(redirectUrl.toString(), 302)
+  }
   const channelId =
     lineSettings.login_channel_id ||
     lineSettings.channel_id ||
@@ -247,13 +263,14 @@ export async function onRequestGet(context) {
         }
       }
 
-      await db
+      const insertRes = await db
         .prepare(
           `INSERT INTO users (
             id, username, full_name, role, status, permissions,
             line_user_id, line_display_name, line_picture_url,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, datetime('now'), datetime('now'))`
+          ) SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, datetime('now'), datetime('now')
+          WHERE NOT EXISTS (SELECT 1 FROM users WHERE line_user_id = ?)`
         )
         .bind(
           newId,
@@ -263,36 +280,69 @@ export async function onRequestGet(context) {
           JSON.stringify(defaultPerms),
           lineProfile.userId,
           lineProfile.displayName || null,
-          lineProfile.pictureUrl || null
+          lineProfile.pictureUrl || null,
+          lineProfile.userId
         )
         .run()
-
-      appUser = {
-        id: newId,
-        username: baseUsername,
-        full_name: lineProfile.displayName || baseUsername,
-        role: defaultRole,
-        status: 'active',
-        permissions: defaultPerms,
-        line_user_id: lineProfile.userId,
-        line_display_name: lineProfile.displayName || null,
-        line_picture_url: lineProfile.pictureUrl || null,
+      const insertedCount = Number(insertRes?.meta?.changes ?? insertRes?.changes ?? 1)
+      let createdNewUser = insertedCount !== 0
+      if (!createdNewUser) {
+        const existingNow = await db
+          .prepare(
+            'SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE line_user_id = ?'
+          )
+          .bind(lineProfile.userId)
+          .first()
+        if (existingNow) {
+          let permissions = {}
+          try {
+            permissions = typeof existingNow.permissions === 'string'
+              ? JSON.parse(existingNow.permissions)
+              : existingNow.permissions || {}
+          } catch {}
+          appUser = {
+            id: existingNow.id,
+            username: existingNow.username,
+            full_name: existingNow.full_name || lineProfile.displayName || existingNow.username,
+            role: existingNow.role || defaultRole,
+            status: existingNow.status || 'active',
+            permissions,
+            line_user_id: lineProfile.userId,
+            line_display_name: existingNow.line_display_name || lineProfile.displayName || null,
+            line_picture_url: existingNow.line_picture_url || lineProfile.pictureUrl || null,
+          }
+        } else {
+          createdNewUser = true
+        }
+      }
+      if (createdNewUser) {
+        appUser = {
+          id: newId,
+          username: baseUsername,
+          full_name: lineProfile.displayName || baseUsername,
+          role: defaultRole,
+          status: 'active',
+          permissions: defaultPerms,
+          line_user_id: lineProfile.userId,
+          line_display_name: lineProfile.displayName || null,
+          line_picture_url: lineProfile.pictureUrl || null,
+        }
       }
 
       // Realtime SSE broadcast so active clients (Users Management page) update immediately
-      try {
+      if (createdNewUser) try {
         await db
           .prepare(
             "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES ('users', 'INSERT', ?, ?, datetime('now'))"
           )
-          .bind(newId, JSON.stringify(appUser))
+          .bind(newId, JSON.stringify({ ...appUser, line_user_id: undefined, line_display_name: undefined, line_picture_url: undefined }))
           .run()
       } catch (changeErr) {
         console.warn('Realtime change log insert failed:', changeErr?.message)
       }
 
       // Audit log entry for user creation
-      try {
+      if (createdNewUser) try {
         const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
         await db
           .prepare(`
@@ -314,13 +364,14 @@ export async function onRequestGet(context) {
   // Issue session token. `ver` tracks the live revocation epoch so a token
   // minted after a logout/password change is not immediately rejected.
   const ver = await getLiveTokenVersion(db, appUser.id)
+  const revokedBefore = await getLiveTokenRevokedBefore(db, appUser.id)
   const token = await createAuthToken(env, {
     uid: appUser.id,
     username: appUser.username,
     role: appUser.role,
     line_user_id: appUser.line_user_id,
     ver,
-  })
+  }, { minIssuedAt: revokedBefore })
 
   // Record login event in auditlogs
   try {
@@ -333,12 +384,20 @@ export async function onRequestGet(context) {
     console.warn('OAuth login audit log failed:', auditErr?.message)
   }
 
-  // Redirect back to frontend
+  const exchangeCode = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`)
+    .replace(/-/g, '')
+  await saveConfigValue(db, `line_exchange_${exchangeCode}`, {
+    token,
+    user: appUser,
+    created_at: Date.now(),
+  })
+
+  // Redirect back to frontend with a one-time exchange code only (no bearer
+  // token or profile PII in the URL/history/logs).
   const returnTo = stateData.returnTo || '/'
   const targetUrl = new URL(returnTo, urlObj.origin)
   targetUrl.searchParams.set('line_auth', 'success')
-  targetUrl.searchParams.set('line_token', token)
-  targetUrl.searchParams.set('line_user', JSON.stringify(appUser))
+  targetUrl.searchParams.set('line_code', exchangeCode)
 
   return Response.redirect(targetUrl.toString(), 302)
 }

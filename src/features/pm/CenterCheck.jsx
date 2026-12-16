@@ -113,6 +113,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   })
 
   // Modals
+  const editingVersionRef = useRef(null)
   const [viewRecord, setViewRecord] = useState(null)
   const [printRecord, setPrintRecord] = useState(null)
   const [previewImage, setPreviewImage] = useState(null)
@@ -139,22 +140,50 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   })
   const [standardsTab, setStandardsTab] = useState('Double')
   const [savingStandards, setSavingStandards] = useState(false)
+  const standardsDraftRef = useRef(standardsDraft)
+  const standardsDraftBaselineRef = useRef(null)
+  const standardsModalOpenRef = useRef(standardsModalOpen)
+
+  useEffect(() => {
+    standardsDraftRef.current = standardsDraft
+  }, [standardsDraft])
+
+  useEffect(() => {
+    standardsModalOpenRef.current = standardsModalOpen
+    if (standardsModalOpen) {
+      standardsDraftBaselineRef.current = JSON.parse(JSON.stringify(standardsDraftRef.current))
+    }
+  }, [standardsModalOpen])
+
+  const applyFreshStandards = (stds) => {
+    const clone = JSON.parse(JSON.stringify(stds))
+    standardsDraftRef.current = clone
+    standardsDraftBaselineRef.current = clone
+    setStandardsConfig(stds)
+    setStandardsDraft(clone)
+  }
 
   // Load custom standards from Supabase / localStorage
   useEffect(() => {
     CenterCheckStandardsAPI.getStandards().then((stds) => {
-      if (stds) {
-        setStandardsConfig(stds)
-        setStandardsDraft(stds)
-      }
+      if (stds) applyFreshStandards(stds)
     }).catch((err) => console.warn('Failed to load standards:', err))
   }, [])
 
   useRealtimeTables(['appconfigs'], () => {
     CenterCheckStandardsAPI.getStandards().then((stds) => {
-      if (stds) {
+      if (!stds) return
+      const isOpen = standardsModalOpenRef.current
+      const baseline = standardsDraftBaselineRef.current
+      const dirty = Boolean(
+        isOpen && baseline != null &&
+        JSON.stringify(standardsDraftRef.current) !== JSON.stringify(baseline)
+      )
+      if (dirty) {
+        // Keep the operator's in-progress edits; only refresh the saved config.
         setStandardsConfig(stds)
-        setStandardsDraft(stds)
+      } else {
+        applyFreshStandards(stds)
       }
     }).catch(() => {})
   })
@@ -245,6 +274,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     if (initialPreset && initialPreset.type && !recordsLoading) {
       const type = initialPreset.type === 'Double' ? 'Double' : 'Single'
       setEditingId(null)
+      editingVersionRef.current = null
       setFormType(type)
       const activeStandards = type === 'Double' ? standardsConfig.Double : standardsConfig.Single
       const defaults = Array.isArray(activeStandards) && activeStandards.length > 0
@@ -316,11 +346,18 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Save customized standards
   const handleSaveStandards = async () => {
-    if (!canEdit && !canAdd) return
+    if (!canEdit) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์แก้ไขค่ามาตรฐานเช็คศูนย์')
+      return
+    }
     setSavingStandards(true)
     try {
       const saved = await CenterCheckStandardsAPI.saveStandards(standardsDraft)
+      const savedClone = JSON.parse(JSON.stringify(saved))
+      standardsDraftBaselineRef.current = savedClone
+      standardsDraftRef.current = savedClone
       setStandardsConfig(saved)
+      setStandardsDraft(savedClone)
       toast.success('บันทึกค่ามาตรฐานระบบสำเร็จ', 'ค่ามาตรฐานใหม่จะถูกนำไปใช้เป็นค่าเริ่มต้นสำหรับใบตรวจเช็ค')
 
       // Sync active form items if in new form
@@ -354,13 +391,15 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
 
   // Reset standards to factory defaults
   const handleResetStandards = async () => {
-    if (!canEdit && !canAdd) return
+    if (!canEdit) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์แก้ไขค่ามาตรฐานเช็คศูนย์')
+      return
+    }
     if (!confirm('ต้องการคืนค่ามาตรฐานเริ่มต้นโรงงานทั้งหมดใช่หรือไม่?')) return
     setSavingStandards(true)
     try {
       const reset = await CenterCheckStandardsAPI.resetStandards()
-      setStandardsConfig(reset)
-      setStandardsDraft(reset)
+      applyFreshStandards(reset)
       toast.info('คืนค่ามาตรฐานเริ่มต้นโรงงานเรียบร้อยแล้ว')
     } catch (err) {
       toast.error('เกิดข้อผิดพลาดในการคืนค่า', err.message)
@@ -403,6 +442,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
   // Initialize new form
   const initNewForm = (type = 'Single') => {
     setEditingId(null)
+    editingVersionRef.current = null
     setFormType(type)
     const activeStandards = type === 'Double' ? standardsConfig.Double : standardsConfig.Single
     const defaults = Array.isArray(activeStandards) && activeStandards.length > 0
@@ -462,6 +502,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       return
     }
     setEditingId(record.id || record._id)
+    editingVersionRef.current = record.updated_at ?? record.Updated_At ?? null
     setFormType(record.type || 'Single')
 
     const activeStandards = record.type === 'Double' ? standardsConfig.Double : standardsConfig.Single
@@ -771,7 +812,12 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
     try {
       let savedCheck = null
       if (editingId) {
-        savedCheck = await CenterCheckAPI.update(editingId, payload)
+        const expectedVersion = editingVersionRef.current || formData.updated_at || null
+        if (expectedVersion && typeof CenterCheckAPI.updateCas === 'function') {
+          savedCheck = await CenterCheckAPI.updateCas(editingId, payload, { expectedUpdatedAt: expectedVersion })
+        } else {
+          savedCheck = await CenterCheckAPI.update(editingId, payload)
+        }
         toast.success('อัปเดตใบบันทึกเช็คศูนย์สำเร็จ', `${payload.doc_no} (M/C: ${payload.mc})`)
       } else {
         savedCheck = await CenterCheckAPI.create(payload)
@@ -829,7 +875,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
                 currentStatus: liveCyl.Status_Now,
               })
               if (liveCyl.updated_at && typeof CylinderAPI.updateCas === 'function') {
-                await CylinderAPI.updateCas(cylId, updateFields, liveCyl.updated_at)
+                await CylinderAPI.updateCas(cylId, updateFields, { expectedUpdatedAt: liveCyl.updated_at })
               } else {
                 await CylinderAPI.update(cylId, updateFields)
               }
@@ -1124,7 +1170,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       {/* ══════════════════════════════════════════════════════════ */}
       {/* ── TAB CONTENT: 2. FORM (Single & Double Jersey) ────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
-      <CenterCheckForm activeSubTab={activeSubTab} setActiveSubTab={setActiveSubTab} formType={formType} editingId={editingId} formData={formData} setFormData={setFormData} saving={saving} uploadingImage={uploadingImage} standardsConfig={standardsConfig} rawMachines={rawMachines} rawTechs={rawTechs} handleSubmitForm={handleSubmitForm} handleMcChange={handleMcChange} handleSerialChange={handleSerialChange} handleCounterLatestChange={handleCounterLatestChange} handleItemChange={handleItemChange} handleImageUpload={handleImageUpload} removeImage={removeImage} setPreviewImage={setPreviewImage} setStandardsDraft={setStandardsDraft} setStandardsTab={setStandardsTab} setStandardsModalOpen={setStandardsModalOpen} />
+      <CenterCheckForm activeSubTab={activeSubTab} setActiveSubTab={setActiveSubTab} formType={formType} editingId={editingId} formData={formData} setFormData={setFormData} saving={saving} uploadingImage={uploadingImage} standardsConfig={standardsConfig} rawMachines={rawMachines} rawTechs={rawTechs} handleSubmitForm={handleSubmitForm} handleMcChange={handleMcChange} handleSerialChange={handleSerialChange} handleCounterLatestChange={handleCounterLatestChange} handleItemChange={handleItemChange} handleImageUpload={handleImageUpload} removeImage={removeImage} setPreviewImage={setPreviewImage} setStandardsDraft={setStandardsDraft} setStandardsTab={setStandardsTab} setStandardsModalOpen={setStandardsModalOpen} canEdit={canEdit} />
 
 
       {/* ══════════════════════════════════════════════════════════ */}

@@ -10,6 +10,7 @@ import {
   getBearerToken,
   createAuthToken,
   getLiveTokenVersion,
+  getLiveTokenRevokedBefore,
   resolveLiveAuthUser,
 } from '../../_auth.js'
 
@@ -80,12 +81,13 @@ export async function onRequestPost(context) {
 
     // Bump the revocation epoch and hand the caller a fresh token so the
     // current session survives while every other session is invalidated.
+    const revokedBefore = await getLiveTokenRevokedBefore(db, payload.uid)
     const token = await createAuthToken(env, {
       uid: payload.uid,
       username: row.username,
       role: row.role,
       ver: effectiveVersion,
-    })
+    }, { minIssuedAt: revokedBefore })
 
     return jr({ ok: true, token })
   } catch (err) {

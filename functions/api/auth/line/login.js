@@ -1,7 +1,7 @@
 // functions/api/auth/line/login.js
 // Cloudflare Pages Function: Initiate LINE Login (QR Bot Session + OAuth 2.1 + Magic Link Exchange)
 
-import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion } from '../../_auth.js'
+import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
 
 function getDb(env) {
@@ -80,7 +80,7 @@ async function resolveSessionUser(db, sessionUser) {
   return activeUser || sessionUser
 }
 
-async function handleCheckSession(db, checkSession, request) {
+async function handleCheckSession(db, checkSession, request, env) {
   const sessionKey = `line_login_session_${checkSession}`
   const sessionData = await getConfigValue(db, sessionKey)
   if (!sessionData) {
@@ -119,10 +119,20 @@ async function handleCheckSession(db, checkSession, request) {
     )
   }
 
+  const liveVersion = await getLiveTokenVersion(db, finalUser.id)
+  const revokedBefore = await getLiveTokenRevokedBefore(db, finalUser.id)
+  const freshToken = await createAuthToken(env, {
+    uid: finalUser.id,
+    username: finalUser.username,
+    role: finalUser.role,
+    line_user_id: finalUser.line_user_id,
+    ver: liveVersion,
+  }, { minIssuedAt: revokedBefore })
+
   return jsonResponse({
     ok: true,
     status: 'authenticated',
-    token: sessionData.token,
+    token: freshToken,
     user: finalUser,
     returnTo: sessionData.returnTo || '/',
   }, 200, request)
@@ -132,11 +142,23 @@ export async function onRequestGet(context) {
   const { request, env } = context
   const db = getDb(env)
   const urlObj = new URL(request.url)
+  const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+
+  if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
+    const msg = 'LINE Login ถูกปิดใช้งานโดยผู้ดูแลระบบ'
+    const checkSession = urlObj.searchParams.get('check_session')
+    if (checkSession || urlObj.searchParams.get('format') === 'json') {
+      return jsonResponse({ ok: false, error: msg }, 403, request)
+    }
+    const errUrl = new URL('/', urlObj.origin)
+    errUrl.searchParams.set('line_error', msg)
+    return Response.redirect(errUrl.toString(), 302)
+  }
 
   // 1. Poll session status for QR Code auto-login on PC / Browser
   const checkSession = urlObj.searchParams.get('check_session')?.trim()?.toUpperCase()
   if (checkSession) {
-    return handleCheckSession(db, checkSession, request)
+    return handleCheckSession(db, checkSession, request, env)
   }
 
   // 2. Magic Link exchange (when user taps "เข้าสู่ระบบทันที" button inside LINE chat on mobile)
@@ -155,9 +177,15 @@ export async function onRequestGet(context) {
         try { await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(magicKey).run() } catch {}
       }
     }
-    const isExpired =
-      Boolean(magicData?.created_at) &&
-      Date.now() - Number(magicData.created_at) > 15 * 60 * 1000
+    const rawCreatedAt = magicData?.created_at
+    const createdMs = typeof rawCreatedAt === 'number'
+      ? rawCreatedAt
+      : (typeof rawCreatedAt === 'string' && rawCreatedAt.trim() !== ''
+          ? (/^\d+$/.test(rawCreatedAt.trim()) ? Number(rawCreatedAt.trim()) : Date.parse(rawCreatedAt))
+          : NaN)
+    const isExpired = !Number.isFinite(createdMs)
+      || createdMs <= 0
+      || Date.now() - createdMs > 15 * 60 * 1000
     if (!magicData || magicData.consumed || isExpired || !magicData.token || !magicData.user) {
       const errUrl = new URL('/', urlObj.origin)
       errUrl.searchParams.set('line_error', 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง')
@@ -207,23 +235,30 @@ export async function onRequestGet(context) {
     }
 
     const ver = await getLiveTokenVersion(db, appUser.id)
+    const revokedBefore = await getLiveTokenRevokedBefore(db, appUser.id)
     const freshToken = await createAuthToken(env, {
       uid: appUser.id,
       username: appUser.username,
       role: appUser.role,
       line_user_id: appUser.line_user_id,
       ver,
+    }, { minIssuedAt: revokedBefore })
+
+    const exchangeCode = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`)
+      .replace(/-/g, '')
+    await saveConfigValue(db, `line_exchange_${exchangeCode}`, {
+      token: freshToken,
+      user: appUser,
+      created_at: Date.now(),
     })
 
     const targetUrl = new URL(magicData.returnTo || '/', urlObj.origin)
     targetUrl.searchParams.set('line_auth', 'success')
-    targetUrl.searchParams.set('line_token', freshToken)
-    targetUrl.searchParams.set('line_user', JSON.stringify(appUser))
+    targetUrl.searchParams.set('line_code', exchangeCode)
     return Response.redirect(targetUrl.toString(), 302)
   }
 
   // 3. Retrieve LINE configuration from D1 appconfigs or Cloudflare Env
-  const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
   const channelId =
     lineSettings.login_channel_id ||
     lineSettings.channel_id ||

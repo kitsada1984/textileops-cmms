@@ -22,6 +22,8 @@ import {
 export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
   const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadedVersion, setLoadedVersion] = useState(null)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const closeTimerRef = useRef(null)
@@ -50,14 +52,26 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     }
     if (!isOpen) return
     setLoading(true)
+    setLoadFailed(false)
+    setLoadedVersion(null)
     setMsg({ text: '', type: '' })
-    loadTrackNeedleConfigDB()
+    loadTrackNeedleConfigDB({ withMeta: true })
       .then((loaded) => {
         if (Array.isArray(loaded)) {
           setRules(loaded)
+        } else if (loaded && typeof loaded === 'object') {
+          if (Array.isArray(loaded.rules)) setRules(loaded.rules)
+          setLoadedVersion(loaded.updatedAt ?? null)
+          if (loaded.failed) {
+            setLoadFailed(true)
+            setMsg({ text: 'โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ กรุณาปิดแล้วเปิดใหม่ก่อนบันทึก', type: 'error' })
+          }
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        setLoadFailed(true)
+        setMsg({ text: 'โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ: ' + (err?.message || err), type: 'error' })
+      })
       .finally(() => setLoading(false))
   }, [isOpen])
 
@@ -137,6 +151,10 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
   }
 
   const handleSave = async () => {
+    if (loadFailed || loading) {
+      setMsg({ text: 'โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ กรุณาปิดแล้วเปิดใหม่ก่อนบันทึก', type: 'error' })
+      return
+    }
     if (savingRef.current || saving) return
     if (closeTimerRef.current) {
       clearTimeout(closeTimerRef.current)
@@ -146,7 +164,10 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
     setSaving(true)
     setMsg({ text: '', type: '' })
     try {
-      const saved = await saveTrackNeedleConfigDB(rules, { replaceAll: true })
+      const saved = await saveTrackNeedleConfigDB(rules, {
+        replaceAll: true,
+        ...(loadedVersion !== null ? { expectedUpdatedAt: loadedVersion } : {}),
+      })
       setRules(saved)
       setMsg({ text: 'บันทึกตารางรหัสเข็มประจำ Track เรียบร้อยแล้ว!', type: 'success' })
       if (onSaved) onSaved(saved)
@@ -353,8 +374,8 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving}
-              className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              disabled={saving || loading || loadFailed}
+              className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่ารหัสเข็ม'}</span>

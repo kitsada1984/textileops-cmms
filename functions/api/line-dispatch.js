@@ -775,6 +775,30 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   return null
 }
 
+async function claimLineNotificationOnce(db, claimKey) {
+  if (!db?.prepare) return { claimed: true, release: async () => {} }
+  try {
+    const res = await db
+      .prepare("INSERT OR IGNORE INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, '1', datetime('now'))")
+      .bind(`cfg_${claimKey}`, claimKey)
+      .run()
+    const changes = res?.meta?.changes
+    if (typeof changes === 'number' && changes <= 0) {
+      return { claimed: false, release: async () => {} }
+    }
+    return {
+      claimed: true,
+      release: async () => {
+        try {
+          await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(claimKey).run()
+        } catch {}
+      },
+    }
+  } catch {
+    return { claimed: true, release: async () => {} }
+  }
+}
+
 /**
  * Main server-side dispatcher for Repair Request notifications.
  * Handles:
@@ -796,6 +820,19 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
 
   if (cfg.is_enabled === false) {
     return { ok: false, skipped: true, reason: 'LINE notification disabled in settings' }
+  }
+
+  const recordKey = String(record.id || record.request_no || '').trim()
+  const claim = recordKey
+    ? await claimLineNotificationOnce(db, `line_notify:${eventType}:${recordKey}`)
+    : { claimed: true, release: async () => {} }
+  if (!claim.claimed) {
+    return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+  }
+  const finalizeRepairDispatch = async (result) => {
+    const totalSent = (result?.sent?.supervisors || 0) + (result?.sent?.technician || 0)
+    if (totalSent <= 0) await claim.release()
+    return result
   }
 
   const token = (env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
@@ -821,7 +858,7 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
         // SCENARIO 1: แจ้งซ่อมงานทั่วไป (EASY) พนักงานเลือกช่าง แจ้งซ่อมได้โดยตรง
         // ยิงเข้าช่าง: ยิงตรงเข้า LINE ส่วนตัวช่าง: 1 เป้าหมาย
         // ไม่ยิงเข้าหัวหน้าช่าง/กลุ่มช่าง
-        if (record.technician_name) {
+        if (record.technician_name && cfg.notify_on_new_request !== false) {
           const techLineId = await resolveTechnicianLineIdServer(db, cfg, record.technician_name)
           if (techLineId) {
             const techFlex = buildServerTechnicianAssignedFlexMessage(record, appBaseUrl, true)
@@ -829,7 +866,7 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
             if (pushRes.ok) {
               results.sent.technician++
             } else {
-              results.errors.push({ target: 'technician', targetId: techLineId, error: pushRes.error })
+              results.errors.push({ target: 'technician', error: pushRes.error })
               console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
             }
           } else {
@@ -843,7 +880,7 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
             if (pushRes.ok) {
               results.sent.supervisors++
             } else {
-              results.errors.push({ target: 'supervisor', targetId: supervisorTargetId, error: pushRes.error })
+              results.errors.push({ target: 'supervisor', error: pushRes.error })
             }
           }
         }
@@ -859,7 +896,7 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
             if (pushRes.ok) {
               results.sent.supervisors++
             } else {
-              results.errors.push({ target: 'supervisor', targetId: supervisorTargetId, error: pushRes.error })
+              results.errors.push({ target: 'supervisor', error: pushRes.error })
               console.warn(`[LINE Dispatch] Push to supervisor ${supervisorTargetId} failed:`, pushRes.error)
             }
           }
@@ -876,7 +913,7 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
           if (pushRes.ok) {
             results.sent.technician++
           } else {
-            results.errors.push({ target: 'technician', targetId: techLineId, error: pushRes.error })
+            results.errors.push({ target: 'technician', error: pushRes.error })
             console.warn(`[LINE Dispatch] Push to technician ${techLineId} failed:`, pushRes.error)
           }
         } else {
@@ -892,12 +929,18 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
           if (pushRes.ok) {
             results.sent.supervisors++
           } else {
-            results.errors.push({ target: 'supervisor', targetId: supId, error: pushRes.error })
+            results.errors.push({ target: 'supervisor', error: pushRes.error })
           }
         }
       }
     }
-    return results
+    const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
+    results.ok = totalSent > 0 && results.errors.length === 0
+    if (!results.ok && results.errors.length === 0) {
+      results.skipped = true
+      results.reason = results.reason || 'No LINE recipient or enabled event'
+    }
+    return finalizeRepairDispatch(results)
   }
 
   // Mode 2: LINE Notify Fallback
@@ -955,10 +998,14 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
     }
     const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
     results.ok = totalSent > 0 && results.errors.length === 0
-    return results
+    if (!results.ok && results.errors.length === 0) {
+      results.skipped = true
+      results.reason = results.reason || 'No LINE recipient or enabled event'
+    }
+    return finalizeRepairDispatch(results)
   }
 
-  return { ok: false, skipped: true, reason: 'No LINE token configured' }
+  return finalizeRepairDispatch({ ok: false, skipped: true, reason: 'No LINE token configured' })
 }
 
 /**
@@ -1566,6 +1613,11 @@ export async function dispatchServerSpareNeedleNotification(db, env = {}, eventT
     return { ok: false, status: 409, error: 'สถานะคำขอเบิกเข็มไม่ตรงกับเหตุการณ์แจ้งเตือน' }
   }
 
+  const claim = await claimLineNotificationOnce(db, `line_notify:${eventType}:${snr.id}`)
+  if (!claim.claimed) {
+    return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
+  }
+
   const token = String(env?.LINE_CHANNEL_ACCESS_TOKEN || cfg.channel_access_token || '').trim()
   const notifyToken = String(cfg.needle_keeper_notify_token || cfg.notify_token || '').trim()
   const appBaseUrl = resolveSpareAppBaseUrl(cfg.app_base_url, origin)
@@ -1599,10 +1651,12 @@ export async function dispatchServerSpareNeedleNotification(db, env = {}, eventT
   }
 
   if (outcomes.length === 0) {
+    await claim.release()
     return { ok: false, skipped: true, reason: 'No LINE token or recipients configured' }
   }
   const sent = outcomes.filter((o) => o.ok).length
   const failed = outcomes.length - sent
+  if (sent <= 0) await claim.release()
   return sent > 0
     ? { ok: true, sent, failed }
     : { ok: false, sent, failed, error: 'ส่งการแจ้งเตือน LINE ไม่สำเร็จ' }

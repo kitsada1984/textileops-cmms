@@ -633,6 +633,37 @@ export function vectorSearch(queryVector, candidates = [], { topK = 5, minSimila
   return scored.slice(0, topK)
 }
 
+function applyQrCodeMatch(candidates, sparePartsList, qrCode) {
+  const code = String(qrCode || '').trim().toLowerCase()
+  if (!code) return candidates
+  const matchedPart = (Array.isArray(sparePartsList) ? sparePartsList : []).find(
+    (p) => String(p?.Part_Code || '').trim().toLowerCase() === code
+  )
+  if (!matchedPart) return candidates
+  const list = Array.isArray(candidates) ? [...candidates] : []
+  const matchedId = String(matchedPart._id || matchedPart.id || matchedPart.Part_Code || '').trim().toLowerCase()
+  const existing = list.find((item) => {
+    const itemCode = String(item?.part?.Part_Code || '').trim().toLowerCase()
+    const itemId = String(item?.id || '').trim().toLowerCase()
+    return itemCode === code || itemId === code || (matchedId && itemId === matchedId)
+  })
+  if (existing) {
+    existing.similarity = 1.0
+    existing.percent = 100
+    existing.qrMatch = true
+  } else {
+    list.unshift({
+      part: matchedPart,
+      id: matchedPart._id || matchedPart.id || matchedPart.Part_Code,
+      similarity: 1.0,
+      percent: 100,
+      qrMatch: true,
+    })
+  }
+  list.sort((a, b) => b.similarity - a.similarity)
+  return list
+}
+
 /**
  * End-to-end Visual Spare Part Search with Multi-Tier Acceleration:
  * 1. Single-pass query image processing (Vector + QR Code in one decode)
@@ -703,7 +734,8 @@ export async function searchSimilarSparePartsByImage(queryImageSource, sparePart
         const bestCode = String(aiResult.bestMatchCode).toUpperCase()
         const bestPart = partMap.get(bestCode)
         if (bestPart) {
-          const conf = Math.max(0, Math.min(100, Number(aiResult.confidence) || 95))
+          const rawConfidence = Number(aiResult.confidence)
+          const conf = Math.max(0, Math.min(100, Number.isFinite(rawConfidence) ? rawConfidence : 95))
           const existing = candidates.find((c) => String(c.id).toUpperCase() === bestCode)
           if (existing) {
             existing.percent = Math.max(existing.percent, Math.round(conf))
@@ -725,11 +757,12 @@ export async function searchSimilarSparePartsByImage(queryImageSource, sparePart
         }
 
         if (candidates.length > 0) {
-          candidates.sort((a, b) => b.similarity - a.similarity)
+          const boosted = applyQrCodeMatch(candidates, sparePartsList, qrCode)
+          boosted.sort((a, b) => b.similarity - a.similarity)
           const latencyMs = Math.round(performance.now() - startTime)
           return {
-            bestMatch: candidates[0] || null,
-            candidates: candidates.slice(0, options.topK || 5),
+            bestMatch: boosted[0] || null,
+            candidates: boosted.slice(0, options.topK || 5),
             queryVector,
             latencyMs,
             qrCode,
@@ -815,24 +848,16 @@ export async function searchSimilarSparePartsByImage(queryImageSource, sparePart
     minSimilarity: options.minSimilarity ?? 0.25,
   })
 
-  // 6. QR Code Boost: If QR code matches any Part_Code, elevate to 100%
-  if (qrCode) {
-    const qrMatched = ranked.find((item) =>
-      String(item.part?.Part_Code || '').toLowerCase() === qrCode.toLowerCase()
-    )
-    if (qrMatched) {
-      qrMatched.similarity = 1.0
-      qrMatched.percent = 100
-      qrMatched.qrMatch = true
-      ranked.sort((a, b) => b.similarity - a.similarity)
-    }
-  }
+  // 6. QR Code Boost: exact Part_Code match wins even outside topK / AI results
+  const boostedRanked = applyQrCodeMatch(ranked, sparePartsList, qrCode)
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, options.topK || 5)
 
   const latencyMs = Math.round(performance.now() - startTime)
 
   return {
-    bestMatch: ranked[0] || null,
-    candidates: ranked,
+    bestMatch: boostedRanked[0] || null,
+    candidates: boostedRanked,
     queryVector,
     latencyMs,
     qrCode,

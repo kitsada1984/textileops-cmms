@@ -102,6 +102,13 @@ async function callGeminiGenerateContent({ apiKey, model, body, signal }) {
 
 let inMemoryConfig = null
 
+export function clearGeminiConfigCache() {
+  inMemoryConfig = null
+  if (typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(GEMINI_LOCAL_CACHE_KEY) } catch {}
+  }
+}
+
 /**
  * Retrieves the current Gemini configuration.
  * Checks in-memory cache, then localStorage, then appconfigs table, then VITE_GEMINI_API_KEY.
@@ -164,13 +171,26 @@ export async function saveGeminiConfig({ apiKey, model = DEFAULT_GEMINI_MODEL, i
     updatedAt: new Date().toISOString(),
   }
 
-  inMemoryConfig = config
-
-  await saveSystemConfig(GEMINI_CONFIG_KEY, config, {
-    localCacheKey: GEMINI_LOCAL_CACHE_KEY,
-  })
-
-  return config
+  const previousMemory = inMemoryConfig
+  const previousLocal = typeof localStorage !== 'undefined'
+    ? localStorage.getItem(GEMINI_LOCAL_CACHE_KEY)
+    : null
+  try {
+    await saveSystemConfig(GEMINI_CONFIG_KEY, config, {
+      localCacheKey: GEMINI_LOCAL_CACHE_KEY,
+    })
+    inMemoryConfig = config
+    return config
+  } catch (err) {
+    inMemoryConfig = previousMemory
+    if (typeof localStorage !== 'undefined') {
+      try {
+        if (previousLocal === null) localStorage.removeItem(GEMINI_LOCAL_CACHE_KEY)
+        else localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, previousLocal)
+      } catch {}
+    }
+    throw err
+  }
 }
 
 /**
@@ -418,11 +438,14 @@ export async function identifySparePartWithGemini(imageSource, candidates = [], 
       throw new Error('Gemini API ส่งคืนรูปแบบคำตอบที่ไม่สมบูรณ์')
     }
 
+    const parsedConfidence = Number(parsed.best_match_confidence ?? parsed.confidence)
+    const confidence = Number.isFinite(parsedConfidence) ? parsedConfidence : 90
+
     return {
       identifiedObject: parsed.identified_object || 'ไม่ระบุประเภท',
       identifiedFeatures: parsed.identified_features || '',
       bestMatchCode: String(parsed.best_match_code).trim(),
-      confidence: Number(parsed.best_match_confidence ?? parsed.confidence) || 90,
+      confidence,
       reasoning: parsed.reasoning || '',
       rankedCandidates: Array.isArray(parsed.ranked_candidates) ? parsed.ranked_candidates : [],
       modelUsed,

@@ -632,6 +632,149 @@ async function markCenterCheckInitialized() {
   }
 }
 
+function centerCheckIdentityKeys(row) {
+  const keys = []
+  for (const value of [row?.id, row?._id, row?.doc_no]) {
+    const key = String(value ?? '').trim()
+    if (key && !keys.includes(key)) keys.push(key)
+  }
+  return keys
+}
+
+function needleConditionIdentityKeys(row) {
+  const keys = []
+  for (const value of [row?.id, row?._id, row?.doc_no]) {
+    const key = String(value ?? '').trim()
+    if (key && !keys.includes(key)) keys.push(key)
+  }
+  return keys
+}
+
+async function loadRowIdentityKeys(table, id, keysOf, extraColumns = []) {
+  for (const column of ['id', ...extraColumns]) {
+    try {
+      const res = await db.from(table).select('*').eq(column, id).maybeSingle()
+      if (res?.data) {
+        const keys = keysOf(res.data)
+        if (keys.length > 0) return keys
+      }
+    } catch {
+      // Probe failure: keep the caller's id so the operation still proceeds.
+    }
+  }
+  return [String(id)]
+}
+
+function isLegacyBlobConflictError(err) {
+  if (!err) return false
+  if (err.code === 'TECH_REGISTRY_CONFLICT') return true
+  return /ถูกแก้ไขโดยผู้ใช้อื่น|conflict|ถูกแก้ไขพร้อมกัน/i.test(String(err.message || err))
+}
+
+async function readLegacyBlobSnapshot({ key, legacyWorkOrderId, localCacheKey }) {
+  const read = await getSystemConfig(key, {
+    legacyWorkOrderId,
+    localCacheKey,
+    defaultValue: null,
+    withMeta: true,
+    throwOnCloudError: true,
+  })
+  if (Array.isArray(read)) return { rows: read, updatedAt: null }
+  if (read && typeof read === 'object' && Object.prototype.hasOwnProperty.call(read, 'value')) {
+    return {
+      rows: Array.isArray(read.value) ? read.value : null,
+      updatedAt: read.updatedAt ?? null,
+    }
+  }
+  return { rows: null, updatedAt: null }
+}
+
+async function writeLegacyBlobRows({
+  key,
+  legacyWorkOrderId,
+  localCacheKey,
+  rows,
+  expectedUpdatedAt,
+}) {
+  if (typeof saveSystemConfigVersioned === 'function') {
+    await saveSystemConfigVersioned(key, rows, {
+      expectedUpdatedAt,
+      legacyWorkOrderId,
+      localCacheKey,
+    })
+    return
+  }
+  await saveSystemConfig(key, rows, { legacyWorkOrderId, localCacheKey })
+}
+
+async function removeRowFromLegacyBlob({
+  key,
+  legacyWorkOrderId,
+  localCacheKey,
+  removedKeys,
+  keysOf,
+}) {
+  const ids = new Set((Array.isArray(removedKeys) ? removedKeys : [removedKeys])
+    .map((value) => String(value ?? '').trim())
+    .filter(Boolean))
+  if (ids.size === 0) return
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const snapshot = await readLegacyBlobSnapshot({ key, legacyWorkOrderId, localCacheKey })
+    if (!Array.isArray(snapshot.rows)) return
+    const survivors = snapshot.rows.filter((row) => !keysOf(row).some((identity) => ids.has(identity)))
+    if (survivors.length === snapshot.rows.length) return
+    try {
+      await writeLegacyBlobRows({
+        key,
+        legacyWorkOrderId,
+        localCacheKey,
+        rows: survivors,
+        expectedUpdatedAt: snapshot.updatedAt,
+      })
+      return
+    } catch (err) {
+      if (!isLegacyBlobConflictError(err) || attempt === 2) throw err
+    }
+  }
+}
+
+async function updateRowInLegacyBlob({
+  key,
+  legacyWorkOrderId,
+  localCacheKey,
+  id,
+  item,
+  keysOf,
+}) {
+  const targetId = String(id ?? '').trim()
+  if (!targetId) return null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const snapshot = await readLegacyBlobSnapshot({ key, legacyWorkOrderId, localCacheKey })
+    if (!Array.isArray(snapshot.rows)) return null
+    let mergedRecord = null
+    const updated = snapshot.rows.map((row) => {
+      if (mergedRecord) return row
+      if (!keysOf(row).includes(targetId)) return row
+      mergedRecord = { ...row, ...item, id: row.id || row._id || targetId }
+      return mergedRecord
+    })
+    if (!mergedRecord) return null
+    try {
+      await writeLegacyBlobRows({
+        key,
+        legacyWorkOrderId,
+        localCacheKey,
+        rows: updated,
+        expectedUpdatedAt: snapshot.updatedAt,
+      })
+      return mergedRecord
+    } catch (err) {
+      if (!isLegacyBlobConflictError(err) || attempt === 2) throw err
+    }
+  }
+  return null
+}
+
 const rawCenterCheckClient = createEntityClient('center_checks')
 export const CenterCheckAPI = {
   ...rawCenterCheckClient,
@@ -654,14 +797,14 @@ export const CenterCheckAPI = {
               defaultValue: [],
             })
             if (Array.isArray(legacy) && legacy.length > 0) {
-              const seenIds = new Set(data.map((r) => String(r?.id || r?._id || '')).filter(Boolean))
+              const seenKeys = new Set()
+              for (const row of data) for (const key of centerCheckIdentityKeys(row)) seenKeys.add(key)
               const merged = [...data]
               for (const row of legacy) {
-                const rid = String(row?.id || row?._id || '')
-                if (!rid || !seenIds.has(rid)) {
-                  if (rid) seenIds.add(rid)
-                  merged.push(row)
-                }
+                const keys = centerCheckIdentityKeys(row)
+                if (keys.some((key) => seenKeys.has(key))) continue
+                for (const key of keys) seenKeys.add(key)
+                merged.push(row)
               }
               return merged
             }
@@ -767,6 +910,17 @@ export const CenterCheckAPI = {
     try {
       return await rawCenterCheckClient.update(id, item)
     } catch (e) {
+      if (isMissingRowError(e)) {
+        const legacyUpdated = await updateRowInLegacyBlob({
+          key: 'center_checks',
+          legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+          localCacheKey: 'txops_tbl_center_checks',
+          id,
+          item,
+          keysOf: centerCheckIdentityKeys,
+        })
+        if (legacyUpdated) return legacyUpdated
+      }
       rethrowUnlessSchemaFallback(e, true)
     }
 
@@ -784,26 +938,18 @@ export const CenterCheckAPI = {
   },
   delete: async (id) => {
     try {
+      const identityKeys = await loadRowIdentityKeys('center_checks', id, centerCheckIdentityKeys, ['doc_no'])
       await rawCenterCheckClient.delete(id)
       await markCenterCheckInitialized()
-      const remaining = await rawCenterCheckClient.list().catch(() => null)
-      if (Array.isArray(remaining) && remaining.length === 0) {
-        await markCenterCheckInitialized()
-        // Delete only this row from the legacy blob: writing [] would wipe
-        // every legacy check that was never migrated to the table.
-        const blob = await getSystemConfig('center_checks', {
-          legacyWorkOrderId: 'SYS_CENTER_CHECKS',
-          localCacheKey: 'txops_tbl_center_checks',
-          defaultValue: null,
-        }).catch(() => null)
-        const survivors = Array.isArray(blob)
-          ? blob.filter((row) => row?.id !== id && row?.doc_no !== id)
-          : []
-        await saveSystemConfig('center_checks', survivors, {
-          legacyWorkOrderId: 'SYS_CENTER_CHECKS',
-          localCacheKey: 'txops_tbl_center_checks',
-        }).catch(() => {})
-      }
+      // Always drop this row from the legacy blob: a merged list would
+      // resurrect a deleted row whose blob copy was left behind.
+      await removeRowFromLegacyBlob({
+        key: 'center_checks',
+        legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+        localCacheKey: 'txops_tbl_center_checks',
+        removedKeys: [...identityKeys, String(id)],
+        keysOf: centerCheckIdentityKeys,
+      })
       return true
     } catch (e) {
       rethrowUnlessSchemaFallback(e, true)
@@ -854,14 +1000,14 @@ export const NeedleConditionAPI = {
         try {
           const legacy = await needleConditionBlob()
           if (Array.isArray(legacy) && legacy.length > 0) {
-            const seenIds = new Set(data.map((r) => String(r?.id || r?._id || '')).filter(Boolean))
+            const seenKeys = new Set()
+            for (const row of data) for (const key of needleConditionIdentityKeys(row)) seenKeys.add(key)
             const merged = [...data]
             for (const row of legacy) {
-              const rid = String(row?.id || row?._id || '')
-              if (!rid || !seenIds.has(rid)) {
-                if (rid) seenIds.add(rid)
-                merged.push(row)
-              }
+              const keys = needleConditionIdentityKeys(row)
+              if (keys.some((key) => seenKeys.has(key))) continue
+              for (const key of keys) seenKeys.add(key)
+              merged.push(row)
             }
             return merged
           }
@@ -928,6 +1074,17 @@ export const NeedleConditionAPI = {
       try {
         return await rawNeedleConditionClient.update(id, payload)
       } catch (e) {
+        if (isMissingRowError(e)) {
+          const legacyUpdated = await updateRowInLegacyBlob({
+            key: 'needle_conditions',
+            legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
+            localCacheKey: 'txops_tbl_needle_conditions',
+            id,
+            item: payload,
+            keysOf: needleConditionIdentityKeys,
+          })
+          if (legacyUpdated) return legacyUpdated
+        }
         rethrowUnlessSchemaFallback(e, true)
         console.warn('NeedleCondition row update failed, falling back to sys config:', e)
       }
@@ -947,14 +1104,15 @@ export const NeedleConditionAPI = {
   delete: async (id) => {
     if (await needleConditionTableReady()) {
       try {
+        const identityKeys = await loadRowIdentityKeys('needle_conditions', id, needleConditionIdentityKeys)
         await rawNeedleConditionClient.delete(id)
-        const remaining = await rawNeedleConditionClient.list().catch(() => null)
-        if (Array.isArray(remaining) && remaining.length === 0) {
-          await deleteSystemConfig('needle_conditions', {
-            legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
-            localCacheKey: 'txops_tbl_needle_conditions',
-          }).catch(() => {})
-        }
+        await removeRowFromLegacyBlob({
+          key: 'needle_conditions',
+          legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
+          localCacheKey: 'txops_tbl_needle_conditions',
+          removedKeys: [...identityKeys, String(id)],
+          keysOf: needleConditionIdentityKeys,
+        })
         return true
       } catch (e) {
         rethrowUnlessSchemaFallback(e, true)
@@ -962,7 +1120,7 @@ export const NeedleConditionAPI = {
       }
     }
     const list = await NeedleConditionAPI.list()
-    await NeedleConditionAPI.saveAll(list.filter((r) => r.id !== id))
+    await NeedleConditionAPI.saveAll(list.filter((r) => r.id !== id && r._id !== id))
     return true
   },
 }
@@ -987,7 +1145,7 @@ function stockCasError(message, { status, current, stale = false } = {}) {
   return err
 }
 
-async function postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn }) {
+async function postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn, expectedUpdatedAt }) {
   const token = getAuthToken()
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -995,6 +1153,9 @@ async function postStockCasAttempt({ id, expectedStock, nextStock, status, field
   const payload = { id, expectedStock, stockQty: nextStock, status }
   if (fields && Object.keys(fields).length > 0) payload.fields = fields
   if (txn && typeof txn === 'object') payload.txn = txn
+  if (String(expectedUpdatedAt || '').trim()) {
+    payload.expectedUpdatedAt = String(expectedUpdatedAt).trim()
+  }
 
   const res = await fetch(STOCK_CAS_ENDPOINT, {
     method: 'POST',
@@ -1043,6 +1204,7 @@ async function updateSparePartStockCas(options = {}) {
   const recompute = typeof options.recompute === 'function' ? options.recompute : null
   let fields = options.fields && typeof options.fields === 'object' ? { ...options.fields } : null
   const txn = options.txn && typeof options.txn === 'object' ? { ...options.txn } : null
+  let expectedUpdatedAt = String(options.expectedUpdatedAt ?? '').trim()
 
   if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
     throw stockCasError('จำนวนสต็อกสำหรับปรับไม่ถูกต้อง', { status: 400 })
@@ -1085,7 +1247,7 @@ async function updateSparePartStockCas(options = {}) {
     }
   }
 
-  let attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn })
+  let attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn, expectedUpdatedAt })
   let retried = false
   let previousPart = { ...(partSnapshot || {}), id, Stock_Qty: expectedStock }
 
@@ -1124,13 +1286,18 @@ async function updateSparePartStockCas(options = {}) {
     nextStock = toNumber(rec.nextStock ?? expectedStock)
     status = String(rec.status || status).trim()
     if (rec.fields && typeof rec.fields === 'object') fields = { ...rec.fields }
+    if (Object.prototype.hasOwnProperty.call(rec, 'expectedUpdatedAt')) {
+      expectedUpdatedAt = String(rec.expectedUpdatedAt ?? '').trim()
+    } else if (Object.prototype.hasOwnProperty.call(live, 'updated_at')) {
+      expectedUpdatedAt = String(live.updated_at ?? '').trim()
+    }
     previousPart = { ...live, id, Stock_Qty: expectedStock }
 
     if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
       throw stockCasError('จำนวนสต็อกหลังคำนวณใหม่ไม่ถูกต้อง', { status: 409, current: live, stale: true })
     }
 
-    attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn })
+    attempt = await postStockCasAttempt({ id, expectedStock, nextStock, status, fields, txn, expectedUpdatedAt })
     if (attempt.conflict) {
       throw stockCasError(
         `สต็อกถูกแก้ไขซ้ำระหว่างบันทึก (ล่าสุด ${toNumber(attempt.current?.Stock_Qty ?? live.Stock_Qty)}) กรุณาลองใหม่อีกครั้ง`,
@@ -1724,6 +1891,10 @@ export const NeedleSetAPI = {
       return cloudSets.map(normalizeNeedleSet)
     }
 
+    // A failed table read must never fall through to bundled sample data (or
+    // seed that sample data back over the legacy blob).
+    if (!tableSucceededEmpty) return []
+
     const alreadyInitialized = (() => {
       try {
         if (localStorage.getItem('txops_needle_sets_initialized') === '1') return true
@@ -1851,7 +2022,7 @@ export const NeedleSetAPI = {
     // A grade/condition-only save does not touch Quantity, but it still rewrites
     // the metadata: guard on the row version the caller read so a concurrent
     // grade/remark edit is not silently reverted.
-    const versionFilter = preserveStock && expectedUpdatedAt ? String(expectedUpdatedAt) : ''
+    const versionFilter = expectedUpdatedAt ? String(expectedUpdatedAt) : ''
     let updatedRow = null
     const runGuarded = async (column) => {
       let base = db.from('needle_sets').update(payload).eq(column, targetId)
@@ -1951,11 +2122,11 @@ export const NeedleSetAPI = {
       if (liveStatus !== undefined && liveStatus !== null && String(liveStatus).trim() !== '') {
         resultNorm = { ...resultNorm, status: liveStatus, Status: liveStatus }
       }
-      // The caller's undo needs the version this write published.
-      const liveUpdatedAt = updatedRow?.updated_at
-      if (liveUpdatedAt) {
-        resultNorm = { ...resultNorm, updated_at: liveUpdatedAt, updatedAt: liveUpdatedAt }
-      }
+    }
+    // The caller's undo needs the version this write published.
+    const liveUpdatedAt = updatedRow?.updated_at
+    if (liveUpdatedAt) {
+      resultNorm = { ...resultNorm, updated_at: liveUpdatedAt, updatedAt: liveUpdatedAt }
     }
     // A mirror failure must never undo a CONFIRMED save: when the guarded table
     // write touched a row the database already holds the stock change, so warn,
@@ -1982,6 +2153,11 @@ export const NeedleSetAPI = {
     // keyed by the table UUID in one store and by Set_ID in the other.
     const removedKeys = await loadNeedleSetIdentityKeys(id)
 
+    // Drop the deleted row from the blob mirror BEFORE deleting the table row.
+    // If the table delete ran first and the blob cleanup failed, a later list()
+    // would see the row in the blob but not in the table and migrate it back in.
+    await removeLegacyRowsFromBlob('needle_sets', removedKeys, 'SYS_NEEDLE_SETS')
+
     let tableDeleted = false
     try {
       const res = await db.from('needle_sets').delete().eq('id', id)
@@ -1989,15 +2165,6 @@ export const NeedleSetAPI = {
       tableDeleted = true
     } catch (e) {
       rethrowUnlessSchemaFallback(e, true)
-    }
-
-    // Drop the deleted row from the blob mirror before re-reading it: an
-    // unmigrated legacy copy must not be migrated back into the table, and a
-    // global marker here would wipe every other legacy row still in the blob.
-    if (tableDeleted) {
-      await removeLegacyRowsFromBlob('needle_sets', removedKeys, 'SYS_NEEDLE_SETS').catch((err) => {
-        console.warn('[NeedleSetAPI] Could not drop deleted set from legacy blob:', err?.message || err)
-      })
     }
 
     try { localStorage.setItem('txops_needle_sets_initialized', '1') } catch {}
@@ -2089,6 +2256,7 @@ function buildNeedleHistoryCoreRow(norm) {
     Qty_Change: norm.qtyChange,
     Balance_After: norm.balanceAfter,
     Stock_Detail: norm.stockDetail,
+    created_at: norm.createdAt || new Date().toISOString(),
   }
 }
 
@@ -2212,6 +2380,7 @@ export const NeedleHistoryAPI = {
       Shift: norm.shift,
       Issuer_Name: norm.issuerName,
       Tracks_Requested: norm.tracksRequested,
+      created_at: norm.createdAt || new Date().toISOString(),
     }
 
     // D1's needle_history_logs has no Movement_Type / Request_* / Shift /
@@ -2295,6 +2464,11 @@ export const NeedleHistoryAPI = {
       for (const key of await loadNeedleLogIdentityKeys(id)) removedKeys.add(key)
     }
 
+    // Drop the deleted logs from the blob mirror BEFORE deleting table rows:
+    // a failed cleanup after the table delete would let a later list() migrate
+    // the still-present legacy copy back into the table.
+    await removeLegacyRowsFromBlob('needle_history_logs', [...removedKeys], 'SYS_NEEDLE_HISTORY_LOGS')
+
     let tableDeleted = false
     for (const id of idSet) {
       try {
@@ -2304,15 +2478,6 @@ export const NeedleHistoryAPI = {
       } catch (e) {
         rethrowUnlessSchemaFallback(e, true)
       }
-    }
-
-    // Drop the deleted logs from the blob mirror before re-reading it: an
-    // unmigrated legacy copy must not be migrated back, and a global marker
-    // here would wipe every other legacy log still in the blob.
-    if (tableDeleted) {
-      await removeLegacyRowsFromBlob('needle_history_logs', [...removedKeys], 'SYS_NEEDLE_HISTORY_LOGS').catch((err) => {
-        console.warn('[NeedleHistoryAPI] Could not drop deleted logs from legacy blob:', err?.message || err)
-      })
     }
 
     const currentLogs = await NeedleHistoryAPI.list()
@@ -3013,6 +3178,38 @@ export function normalizeSpareNeedleRequest(item = {}, nowMs = Date.now()) {
   }
 }
 
+const SPARE_REQUEST_LEGACY_OPTS = {
+  legacyWorkOrderId: 'SYS_SPARE_NEEDLE_REQUESTS',
+  localCacheKey: 'txops_tbl_spare_needle_requests',
+}
+
+async function syncSpareRequestLegacyBlob(mutator) {
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const snapshot = await readLegacyBlobSnapshot({
+        key: 'spare_needle_requests',
+        ...SPARE_REQUEST_LEGACY_OPTS,
+      })
+      if (!Array.isArray(snapshot.rows)) return
+      const next = mutator(snapshot.rows)
+      if (!next || next === snapshot.rows) return
+      try {
+        await writeLegacyBlobRows({
+          key: 'spare_needle_requests',
+          ...SPARE_REQUEST_LEGACY_OPTS,
+          rows: next,
+          expectedUpdatedAt: snapshot.updatedAt,
+        })
+        return
+      } catch (err) {
+        if (!isLegacyBlobConflictError(err) || attempt === 2) throw err
+      }
+    }
+  } catch (err) {
+    console.warn('[SpareNeedleRequestAPI] Legacy blob sync warning:', err?.message || err)
+  }
+}
+
 export const SpareNeedleRequestAPI = {
   tableName: 'spare_needle_requests',
   realtimeTables: ['spare_needle_requests', 'appconfigs'],
@@ -3047,6 +3244,28 @@ export const SpareNeedleRequestAPI = {
             const failed = results.filter((res) => res?.error)
             if (failed.length > 0) {
               console.warn('[SpareNeedleRequestAPI] 24h auto-complete warning:', failed[0].error)
+            }
+            const syncedById = new Map()
+            expired.forEach(({ norm }, idx) => {
+              if (!results[idx]?.error) {
+                syncedById.set(String(norm.id), {
+                  status: 'COMPLETED',
+                  acknowledged_at: norm.acknowledged_at,
+                  updated_at: new Date().toISOString(),
+                })
+              }
+            })
+            if (syncedById.size > 0) {
+              await syncSpareRequestLegacyBlob((current) => {
+                let changed = false
+                const next = current.map((r) => {
+                  const patch = syncedById.get(String(r?.id))
+                  if (!patch) return r
+                  changed = true
+                  return { ...r, ...patch }
+                })
+                return changed ? next : current
+              })
             }
           } catch (autoErr) {
             console.warn('[SpareNeedleRequestAPI] 24h auto-complete warning:', autoErr)
@@ -3097,7 +3316,12 @@ export const SpareNeedleRequestAPI = {
       .select()
       .maybeSingle()
     if (!error && data) {
-      return normalizeSpareNeedleRequest(data)
+      const saved = normalizeSpareNeedleRequest(data)
+      await syncSpareRequestLegacyBlob((current) => {
+        if (current.some((r) => String(r?.id) === String(saved.id))) return current
+        return [...current, saved]
+      })
+      return saved
     }
     if (error && !shouldFallbackSpareTableError(error)) {
       throw new Error(error.message || 'บันทึกคำขอเบิกเข็มไม่สำเร็จ')
@@ -3138,7 +3362,17 @@ export const SpareNeedleRequestAPI = {
       .select()
       .maybeSingle()
     if (!error && data) {
-      return normalizeSpareNeedleRequest(data)
+      const saved = normalizeSpareNeedleRequest(data)
+      await syncSpareRequestLegacyBlob((current) => {
+        let changed = false
+        const next = current.map((r) => {
+          if (String(r?.id) !== String(id)) return r
+          changed = true
+          return { ...r, ...saved }
+        })
+        return changed ? next : current
+      })
+      return saved
     }
     if (error && !shouldFallbackSpareTableError(error)) {
       throw new Error(error.message || 'อัปเดตคำขอเบิกเข็มไม่สำเร็จ')
@@ -3234,6 +3468,10 @@ export const SpareNeedleRequestAPI = {
           localStorage.setItem('txops_tbl_spare_needle_requests', JSON.stringify(filtered))
         }
       } catch {}
+      await syncSpareRequestLegacyBlob((current) => {
+        const next = current.filter((r) => String(r?.id) !== String(id))
+        return next.length === current.length ? current : next
+      })
       return true
     }
     if (!shouldFallbackSpareTableError(error)) {

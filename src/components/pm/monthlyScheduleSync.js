@@ -127,12 +127,22 @@ export async function loadScheduleSnapshot(configKey) {
     // unreadable version as a legacy row and write unguarded.
     const list = await AppConfigAPI.list()
     const found = list.find(c => c.key === configKey)
+    let foundValidItems = false
     if (found && found.value !== undefined && found.value !== null) {
       const parsed = JSON.parse(found.value)
       if (Array.isArray(parsed)) {
         currentItems = parsed
+        foundValidItems = true
       }
       updatedAt = found.updated_at ?? null
+    }
+    if (!foundValidItems) {
+      // Cloud read succeeded and confirmed the month has no schedule row: the
+      // stale local cache must not resurrect a month another device deleted.
+      currentItems = []
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(configKey)
+      } catch {}
     }
   } catch {
     readFailed = true
@@ -177,6 +187,7 @@ export function isMissingScheduleTableError(err) {
 export async function loadSyncWorkOrders(workOrder) {
   // 3. Fetch all WorkOrders for this month (or combine with this workOrder)
   let allWos = []
+  let tableMissing = false
   try {
     allWos = await WorkOrderAPI.list()
   } catch (err) {
@@ -184,14 +195,19 @@ export async function loadSyncWorkOrders(workOrder) {
     // transient read failure must abort the sync: computing the month from the
     // stale cache would persist an older progress state as success.
     if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
+    tableMissing = true
     allWos = []
   }
-  if (!Array.isArray(allWos) || allWos.length === 0) {
+  // A successful empty list means the server has no work orders; never
+  // resurrect stale local mirror rows in that case.
+  if (tableMissing && (!Array.isArray(allWos) || allWos.length === 0)) {
     try {
       const raw = typeof localStorage !== 'undefined' ? (localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')) : null
-      allWos = raw ? JSON.parse(raw) : []
+      const parsed = raw ? JSON.parse(raw) : []
+      allWos = Array.isArray(parsed) ? parsed : []
     } catch {}
   }
+  if (!Array.isArray(allWos)) allWos = []
   // Ensure the current workOrder is in allWos (or replaces old version)
   const woId = workOrder.Job_ID || workOrder.WO_ID || workOrder.id
   const woIndex = allWos.findIndex(w => (w.Job_ID || w.WO_ID || w.id) === woId)
@@ -324,18 +340,21 @@ export function dispatchScheduleUpdated(configKey, targetYear, targetMonth, upda
 export async function loadRemainingWorkOrders(deletedWorkOrder) {
   // 3b. Fetch all WorkOrders excluding the deleted one
   let allWos = []
+  let tableMissing = false
   try {
     allWos = await WorkOrderAPI.list()
   } catch (err) {
     // A transient read must abort: the stale mirror could resurrect the deleted
     // work order (or an older status) into the monthly plan.
     if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
+    tableMissing = true
     allWos = []
   }
-  if (!Array.isArray(allWos) || allWos.length === 0) {
+  if (tableMissing && (!Array.isArray(allWos) || allWos.length === 0)) {
     try {
       const raw = typeof localStorage !== 'undefined' ? (localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')) : null
-      allWos = raw ? JSON.parse(raw) : []
+      const parsed = raw ? JSON.parse(raw) : []
+      allWos = Array.isArray(parsed) ? parsed : []
     } catch {}
   }
   const delWoId = deletedWorkOrder.Job_ID || deletedWorkOrder.WO_ID || deletedWorkOrder.id

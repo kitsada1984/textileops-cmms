@@ -115,7 +115,7 @@ export default function CenterCheckActionButtons({
       />
 
       {/* 5. ตั้งค่ามาตรฐาน */}
-      {(canEdit || canAdd) && (
+      {canEdit && (
         <button
           type="button"
           onClick={onOpenStandards}

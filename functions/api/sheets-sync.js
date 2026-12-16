@@ -1,7 +1,7 @@
 // functions/api/sheets-sync.js
 // Cloudflare Pages Function: Google Sheets Webhook Proxy
 
-import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
+import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken, resolveLiveAuthUser, hasAnyMenuWritePermission } from './_auth.js'
 
 const DEFAULT_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
@@ -28,11 +28,16 @@ function normalizeCell(value) {
 }
 
 function normalizePayload(body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw Object.assign(new Error('ข้อมูลสำหรับอัปเดต Google Sheet ไม่ถูกต้อง'), { status: 400 })
+  }
   const sheetName = normalizeSheetName(body.sheetName)
   const columns = Array.isArray(body.columns) ? body.columns : []
   const rows = Array.isArray(body.rows) ? body.rows : []
 
-  if (!columns.length) throw new Error('ไม่มีคอลัมน์สำหรับอัปเดต Google Sheet')
+  if (!columns.length) {
+    throw Object.assign(new Error('ไม่มีคอลัมน์สำหรับอัปเดต Google Sheet'), { status: 400 })
+  }
 
   const normalizedColumns = columns
     .map((col) => ({
@@ -41,10 +46,12 @@ function normalizePayload(body = {}) {
     }))
     .filter((col) => col.key)
 
-  if (!normalizedColumns.length) throw new Error('คอลัมน์ Google Sheet ไม่ถูกต้อง')
+  if (!normalizedColumns.length) {
+    throw Object.assign(new Error('คอลัมน์ Google Sheet ไม่ถูกต้อง'), { status: 400 })
+  }
 
   const values = [
-    normalizedColumns.map((col) => col.label || col.key),
+    normalizedColumns.map((col) => normalizeCell(col.label || col.key)),
     ...rows.map((row) => normalizedColumns.map((col) => normalizeCell(row?.[col.key]))),
   ]
 
@@ -83,6 +90,12 @@ export async function onRequestPost({ request, env }) {
   }
   if (auth.role === 'viewer') {
     return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot sync sheets' }), {
+      status: 403,
+      headers: jsonHeaders,
+    })
+  }
+  if (!hasAnyMenuWritePermission(auth)) {
+    return new Response(JSON.stringify({ ok: false, error: 'Forbidden: sheet sync requires an editable menu permission' }), {
       status: 403,
       headers: jsonHeaders,
     })
@@ -129,7 +142,7 @@ export async function onRequestPost({ request, env }) {
     })
   } catch (error) {
     return new Response(JSON.stringify({ ok: false, error: error.message || 'Google Sheets sync failed' }), {
-      status: 500,
+      status: error?.status === 400 ? 400 : 500,
       headers: jsonHeaders,
     })
   }

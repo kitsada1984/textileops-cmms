@@ -345,11 +345,11 @@ export default function DesignBom() {
     }
   }
 
-  const saveWithImageFallback = async (payload) => {
+  const saveWithImageFallback = async (payload, saveOptions = {}) => {
     let toSave = { ...payload }
     while (true) {
       try {
-        await save(toSave)
+        await save(toSave, saveOptions)
         return
       } catch (error) {
         const missingColumn = getMissingDesignColumn(error)
@@ -372,6 +372,7 @@ export default function DesignBom() {
     }
     setSaving(true)
     const isEdit = !!(form._id || form.id)
+    const expectedVersion = isEdit ? (form.updated_at ?? form.Updated_At ?? null) : null
     try {
       await saveWithImageFallback({
         ...form,
@@ -381,7 +382,7 @@ export default function DesignBom() {
         MasterImageUrl: form.MasterImageUrl || '',
         Comment: appendDesignImagesMeta(form.Comment, form.CoverImageUrl, form.AppImageUrl, form.MasterImageUrl),
         LastUpdated: format(new Date(), 'yyyy-MM-dd'),
-      })
+      }, expectedVersion ? { expectedUpdatedAt: expectedVersion } : {})
       toast.success(isEdit ? 'แก้ไข Design/BOM สำเร็จ' : 'เพิ่ม Design/BOM สำเร็จ', form.Design || form.MC || form.KI)
       setModal(false)
     } catch (e) {

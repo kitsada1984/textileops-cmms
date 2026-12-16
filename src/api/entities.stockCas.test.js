@@ -257,4 +257,46 @@ describe('SparePartAPI.updateStockCas', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).txn).toEqual(txn)
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).txn).toEqual(txn)
   })
+
+  it('A-07: forwards optional expectedUpdatedAt to the stock-cas endpoint', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'sp-1', Stock_Qty: 7, Status: 'IN_STOCK' } }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+      fields: { Part_Name_EN: 'New' },
+      expectedUpdatedAt: 'V1',
+    })
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.expectedUpdatedAt).toBe('V1')
+    expect(body.fields).toEqual({ Part_Name_EN: 'New' })
+  })
+
+
+  it('C5: recompute retry refreshes expectedUpdatedAt from the live row when caller supplied one', async () => {
+    localStorage.setItem('textileops_auth_token', 'test-token')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'stale', current: { id: 'sp-1', Stock_Qty: 8, updated_at: 'V2' } }, 409))
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'sp-1', Stock_Qty: 5 } }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.spyOn(SparePartAPI, 'get').mockResolvedValue({ id: 'sp-1', Stock_Qty: 8, Min_Qty: 2, updated_at: 'V2' })
+
+    await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      part: { id: 'sp-1', Stock_Qty: 10, Min_Qty: 2 },
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+      expectedUpdatedAt: 'V1',
+      recompute: (live) => ({ expectedStock: live.Stock_Qty, nextStock: live.Stock_Qty - 3, status: 'IN_STOCK' }),
+    })
+
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).expectedUpdatedAt).toBe('V2')
+  })
 })

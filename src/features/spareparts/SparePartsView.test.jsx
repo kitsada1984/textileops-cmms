@@ -257,6 +257,113 @@ describe('SpareParts characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
+  it('metadata-only edit with live updated_at passes options object to updateCas (B-01)', async () => {
+    const casSpy = vi.spyOn(SparePartAPI, 'updateCas').mockImplementation(async (id, payload, options) => {
+      if (!options || typeof options !== 'object' || !options.expectedUpdatedAt) {
+        throw Object.assign(new Error('missing version'), { code: 'RECORD_VERSION_MISSING' })
+      }
+      return { ...seedParts[0], ...payload, id, updated_at: 'U2' }
+    })
+    SparePartAPI.get.mockResolvedValueOnce({
+      ...seedParts[0],
+      Stock_Qty: 4,
+      Status: 'IN_STOCK',
+      updated_at: 'U1',
+    })
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText(/sp_th_name_en/), {
+      target: { value: 'Needle S-01 cas' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(casSpy).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ Part_Name_EN: 'Needle S-01 cas' }),
+        { expectedUpdatedAt: 'U1' }
+      )
+    })
+    expect(saveMock).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    casSpy.mockRestore()
+  })
+
+  it('stock-quantity edit with live updated_at writes through updateCas instead of an absolute update (A-06)', async () => {
+    const casSpy = vi.spyOn(SparePartAPI, 'updateCas').mockImplementation(async (id, payload, options) => {
+      if (!options || typeof options !== 'object' || !options.expectedUpdatedAt) {
+        throw Object.assign(new Error('missing version'), { code: 'RECORD_VERSION_MISSING' })
+      }
+      return { ...seedParts[0], ...payload, id, updated_at: 'U2' }
+    })
+    SparePartAPI.get.mockResolvedValueOnce({
+      ...seedParts[0],
+      Stock_Qty: 10,
+      updated_at: 'U1',
+    })
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(casSpy).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ Stock_Qty: 15 }),
+        { expectedUpdatedAt: 'U1' }
+      )
+      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TXN_Type: 'ADJUST',
+          Qty_Before: 10,
+          Qty_Change: 5,
+          Qty_After: 15,
+        })
+      )
+    })
+    expect(saveMock).not.toHaveBeenCalled()
+    casSpy.mockRestore()
+  })
+
+  it('stock-quantity edit conflict aborts without writing stock or ledger (A-06)', async () => {
+    const casSpy = vi.spyOn(SparePartAPI, 'updateCas').mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
+    )
+    SparePartAPI.get.mockResolvedValueOnce({
+      ...seedParts[0],
+      Stock_Qty: 10,
+      updated_at: 'U1',
+    })
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => {
+      expect(casSpy).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ Stock_Qty: 15 }),
+        { expectedUpdatedAt: 'U1' }
+      )
+      expect(toastErrorMock).toHaveBeenCalled()
+    })
+    expect(saveMock).not.toHaveBeenCalled()
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    casSpy.mockRestore()
+  })
+
   it('rejects a cleared Stock_Qty instead of silently saving it as 0', async () => {
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')

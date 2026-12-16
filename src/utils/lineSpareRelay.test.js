@@ -118,4 +118,41 @@ describe('spare needle LINE relay', () => {
     expect(res.ok).toBe(true)
     expect(relayBodies(fetchMock)).toContainEqual({ type: 'spare_needle_new', request: { id: snr.id } })
   })
+
+  it('A-15: does not duplicate OA and LINE Notify messages when both tokens are configured', async () => {
+    saveLineSettings({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: 'tok-oa',
+      needle_keeper_user_id: 'U11111111111111111111111111111111',
+      notify_token: 'tok-notify',
+      needle_keeper_notify_token: 'tok-notify-keeper',
+    })
+    const fetchMock = mockNetwork()
+    await notifyLineSpareNeedleRequested(snr, null)
+    const bodies = relayBodies(fetchMock)
+    expect(bodies.some((b) => b.type === 'notify')).toBe(false)
+  })
+
+  it('A-15: reports failure when only LINE Notify is configured and delivery fails', async () => {
+    saveLineSettings({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: '',
+      needle_keeper_user_id: '',
+      notify_token: 'tok-bad',
+      needle_keeper_notify_token: '',
+    })
+    const fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes('/api/d1/query')) {
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.type === 'notify') {
+        return { ok: false, status: 401, json: async () => ({ ok: false, error: 'LINE Notify rejected' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+    const res = await notifyLineSpareNeedleRequested(snr, null)
+    expect(res.ok).toBe(false)
+  })
 })

@@ -3,7 +3,8 @@
  * LINE Messaging API & LINE Notify Integration for TextileOps CMMS
  */
 import { db } from '../api/dbClient'
-import { mergeChannelTechnicians, readLiveChannelTechnicians } from './technicianRosterMerge'
+import { mergeChannelListChange } from './technicianRosterMerge'
+import { saveAppConfigWithCas } from './appConfigVersionedSave'
 import { getAuthToken } from '../api/d1Client'
 import { resolveAppBaseUrl } from './telegram'
 import { buildSpareNeedlePreparedFlexMessage, buildSpareNeedleReceivedFlexMessage } from './lineSpareCards'
@@ -20,6 +21,22 @@ import {
 
 const STORAGE_KEY = 'line_settings'
 const DB_KEY      = 'line_settings'
+const BASELINE_KEY = 'line_settings_baseline_v1'
+
+const rememberLineBaseline = (cfg) => {
+  try { sessionStorage.setItem(BASELINE_KEY, JSON.stringify(cfg)) } catch {}
+}
+
+const readLineBaseline = () => {
+  try {
+    const raw = sessionStorage.getItem(BASELINE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
 
 export const DEFAULT_LINE_SETTINGS = {
   provider: 'line_oa', // 'line_oa' (Messaging API) | 'line_notify'
@@ -49,33 +66,36 @@ export const DEFAULT_LINE_SETTINGS = {
 }
 
 export const loadLineSettings = () => {
+  let result = { ...DEFAULT_LINE_SETTINGS }
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (!saved) return { ...DEFAULT_LINE_SETTINGS }
-    return {
-      ...DEFAULT_LINE_SETTINGS,
-      ...saved,
-      supervisors: saved.supervisors || (saved.target_group_id ? [{ name: 'หัวหน้างาน', user_id: saved.target_group_id }] : DEFAULT_LINE_SETTINGS.supervisors),
-      needle_keeper_user_id: saved.needle_keeper_user_id || '',
-      needle_keepers: saved.needle_keepers || [],
-      needle_keeper_notify_token: saved.needle_keeper_notify_token || '',
-      technicians: saved.technicians || DEFAULT_LINE_SETTINGS.technicians,
-      notify_on_workorder: saved.notify_on_workorder ?? DEFAULT_LINE_SETTINGS.notify_on_workorder,
-      login_enabled: saved.login_enabled ?? DEFAULT_LINE_SETTINGS.login_enabled,
-      login_channel_id: saved.login_channel_id || '',
-      login_channel_secret: saved.login_channel_secret || '',
-      login_callback_url: saved.login_callback_url || '',
-      login_default_role: saved.login_default_role || DEFAULT_LINE_SETTINGS.login_default_role,
+    if (saved) {
+      result = {
+        ...DEFAULT_LINE_SETTINGS,
+        ...saved,
+        supervisors: saved.supervisors || (saved.target_group_id ? [{ name: 'หัวหน้างาน', user_id: saved.target_group_id }] : DEFAULT_LINE_SETTINGS.supervisors),
+        needle_keeper_user_id: saved.needle_keeper_user_id || '',
+        needle_keepers: saved.needle_keepers || [],
+        needle_keeper_notify_token: saved.needle_keeper_notify_token || '',
+        technicians: saved.technicians || DEFAULT_LINE_SETTINGS.technicians,
+        notify_on_workorder: saved.notify_on_workorder ?? DEFAULT_LINE_SETTINGS.notify_on_workorder,
+        login_enabled: saved.login_enabled ?? DEFAULT_LINE_SETTINGS.login_enabled,
+        login_channel_id: saved.login_channel_id || '',
+        login_channel_secret: saved.login_channel_secret || '',
+        login_callback_url: saved.login_callback_url || '',
+        login_default_role: saved.login_default_role || DEFAULT_LINE_SETTINGS.login_default_role,
+      }
     }
-  } catch {
-    return { ...DEFAULT_LINE_SETTINGS }
-  }
+  } catch {}
+  rememberLineBaseline(result)
+  return result
 }
 
 export const saveLineSettings = (cfg) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
   } catch {}
+  rememberLineBaseline(cfg)
 }
 
 export const loadLineSettingsDB = async () => {
@@ -106,25 +126,37 @@ export const loadLineSettingsDB = async () => {
 }
 
 export const saveLineSettingsDB = async (cfg) => {
-  let merged = { ...DEFAULT_LINE_SETTINGS, ...cfg }
-  const liveTechnicians = await readLiveChannelTechnicians(db, DB_KEY)
-  if (liveTechnicians) {
-    merged = { ...merged, technicians: mergeChannelTechnicians(liveTechnicians, merged.technicians) }
-  }
-  const res = await db
-    .from('appconfigs')
-    .upsert(
-      {
-        key: DB_KEY,
-        value: JSON.stringify(merged),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'key' }
-    )
-  if (res?.error) {
-    throw new Error(res.error.message || 'บันทึกการตั้งค่า LINE ลงฐานข้อมูลไม่สำเร็จ')
-  }
-  saveLineSettings(merged)
+  const localCfg = cfg && typeof cfg === 'object' ? cfg : {}
+  const baseCfg = readLineBaseline() || loadLineSettings()
+  const saved = await saveAppConfigWithCas({
+    db,
+    key: DB_KEY,
+    conflictMessage: 'มีการแก้ไขการตั้งค่า LINE พร้อมกัน กรุณาลองใหม่อีกครั้ง',
+    buildNext: ({ liveValue, liveRow }) => {
+      if (!liveRow) return { ...DEFAULT_LINE_SETTINGS, ...localCfg }
+      const liveCfg = liveValue && typeof liveValue === 'object' && !Array.isArray(liveValue) ? liveValue : {}
+      const merged = { ...DEFAULT_LINE_SETTINGS, ...liveCfg }
+      for (const [field, value] of Object.entries(localCfg)) {
+        const baseValue = Object.prototype.hasOwnProperty.call(baseCfg, field)
+          ? baseCfg[field]
+          : DEFAULT_LINE_SETTINGS[field]
+        const changed = JSON.stringify(value) !== JSON.stringify(baseValue)
+        if (
+          Array.isArray(value)
+          && ['admins', 'supervisors', 'needle_keepers', 'technicians'].includes(field)
+        ) {
+          const liveList = Array.isArray(liveCfg[field])
+            ? liveCfg[field]
+            : (Array.isArray(baseValue) ? baseValue : (Array.isArray(merged[field]) ? merged[field] : []))
+          merged[field] = mergeChannelListChange(baseValue, value, liveList)
+          continue
+        }
+        if (changed || !Object.prototype.hasOwnProperty.call(merged, field)) merged[field] = value
+      }
+      return merged
+    },
+  })
+  saveLineSettings(saved)
 }
 
 /**
@@ -706,15 +738,6 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       sentOa = true
     }
 
-    const notifyToken = cfg.needle_keeper_notify_token || cfg.notify_token
-    if (notifyToken) {
-      await sendLineNotification({
-        type: 'notify',
-        notifyToken,
-        textMessage,
-      })
-    }
-
     if (sentOa) {
       if (oaResults.some((r) => Boolean(r?.ok))) {
         return { ok: true, results: oaResults }
@@ -724,7 +747,14 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       }
       return { ok: false, results: oaResults }
     }
-    if (notifyToken) return { ok: true }
+    const notifyToken = cfg.needle_keeper_notify_token || cfg.notify_token
+    if (notifyToken) {
+      return await sendLineNotification({
+        type: 'notify',
+        notifyToken,
+        textMessage,
+      })
+    }
     if (!cfg.channel_access_token) {
       return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
     }

@@ -118,6 +118,19 @@ describe('NeedleHistoryAPI D1 6-column metadata round-trip (#12)', () => {
     expect(found.tracksRequested).toEqual({ dial: { t1: 20 } })
   })
 
+  it('A-07: keeps an explicit createdAt as created_at so restored historical logs keep their order', async () => {
+    await NeedleHistoryAPI.create({
+      id: 'LOG-HIST-1',
+      setId: 'NS-001',
+      actionType: 'ISSUE',
+      quantity: 2,
+      createdAt: '2025-01-02T03:04:05.000Z',
+    })
+    const row = mocks.dbRows.find((r) => r.id === 'LOG-HIST-1')
+    expect(row).toBeTruthy()
+    expect(row.created_at).toBe('2025-01-02T03:04:05.000Z')
+  })
+
   it('rolls back the inserted row and local mirror when the appconfig mirror write fails', async () => {
     mocks.failAppConfigUpsert = true
 

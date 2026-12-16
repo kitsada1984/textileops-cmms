@@ -31,4 +31,20 @@ describe('PO zero-quantity lines', () => {
     expect(items[0].Qty).toBe(0)
     expect(calculatePOTotals(items).totalQty).toBe(0)
   })
+
+  it('A-15: formats/falls back bad Total_Amount values without producing NaN', () => {
+    const commaTotals = calculatePOTotals([
+      { Part_Code: 'SP-1', Qty: 2, UnitPrice: 100, Total_Amount: '1,200' },
+    ])
+    expect(Number.isFinite(commaTotals.totalAmount)).toBe(true)
+    expect(commaTotals.totalAmount).toBe(1200)
+
+    const badTotals = calculatePOTotals([
+      { Part_Code: 'SP-2', Qty: 2, UnitPrice: 150, Total_Amount: 'abc' },
+      { Part_Code: 'SP-3', Qty: 1, UnitPrice: 10, Total_Amount: '10,5' },
+    ])
+    expect(Number.isFinite(badTotals.totalQty)).toBe(true)
+    expect(Number.isFinite(badTotals.totalAmount)).toBe(true)
+    expect(badTotals.totalAmount).toBe(310)
+  })
 })

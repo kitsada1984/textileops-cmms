@@ -1552,6 +1552,76 @@ describe('PM monthly schedule save failure — honest failure (versioned UI save
   })
 })
 
+describe('PM monthly load failure and missing-row save guards (A-11, A-17)', () => {
+  const testMachines = [{ mc: 'DA-306M', ki: '66936', location: 'GK3', type: 'D' }]
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const monthConfigKey = `pm_monthly_schedule_${year}-${month}`
+  const item = {
+    id: 'PMSCH-A17',
+    mc: 'DA-306M',
+    ki: '66936',
+    location: 'GK3',
+    plannedStartDate: `${year}-${month}-01`,
+    plannedEndDate: `${year}-${month}-03`,
+    status: 'SCHEDULED',
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('pm_monthly_schedule_filter_open', 'true')
+    localStorage.setItem('pm_monthly_schedule_header_open', 'true')
+    vi.clearAllMocks()
+    window.confirm = vi.fn().mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    AppConfigAPI.list.mockReset().mockResolvedValue([])
+    AppConfigAPI.create.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.update.mockReset().mockResolvedValue({ ok: true })
+    AppConfigAPI.updateCas.mockReset().mockResolvedValue({ ok: true })
+    WorkOrderAPI.list.mockReset().mockResolvedValue([])
+    localStorage.clear()
+  })
+
+  it('A-11: surfaces a load error instead of rendering an empty schedule when loading fails', async () => {
+    AppConfigAPI.list.mockRejectedValue(new Error('network down'))
+
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+
+    expect(await screen.findByText(/โหลดแผน PM ไม่สำเร็จ/)).toBeInTheDocument()
+    expect(toastSpies.error).toHaveBeenCalledWith('โหลดแผน PM ไม่สำเร็จ', expect.any(String))
+    expect(screen.queryByText(/ยังไม่มีรายการแผน PM/)).not.toBeInTheDocument()
+    expect(WorkOrderAPI.list).not.toHaveBeenCalled()
+  })
+
+  it('A-17: saving actual progress for a row deleted remotely fails instead of reporting success', async () => {
+    localStorage.setItem(monthConfigKey, JSON.stringify([item]))
+    AppConfigAPI.list.mockResolvedValue([{
+      id: 'cfg-1', key: monthConfigKey, value: JSON.stringify([item]), updated_at: 'U1',
+    }])
+
+    render(<PMMonthlyScheduleView machinesList={testMachines} />)
+    const statusBtn = await screen.findByTitle(/คลิกเพื่อดูหรืออัปเดตงานจริง/)
+    fireEvent.click(statusBtn)
+    await screen.findByRole('button', { name: /บันทึกผลงานจริง/ })
+
+    // Another device deletes the row before this save reaches the live read
+    // (and the device has no stale local cache to replay it from).
+    localStorage.removeItem(monthConfigKey)
+    AppConfigAPI.list.mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกผลงานจริง/ }))
+
+    await waitFor(() => expect(toastSpies.error).toHaveBeenCalledWith(
+      'บันทึกไม่สำเร็จ',
+      expect.stringMatching(/ไม่พบรายการแผน PM/)
+    ))
+    expect(AppConfigAPI.updateCas).not.toHaveBeenCalled()
+    expect(toastSpies.success).not.toHaveBeenCalled()
+  })
+})
+
 describe('Explicit Save Plan preserves concurrent live items (no last-writer-wins)', () => {
   const testMachines = [
     { mc: 'DA-306M', ki: '66936', location: 'GK3', type: 'D' },
@@ -1764,5 +1834,26 @@ describe('UI auto-sync refetches work orders on the conflict retry', () => {
       return block?.status
     })
     expect(payloadStatuses).toContain('COMPLETED')
+  })
+
+  it('A-17: renders CANCELLED status as cancelled and does not count it as planned/scheduled', () => {
+    expect(getStatusMeta('CANCELLED').label).not.toBe('ตามแผน')
+    expect(getStatusMeta('CANCELLED').label).toMatch(/ยกเลิก/)
+    const stats = calculateMonthlyStats([
+      { id: '1', status: 'CANCELLED' },
+      { id: '2', status: 'SCHEDULED' },
+    ])
+    expect(stats.cancelled).toBe(1)
+    expect(stats.scheduled).toBe(1)
+    expect(stats.total).toBe(1)
+  })
+
+  it('A-12: calculateMonthlyStats tolerates non-array input instead of throwing', () => {
+    expect(calculateMonthlyStats({ bad: true })).toMatchObject({
+      total: 0,
+      completed: 0,
+      scheduled: 0,
+      completionRate: 0,
+    })
   })
 })

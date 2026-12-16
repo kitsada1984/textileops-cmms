@@ -180,7 +180,7 @@ describe('uploadImageToGoogleDrive', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('/api/drive-upload')
   })
 
-  it('retries with direct Apps Script webhook when /api/drive-upload returns 413', async () => {
+  it('never bypasses /api/drive-upload with a hardcoded Apps Script URL on 413', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -194,21 +194,23 @@ describe('uploadImageToGoogleDrive', () => {
         status: 413,
         json: async () => ({ error: 'Payload Too Large' }),
       })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          fileId: 'fallback-file-1',
-          webViewLink: 'https://drive.google.com/file/d/fallback-file-1/view',
-        }),
-      })
     vi.stubGlobal('fetch', fetchMock)
 
     const file = new File(['abc'], 'large_photo.png', { type: 'image/png' })
-    const result = await uploadImageToGoogleDrive(file)
+    await expect(uploadImageToGoogleDrive(file)).rejects.toThrow(/ขนาดใหญ่เกิน/)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.every(([url]) => url === '/api/drive-upload')).toBe(true)
+  })
 
-    expect(result.fileId).toBe('fallback-file-1')
-    expect(fetchMock).toHaveBeenCalledTimes(3)
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/drive-upload')
-    expect(fetchMock.mock.calls[2][0]).toContain('script.google.com')
+  it('does not use a direct Apps Script fallback without app_user (fail-closed client)', async () => {
+    localStorage.removeItem('app_user')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, provider: 'webhook' }) })
+      .mockResolvedValueOnce({ ok: false, status: 413, json: async () => ({ error: 'Payload Too Large' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const file = new File(['abc'], 'large.png', { type: 'image/png' })
+    await expect(uploadImageToGoogleDrive(file)).rejects.toThrow(/ขนาดใหญ่เกิน/)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.every(([url]) => !String(url).includes('script.google.com'))).toBe(true)
   })
 })

@@ -67,7 +67,9 @@ export async function onRequestPost(context) {
     return jr({ data: null, error: parsed.error }, 400)
   }
   const { poId, action } = parsed.value
-  if ((action === 'claim' || action === 'renew') && !hasMenuWritePermission(auth, CLAIM_WRITE_MENUS)) {
+  const purchasingActions = Array.isArray(auth.permissions?.purchasing) ? auth.permissions.purchasing : []
+  const canClaimPO = hasMenuWritePermission(auth, CLAIM_WRITE_MENUS) || purchasingActions.includes('delete')
+  if ((action === 'claim' || action === 'renew') && !canClaimPO) {
     return jr(
       { data: null, error: 'ไม่อนุญาต: ต้องมีสิทธิ์เพิ่มหรือแก้ไขในเมนูจัดซื้อ' },
       403

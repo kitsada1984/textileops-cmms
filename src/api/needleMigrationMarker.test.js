@@ -51,6 +51,7 @@ vi.mock('../modules/systemConfig', () => ({
     return undefined
   }),
   saveSystemConfig: vi.fn(async (key) => { mocks.saved.push(key); return true }),
+  saveSystemConfigVersioned: vi.fn(async (key) => { mocks.saved.push(key); return true }),
   deleteSystemConfig: vi.fn(async () => true),
 }))
 

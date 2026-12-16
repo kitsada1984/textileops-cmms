@@ -27,6 +27,28 @@ export function safeFormatDate(val, fmt = 'dd/MM/yyyy HH:mm') {
   return formatSafeDate(val, fmt, '—')
 }
 
+function inspectionTimestamp(value) {
+  const t = new Date(value || 0).getTime()
+  return Number.isFinite(t) ? t : 0
+}
+
+function findNewestInspection(centerChecks, needleConditions, matchesCenter, matchesNeedle) {
+  let newest = null
+  const consider = (record) => {
+    if (!record) return
+    if (!newest || inspectionTimestamp(record.doc_date) > inspectionTimestamp(newest.doc_date)) {
+      newest = record
+    }
+  }
+  for (const check of Array.isArray(centerChecks) ? centerChecks : []) {
+    if (matchesCenter(check)) consider(check)
+  }
+  for (const condition of Array.isArray(needleConditions) ? needleConditions : []) {
+    if (matchesNeedle(condition)) consider(condition)
+  }
+  return newest
+}
+
 function parseDocNumber(val, defaultVal = NaN) {
   if (val === undefined || val === null) return defaultVal
   if (typeof val === 'number') return Number.isFinite(val) ? val : defaultVal
@@ -224,15 +246,19 @@ export function generateMachinePdfProps(mc, context = {}) {
   // Cross-reference center checks / needle conditions for last inspection date
   const centerChecks = resolveCenterChecks(context)
   const needleConditions = resolveNeedleConditions(context)
-  const matchedCheck = centerChecks.find((c) => (mc.Mc && c.mc === mc.Mc) || (matchedCyl?.Serial_NOW && c.serial === matchedCyl.Serial_NOW))
-  const matchedNeedleCond = needleConditions.find((n) => (mc.Mc && n.machine_mc === mc.Mc) || (matchedCyl?.Serial_NOW && n.serial === matchedCyl.Serial_NOW))
+  const newestInspection = findNewestInspection(
+    centerChecks,
+    needleConditions,
+    (c) => Boolean((mc.Mc && c.mc === mc.Mc) || (matchedCyl?.Serial_NOW && c.serial === matchedCyl.Serial_NOW)),
+    (n) => Boolean((mc.Mc && n.machine_mc === mc.Mc) || (matchedCyl?.Serial_NOW && n.serial === matchedCyl.Serial_NOW))
+  )
 
   const rawNeedleCount = mc.Needle || mc.Needle_Count || mc.NeedleCount || mc.needle_count || mc.Needles || matchedCyl?.Needle
   const computedNeedles = computeKnittingNeedles(mc.Diameter || matchedCyl?.Diameter, mc.Gauge || matchedCyl?.Gauge, mc.Type || matchedCyl?.Type)
   const displayNeedleCount = formatDisplayNeedleCount(rawNeedleCount, computedNeedles)
 
   const lastInspectionDate = safeFormatDate(
-    matchedCheck?.doc_date || matchedNeedleCond?.doc_date || mc.updated_at,
+    newestInspection?.doc_date || mc.updated_at,
     'dd/MM/yyyy'
   )
 
@@ -318,8 +344,12 @@ export function generateCylinderPdfProps(cyl, context = {}) {
   // Inspection matching from context or fallback
   const centerChecks = resolveCenterChecks(context)
   const needleConditions = resolveNeedleConditions(context)
-  const matchedCheck = centerChecks.find((c) => (cyl.Serial_NOW && c.serial === cyl.Serial_NOW) || (cyl.NewMC && c.mc === cyl.NewMC))
-  const matchedNeedleCond = needleConditions.find((n) => (cyl.Serial_NOW && n.serial === cyl.Serial_NOW) || (cyl.NewMC && n.machine_mc === cyl.NewMC))
+  const newestInspection = findNewestInspection(
+    centerChecks,
+    needleConditions,
+    (c) => Boolean((cyl.Serial_NOW && c.serial === cyl.Serial_NOW) || (cyl.NewMC && c.mc === cyl.NewMC)),
+    (n) => Boolean((cyl.Serial_NOW && n.serial === cyl.Serial_NOW) || (cyl.NewMC && n.machine_mc === cyl.NewMC))
+  )
 
   // 1. Needle Count (จำนวนเข็ม - ดึงจากข้อมูลกระบอก / เครื่องจักร / คำนวณอัตโนมัติ)
   const rawNeedleCount = cyl.Needle || cyl.Needle_Count || cyl.NeedleCount || cyl.needle_count || cyl.Needles || matchedMc?.Needle
@@ -341,7 +371,7 @@ export function generateCylinderPdfProps(cyl, context = {}) {
   // 4. Last Check Date (วันที่ตรวจเช็คล่าสุด)
   // Row timestamps are not inspections: a never-checked cylinder must print
   // "—" rather than the day its record was edited/created.
-  const rawLastCheckDate = cyl.Last_Check_Date || cyl.LastCheckDate || cyl.last_check_date || cyl.LastPMDate || matchedCheck?.doc_date || matchedNeedleCond?.doc_date
+  const rawLastCheckDate = cyl.Last_Check_Date || cyl.LastCheckDate || cyl.last_check_date || cyl.LastPMDate || newestInspection?.doc_date
   const displayLastCheckDate = rawLastCheckDate ? safeFormatDate(rawLastCheckDate, 'dd/MM/yyyy') : '—'
 
   return {

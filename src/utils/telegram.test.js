@@ -7,6 +7,7 @@ import {
   encodeRepairProblemDescription,
   normalizeRepairRecord,
   getAdminIds,
+  getTechnicianChatId,
   notifySystemCrash,
 } from './telegram'
 
@@ -108,6 +109,15 @@ describe('getAppBaseUrl', () => {
     const url = getAppBaseUrl()
     expect(typeof url).toBe('string')
     expect(url.length).toBeGreaterThan(0)
+  })
+})
+
+describe('getTechnicianChatId', () => {
+  it('A-16: returns null instead of falling back to the first supervisor when technician mapping is missing', () => {
+    expect(getTechnicianChatId({
+      supervisors: [{ name: 'Boss', chat_id: '699999' }],
+      technicians: [],
+    }, 'ช่างไม่มีในระบบ')).toBeNull()
   })
 })
 

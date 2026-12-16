@@ -111,7 +111,8 @@ export default function UsersPage() {
         passwordSalt,
         tokenVersion,
       })
-      await save(payload)
+      const expectedVersion = isEdit ? (form.updated_at ?? form.Updated_At ?? null) : null
+      await save(payload, expectedVersion ? { expectedUpdatedAt: expectedVersion } : {})
       toast.success(isEdit ? 'แก้ไขผู้ใช้สำเร็จ' : 'เพิ่มผู้ใช้สำเร็จ', normalizedUsername)
       if (currentUser?.id === (form._id || form.id) || String(currentUser?.username || '').trim().toLowerCase() === normalizedUsername) {
         if (typeof refreshUser === 'function') refreshUser()

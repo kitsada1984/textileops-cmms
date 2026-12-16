@@ -111,6 +111,10 @@ vi.mock('../modules/systemConfig', () => ({
     mocks.systemConfigStore[key] = val
     return true
   }),
+  saveSystemConfigVersioned: vi.fn(async (key, val) => {
+    mocks.systemConfigStore[key] = val
+    return true
+  }),
   deleteSystemConfig: vi.fn(async (key) => {
     delete mocks.systemConfigStore[key]
     return true

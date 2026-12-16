@@ -419,6 +419,16 @@ describe('stockMovementMC utility', () => {
       expect(findMatchingSparePart(parts, '')).toBeNull()
       expect(findMatchingSparePart(parts, 'UNKNOWN-PART')).toBeNull()
     })
+
+    it('A-28: does not match another warehouse when a specific location is requested', () => {
+      const multiWarehouseParts = [
+        { id: '1', Part_Code: 'SP-027', Part_Name_EN: 'Sensor Pro', Location_Store: 'Store' },
+        { id: '2', Part_Code: 'SP-027', Part_Name_EN: 'Sensor Pro', Location_Store: 'GMK' },
+        { id: '3', Part_Code: 'SP-LEGACY', Part_Name_EN: 'Legacy Part', Location_Store: '' },
+      ]
+      expect(findMatchingSparePart(multiWarehouseParts, 'SP-027', 'GMK3')).toBeNull()
+      expect(findMatchingSparePart(multiWarehouseParts, 'SP-LEGACY', 'GMK3')?.id).toBe('3')
+    })
   })
 })
 

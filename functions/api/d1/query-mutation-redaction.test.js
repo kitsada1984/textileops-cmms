@@ -14,7 +14,7 @@ function makeDb(role) {
       bind: vi.fn(() => ({
         first: vi.fn(async () => {
           if (sql.includes('FROM users') && sql.includes('WHERE id = ?')) {
-            return { role, status: 'active', permissions: '{}', token_version: 0 }
+            return { role, status: 'active', permissions: role === 'admin' ? '{}' : JSON.stringify({ workorders: ['view', 'edit'] }), token_version: 0 }
           }
           return null
         }),

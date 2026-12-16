@@ -620,6 +620,7 @@ describe('StepApprove One-Stop Interruption Flow', () => {
       await waitFor(() => {
         expect(updateRepairRequest).toHaveBeenCalledTimes(2)
         expect(screen.getByText(/DB write error/)).toBeInTheDocument()
+        expect(screen.getByText(/คืนสถานะ.*ไม่สำเร็จ|ตรวจสอบข้อมูลต้นทาง/)).toBeInTheDocument()
       })
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('Rollback detached repair failed'),

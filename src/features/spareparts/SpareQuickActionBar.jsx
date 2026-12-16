@@ -11,6 +11,7 @@ export function SpareQuickActionBar({
   onOpenQuickPurchase,
   onOpenMonthEndAudit,
 }) {
+  const canOpenQuickPurchase = typeof onOpenQuickPurchase === 'function'
   const [pickerMode, setPickerMode] = useState(null) // 'issue' | 'return' | 'stock' | null
   const [pickerQuery, setPickerQuery] = useState('')
 
@@ -68,8 +69,8 @@ export function SpareQuickActionBar({
 
         <button
           type="button"
-          onClick={() => onOpenQuickPurchase?.(null)}
-          disabled={!canMutate}
+          onClick={() => { if (canOpenQuickPurchase) onOpenQuickPurchase(null) }}
+          disabled={!canMutate || !canOpenQuickPurchase}
           className="text-[11px] px-2.5 py-1 min-h-[28px] h-7 flex items-center justify-center gap-1 rounded-xl shrink-0 font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-2xs active:scale-95 transition-all whitespace-nowrap cursor-pointer"
           title="🛒 สั่งซื้อ / เพิ่มของใหม่ (Quick PO)"
         >

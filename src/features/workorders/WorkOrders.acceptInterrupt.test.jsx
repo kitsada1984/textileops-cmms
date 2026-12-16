@@ -174,6 +174,21 @@ describe('WorkOrders accept_interrupt live-row + CAS write path', () => {
     expect(options).toEqual({ expectedUpdatedAt: 'U2' })
   })
 
+  it('A-31: a non-privileged technician cannot accept an interruption under a spoofed URL tech name', async () => {
+    mocks.user = { id: 'u-real', username: 'realtech', full_name: 'ช่างจริง', role: 'technician' }
+    mocks.perms = { canAdd: true, canEdit: true, canDelete: true }
+    render(<WorkOrders />)
+
+    await waitFor(() => {
+      expect(mocks.save).toHaveBeenCalled()
+    })
+
+    const [payload] = mocks.save.mock.calls[0]
+    const accepted = payload.Interruption_Logs.find((l) => String(l.id) === 'I1')
+    expect(accepted.accepted_techs).toContain('ช่างจริง')
+    expect(accepted.accepted_techs).not.toContain('ช่างA')
+  })
+
   it('shows the Thai conflict toast and skips the success toast when the CAS write conflicts', async () => {
     const conflictErr = Object.assign(new Error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก (J1) กรุณาลองใหม่อีกครั้ง'), {
       code: 'RECORD_CONFLICT',

@@ -141,7 +141,7 @@ describe('RepairRequests characterization', () => {
           status: 'IN_PROGRESS',
           problem_description: expect.stringContaining('status_history'),
         }),
-        { expectedStatus: 'APPROVED' }
+        { expectedStatus: 'APPROVED', expectedUpdatedAt: 'U1' }
       )
     })
 
@@ -160,7 +160,7 @@ describe('RepairRequests characterization', () => {
           status: 'WAITING_TECH',
           problem_description: expect.stringContaining('status_history'),
         }),
-        { expectedStatus: 'IN_PROGRESS' }
+        { expectedStatus: 'IN_PROGRESS', expectedUpdatedAt: 'U1' }
       )
     })
   })
@@ -551,7 +551,7 @@ describe('RepairRequests characterization', () => {
           status: 'IN_PROGRESS',
           problem_description: expect.stringContaining('status_history'),
         }),
-        { expectedStatus: 'APPROVED' }
+        { expectedStatus: 'APPROVED', expectedUpdatedAt: 'U1' }
       )
     })
     await waitFor(() => {
@@ -849,5 +849,39 @@ describe('RepairRequests characterization', () => {
     expect(meta.sunday_duration_hours).toBe(0)
     expect(meta.lost_duration_hours).toBe(0.5)
     expect(meta.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
+  })
+})
+
+describe('RepairRequests quickRepairStatus CAS version (A-09)', () => {
+  it('passes the live updated_at as a CAS guard on a quick status change', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-quick-cas',
+            request_no: 'REQ-Q-CAS',
+            status: 'PENDING',
+            machine_mc: 'MC-09',
+            problem_description: 'เข็มหัก',
+            updated_at: 'U1',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByText('REQ-Q-CAS'))[0])
+    const quickSelect = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+    fireEvent.change(quickSelect, { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-quick-cas',
+        expect.objectContaining({ status: 'WAITING_TECH' }),
+        { expectedStatus: 'PENDING', expectedUpdatedAt: 'U1' }
+      )
+    })
   })
 })

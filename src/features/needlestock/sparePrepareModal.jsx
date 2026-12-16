@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { StepPrepareSpareNeedle, StepAcknowledgeSpareNeedle } from '../../components/repair/SpareNeedleFlow'
 
-export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, setSpareRequests, loadData, toast }) {
+export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selectedSpareReq, setSpareRequests, loadData, toast, canEdit }) {
   return (
     <>
       {prepareModalOpen && selectedSpareReq && createPortal(
@@ -28,6 +28,7 @@ export function SparePrepareModal({ prepareModalOpen, setPrepareModalOpen, selec
             ) : (
               <StepAcknowledgeSpareNeedle
                 snr={selectedSpareReq}
+                canAcknowledge={canEdit}
                 cylinder={{ Machine: selectedSpareReq.machine_mc, Gauge: selectedSpareReq.gauge, Serial_NOW: selectedSpareReq.cylinder_serial }}
                 onAcknowledged={(updated) => {
                   setSpareRequests(prev => prev.map(r => r.id === updated.id ? updated : r))

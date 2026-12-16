@@ -152,6 +152,7 @@ function normalizeMenus(menus = []) {
 const Ctx = createContext({
   menus: [], setMenus: () => {},
   configRecordId: null, setConfigRecordId: () => {},
+  configUpdatedAt: null, loaded: true, loadError: null,
   reload: async () => {},
 })
 
@@ -160,40 +161,62 @@ export function WebBuilderConfigProvider({ children }) {
   const user = auth?.user
   const [menus,          setMenus]          = useState([])
   const [configRecordId, setConfigRecordId] = useState(null)
+  const [configUpdatedAt, setConfigUpdatedAt] = useState(null)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState(null)
+  const hasAuth = Boolean(user) || (typeof window !== 'undefined' ? Boolean(localStorage.getItem('textileops_auth_token')) : false)
 
   const reload = useCallback(async () => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : null
-    if (!token && !user) return
+    if (!hasAuth) {
+      setMenus([])
+      setConfigRecordId(null)
+      setConfigUpdatedAt(null)
+      setLoaded(false)
+      setLoadError(null)
+      return
+    }
     try {
       const rows = await AppConfigAPI.list()
-      const row  = rows.find(r => r.key === CONFIG_KEY)
+      const row  = (Array.isArray(rows) ? rows : []).find(r => r.key === CONFIG_KEY)
       if (row) {
-        setConfigRecordId(row.id)
+        setConfigRecordId(row.id ?? row._id ?? null)
+        setConfigUpdatedAt(row.updated_at ?? null)
         const parsed = normalizeMenus(JSON.parse(row.value || '[]'))
         setMenus(Array.isArray(parsed) ? parsed : [])
+      } else {
+        setConfigRecordId(null)
+        setConfigUpdatedAt(null)
+        setMenus([])
       }
-    } catch {}
-  }, [user])
+      setLoadError(null)
+      setLoaded(true)
+    } catch (err) {
+      setLoadError(err)
+      throw err
+    }
+  }, [hasAuth])
 
   useEffect(() => {
-    if (!user) {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('textileops_auth_token') : null
-      if (!token) {
-        setMenus([])
-        setConfigRecordId(null)
-        return
-      }
+    if (!hasAuth) {
+      setMenus([])
+      setConfigRecordId(null)
+      setConfigUpdatedAt(null)
+      setLoaded(false)
+      setLoadError(null)
+      return
     }
-    reload()
-  }, [user, reload])
+    reload().catch(() => {})
+  }, [hasAuth, reload])
 
-  const hasAuth = Boolean(user) || (typeof window !== 'undefined' ? Boolean(localStorage.getItem('textileops_auth_token')) : false)
   useRealtimeTables(hasAuth ? ['appconfigs'] : [], () => {
-    reload()
+    reload().catch(() => {})
   })
 
   return (
-    <Ctx.Provider value={{ menus, setMenus, configRecordId, setConfigRecordId, reload }}>
+    <Ctx.Provider value={{
+      menus, setMenus, configRecordId, setConfigRecordId,
+      configUpdatedAt, setConfigUpdatedAt, loaded, loadError, reload,
+    }}>
       {children}
     </Ctx.Provider>
   )

@@ -825,7 +825,9 @@ export function mergeTrackNeedleRules(customRules = [], { replaceAll = false } =
 /**
  * Loads Track Needle Config rules from D1 AppConfigAPI with localStorage fallback.
  */
-export async function loadTrackNeedleConfigDB() {
+export async function loadTrackNeedleConfigDB(options = {}) {
+  const { withMeta = false } = options || {}
+  const done = (rules, meta) => (withMeta ? { rules, ...meta } : rules)
   let cached = null
   try {
     const raw = localStorage.getItem(TRACK_NEEDLE_STORAGE_KEY)
@@ -846,23 +848,42 @@ export async function loadTrackNeedleConfigDB() {
       try {
         localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify({ rules: merged, replaceAll }))
       } catch {}
-      return merged
+      return done(merged, {
+        updatedAt: found.updated_at ?? null,
+        source: 'cloud',
+        failed: false,
+      })
     }
+    // Cloud read succeeded with no config row: the stale local cache must not
+    // resurrect rules the cloud no longer has.
+    try { localStorage.removeItem(TRACK_NEEDLE_STORAGE_KEY) } catch {}
+    return done(mergeTrackNeedleRules([], { replaceAll: false }), {
+      updatedAt: null,
+      source: 'cloud-empty',
+      failed: false,
+    })
   } catch {}
 
   const cachedReplaceAll = Boolean(cached && !Array.isArray(cached) && cached.replaceAll)
   const cachedRules = Array.isArray(cached) ? cached : Array.isArray(cached?.rules) ? cached.rules : []
-  return mergeTrackNeedleRules(cachedRules, { replaceAll: cachedReplaceAll })
+  return done(mergeTrackNeedleRules(cachedRules, { replaceAll: cachedReplaceAll }), {
+    updatedAt: null,
+    source: cached ? 'cache' : 'default',
+    failed: true,
+  })
 }
 
 /**
  * Saves Track Needle Config rules to D1 AppConfigAPI and localStorage.
  */
-export async function saveTrackNeedleConfigDB(rules = [], { replaceAll = false } = {}) {
+export async function saveTrackNeedleConfigDB(rules = [], options = {}) {
+  const { replaceAll = false, expectedUpdatedAt } = options || {}
+  const hasExpectedVersion = Boolean(options && Object.prototype.hasOwnProperty.call(options, 'expectedUpdatedAt'))
   const merged = mergeTrackNeedleRules(rules, { replaceAll })
-  try {
-    localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify({ rules: merged, replaceAll }))
-  } catch {}
+  const conflictError = () => Object.assign(
+    new Error('ตารางรหัสเข็มถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง'),
+    { code: 'TRACK_NEEDLE_CONFIG_CONFLICT' }
+  )
 
   const payloadValue = JSON.stringify({
     rules: merged,
@@ -870,24 +891,61 @@ export async function saveTrackNeedleConfigDB(rules = [], { replaceAll = false }
     updated_at: new Date().toISOString(),
   })
 
-  const rows = await AppConfigAPI.list().catch(() => [])
+  const rows = await AppConfigAPI.list()
   const existing = (Array.isArray(rows) ? rows : []).find(
     (r) => (r.config_key || r.key) === TRACK_NEEDLE_CONFIG_KEY
   )
 
   if (existing && (existing.id || existing._id)) {
-    await AppConfigAPI.update(existing.id || existing._id, {
-      ...existing,
-      key: TRACK_NEEDLE_CONFIG_KEY,
-      value: payloadValue,
-    })
+    if (hasExpectedVersion) {
+      const expected = String(expectedUpdatedAt ?? '').trim()
+      const liveVersion = String(existing.updated_at ?? '').trim()
+      if (expected !== liveVersion) throw conflictError()
+      if (expected && typeof AppConfigAPI.updateCas === 'function') {
+        await AppConfigAPI.updateCas(existing.id || existing._id, { value: payloadValue }, {
+          expectedUpdatedAt: expected,
+          conflictCode: 'TRACK_NEEDLE_CONFIG_CONFLICT',
+          conflictMessage: conflictError().message,
+        })
+      } else {
+        await AppConfigAPI.update(existing.id || existing._id, {
+          ...existing,
+          key: TRACK_NEEDLE_CONFIG_KEY,
+          value: payloadValue,
+        })
+      }
+    } else if (existing.updated_at && typeof AppConfigAPI.updateCas === 'function') {
+      await AppConfigAPI.updateCas(existing.id || existing._id, { value: payloadValue }, {
+        expectedUpdatedAt: existing.updated_at,
+        conflictCode: 'TRACK_NEEDLE_CONFIG_CONFLICT',
+        conflictMessage: conflictError().message,
+      })
+    } else {
+      await AppConfigAPI.update(existing.id || existing._id, {
+        ...existing,
+        key: TRACK_NEEDLE_CONFIG_KEY,
+        value: payloadValue,
+      })
+    }
   } else {
-    await AppConfigAPI.create({
-      id: `CFG_${TRACK_NEEDLE_CONFIG_KEY.toUpperCase()}`,
-      key: TRACK_NEEDLE_CONFIG_KEY,
-      value: payloadValue,
-    })
+    if (hasExpectedVersion && String(expectedUpdatedAt ?? '').trim()) throw conflictError()
+    try {
+      await AppConfigAPI.create({
+        id: `CFG_${TRACK_NEEDLE_CONFIG_KEY.toUpperCase()}`,
+        key: TRACK_NEEDLE_CONFIG_KEY,
+        value: payloadValue,
+      })
+    } catch (err) {
+      if (/unique|duplicate|constraint/i.test(String(err?.message || err))) {
+        throw conflictError()
+      }
+      throw err
+    }
   }
+
+  try {
+    localStorage.setItem(TRACK_NEEDLE_STORAGE_KEY, JSON.stringify({ rules: merged, replaceAll }))
+  } catch {}
 
   return merged
 }

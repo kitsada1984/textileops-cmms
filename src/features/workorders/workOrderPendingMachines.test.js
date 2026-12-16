@@ -168,3 +168,29 @@ describe('workOrderPendingMachines', () => {
     expect(pending[0].refId).toBe('WO-RR202611-0099')
   })
 })
+
+describe('workOrderPendingMachines current-job linked RR exclusion (B-06)', () => {
+  it('does not surface the current job linked repair request when excludeJobId matches a pending WO', () => {
+    const syncedWO = {
+      Job_ID: 'WO-RR202612-0100',
+      MC: 'GK-01',
+      Status: 'IN_PROGRESS',
+      JobType: 'REPAIR',
+      Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-0100', req_id: 'RR-100' }),
+    }
+    const syncedRR = {
+      id: 'RR-100',
+      request_no: 'RR202612-0100',
+      machine_mc: 'GK-01',
+      status: 'APPROVED',
+      problem_description: 'งานปัจจุบัน',
+    }
+    const pending = extractPendingTasks({
+      workOrders: [syncedWO],
+      repairRequests: [syncedRR],
+      excludeJobId: 'WO-RR202612-0100',
+    })
+    expect(pending.some((item) => item.refId === 'WO-RR202612-0100')).toBe(false)
+    expect(pending.some((item) => item.reqId === 'RR-100' || item.refId === 'RR202612-0100')).toBe(false)
+  })
+})

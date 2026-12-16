@@ -15,7 +15,15 @@
 export function getCachedTable(tableName) {
   if (typeof localStorage === 'undefined') return []
   try {
-    const raw = localStorage.getItem(`txops_tbl_${tableName}`) || localStorage.getItem(tableName)
+    const name = String(tableName || '')
+    const keys = name.startsWith('textileops_tbl_') || name.startsWith('txops_tbl_')
+      ? [name]
+      : [`textileops_tbl_${name}`, `txops_tbl_${name}`, name]
+    let raw = null
+    for (const key of keys) {
+      raw = localStorage.getItem(key)
+      if (raw) break
+    }
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed : []

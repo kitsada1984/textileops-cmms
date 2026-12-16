@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 const upsert = vi.fn().mockResolvedValue({})
 const maybeSingle = vi.fn().mockResolvedValue({ data: null })
+const updateCalls = []
 
 vi.mock('../../api/dbClient', () => ({
   db: {
@@ -10,6 +11,22 @@ vi.mock('../../api/dbClient', () => ({
         eq: vi.fn(() => ({ maybeSingle })),
       })),
       upsert,
+      update: vi.fn((payload) => {
+        const call = { payload, filters: [] }
+        updateCalls.push(call)
+        const builder = {
+          eq: vi.fn((col, val) => {
+            call.filters.push({ op: 'eq', col, val })
+            return builder
+          }),
+          is: vi.fn((col, val) => {
+            call.filters.push({ op: 'is', col, val })
+            return builder
+          }),
+          select: vi.fn(async () => ({ data: [{ key: 'cfg', ...call.payload }], error: null })),
+        }
+        return builder
+      }),
     })),
   },
 }))
@@ -92,5 +109,50 @@ describe('workOrderTechSync behavior', () => {
     expect(JSON.parse(localStorage.getItem('telegram_settings')).technicians).toEqual([
       { name: 'ช่างA', chat_id: 'T1' },
     ])
+  })
+
+  it('A-05: legacy channel row with updated_at NULL is guarded with IS NULL instead of an unguarded upsert', async () => {
+    upsert.mockClear()
+    updateCalls.length = 0
+    maybeSingle
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValue({
+        data: {
+          value: JSON.stringify({ channel_access_token: 'secret', technicians: [] }),
+          updated_at: null,
+        },
+        error: null,
+      })
+
+    const res = await syncTechToNotifications([{ Name: 'ช่างA', Line_ID: 'L1', Telegram_ID: 'T1' }])
+
+    expect(res.ok).toBe(true)
+    expect(upsert).not.toHaveBeenCalled()
+    expect(updateCalls).toHaveLength(2)
+    expect(updateCalls[0].filters).toContainEqual({ op: 'is', col: 'updated_at', val: null })
+  })
+
+
+  it('A-16: non-object channel JSON falls back to a plain object instead of throwing/array wipe', async () => {
+    upsert.mockClear()
+    updateCalls.length = 0
+    maybeSingle
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: { value: JSON.stringify(['not-an-object']), updated_at: 'V1' }, error: null })
+      .mockResolvedValueOnce({ data: { value: 'null', updated_at: 'V2' }, error: null })
+    localStorage.setItem('line_settings', JSON.stringify({ channel_access_token: 'keep-token' }))
+    localStorage.setItem('telegram_settings', JSON.stringify({ bot_token: 'keep-bot' }))
+
+    const res = await syncTechToNotifications([{ Name: 'ช่างA', Line_ID: 'L1', Telegram_ID: 'T1' }])
+
+    expect(res.ok).toBe(true)
+    expect(updateCalls).toHaveLength(2)
+    const lineSaved = JSON.parse(updateCalls[0].payload.value)
+    const tgSaved = JSON.parse(updateCalls[1].payload.value)
+    expect(Array.isArray(lineSaved)).toBe(false)
+    expect(Array.isArray(tgSaved)).toBe(false)
+    expect(lineSaved.channel_access_token).toBe('keep-token')
+    expect(tgSaved.bot_token).toBe('keep-bot')
+    expect(lineSaved.technicians).toEqual([{ name: 'ช่างA', user_id: 'L1' }])
   })
 })

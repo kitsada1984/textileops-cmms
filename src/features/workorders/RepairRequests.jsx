@@ -769,7 +769,10 @@ export default function RepairRequests({
         problem_cause: rec.problem_cause,
         status_history: nextHist,
       })
-      const { data: saved } = await updateRepairRequest(id, updateData, { expectedStatus: rec.status })
+      const { data: saved } = await updateRepairRequest(id, updateData, {
+        expectedStatus: rec.status,
+        ...(rec.updated_at ? { expectedUpdatedAt: rec.updated_at } : {}),
+      })
       const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
       if (
         rec.status === 'PENDING' &&

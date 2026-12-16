@@ -18,6 +18,7 @@ let mockMaybeSingleData = {
     }),
   },
 }
+let mockAppConfigResponses = {}
 
 vi.mock('../../contexts/LanguageContext', () => ({
   useT: () => ({ t: (k) => k }),
@@ -60,8 +61,12 @@ vi.mock('../../api/dbClient', () => ({
       if (table === 'appconfigs') {
         return {
           select: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              maybeSingle: vi.fn().mockResolvedValue(mockMaybeSingleData),
+            eq: vi.fn((column, value) => ({
+              maybeSingle: vi.fn().mockResolvedValue(
+                column === 'key' && Object.prototype.hasOwnProperty.call(mockAppConfigResponses, value)
+                  ? mockAppConfigResponses[value]
+                  : mockMaybeSingleData
+              ),
             })),
           })),
         }
@@ -122,6 +127,7 @@ describe('SettingsPage guards', () => {
     mockCanEdit = true
     mockActiveProvider = 'd1'
     mockUser = { id: 'u1', username: 'admin', role: 'admin' }
+    mockAppConfigResponses = {}
     mockMaybeSingleData = {
       data: {
         value: JSON.stringify({
@@ -185,6 +191,51 @@ describe('SettingsPage guards', () => {
     })
   })
 
+  it('syncs localStorage baseline after loading Telegram settings from DB (B-02)', async () => {
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    expect(telegramUtils.saveTelegramSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ bot_token: 'db-tg-token' })
+    )
+  })
+
+  it('blocks LINE save when the LINE settings read failed (C-01)', async () => {
+    mockAppConfigResponses.line_settings = {
+      data: null,
+      error: { message: 'D1 read timeout' },
+    }
+
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+    const lineModule = await import('../../utils/line')
+    expect(lineModule.saveLineSettingsDB).not.toHaveBeenCalled()
+  })
+
+  it('blocks Telegram save when the Telegram settings read failed (C-01)', async () => {
+    mockAppConfigResponses.telegram_settings = {
+      data: null,
+      error: { message: 'D1 read timeout' },
+    }
+
+    render(<SettingsPage />)
+    await waitFor(() => expect(mockAppConfigResponses.telegram_settings).toBeDefined())
+    await screen.findByRole('button', { name: /^บันทึก$/i })
+
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+  })
+
   it('does not mutate UI tg.admins state when saveTelegramSettingsDB fails in handleConfirmAdminAction', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
@@ -209,4 +260,34 @@ describe('SettingsPage guards', () => {
     })
     expect(screen.queryByText('Chat ID: 222')).not.toBeInTheDocument()
   }, 15000)
+
+  it('B6: keeps the load-error guard when a previously failed section is dirty and skipped during reload', async () => {
+    mockAppConfigResponses.telegram_settings = { data: null, error: { message: 'transient timeout' } }
+    render(<SettingsPage />)
+    const tokenInput = await screen.findByDisplayValue('local-tok')
+
+    fireEvent.change(tokenInput, { target: { value: 'unsaved-tg-token' } })
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    await act(async () => { await appCfgReg.cb() })
+
+    telegramUtils.saveTelegramSettingsDB.mockClear()
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+  })
+
+  it('B10: clears settingsLoadError after a later successful reload so saves work again', async () => {
+    mockAppConfigResponses.line_settings = { data: null, error: { message: 'transient timeout' } }
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    mockAppConfigResponses.line_settings = { data: null, error: null }
+    await act(async () => { await appCfgReg.cb() })
+    const lineModule = await import('../../utils/line')
+    lineModule.saveLineSettingsDB.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+    await waitFor(() => expect(lineModule.saveLineSettingsDB).toHaveBeenCalled())
+  })
 })

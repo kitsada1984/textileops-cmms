@@ -16,7 +16,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
-import { hasMenuWritePermission } from './stock-cas.js'
+import { hasMenuWritePermission, parseStrictFiniteNumber } from './stock-cas.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -59,11 +59,11 @@ function parseBody(body = {}) {
   const part = body?.part && typeof body.part === 'object' && !Array.isArray(body.part) ? body.part : null
   if (!part) return { error: 'part is required' }
   const id = String(part.id || '').trim()
-  const expectedStock = Number(part.expectedStock)
-  const nextStock = Number(part.nextStock)
+  const expectedStock = parseStrictFiniteNumber(part.expectedStock)
+  const nextStock = parseStrictFiniteNumber(part.nextStock)
   const status = String(part.status || '').trim()
   if (!id || id.length > MAX_ID_LENGTH) return { error: 'part.id is required' }
-  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock) || nextStock < 0) {
+  if (expectedStock === null || nextStock === null || nextStock < 0) {
     return { error: 'part stock values must be finite and non-negative' }
   }
   if (!status || status.length > 50) return { error: 'part.status is required' }
@@ -188,9 +188,11 @@ export async function onRequestPost(context) {
     const txnSets = ['TXN_Type = ?', ...txnKeys.map((key) => `"${key}" = ?`)]
     const txnBinds = [effectiveTxn.TXN_Type, ...txnKeys.map((key) => effectiveTxn[key])]
 
+    const partVersionColumn = useCasVersion ? 'Cas_Version' : 'updated_at'
+    const partVersionValue = previousPart?.[partVersionColumn] ?? null
     const statements = [
-      db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
-        .bind(...partBinds, part.id, part.expectedStock),
+      db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? AND ${partVersionColumn} IS ? RETURNING *`)
+        .bind(...partBinds, part.id, part.expectedStock, partVersionValue),
       db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? RETURNING *`)
         .bind(...txnBinds, txnId, part.id),
       // Roll the whole batch back when the stock CAS lost a race.

@@ -134,4 +134,26 @@ describe('Cylinders edit live-read guard', () => {
     expect(payload.Serial_NOW).toBe('SN-LIVE')
     expect(payload.Machine_Ref).toBe('In-use-GMK3')
   })
+
+  it('A-05: edit save uses updateCas with the live row updated_at when available', async () => {
+    mockState.liveCylinder = { ...mockState.liveCylinder, updated_at: 'CYL-V1' }
+    const casSpy = vi.fn(async () => ({ id: 'cyl-1', updated_at: 'CYL-V2' }))
+    const priorCas = CylinderAPI.updateCas
+    CylinderAPI.updateCas = casSpy
+    try {
+      render(<Cylinders />)
+      await screen.findAllByText('SN-01')
+      fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลกระบอก')[0])
+      fireEvent.click(await screen.findByRole('button', { name: 'save' }))
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      expect(casSpy).toHaveBeenCalledWith(
+        'cyl-1',
+        expect.objectContaining({ Serial_NOW: 'SN-LIVE' }),
+        expect.objectContaining({ expectedUpdatedAt: 'CYL-V1' })
+      )
+      expect(mockSaveCylinder).not.toHaveBeenCalled()
+    } finally {
+      CylinderAPI.updateCas = priorCas
+    }
+  })
 })

@@ -85,7 +85,10 @@ export function extractPendingTasks({
     workOrders.forEach((wo) => {
       if (!wo || isDeletedRecord(wo)) return
       const item = extractSingleWorkOrderPending(wo, excludeJobId)
-      if (item) {
+      // A pending WO excluded only because it is the current job still owns its
+      // linked repair request; finished WOs must not hide a pending RR.
+      const pendingForLinks = item || (excludeJobId ? extractSingleWorkOrderPending(wo, null) : null)
+      if (pendingForLinks) {
         const woIdRaw = String(wo.WO_ID || wo.Job_ID || wo['Job ID'] || '').toUpperCase()
         if (woIdRaw.startsWith('WO-RR')) {
           linkedRepairNoSet.add(woIdRaw.slice(3))
@@ -100,7 +103,7 @@ export function extractPendingTasks({
             // Ignore parse errors
           }
         }
-        pendingItems.push(item)
+        if (item) pendingItems.push(item)
       }
     })
   }

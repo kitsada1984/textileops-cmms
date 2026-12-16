@@ -51,6 +51,7 @@ describe('line login QR url', () => {
                 token: 'old-token',
                 user: { id: 'usr_deleted', line_user_id: 'U999999', full_name: 'Test ReLogin' },
                 returnTo: '/dashboard',
+                created_at: Date.now(),
               }),
             }
           }
@@ -73,8 +74,10 @@ describe('line login QR url', () => {
     expect(res.status).toBe(302)
     const location = res.headers.get('Location')
     expect(location).toContain('line_auth=success')
-    expect(location).toContain('line_token=')
-    expect(location).toContain('line_user=')
+    expect(location).toContain('line_code=')
+    expect(location).not.toContain('line_token=')
+    expect(location).not.toContain('line_user=')
+    expect(location).not.toContain('old-token')
     // Verification that INSERT INTO users was called to re-provision the deleted user
     expect(prepare).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'))
     // Magic token is single-use: consumed/deleted upon exchange
@@ -169,7 +172,9 @@ describe('line login QR url', () => {
     const firstBody = await firstOkRes.json()
     expect(firstBody.ok).toBe(true)
     expect(firstBody.status).toBe('authenticated')
-    expect(firstBody.token).toBe('tok-ok')
+    expect(typeof firstBody.token).toBe('string')
+    expect(firstBody.token.length).toBeGreaterThan(10)
+    expect(firstBody.token).not.toBe('tok-ok')
     expect(store.has('line_login_session_OK1234')).toBe(false)
 
     const replayRes = await onRequestGet({
@@ -177,5 +182,117 @@ describe('line login QR url', () => {
       env: { DB: db, AUTH_SECRET: 'test-secret' },
     })
     expect(replayRes.status).toBe(404)
+  })
+
+  it('A-23: rejects magic tokens with missing or invalid created_at fail-closed', async () => {
+    for (const createdAt of [undefined, null, '', 0, 'not-a-date']) {
+      const prepare = vi.fn((sql) => ({
+        bind: () => ({
+          first: async () => ({
+            value: JSON.stringify({
+              token: 'old',
+              user: { id: 'u1', username: 'u1', role: 'viewer', status: 'active' },
+              ...(createdAt === undefined ? {} : { created_at: createdAt }),
+            }),
+          }),
+          run: async () => ({}),
+          all: async () => ({ results: [] }),
+        }),
+      }))
+      const res = await onRequestGet({
+        request: getRequest('magic_token=MISSING1'),
+        env: { DB: { prepare }, AUTH_SECRET: 'test-secret' },
+      })
+      expect(res.status).toBe(302)
+      expect(res.headers.get('Location')).toContain('line_error=')
+      expect(res.headers.get('Location')).not.toContain('line_token=')
+    }
+  })
+
+  it('A-18: refuses LINE login when line_settings.login_enabled is false', async () => {
+    const prepare = vi.fn((sql) => ({
+      bind: () => ({
+        first: async () => {
+          if (sql.includes('FROM appconfigs')) {
+            return { value: JSON.stringify({ login_enabled: false }) }
+          }
+          return null
+        },
+        run: async () => ({}),
+        all: async () => ({ results: [] }),
+      }),
+    }))
+    const res = await onRequestGet({
+      request: getRequest('format=json'),
+      env: { DB: { prepare } },
+    })
+    expect(res.status).toBe(403)
+    const data = await res.json()
+    expect(data.ok).toBe(false)
+    expect(data.error).toMatch(/disabled|ปิดใช้งาน/i)
+    expect(prepare.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO appconfigs') && String(sql).includes('line_login_session'))).toBe(false)
+  })
+
+  it('A-07: exchange code is single-use and returns token/user via POST body only', async () => {
+    const { onRequestPost: exchangePost } = await import('./exchange.js')
+    const store = new Map()
+    const prepare = vi.fn((sql) => ({
+      bind: (...args) => ({
+        first: async () => {
+          if (sql.includes('DELETE FROM appconfigs') && args[0] === 'line_magic_MAGICX1') {
+            return {
+              value: JSON.stringify({
+                token: 'old-token',
+                user: { id: 'u1', line_user_id: 'U777777', full_name: 'Exchange User' },
+                returnTo: '/dashboard',
+                created_at: Date.now(),
+              }),
+            }
+          }
+          if (sql.includes('DELETE FROM appconfigs') && String(args[0]).startsWith('line_exchange_')) {
+            const key = args[0]
+            const value = store.get(key) || null
+            store.delete(key)
+            return value ? { value } : null
+          }
+          if (sql.includes('FROM users WHERE')) {
+            return { id: 'u1', username: 'line_u', full_name: 'Exchange User', role: 'technician', status: 'active', permissions: '{}', line_user_id: 'U777777' }
+          }
+          return null
+        },
+        run: async () => {
+          if (sql.includes('INSERT INTO appconfigs') && String(args[1] || '').startsWith('line_exchange_')) {
+            store.set(args[1], args[2])
+          }
+          return {}
+        },
+        all: async () => ({ results: [] }),
+      }),
+    }))
+    const env = { DB: { prepare }, AUTH_SECRET: 'test-secret' }
+    const loginRes = await onRequestGet({ request: getRequest('magic_token=MAGICX1'), env })
+    const location = new URL(loginRes.headers.get('Location'))
+    const code = location.searchParams.get('line_code')
+    expect(code).toBeTruthy()
+    expect(location.searchParams.get('line_token')).toBeNull()
+    expect(location.searchParams.get('line_user')).toBeNull()
+    expect([...store.keys()].some((k) => k.startsWith('line_exchange_'))).toBe(true)
+
+    const makeExchangeReq = (body) => ({
+      json: async () => body,
+      url: 'https://x.test/api/auth/line/exchange',
+      headers: { get: () => null },
+    })
+    const res = await exchangePost({ request: makeExchangeReq({ code }), env })
+    expect(res.status).toBe(200)
+    const data = await res.json()
+    expect(data.ok).toBe(true)
+    expect(typeof data.token).toBe('string')
+    expect(data.token.length).toBeGreaterThan(10)
+    expect(data.user.full_name).toBe('Exchange User')
+
+    const replay = await exchangePost({ request: makeExchangeReq({ code }), env })
+    expect(replay.status).toBe(401)
+    expect((await replay.json()).ok).toBe(false)
   })
 })

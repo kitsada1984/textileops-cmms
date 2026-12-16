@@ -417,6 +417,8 @@ export function findMatchingSparePart(parts = [], query = '', targetLocation = '
   if (loc) {
     const exactLoc = matches.find((p) => String(p?.Location_Store || '').trim().toLowerCase() === loc)
     if (exactLoc) return exactLoc
+    // Never silently cross warehouses: only an unlocated legacy row may match.
+    return matches.find((p) => !String(p?.Location_Store || '').trim()) || null
   }
   return matches[0]
 }

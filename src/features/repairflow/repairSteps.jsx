@@ -1189,7 +1189,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           })
         : undefined
       const isClosedStatus = closingStatus === 'COMPLETED' || closingStatus === 'CANCELLED'
-      const isPrivilegedRole = ['admin', 'supervisor'].includes(String(activeUser?.role || '').toLowerCase()) || Boolean(activeUser?.is_supervisor)
+      const isPrivilegedRole = isPrivilegedStaff(activeUser) || Boolean(activeUser?.is_supervisor)
       if (closingStatus === 'CANCELLED' && !isPrivilegedRole) {
         setError('เฉพาะหัวหน้าช่าง หรือ Admin เท่านั้นที่มีสิทธิ์ยกเลิกใบแจ้งซ่อม')
         setSaving(false)

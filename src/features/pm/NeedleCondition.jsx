@@ -670,7 +670,12 @@ export default function NeedleCondition() {
 
       let savedCondition = null
       if (formData.id) {
-        savedCondition = await NeedleConditionAPI.update(formData.id, payload)
+        const expectedVersion = formData.updated_at || formData.Updated_At || null
+        if (expectedVersion && typeof NeedleConditionAPI.updateCas === 'function') {
+          savedCondition = await NeedleConditionAPI.updateCas(formData.id, payload, { expectedUpdatedAt: expectedVersion })
+        } else {
+          savedCondition = await NeedleConditionAPI.update(formData.id, payload)
+        }
         toast.success('แก้ไขข้อมูลสภาพเข็มสำเร็จ')
       } else {
         savedCondition = await NeedleConditionAPI.create(payload)
@@ -722,7 +727,7 @@ export default function NeedleCondition() {
                 currentStatus: liveCyl.Status_Now,
               })
               if (liveCyl.updated_at && typeof CylinderAPI.updateCas === 'function') {
-                await CylinderAPI.updateCas(cylId, updateFields, liveCyl.updated_at)
+                await CylinderAPI.updateCas(cylId, updateFields, { expectedUpdatedAt: liveCyl.updated_at })
               } else {
                 await CylinderAPI.update(cylId, updateFields)
               }
@@ -768,6 +773,7 @@ export default function NeedleCondition() {
     const isStandard = STANDARD_NEEDLE_STATUSES.includes(rawStatus)
     setFormData({
       id: item.id,
+      updated_at: item.updated_at ?? item.Updated_At ?? null,
       serial: item.serial || '',
       machine_mc: item.machine_mc || '',
       location: item.location || '',

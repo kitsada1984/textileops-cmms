@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   needleRows: [],
+  needleListResult: null,
   centerCheckRows: [],
   updateEqIdResult: { data: [], error: null },
   updateEqSetIdResult: { data: [], error: null },
@@ -17,7 +18,7 @@ vi.mock('./dbClient', () => ({
     from: (table) => {
       if (table === 'needle_sets') {
         return {
-          select: vi.fn(async () => ({ data: mocks.needleRows, error: null })),
+          select: vi.fn(async () => mocks.needleListResult || ({ data: mocks.needleRows, error: null })),
           update: vi.fn(() => ({
             eq: vi.fn(async (col) => {
               if (col === 'id') return mocks.updateEqIdResult
@@ -67,6 +68,10 @@ vi.mock('../modules/systemConfig', () => ({
     mocks.systemConfigStore[key] = val
     return true
   }),
+  saveSystemConfigVersioned: vi.fn(async (key, val) => {
+    mocks.systemConfigStore[key] = val
+    return true
+  }),
   deleteSystemConfig: vi.fn(async (key) => {
     delete mocks.systemConfigStore[key]
     return true
@@ -80,6 +85,7 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
     vi.clearAllMocks()
     localStorage.clear()
     mocks.needleRows = []
+    mocks.needleListResult = null
     mocks.centerCheckRows = []
     mocks.systemConfigStore = {}
     mocks.updateEqIdResult = { data: [], error: null }
@@ -97,6 +103,17 @@ describe('NeedleSetAPI & SpareNeedleRequestAPI deletion/resurrection/expectedSta
 
     const afterDeleteList = await NeedleSetAPI.list()
     expect(afterDeleteList).toEqual([])
+  })
+
+  it('A-1: a needle_sets table read failure does not return bundled samples or overwrite the blob', async () => {
+    mocks.needleListResult = { data: null, error: { message: 'D1 read failed' } }
+    mocks.systemConfigStore.needle_sets = { _notice: 'Legacy cache migrated to dedicated table' }
+    localStorage.clear()
+
+    const listed = await NeedleSetAPI.list()
+
+    expect(listed).toEqual([])
+    expect(mocks.systemConfigStore.needle_sets).toEqual({ _notice: 'Legacy cache migrated to dedicated table' })
   })
 
   it('does not resurrect sample center checks on a fresh device when the server marker says initialized', async () => {

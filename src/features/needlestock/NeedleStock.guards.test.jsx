@@ -471,6 +471,125 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
 
+
+  it('aborts when the live request is already claimed as DELETING by another tab (A-02)', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' },
+      storedUpdatedAt: 'V2',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V3' })
+
+    await openDeleteConfirm()
+
+    await waitFor(() => {
+      expect(mocks.toast.warning).toHaveBeenCalledWith(
+        expect.stringContaining('กำลังถูกลบ'),
+        expect.any(String)
+      )
+    })
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+  })
+
+  it('marks the request DELETING as part of the exclusive claim (A-02)', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: 'V2',
+    })
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+      'req-del-1',
+      expect.objectContaining({ status: 'DELETING', expectedUpdatedAt: 'V1' })
+    )
+  })
+
+  it('restores the original status when the delete fails after claiming (A-02)', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: 'V2',
+    })
+    SpareNeedleRequestAPI.delete.mockRejectedValueOnce(new Error('delete failed'))
+
+    await openDeleteConfirm()
+
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1')
+    })
+    await waitFor(() => {
+      expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+        'req-del-1',
+        expect.objectContaining({ status: 'PREPARED', expectedStatus: 'DELETING', expectedUpdatedAt: 'V2' })
+      )
+    })
+  })
+
+  it('reclaims a stale DELETING claim older than 2 minutes (B-05)', async () => {
+    const oldIso = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], status: 'DELETING', updated_at: oldIso, prepared_at: oldIso },
+      storedUpdatedAt: oldIso,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: new Date().toISOString(),
+    })
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(SpareNeedleRequestAPI.update).toHaveBeenCalledWith(
+      'req-del-1',
+      expect.objectContaining({ status: 'DELETING', expectedUpdatedAt: oldIso })
+    )
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenCalled()
+  })
+
+  it('restores non-stock history logs when deleting the request fails (A-13)', async () => {
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0], issued_items: [], updated_at: 'V1' },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], updated_at: 'V2' })
+    SpareNeedleRequestAPI.delete.mockRejectedValueOnce(new Error('delete failed'))
+    const nonStockLog = {
+      id: 'log-nonstock-1',
+      requestId: 'req-del-1',
+      setId: 'TRACK_AUTO',
+      actionType: 'ISSUE_SPARE',
+      quantity: 2,
+      remarks: 'record',
+    }
+    mocks.liveLogs = [...mocks.initialLogs, nonStockLog]
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.deleteManyByIds.mockClear()
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(NeedleHistoryAPI.deleteManyByIds).toHaveBeenCalledWith(['log-nonstock-1']))
+    await waitFor(() => {
+      expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'log-nonstock-1',
+        requestId: 'req-del-1',
+        setId: 'TRACK_AUTO',
+      }))
+    })
+  })
+
   it('skips the atomic claim for a legacy versionless row and still refunds', async () => {
     SpareNeedleRequestAPI.getById.mockResolvedValue({
       record: { ...mocks.spareReqs[0], updated_at: null },
@@ -487,5 +606,159 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2' })
     )
+  })
+
+  it('B7: stale DELETING request that was COMPLETED shows the return-confirmation checkbox and can be deleted', async () => {
+    const oldIso = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      acknowledged_at: oldIso,
+      prepared_at: oldIso,
+      updated_at: oldIso,
+      issued_items: [{ setId: 's2', quantity: 10, inSystem: true }],
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: oldIso,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: new Date().toISOString() })
+
+    await openDeleteConfirm()
+    const checkbox = await screen.findByRole('checkbox')
+    fireEvent.click(checkbox)
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันลบ/ }))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    mocks.spareReqs[0] = { ...mocks.spareReqs[0], status: 'PREPARED', acknowledged_at: null, prepared_at: null }
+  })
+
+  it('C6: versionless legacy DELETING claim uses prepared_at/created_at as stale timeout fallback', async () => {
+    const oldIso = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: null,
+      prepared_at: oldIso,
+      created_at: oldIso,
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: null,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: new Date().toISOString() })
+
+    await openDeleteConfirm()
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+    mocks.spareReqs[0] = { ...mocks.spareReqs[0], status: 'PREPARED', prepared_at: oldIso }
+  })
+
+  it('B-2: clears the pending-return marker when the refund CAS loses, so retry is not blocked', async () => {
+    localStorage.removeItem('txops_spare_return_pending:req-del-1:s2')
+    mocks.spareReqs[0].updated_at = 'V1'
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' })
+    const conflict = Object.assign(new Error('stock changed'), { code: 'NEEDLE_STOCK_CONFLICT', status: 409 })
+    NeedleSetAPI.updateStockCas.mockRejectedValueOnce(conflict)
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    expect(localStorage.getItem('txops_spare_return_pending:req-del-1:s2')).toBeNull()
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+
+    // Live stock moved to 55 while the first CAS failed; retry must refund 55 -> 65.
+    NeedleSetAPI.getById.mockImplementation(async (id) => (
+      id === 's2' || id === 'SET-B-01'
+        ? { ...mocks.sets[1], quantity: 55 }
+        : mocks.sets.find((s) => s.id === id || s.setId === id) || null
+    ))
+    mocks.toast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันลบ/ }))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(NeedleSetAPI.updateStockCas).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedQty: 55, nextQty: 65 })
+    )
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2', balanceAfter: 65 })
+    )
+    expect(localStorage.getItem('txops_spare_return_pending:req-del-1:s2')).toBeNull()
+  })
+
+  it('A-02: resumes safely on another device via the shared server marker after a refund CAS landed but log creation crashed', async () => {
+    const oldIso = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    const serverMarkerComment = `__SPARE_RETURN_PENDING__:${JSON.stringify({
+      original: '',
+      pending: { s2: { prevBal: 50, nextBal: 60 } },
+    })}`
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: oldIso,
+      prepared_at: oldIso,
+      issued_items: [{ setId: 's2', quantity: 10, inSystem: true }],
+      issuer_comment: serverMarkerComment,
+    }
+    localStorage.removeItem('txops_spare_return_pending:req-del-1:s2')
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: oldIso,
+    })
+    SpareNeedleRequestAPI.update.mockImplementation(async (_id, patch) => ({
+      ...mocks.spareReqs[0],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    }))
+    NeedleSetAPI.getById.mockImplementation(async (id) => (
+      id === 's2' || id === 'SET-B-01'
+        ? { ...mocks.sets[1], quantity: 60 }
+        : mocks.sets.find((s) => s.id === id || s.setId === id) || null
+    ))
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2', balanceAfter: 60 })
+    )
+    mocks.spareReqs[0] = { ...mocks.spareReqs[0], status: 'PREPARED', prepared_at: null, issuer_comment: '' }
+  })
+
+  it('B3: resumes safely after a refund CAS landed but RETURN_SPARE log creation crashed', async () => {
+    const oldIso = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'DELETING',
+      updated_at: oldIso,
+      prepared_at: oldIso,
+      issued_items: [{ setId: 's2', quantity: 10, inSystem: true }],
+    }
+    localStorage.setItem('txops_spare_return_pending:req-del-1:s2', JSON.stringify({ prevBal: 50, nextBal: 60 }))
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: oldIso,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: new Date().toISOString() })
+    NeedleSetAPI.getById.mockImplementation(async (id) => (
+      id === 's2' || id === 'SET-B-01'
+        ? { ...mocks.sets[1], quantity: 60 }
+        : mocks.sets.find((s) => s.id === id || s.setId === id) || null
+    ))
+
+    await openDeleteConfirm()
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.delete).toHaveBeenCalledWith('req-del-1'))
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'LOG-RETURN-SPARE-req-del-1-s2', balanceAfter: 60 })
+    )
+    expect(localStorage.getItem('txops_spare_return_pending:req-del-1:s2')).toBeNull()
+    mocks.spareReqs[0] = { ...mocks.spareReqs[0], status: 'PREPARED', prepared_at: null }
   })
 })

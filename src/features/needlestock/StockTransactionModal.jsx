@@ -366,11 +366,13 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
 
       // Persist sequentially with compensating rollback if history log creation fails
       const targetSetId = activeSet.id || activeSet.setId
-      await NeedleSetAPI.updateStockCas({
+      const latestUpdatedAt = latestSet.updated_at || latestSet.Updated_At || undefined
+      const savedStockSet = await NeedleSetAPI.updateStockCas({
         id: targetSetId,
         expectedQty: liveQty,
         nextQty,
         fields: updatedSetData,
+        ...(latestUpdatedAt ? { expectedUpdatedAt: latestUpdatedAt } : {}),
       })
       try {
         await NeedleHistoryAPI.create(newLogData)
@@ -381,11 +383,13 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         // but never report a clean failure as if the stock had been restored.
         let compensated = true
         try {
+          const savedUpdatedAt = savedStockSet?.updated_at || savedStockSet?.Updated_At || undefined
           await NeedleSetAPI.updateStockCas({
             id: targetSetId,
             expectedQty: nextQty,
             nextQty: liveQty,
             fields: latestSet,
+            ...(savedUpdatedAt ? { expectedUpdatedAt: savedUpdatedAt } : {}),
           })
         } catch (rollbackErr) {
           compensated = false

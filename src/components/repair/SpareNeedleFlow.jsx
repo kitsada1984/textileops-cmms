@@ -37,6 +37,7 @@ import {
   loadTrackNeedleConfigDB,
 } from '../../utils/trackNeedleConfig'
 import { formatLocalDateYMD } from '../../utils/needleLedger'
+import { hasPerm } from '../../contexts/AuthContext'
 import TrackNeedleConfigModal from './TrackNeedleConfigModal'
 import {
   notifySpareNeedleRequested,
@@ -1048,7 +1049,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 
   // 3) One-Click Confirm Prepare (No manual typing, no needle_sets stock deduction)
   const handleConfirmPrepare = async () => {
-    if (prepareSubmitRef.current || submitting || snr?.status === 'PREPARED' || snr?.status === 'COMPLETED') return
+    if (prepareSubmitRef.current || submitting || snr?.status === 'DELETING' || snr?.status === 'PREPARED' || snr?.status === 'COMPLETED') return
     prepareSubmitRef.current = true
     setErrorMsg('')
     setSubmitting(true)
@@ -1122,20 +1123,33 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           createdLogIds.push(logId)
         }
       } catch (logErr) {
-        const isDuplicatePk = /unique|duplicate|primary key|already exists|constraint/i.test(
+        const isDuplicatePk = /unique|duplicate|primary key|already exists/i.test(
           String(logErr?.message || logErr || '')
         )
         if (!isDuplicatePk) {
+          let rollbackFailed = false
           if (createdLogIds.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
-            await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {})
+            await NeedleHistoryAPI.deleteManyByIds(createdLogIds).catch(() => {
+              rollbackFailed = true
+            })
           }
-          await SpareNeedleRequestAPI.update(snr.id, {
-            status: snr.status || 'PENDING',
-            issued_items: snr.issued_items || [],
-            issuer_name: snr.issuer_name || '',
-            issuer_comment: snr.issuer_comment || '',
-            prepared_at: snr.prepared_at || null,
-          }).catch(() => {})
+          try {
+            await SpareNeedleRequestAPI.update(snr.id, {
+              status: snr.status || 'PENDING',
+              expectedStatus: 'PREPARED',
+              ...(updated?.updated_at ? { expectedUpdatedAt: updated.updated_at } : {}),
+              issued_items: snr.issued_items || [],
+              issuer_name: snr.issuer_name || '',
+              issuer_comment: snr.issuer_comment || '',
+              prepared_at: snr.prepared_at || null,
+            })
+          } catch (rollbackErr) {
+            rollbackFailed = true
+            console.warn('Spare needle prepare rollback failed:', rollbackErr)
+          }
+          if (rollbackFailed) {
+            throw new Error(`${logErr?.message || logErr} — คืนสถานะใบเบิกไม่สำเร็จ กรุณาตรวจสอบ`, { cause: logErr })
+          }
         }
         throw logErr
       }
@@ -1482,18 +1496,45 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 }
 
 /* ── 5. StepAcknowledgeSpareNeedle (ช่างกดรับทราบ) ─────────────────────────── */
-export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHome }) {
+export function canEditSpareNeedleRequest(user) {
+  if (!user) return false
+  if (typeof hasPerm === 'function') return hasPerm(user, 'needlestock', 'edit')
+  if (user.role === 'admin') return true
+  let permissions = user.permissions
+  if (typeof permissions === 'string') {
+    try { permissions = JSON.parse(permissions) } catch { permissions = {} }
+  }
+  const actions = permissions && typeof permissions === 'object' ? permissions.needlestock : null
+  return Array.isArray(actions) && actions.includes('edit')
+}
+
+export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHome, canAcknowledge = false }) {
   const [submitting, setSubmitting] = useState(false)
   const ackSubmitRef = useRef(false)
+  const allowAcknowledge = Boolean(canAcknowledge)
   const isCompleted = snr.status === 'COMPLETED'
+  const isDeleting = snr.status === 'DELETING'
 
   const handleAcknowledge = async () => {
-    if (ackSubmitRef.current || submitting) return
+    if (!allowAcknowledge || ackSubmitRef.current || submitting || isDeleting) return
     ackSubmitRef.current = true
     setSubmitting(true)
     try {
+      let expectedVersion = snr.updated_at || null
+      if (typeof SpareNeedleRequestAPI.getById === 'function') {
+        try {
+          const live = await SpareNeedleRequestAPI.getById(snr.id, { withMeta: true })
+          if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
+            expectedVersion = live.storedUpdatedAt ?? null
+          } else if (live === null) {
+            expectedVersion = null
+          }
+        } catch {}
+      }
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'COMPLETED',
+        expectedStatus: 'PREPARED',
+        ...(expectedVersion ? { expectedUpdatedAt: expectedVersion } : {}),
         acknowledged_at: new Date().toISOString(),
       })
 
@@ -1533,7 +1574,7 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
       </div>
 
       <h3 style={{ fontSize: 20, fontWeight: 900, color: '#0f172a', margin: '0 0 6px' }}>
-        {isCompleted ? 'รับเข็ม Spare เรียบร้อย (ปิดงานสมบูรณ์)' : 'เข็ม Spare จัดเตรียมพร้อมรับแล้ว'}
+        {isDeleting ? 'ใบเบิกกำลังถูกลบ กรุณารอสักครู่' : (isCompleted ? 'รับเข็ม Spare เรียบร้อย (ปิดงานสมบูรณ์)' : 'เข็ม Spare จัดเตรียมพร้อมรับแล้ว')}
       </h3>
       <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 20px' }}>
         เลขที่ใบเบิก: <b style={{ color: '#0f172a' }}>{snr.request_no}</b> · เครื่องจักร: <b style={{ color: '#2563eb' }}>{snr.machine_mc}</b>
@@ -1616,7 +1657,7 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
         </div>
       </div>
 
-      {!isCompleted ? (
+      {!isCompleted && !isDeleting && allowAcknowledge ? (
         <Btn
           onClick={handleAcknowledge}
           loading={submitting}

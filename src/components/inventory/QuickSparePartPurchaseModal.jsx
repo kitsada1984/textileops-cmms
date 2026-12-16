@@ -75,7 +75,9 @@ async function applyImmediateReceiptToSparePart({
     )
   const latestPart = await resolveLatestPartRecord(matched, SparePartAPI)
   const targetId = latestPart?.id || latestPart?._id
-  if (!targetId) return
+  if (!targetId) {
+    throw new Error(`ไม่พบรายการอะไหล่ ${item?.Part_Code || ''} สำหรับรับเข้าสต็อกทันที กรุณาลองใหม่อีกครั้ง`)
+  }
 
   const before = toNumber(latestPart.Stock_Qty)
   const qtyDelta = toNumber(item.Qty)

@@ -49,6 +49,7 @@ import {
   StepSpareNeedleRequest,
   StepPrepareSpareNeedle,
   StepAcknowledgeSpareNeedle,
+  canEditSpareNeedleRequest,
 } from '../../components/repair/SpareNeedleFlow'
 import {
   CheckCircle,
@@ -338,6 +339,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
     setError('')
     let interruptedWoRollback = null
     let detachedRepairRollback = null
+    const rollbackFailures = []
     try {
       if (action === 'reject') {
         const { data } = await approveRepairRequest(request.id, {
@@ -664,6 +666,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           }).catch(() => {})
         } catch (rbErr) {
           console.warn('[StepApprove] Rollback interrupted work order failed:', rbErr)
+          rollbackFailures.push('คืนสถานะใบสั่งงานต้นทางไม่สำเร็จ กรุณาตรวจสอบข้อมูลต้นทาง')
         }
       }
       if (detachedRepairRollback) {
@@ -682,9 +685,13 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           )
         } catch (rbErr) {
           console.warn('[StepApprove] Rollback detached repair failed:', rbErr)
+          rollbackFailures.push('คืนสถานะใบแจ้งซ่อมต้นทางไม่สำเร็จ กรุณาตรวจสอบข้อมูลต้นทาง')
         }
       }
-      setError(e.message)
+      const baseError = e?.message || String(e || '')
+      setError(rollbackFailures.length > 0
+        ? `${baseError} — ${rollbackFailures.join(' / ')}`
+        : baseError)
     } finally {
       setSaving('')
       approveLockRef.current = false
@@ -1368,6 +1375,8 @@ export default function RepairPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const auth = typeof useAuth === 'function' ? useAuth() : null
+  const canAcknowledgeSpareNeedle = canEditSpareNeedleRequest(auth?.user)
+  const canPrepareSpareNeedle = auth ? canEditSpareNeedleRequest(auth.user) : true
   const activeUserId = auth?.user?.id || null
   const reqId = searchParams.get('req')
   const step = searchParams.get('step') // approve | complete | view | prepare | ack
@@ -1626,6 +1635,7 @@ export default function RepairPage() {
             <>
               <StepAcknowledgeSpareNeedle
                 snr={needleRequest}
+                canAcknowledge={canAcknowledgeSpareNeedle}
                 cylinder={cylinder}
                 machine={machine}
                 onAcknowledged={(updated) => setNeedleRequest(updated)}
@@ -1658,6 +1668,22 @@ export default function RepairPage() {
     {/* ── Spare Needle Deep Links (?needle_req=...) ─────────────── */}
     if (needleReqId && needleRequest) {
       if (step === 'prepare' && needleRequest.status === 'PENDING') {
+        if (!canPrepareSpareNeedle) {
+          return (
+            <div style={{ padding: '40px 20px', textAlign: 'center' }}>
+              <div style={{ fontSize: 44, marginBottom: 10 }}>🔒</div>
+              <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>
+                ไม่มีสิทธิ์จัดเตรียมเข็ม
+              </div>
+              <div style={{ fontSize: 13, color: '#64748b', marginTop: 6, fontWeight: 600 }}>
+                บัญชีนี้ไม่มีสิทธิ์แก้ไขสต็อกเข็ม (needlestock edit) จึงไม่สามารถจัดเตรียมใบเบิกนี้ได้
+              </div>
+              <div style={{ marginTop: 16 }}>
+                <Btn onClick={() => navigate('/')} variant="primary">🏠 กลับหน้าหลัก</Btn>
+              </div>
+            </div>
+          )
+        }
         return (
           <StepPrepareSpareNeedle
             snr={needleRequest}
@@ -1691,6 +1717,7 @@ export default function RepairPage() {
       return (
         <StepAcknowledgeSpareNeedle
           snr={needleRequest}
+          canAcknowledge={canAcknowledgeSpareNeedle}
           cylinder={cylinder}
           machine={machine}
           onAcknowledged={markNeedleDone}

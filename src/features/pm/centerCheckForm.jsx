@@ -3,7 +3,7 @@ import { NEEDLE_COND_OPTIONS, STANDARD_NEEDLE_CONDS, CenterCheckPhotoCard } from
 import { CenterCheckFormTail } from './centerCheckFormTail.jsx'
 import { CenterCheckFormHead } from './centerCheckFormHead.jsx'
 
-export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editingId, formData, setFormData, saving, uploadingImage, standardsConfig, rawMachines, rawTechs, handleSubmitForm, handleMcChange, handleSerialChange, handleCounterLatestChange, handleItemChange, handleImageUpload, removeImage, setPreviewImage, setStandardsDraft, setStandardsTab, setStandardsModalOpen }) {
+export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editingId, formData, setFormData, saving, uploadingImage, standardsConfig, rawMachines, rawTechs, handleSubmitForm, handleMcChange, handleSerialChange, handleCounterLatestChange, handleItemChange, handleImageUpload, removeImage, setPreviewImage, setStandardsDraft, setStandardsTab, setStandardsModalOpen, canEdit = true }) {
   return (
     <>
       {(activeSubTab === 'single_form' || activeSubTab === 'double_form') && (
@@ -150,6 +150,7 @@ export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editi
                     <Sliders size={16} className="text-blue-500" />
                     <span>รายการตรวจสอบมาตรฐาน ({formType} Jersey)</span>
                   </h3>
+                  {canEdit && (
                   <button
                     type="button"
                     onClick={() => {
@@ -163,6 +164,7 @@ export function CenterCheckForm({ activeSubTab, setActiveSubTab, formType, editi
                     <Sliders size={13} />
                     <span>⚙️ ตั้งค่าแม่แบบมาตรฐาน</span>
                   </button>
+                  )}
                 </div>
                 <span className={`badge text-xs font-bold ${
                   formData.status === 'ผ่าน' ? 'badge-green' : 'badge-red'

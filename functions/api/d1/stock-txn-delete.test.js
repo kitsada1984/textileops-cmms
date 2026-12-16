@@ -55,10 +55,18 @@ function makeDb({
   function updatePart(sql, args) {
     const setKeys = parseSetKeys(sql)
     const values = args.slice(0, setKeys.length)
-    const id = args[args.length - 2]
-    const expectedStock = args[args.length - 1]
+    const hasVersionPredicate = /\b(Cas_Version|updated_at) IS \?/.test(sql)
+    const versionColumn = sql.includes('Cas_Version IS ?') ? 'Cas_Version' : 'updated_at'
+    const offset = setKeys.length
+    const id = args[offset]
+    const expectedStock = args[offset + 1]
+    const liveVersionValue = hasVersionPredicate ? args[offset + 2] : null
     const row = state.parts.find((r) => String(r.id) === String(id))
-    if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
+    if (
+      !row ||
+      Number(row.Stock_Qty) !== Number(expectedStock) ||
+      (hasVersionPredicate && String(row[versionColumn] ?? '') !== String(liveVersionValue ?? ''))
+    ) {
       return { results: [], meta: { changes: 0 } }
     }
     setKeys.forEach((key, idx) => {
@@ -147,6 +155,7 @@ function makeDb({
     },
     async batch(statements) {
       state.batchCalls.push(statements.map((stmt) => stmt.sql))
+      if (typeof state.beforeBatch === 'function') state.beforeBatch()
       const snap = snapshot()
       const results = []
       try {
@@ -503,5 +512,31 @@ describe('stock-txn-delete endpoint', () => {
     expect(res.status).toBe(400)
     expect(state.parts[0].Stock_Qty).toBe(5)
     expect(state.txns).toHaveLength(1)
+  })
+
+  it('C-02: guards the reversal UPDATE with the live Cas_Version so a concurrent metadata edit is not overwritten', async () => {
+    const { db, state } = makeDb({
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 5, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: 'V1' }],
+    })
+    let mutated = false
+    state.beforeBatch = () => {
+      if (!mutated) {
+        mutated = true
+        state.parts[0].Cas_Version = 'OTHER_WRITER'
+      }
+    }
+    const { res } = await post(
+      validBody({ part: { id: 'sp-1', expectedStock: 5, nextStock: 10, status: 'IN_STOCK', fields: { Min_Qty: 3 } } }),
+      db,
+      await adminToken()
+    )
+
+    expect(res.status).toBe(409)
+    expect(state.parts[0].Cas_Version).toBe('OTHER_WRITER')
+    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.parts[0].Min_Qty).toBe(2)
+    expect(state.txns).toHaveLength(1)
+    const updateSql = state.batchCalls[0].find((sql) => sql.startsWith('UPDATE spareparts'))
+    expect(updateSql).toMatch(/Cas_Version IS \?/)
   })
 })

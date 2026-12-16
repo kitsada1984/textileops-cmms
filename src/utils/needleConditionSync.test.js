@@ -26,6 +26,16 @@ describe('buildCylinderInspectionSync', () => {
     }
   })
 
+  it('A-06: treats legacy WORN alias as worn and does not release WAIT_SERVICE', () => {
+    expect(buildCylinderInspectionSync({ docDate: '2026-09-29', inspectionStatus: 'WORN' }))
+      .toEqual({ Last_Check_Date: '2026-09-29', Status_Now: CYLINDER_NEEDS_SERVICE })
+    expect(buildCylinderInspectionSync({
+      docDate: '2026-10-01',
+      inspectionStatus: 'WORN',
+      currentStatus: CYLINDER_NEEDS_SERVICE,
+    })).toEqual({ Last_Check_Date: '2026-10-01', Status_Now: CYLINDER_NEEDS_SERVICE })
+  })
+
   it('honours an explicit worn decision (checklist FAILED)', () => {
     expect(buildCylinderInspectionSync({
       docDate: '2026-09-29',

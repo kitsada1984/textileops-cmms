@@ -1,4 +1,3 @@
-const DEFAULT_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
 const DRIVE_UPLOAD_WEBHOOK = import.meta.env.VITE_DRIVE_UPLOAD_WEBHOOK || '/api/drive-upload'
 const AUTH_TOKEN_KEY = 'textileops_auth_token'
 let uploadConfigPromise = null
@@ -100,47 +99,17 @@ export async function uploadImageToGoogleDrive(file, options = {}) {
     ...(folderName ? { folderName } : {}),
   }
 
-  // Vercel Serverless Function has a hard 4.5MB payload limit. If base64 > 3.5MB, post directly to Apps Script Webhook
-  const isOversizedForVercel = base64.length > 3.5 * 1024 * 1024
-  let targetUrl = isOversizedForVercel ? DEFAULT_WEBHOOK_URL : DRIVE_UPLOAD_WEBHOOK
-
   let res = null
   let networkError = null
 
   try {
-    res = await fetch(targetUrl, {
+    res = await fetch(DRIVE_UPLOAD_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeader() },
       body: JSON.stringify(payload),
     })
   } catch (err) {
     networkError = err
-  }
-
-  // Automatic multi-tier fallback:
-  // If targetUrl was /api/drive-upload and it failed (network error, status 413, or 5xx server error),
-  // retry directly with Google Apps Script Webhook which supports CORS & larger payloads
-  const shouldRetryWithDirectWebhook =
-    targetUrl === '/api/drive-upload' &&
-    (!res || res.status === 413 || res.status >= 500) &&
-    res?.status !== 401
-
-  if (shouldRetryWithDirectWebhook) {
-    console.warn('POST /api/drive-upload failed or hit payload limit, retrying directly with Google Apps Script Webhook...')
-    try {
-      const fallbackRes = await fetch(DEFAULT_WEBHOOK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (fallbackRes.ok) {
-        res = fallbackRes
-        networkError = null
-      }
-    } catch (fbErr) {
-      console.warn('Fallback to direct Apps Script Webhook also failed:', fbErr)
-      if (!networkError) networkError = fbErr
-    }
   }
 
   if (!res && networkError) {

@@ -188,6 +188,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
         shift,
         request_comment: comment.trim(),
       }
+      if (req.status) updatedFields.expectedStatus = req.status
 
       if (isPending) {
         updatedFields.tracks_requested = {

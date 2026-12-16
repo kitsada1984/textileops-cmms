@@ -254,6 +254,53 @@ describe('Purchasing OLD bugs #15 & #16 regressions', () => {
     expect(SparePartAPI.update).not.toHaveBeenCalledWith('sp-gmk1', expect.anything())
   })
 
+  it('A-27: a delete-permitted user without edit permission can still delete a PO', async () => {
+    mockState.perms = { canAdd: false, canEdit: false, canDelete: true }
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    const delBtn = (await screen.findAllByTitle('ลบใบสั่งซื้อ'))[0]
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    fireEvent.click(delBtn)
+
+    await waitFor(() => {
+      expect(mockState.remove).toHaveBeenCalledWith('po-15')
+    })
+    expect(mockToast.success).toHaveBeenCalledWith('ลบใบสั่งซื้อสำเร็จ')
+  })
+
+  it('A-28: changing a PO line part code resolves the part from the same warehouse, not another warehouse', async () => {
+    mockState.parts = [
+      { id: 'sp-store', Part_Code: 'SP-WH', Part_Name_EN: 'Store Part', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 1, Unit_Price: 100 },
+      { id: 'sp-gmk', Part_Code: 'SP-WH', Part_Name_EN: 'GMK Part', Location_Store: 'GMK1', Stock_Qty: 10, Min_Qty: 1, Unit_Price: 250 },
+    ]
+    mockState.orders = [{
+      id: 'po-loc',
+      PO_Number: 'PO-LOC-1',
+      Status: 'ORDERED',
+      Location_Store: 'GMK1',
+      Items: JSON.stringify([
+        { Part_Code: 'SP-OLD', Part_Name_EN: 'Old', Location_Store: 'GMK1', Qty: 2, UnitPrice: 10 },
+      ]),
+    }]
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไขใบสั่งซื้อ'))[0])
+    const partCodeInput = await screen.findByDisplayValue('SP-OLD')
+    fireEvent.change(partCodeInput, { target: { value: 'SP-WH' } })
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('250')).toBeInTheDocument()
+    })
+    expect(screen.getAllByDisplayValue('GMK1').length).toBeGreaterThan(0)
+  })
+
   it('OLD-2: Purchasing.updateSparePartStock preserves ImageFingerprint and ImageEmbedding inside SparePart.Remark', async () => {
     mockState.parts = [
       {

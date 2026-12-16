@@ -812,8 +812,9 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         Compatible_Machines: form.Compatible_Machines
           ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],
       })
-      const saveOutcome = isEdit && !stockWasEdited && existingBeforeSave?.updated_at && typeof SparePartAPI?.updateCas === 'function'
-        ? { removedColumns: [], savedRecord: await SparePartAPI.updateCas(editId, payload, existingBeforeSave.updated_at) }
+      const useVersionedSave = isEdit && existingBeforeSave?.updated_at && typeof SparePartAPI?.updateCas === 'function'
+      const saveOutcome = useVersionedSave
+        ? { removedColumns: [], savedRecord: await SparePartAPI.updateCas(editId, payload, { expectedUpdatedAt: existingBeforeSave.updated_at }) }
         : await saveWithColumnFallback(payload)
       const savedPart = saveOutcome?.savedRecord || payload
       const removedColumns = saveOutcome?.removedColumns || []

@@ -97,20 +97,23 @@ export async function getSystemConfig(configKey, options = {}) {
         } catch {}
 
         if (parsed !== null && parsed !== undefined) {
-          // Self-healing migration: copy forward to appconfigs in background
+          // Self-healing migration: copy forward only if the row is still
+          // absent; a concurrent writer's newer value must never be overwritten.
           try {
-            db
-              .from('appconfigs')
-              .upsert(
-                {
-                  key: configKey,
-                  value: typeof parsed === 'string' ? parsed : JSON.stringify(parsed),
-                  updated_at: new Date().toISOString(),
-                },
-                { onConflict: 'key' }
-              )
-              .then(() => {})
-              .catch(() => {})
+            const appQuery = db.from('appconfigs')
+            const migrationRow = {
+              key: configKey,
+              value: typeof parsed === 'string' ? parsed : JSON.stringify(parsed),
+              updated_at: new Date().toISOString(),
+            }
+            if (typeof appQuery.insert === 'function') {
+              appQuery.insert(migrationRow).then(() => {}).catch(() => {})
+            } else {
+              appQuery
+                .upsert(migrationRow, { onConflict: 'key' })
+                .then(() => {})
+                .catch(() => {})
+            }
           } catch {}
 
           if (localCacheKey && typeof localStorage !== 'undefined') {
@@ -225,18 +228,7 @@ export async function saveSystemConfig(configKey, value, options = {}) {
   const { legacyWorkOrderId, localCacheKey } = options
   const serialized = typeof value === 'string' ? value : JSON.stringify(value)
 
-  // 1. Local Cache Save (Immediate)
-  if (localCacheKey && typeof localStorage !== 'undefined') {
-    try {
-      if (value === null || value === undefined) {
-        localStorage.removeItem(localCacheKey)
-      } else {
-        localStorage.setItem(localCacheKey, serialized)
-      }
-    } catch {}
-  }
-
-  // 2. Primary Cloud Save: `appconfigs` table
+  // 1. Primary Cloud Save: `appconfigs` table
   try {
     let res = null
     if (value === null || value === undefined) {
@@ -269,6 +261,17 @@ export async function saveSystemConfig(configKey, value, options = {}) {
       throw err
     }
     console.warn(`[SystemConfig] Error saving to appconfigs (${configKey}):`, err)
+  }
+
+  // 2. Local Cache Save — only after the cloud write succeeded.
+  if (localCacheKey && typeof localStorage !== 'undefined') {
+    try {
+      if (value === null || value === undefined) {
+        localStorage.removeItem(localCacheKey)
+      } else {
+        localStorage.setItem(localCacheKey, serialized)
+      }
+    } catch {}
   }
 
   // 3. Dual-Write to Legacy `workorders` row for zero-regression safety
@@ -401,12 +404,6 @@ export async function saveSystemConfigVersioned(configKey, value, options = {}) 
 export async function deleteSystemConfig(configKey, options = {}) {
   const { legacyWorkOrderId, localCacheKey } = options
 
-  if (localCacheKey && typeof localStorage !== 'undefined') {
-    try {
-      localStorage.removeItem(localCacheKey)
-    } catch {}
-  }
-
   try {
     const res = await db.from('appconfigs').delete().eq('key', configKey)
     const cloudErr = res?.error
@@ -426,6 +423,12 @@ export async function deleteSystemConfig(configKey, options = {}) {
       throw err
     }
     console.warn(`[SystemConfig] Error deleting from appconfigs (${configKey}):`, err)
+  }
+
+  if (localCacheKey && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(localCacheKey)
+    } catch {}
   }
 
   if (legacyWorkOrderId) {

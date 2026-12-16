@@ -33,6 +33,7 @@ export function RepairIssueSettings({ canEdit = true }) {
   const [newLabel, setNewLabel] = useState('')
   const [newIcon, setNewIcon] = useState('🪡')
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
 
@@ -44,6 +45,10 @@ export function RepairIssueSettings({ canEdit = true }) {
       })
       .catch((err) => {
         console.warn('Failed to load repair issue options in settings:', err)
+        if (active) {
+          setLoadFailed(true)
+          setStatusMsg('โหลดตัวเลือกอาการเสียไม่สำเร็จ: ' + (err?.message || 'โปรดลองใหม่อีกครั้ง'))
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -64,6 +69,8 @@ export function RepairIssueSettings({ canEdit = true }) {
   const currentList = issues[activeTab] || []
 
   const persistIssues = async (updatedIssues) => {
+    if (loading || loadFailed || saving) return false
+    const previousIssues = issues
     const normalized = normalizeIssueOptions(updatedIssues)
     setIssues(normalized)
     setSaving(true)
@@ -74,6 +81,7 @@ export function RepairIssueSettings({ canEdit = true }) {
       return true
     } catch (err) {
       console.error('Failed to save repair issue options:', err)
+      setIssues(previousIssues)
       setStatusMsg('เกิดข้อผิดพลาดในการบันทึก: ' + (err.message || 'โปรดลองใหม่อีกครั้ง'))
       toast?.error?.('เกิดข้อผิดพลาดในการบันทึก')
       return false
@@ -84,6 +92,7 @@ export function RepairIssueSettings({ canEdit = true }) {
 
   const handleAddIssue = async (e) => {
     e?.preventDefault()
+    if (loading || loadFailed || saving) return
     if (!newLabel.trim()) return
 
     const trimmedLabel = newLabel.trim()
@@ -320,7 +329,7 @@ export function RepairIssueSettings({ canEdit = true }) {
               <button
                 type="button"
                 onClick={handleSave}
-                disabled={saving}
+                disabled={saving || loading || loadFailed}
                 className="btn-primary text-xs px-4 py-2 flex items-center gap-1.5"
               >
                 <Save size={14} /> {saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่าตัวเลือก'}

@@ -346,7 +346,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
   }, [syncCycleDays, syncForm.Last_PM_Date])
 
   const openSyncPMModal = () => {
-    if (!canAdd) return
+    if (!canAdd && !canEdit) return
     setSyncForm((prev) => ({
       ...prev,
       Last_PM_Date: prev.Last_PM_Date || format(new Date(), 'yyyy-MM-dd'),
@@ -603,7 +603,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
 
   // ⚡ Auto-Sync & Backfill latest inspection dates from Center Check records
   const syncLatestFromCenterCheck = async () => {
-    if ((!canAdd && !canEdit) || syncingRef.current || syncingPM) return
+    if (!canEdit || syncingRef.current || syncingPM) return
     syncingRef.current = true
     setSyncingPM(true)
     try {

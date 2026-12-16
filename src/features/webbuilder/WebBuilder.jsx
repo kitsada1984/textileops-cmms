@@ -10,6 +10,7 @@ import {
   Database, Globe, Star, Tag, Home, Bell, List,
 } from 'lucide-react'
 import { AppConfigAPI } from '../../api/entities'
+import { db } from '../../api/dbClient'
 import { uid, col, sel, moveItem, validateMenu, validateCol } from '../../utils/webBuilderUtils'
 import { useToast } from '../../components/ui/Toast'
 import { OPTION_COLORS } from '../../components/ui/StatusBadge'
@@ -464,7 +465,7 @@ export default function WebBuilder() {
   const toast = useToast()
 
   // ── Shared config state (updates all pages instantly) ────
-  const { menus, setMenus, reload: reloadCtx } = useWebBuilderConfig()
+  const { menus, setMenus, reload: reloadCtx, loaded, loadError, configRecordId, configUpdatedAt, setConfigUpdatedAt } = useWebBuilderConfig()
 
   const [selectedId, setSelectedId] = useState(null)
   const [loading,    setLoading]    = useState(false)
@@ -511,18 +512,59 @@ export default function WebBuilder() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ')
       return false
     }
+    if (!loaded) {
+      toast.error('ยังโหลดการตั้งค่าไม่สำเร็จ', loadError?.message || 'กรุณาลองโหลดข้อมูลก่อนบันทึก')
+      return false
+    }
     const prevMenus = menus
     setMenus(updatedMenus)   // optimistic: update UI + all pages instantly
     setSaving(true)
+    let writeCommitted = false
     try {
       const value = JSON.stringify(updatedMenus)
-      await AppConfigAPI.upsertBy('key', { key: CONFIG_KEY, value })
-      await reloadCtx()   // sync all pages with normalized DB data
+      let committedUpdatedAt = null
+      if (configRecordId && configUpdatedAt && typeof AppConfigAPI.updateCas === 'function') {
+        const updated = await AppConfigAPI.updateCas(configRecordId, { value }, {
+          expectedUpdatedAt: configUpdatedAt,
+          conflictCode: 'WEBBUILDER_CONFIG_CONFLICT',
+          conflictMessage: 'มีการแก้ไขการตั้งค่าเว็บพร้อมกัน กรุณาลองใหม่อีกครั้ง',
+        })
+        committedUpdatedAt = updated?.updated_at ?? null
+        writeCommitted = true
+      } else if (configRecordId && !configUpdatedAt) {
+        const { data: updatedRows, error: updateErr } = await db
+          .from('appconfigs')
+          .update({ value, updated_at: new Date().toISOString() })
+          .eq('id', configRecordId)
+          .is('updated_at', null)
+          .select()
+        if (updateErr) throw new Error(updateErr.message || 'บันทึกการตั้งค่าเว็บไม่สำเร็จ')
+        const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
+        if (matched === 0) {
+          throw Object.assign(new Error('มีการแก้ไขการตั้งค่าเว็บพร้อมกัน กรุณาลองใหม่อีกครั้ง'), {
+            code: 'WEBBUILDER_CONFIG_CONFLICT',
+          })
+        }
+        committedUpdatedAt = (Array.isArray(updatedRows) ? updatedRows[0] : updatedRows)?.updated_at ?? null
+        writeCommitted = true
+      } else {
+        const upserted = await AppConfigAPI.upsertBy('key', { key: CONFIG_KEY, value })
+        committedUpdatedAt = upserted?.updated_at ?? null
+        writeCommitted = true
+      }
+      if (committedUpdatedAt && typeof setConfigUpdatedAt === 'function') {
+        setConfigUpdatedAt(committedUpdatedAt)
+      }
+      try {
+        await reloadCtx()   // sync all pages with normalized DB data
+      } catch (reloadErr) {
+        console.warn('[WebBuilder] Config saved but post-save reload failed:', reloadErr)
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
       return true
     } catch(e) {
-      setMenus(prevMenus)
+      if (!writeCommitted) setMenus(prevMenus)
       toast.error('บันทึกไม่สำเร็จ', e.message)
       return false
     } finally {

@@ -15,6 +15,7 @@ import { supabase } from '../../supabase'
 import { getActiveDbProvider, setDbProvider } from '../../api/dbClient'
 import DataTable from '../../components/ui/DataTable'
 import { useUIStore } from '../../stores/useUIStore'
+import { useAuth, hasPerm } from '../../contexts/AuthContext'
 
 const TABLES = [
   'machines',
@@ -91,6 +92,22 @@ const DEFAULT_QUOTA_DATA = {
 }
 
 export default function D1TestPage({ initialTab }) {
+  const auth = typeof useAuth === 'function' ? useAuth() : null
+  const canEditLineSettings = auth
+    ? (typeof hasPerm === 'function'
+        ? hasPerm(auth.user, 'settings', 'edit')
+        : (() => {
+            const u = auth.user
+            if (!u) return false
+            if (u.role === 'admin') return true
+            let perms = u.permissions
+            if (typeof perms === 'string') {
+              try { perms = JSON.parse(perms) } catch { perms = {} }
+            }
+            const actions = perms && typeof perms === 'object' ? perms.settings : null
+            return Array.isArray(actions) && actions.includes('edit')
+          })())
+    : true
   const [activeTab, setActiveTab] = useState(() => {
     if (initialTab) return initialTab
     try {
@@ -124,6 +141,7 @@ export default function D1TestPage({ initialTab }) {
   }, [])
 
   const handleUpdateLine = (updater) => {
+    if (!canEditLineSettings) return
     const prev = lineConfigRef.current
     if (!prev) return
     const next = typeof updater === 'function' ? updater(prev) : updater
@@ -717,6 +735,7 @@ export default function D1TestPage({ initialTab }) {
         isEnabled={true}
         line={lineConfig}
         setLine={handleUpdateLine}
+        canEdit={canEditLineSettings}
       />
     </div>
 

@@ -2,13 +2,17 @@ import { RefreshCw, Sparkles } from 'lucide-react'
 import { THAI_MONTHS } from './monthlyPlanGenerate'
 
 // Table empty state moved verbatim from PMMonthlyScheduleView (props only).
-export function MonthlyEmptyState({ loadingSchedule, selectedMonth, selectedYear, canAdd, handleAutoGenerate, daysPerMachine }) {
+export function MonthlyEmptyState({ loadingSchedule, loadFailed = false, selectedMonth, selectedYear, canAdd, handleAutoGenerate, daysPerMachine }) {
   return (
     <>
                           {loadingSchedule ? (
                             <div className="flex items-center justify-center gap-2">
                               <RefreshCw size={16} className="animate-spin text-blue-500" />
                               <span>กำลังโหลดข้อมูลแผนงาน...</span>
+                            </div>
+                          ) : loadFailed ? (
+                            <div className="space-y-1">
+                              <p>โหลดแผน PM ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง</p>
                             </div>
                           ) : (
                             <div className="space-y-2">

@@ -26,6 +26,16 @@ import { getGeminiConfig, saveGeminiConfig, testGeminiConnection, DEFAULT_GEMINI
 import Card from '../../components/ui/Card'
 import { TABLES, SectionCard } from './settingsComponents.jsx'
 
+async function assertAppConfigReadable(key) {
+  const res = await db.from('appconfigs').select('value').eq('key', key).maybeSingle()
+  if (res?.error) {
+    throw new Error(res.error.message || `อ่านการตั้งค่า ${key} ไม่สำเร็จ`)
+  }
+  if (typeof res?.data?.value === 'string' && res.data.value.trim()) {
+    JSON.parse(res.data.value)
+  }
+}
+
 export default function SettingsPage() {
   const { t } = useT()
   const { user, refreshUser } = useAuth()
@@ -80,7 +90,12 @@ export default function SettingsPage() {
   const [showGeminiKey, setShowGeminiKey] = useState(false)
   const [geminiStatus, setGeminiStatus] = useState(null)
   const [settingsLoadError, setSettingsLoadError] = useState(false)
+  const settingsLoadErrorRef = useRef(false)
   const dirtySectionsRef = useRef({ tg: false, line: false, gemini: false })
+  const markSettingsLoadFailed = (failed) => {
+    settingsLoadErrorRef.current = failed
+    setSettingsLoadError(failed)
+  }
 
   const updateTg = (updater) => {
     dirtySectionsRef.current.tg = true
@@ -100,26 +115,35 @@ export default function SettingsPage() {
   }
 
   const reloadSettings = async () => {
+    let loadFailed = false
     try {
       if (!dirtySectionsRef.current.tg && !adminModalOpen) {
         try {
-          const { data } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+          const { data, error: tgReadErr } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
+          if (tgReadErr) throw tgReadErr
           if (data?.value) {
             const cfg = JSON.parse(data.value)
             if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
             if (!cfg.supervisors) cfg.supervisors = []
             if (!cfg.technicians) cfg.technicians = []
             setTg(cfg)
+            saveTelegramSettings(cfg)
           }
         } catch {
-        setSettingsLoadError(true)
-      }
+          loadFailed = true
+        }
+      } else if (settingsLoadErrorRef.current) {
+        loadFailed = true
       }
       if (!dirtySectionsRef.current.line) {
+        await assertAppConfigReadable('line_settings')
         const lineCfg = await loadLineSettingsDB()
         if (lineCfg) setLine(lineCfg)
+      } else if (settingsLoadErrorRef.current) {
+        loadFailed = true
       }
       if (!dirtySectionsRef.current.gemini) {
+        await assertAppConfigReadable('gemini_settings')
         const geminiCfg = await getGeminiConfig()
         if (geminiCfg) {
           setGeminiKey(geminiCfg.apiKey || '')
@@ -130,8 +154,13 @@ export default function SettingsPage() {
               : loadedModel
           )
         }
+      } else if (settingsLoadErrorRef.current) {
+        loadFailed = true
       }
-    } catch {}
+    } catch {
+      loadFailed = true
+    }
+    markSettingsLoadFailed(loadFailed)
   }
 
   const reloadCounts = () => {
@@ -148,20 +177,24 @@ export default function SettingsPage() {
 
   useEffect(() => {
     ;(async () => {
+      let loadFailed = false
       try {
         const { data, error: tgReadErr } = await db
           .from('appconfigs')
           .select('value')
           .eq('key', 'telegram_settings')
           .maybeSingle()
-        if (data?.value) {
+        if (tgReadErr) {
+          loadFailed = true
+        } else if (data?.value) {
           // DB has data — load it
           const cfg = JSON.parse(data.value)
           if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
           if (!cfg.supervisors) cfg.supervisors = []
           if (!cfg.technicians) cfg.technicians = []
           setTg(cfg)
-        } else if (!tgReadErr) {
+          saveTelegramSettings(cfg)
+        } else {
           // DB genuinely empty (not read error) — populate state and only seed DB if privileged
           const local = loadTelegramSettings()
           if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
@@ -171,17 +204,19 @@ export default function SettingsPage() {
           if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
         }
       } catch {
-        setSettingsLoadError(true)
+        loadFailed = true
       }
 
       // Load LINE settings from DB
       try {
+        await assertAppConfigReadable('line_settings')
         const lineCfg = await loadLineSettingsDB()
         if (lineCfg) setLine(lineCfg)
       } catch {
-        setSettingsLoadError(true)
+        loadFailed = true
       }
       try {
+        await assertAppConfigReadable('gemini_settings')
         const geminiCfg = await getGeminiConfig()
         if (geminiCfg) {
           setGeminiKey(geminiCfg.apiKey || '')
@@ -193,8 +228,9 @@ export default function SettingsPage() {
           )
         }
       } catch {
-        setSettingsLoadError(true)
+        loadFailed = true
       }
+      markSettingsLoadFailed(loadFailed)
     })()
   }, [])
 
@@ -282,13 +318,24 @@ export default function SettingsPage() {
 
   const isOk = pwdMsg.includes('✓') || pwdMsg.toLowerCase().includes('success') || pwdMsg.includes('สำเร็จ')
 
+  const blockSaveWhenSettingsLoadFailed = () => {
+    if (!settingsLoadError) return false
+    toast.error(
+      'โหลดการตั้งค่าไม่สำเร็จ',
+      'กรุณารีเฟรชหน้าก่อนบันทึกเพื่อป้องกันการเขียนทับค่าเดิม'
+    )
+    return true
+  }
+
   const saveTg = async () => {
     if (!canEdit) {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
+    if (blockSaveWhenSettingsLoadFailed()) return
     try {
       await saveTelegramSettingsDB(tg)
+      setTg(loadTelegramSettings())
       dirtySectionsRef.current.tg = false
       // The settings are already saved; a registry-mirror failure is a warning,
       // not a failed save.
@@ -326,6 +373,7 @@ export default function SettingsPage() {
     setTgTesting(true); setTgMsg('')
     try {
       await saveTelegramSettingsDB(tg)   // save current state first before testing
+      setTg(loadTelegramSettings())
       const r = await testTelegram()
       setTgMsg(r.ok ? '✓ ส่งข้อความทดสอบสำเร็จ' : `ผิดพลาด: ${r.description || r.error || 'unknown'}`)
     } catch (e) {
@@ -339,8 +387,10 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
+    if (blockSaveWhenSettingsLoadFailed()) return
     try {
       await saveLineSettingsDB(line)
+      setLine(loadLineSettings())
       dirtySectionsRef.current.line = false
       setLineIsOk(true)
       // The settings are already saved; a registry-mirror failure is a warning,
@@ -381,6 +431,7 @@ export default function SettingsPage() {
     setLineMsg('')
     try {
       await saveLineSettingsDB(line)
+      setLine(loadLineSettings())
       const r = await testLineNotification()
       if (r.ok) {
         setLineIsOk(true)
@@ -424,6 +475,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
+    if (blockSaveWhenSettingsLoadFailed()) return
     setGeminiSaving(true)
     try {
       await saveGeminiConfig({
@@ -562,6 +614,7 @@ export default function SettingsPage() {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
     }
+    if (blockSaveWhenSettingsLoadFailed()) return
     setAdminSubmitting(true)
     try {
       let updatedAdmins = [...(tg.admins || [])]
@@ -584,7 +637,7 @@ export default function SettingsPage() {
       const newTg = { ...tg, admins: updatedAdmins }
       await saveTelegramSettingsDB(newTg)
       dirtySectionsRef.current.tg = false
-      setTg(newTg)
+      setTg(loadTelegramSettings())
 
       setAdminModalOpen(false)
       toast.success('บันทึกสำเร็จ', `${actionDesc} เรียบร้อยแล้ว`)

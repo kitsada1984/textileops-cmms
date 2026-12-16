@@ -4,8 +4,34 @@ import { d1, getAuthToken, setAuthToken } from '../api/d1Client'
 import { getActiveDbProvider } from '../api/dbClient'
 import { useRealtimeTables } from '../api/realtimeSync'
 import { isMissingRowError } from '../utils/inventory'
+import { clearGeminiConfigCache } from '../utils/geminiVision'
 
 const AuthContext = createContext(null)
+const lineExchangeRequests = new Map()
+
+function exchangeLineCode(code) {
+  if (lineExchangeRequests.has(code)) return lineExchangeRequests.get(code)
+  const request = (async () => {
+    try {
+      const res = await fetch('/api/auth/line/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      })
+      const result = await res.json().catch(() => ({}))
+      if (res.ok && result.ok && result.token && result.user) {
+        return { token: result.token, user: result.user }
+      }
+    } catch {}
+    return null
+  })()
+  lineExchangeRequests.set(code, request)
+  request.then(
+    () => { if (lineExchangeRequests.get(code) === request) lineExchangeRequests.delete(code) },
+    () => { if (lineExchangeRequests.get(code) === request) lineExchangeRequests.delete(code) }
+  )
+  return request
+}
 
 export async function hashPassword(password) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password))
@@ -79,6 +105,17 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('app_user')
     localStorage.removeItem('line_settings')
     localStorage.removeItem('telegram_settings')
+    try {
+      const keysToRemove = []
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i)
+        if (key && (key.startsWith('textileops_tbl_') || key.startsWith('txops_tbl_'))) keysToRemove.push(key)
+      }
+      keysToRemove.forEach((key) => localStorage.removeItem(key))
+      sessionStorage.removeItem('line_settings_baseline_v1')
+      sessionStorage.removeItem('telegram_settings_baseline_v1')
+    } catch {}
+    clearGeminiConfigCache()
     setAuthToken('')
     setUser(null)
   }, [])
@@ -163,6 +200,7 @@ export function AuthProvider({ children }) {
       const params = new URLSearchParams(window.location.search)
       params.delete('line_token')
       params.delete('line_user')
+      params.delete('line_code')
       params.delete('line_auth')
       try { sessionStorage.removeItem('textileops_return_to') } catch {}
       const cleanQuery = params.toString()
@@ -171,43 +209,57 @@ export function AuthProvider({ children }) {
     }
 
     const initSession = async () => {
+      const startEpoch = sessionEpochRef.current
       try {
         // LINE returns a token in the URL. Verify it against the server before
         // trusting any identity; never hydrate the user from line_user.
         if (typeof window !== 'undefined' && window.location.search) {
           const urlParams = new URLSearchParams(window.location.search)
+          const lineCode = urlParams.get('line_code')
           const lineToken = urlParams.get('line_token')
-          const hasLineParams = Boolean(lineToken) || urlParams.has('line_user') || urlParams.has('line_auth')
+          const hasLineParams = Boolean(lineCode) || Boolean(lineToken) || urlParams.has('line_user') || urlParams.has('line_auth')
 
           if (hasLineParams) {
             let verifiedUser = null
-            if (lineToken) {
+            let verifiedToken = ''
+            if (lineCode) {
+              const exchanged = await exchangeLineCode(lineCode)
+              if (exchanged) {
+                verifiedUser = exchanged.user
+                verifiedToken = exchanged.token
+              }
+            }
+            if (!verifiedUser && lineToken) {
               try {
                 const res = await fetch('/api/d1/auth/me', {
                   headers: { Authorization: `Bearer ${lineToken}` },
                 })
                 const result = await res.json().catch(() => ({}))
-                if (res.ok && result.ok && result.user) verifiedUser = result.user
+                if (res.ok && result.ok && result.user) {
+                  verifiedUser = result.user
+                  verifiedToken = lineToken
+                }
               } catch {}
             }
 
-            if (cancelled) return
+            if (cancelled || sessionEpochRef.current !== startEpoch) return
 
-            if (verifiedUser) {
+            if (verifiedUser && verifiedToken) {
+              sessionEpochRef.current += 1
               const normUser = normalizeUser(verifiedUser)
-              setAuthToken(lineToken)
+              setAuthToken(verifiedToken)
               localStorage.setItem('app_user', JSON.stringify(normUser))
               setUser(normUser)
               cleanLineParams()
               return
             }
 
-            // Invalid/expired token or an unsigned line_user payload: discard it.
+            // Invalid/expired code/token or an unsigned line_user payload: discard it.
             cleanLineParams()
           }
         }
 
-        if (cancelled) return
+        if (cancelled || sessionEpochRef.current !== startEpoch) return
 
         const stored = localStorage.getItem('app_user')
         // Stale session from the pre-D1 version: has user profile but no auth

@@ -16,7 +16,7 @@ import { getCachedTable } from './documentStorageFallback'
  * @returns {Array}
  */
 export function resolveCylinders(context = {}) {
-  return context?.cylinders?.length ? context.cylinders : getCachedTable('cylinders')
+  return Array.isArray(context?.cylinders) ? context.cylinders : getCachedTable('cylinders')
 }
 
 /**
@@ -25,7 +25,7 @@ export function resolveCylinders(context = {}) {
  * @returns {Array}
  */
 export function resolveMachines(context = {}) {
-  return context?.machines?.length ? context.machines : getCachedTable('machines')
+  return Array.isArray(context?.machines) ? context.machines : getCachedTable('machines')
 }
 
 /**
@@ -34,7 +34,7 @@ export function resolveMachines(context = {}) {
  * @returns {Array}
  */
 export function resolveCenterChecks(context = {}) {
-  return context?.centerChecks?.length ? context.centerChecks : getCachedTable('center_checks')
+  return Array.isArray(context?.centerChecks) ? context.centerChecks : getCachedTable('center_checks')
 }
 
 /**
@@ -43,7 +43,7 @@ export function resolveCenterChecks(context = {}) {
  * @returns {Array}
  */
 export function resolveNeedleConditions(context = {}) {
-  return context?.needleConditions?.length ? context.needleConditions : getCachedTable('needle_conditions')
+  return Array.isArray(context?.needleConditions) ? context.needleConditions : getCachedTable('needle_conditions')
 }
 
 /**
@@ -52,7 +52,7 @@ export function resolveNeedleConditions(context = {}) {
  * @returns {Array}
  */
 export function resolveRepairRequests(context = {}) {
-  return context?.repairRequests?.length ? context.repairRequests : getCachedTable('repair_requests')
+  return Array.isArray(context?.repairRequests) ? context.repairRequests : getCachedTable('repair_requests')
 }
 
 /**

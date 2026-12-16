@@ -14,6 +14,7 @@ vi.mock('../../api/entities', () => ({
   SparePartAPI: {
     get: vi.fn(),
     update: vi.fn().mockImplementation((id, payload) => Promise.resolve({ id, ...payload })),
+    updateStockCas: undefined,
   },
   StockTxnAPI: {
     create: vi.fn().mockResolvedValue({ id: 'txn-audit' }),
@@ -102,6 +103,40 @@ describe('MonthEndStockAuditModal', () => {
       )
       expect(onSuccess).toHaveBeenCalled()
     })
+  })
+
+  it('A-29: commits stock and StockTxn atomically when updateStockCas is available', async () => {
+    SparePartAPI.updateStockCas = vi.fn().mockResolvedValue({
+      data: { id: 'sp-1', Stock_Qty: 7 },
+      previousPart: { ...parts[0] },
+    })
+    try {
+      render(
+        <MonthEndStockAuditModal
+          open={true}
+          onClose={vi.fn()}
+          parts={parts}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText('นับจริง SP-001'), { target: { value: '7' } })
+      fireEvent.click(screen.getByRole('button', { name: /บันทึกปรับยอดสิ้นเดือน \(1 รายการไม่ตรง\)/ }))
+
+      await waitFor(() => {
+        expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 'sp-1',
+            expectedStock: 10,
+            nextStock: 7,
+            txn: expect.objectContaining({ TXN_Type: 'ADJUST' }),
+          })
+        )
+      })
+      expect(StockTxnAPI.create).not.toHaveBeenCalled()
+      expect(SparePartAPI.update).not.toHaveBeenCalled()
+    } finally {
+      SparePartAPI.updateStockCas = undefined
+    }
   })
 
   it('includes legacy warehouse values with trailing spaces when the trimmed filter is selected', () => {

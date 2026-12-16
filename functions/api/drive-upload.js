@@ -1,7 +1,7 @@
 // functions/api/drive-upload.js
 // Cloudflare Pages Function: Google Drive Upload Webhook Proxy
 
-import { corsHeaders, CORS_HEADERS, jsonResponse, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
+import { corsHeaders, CORS_HEADERS, jsonResponse, verifyAuthToken, getBearerToken, resolveLiveAuthUser, hasAnyMenuWritePermission } from './_auth.js'
 
 const DEFAULT_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
@@ -51,6 +51,9 @@ export async function onRequestPost({ request, env }) {
   }
   if (auth.role === 'viewer') {
     return jsonResponse({ ok: false, error: 'Forbidden: viewer role cannot upload files' }, 403, request)
+  }
+  if (!hasAnyMenuWritePermission(auth)) {
+    return jsonResponse({ ok: false, error: 'Forbidden: upload requires an editable menu permission' }, 403, request)
   }
   const webhook = (env?.GOOGLE_DRIVE_UPLOAD_WEBHOOK || env?.VITE_DRIVE_UPLOAD_WEBHOOK || DEFAULT_WEBHOOK_URL).trim()
 

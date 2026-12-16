@@ -24,28 +24,16 @@ describe('LINE Login OAuth 2.1 URL Builder Logic', () => {
     expect(url.searchParams.get('bot_prompt')).toBe('normal')
   })
 
-  it('constructs correct frontend callback redirect URL with session token', () => {
+  it('constructs frontend callback redirect URL with a one-time exchange code only', () => {
     const returnTo = '/'
-    const token = 'token-data.signature'
-    const user = {
-      id: 'usr_abc',
-      username: 'line_kitsa',
-      full_name: 'กฤษดา',
-      role: 'user',
-      line_user_id: 'U66f2b207af94e739c10a3cf937af2965',
-    }
-
     const targetUrl = new URL(returnTo, 'https://cmms.gemmaknits.com')
     targetUrl.searchParams.set('line_auth', 'success')
-    targetUrl.searchParams.set('line_token', token)
-    targetUrl.searchParams.set('line_user', JSON.stringify(user))
+    targetUrl.searchParams.set('line_code', 'one-time-code')
 
     expect(targetUrl.searchParams.get('line_auth')).toBe('success')
-    expect(targetUrl.searchParams.get('line_token')).toBe(token)
-
-    const parsedUser = JSON.parse(targetUrl.searchParams.get('line_user'))
-    expect(parsedUser.id).toBe('usr_abc')
-    expect(parsedUser.line_user_id).toBe('U66f2b207af94e739c10a3cf937af2965')
+    expect(targetUrl.searchParams.get('line_code')).toBe('one-time-code')
+    expect(targetUrl.searchParams.get('line_token')).toBeNull()
+    expect(targetUrl.searchParams.get('line_user')).toBeNull()
   })
 
   it('generates consistent username from LINE userId', () => {

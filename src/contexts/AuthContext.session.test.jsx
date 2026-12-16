@@ -1,6 +1,8 @@
+import { StrictMode } from 'react'
 import { render, screen, act, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
+import { getGeminiConfig, isGeminiConfigured, GEMINI_LOCAL_CACHE_KEY } from '../utils/geminiVision'
 
 vi.mock('../api/dbClient', () => ({
   db: { from: vi.fn() },
@@ -211,5 +213,140 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
     const stored = JSON.parse(localStorage.getItem('app_user'))
     expect(stored.role).toBe('technician')
     expect(stored.username).toBe('lineuser')
+  })
+
+  it('B-8: exchanges a one-time line_code only once under StrictMode remount', async () => {
+    window.history.replaceState({}, '', '/?line_auth=success&line_code=ONETIME123')
+    let exchangeCalls = 0
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url) === '/api/auth/line/exchange') {
+        exchangeCalls += 1
+        if (exchangeCalls > 1) {
+          return { ok: false, status: 401, json: async () => ({ ok: false, error: 'expired' }) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'strict-token',
+            user: { id: 'u1', username: 'lineuser', role: 'technician', permissions: {} },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    render(
+      <StrictMode>
+        <AuthProvider>
+          <AuthHarness onReady={() => {}} />
+        </AuthProvider>
+      </StrictMode>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('lineuser')
+    })
+    expect(exchangeCalls).toBe(1)
+  })
+
+  it('A-2: clears the cached Gemini API key from localStorage and memory on logout', async () => {
+    localStorage.setItem('app_user', JSON.stringify({ id: 'u1', username: 'admin1', role: 'admin' }))
+    localStorage.setItem('textileops_auth_token', 'tok-gemini')
+    localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, JSON.stringify({ apiKey: 'secret-gemini-key', isEnabled: true }))
+    await getGeminiConfig()
+    expect(isGeminiConfigured()).toBe(true)
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, user: { id: 'u1', username: 'admin1', role: 'admin' }, token: 'tok-gemini' }),
+    })
+
+    let latestCtx
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={(ctx) => { latestCtx = ctx }} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('admin1'))
+    act(() => { latestCtx.logout() })
+
+    expect(localStorage.getItem(GEMINI_LOCAL_CACHE_KEY)).toBeNull()
+    expect(isGeminiConfigured()).toBe(false)
+  })
+
+  it('A-12: a LINE login verification that finishes after logout does not resurrect the session', async () => {
+    window.history.replaceState({}, '', '/?line_token=valid-line-token')
+    let resolveMe
+    const mePromise = new Promise((resolve) => { resolveMe = resolve })
+    globalThis.fetch = vi.fn(async (url) => {
+      if (String(url).includes('/api/d1/auth/me')) return await mePromise
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+
+    let latestCtx
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={(ctx) => { latestCtx = ctx }} />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(latestCtx).toBeTruthy())
+
+    act(() => { latestCtx.logout() })
+
+    await act(async () => {
+      resolveMe({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          user: { id: 'u1', username: 'lineuser', role: 'technician', permissions: {} },
+        }),
+      })
+      await Promise.resolve()
+    })
+
+    expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
+    expect(localStorage.getItem('app_user')).toBeNull()
+    expect(localStorage.getItem('textileops_auth_token')).toBeNull()
+  })
+
+  it('exchanges a one-time line_code via POST and cleans it from the URL (A-07)', async () => {
+    window.history.replaceState({}, '', '/?line_auth=success&line_code=ONETIME123')
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url) === '/api/auth/line/exchange') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'fresh-token',
+            user: { id: 'u1', username: 'lineuser', role: 'technician', permissions: {} },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={() => {}} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('lineuser')
+    })
+    const exchangeCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/auth/line/exchange')
+    expect(exchangeCall).toBeTruthy()
+    expect(exchangeCall[1].method).toBe('POST')
+    expect(JSON.parse(exchangeCall[1].body)).toEqual({ code: 'ONETIME123' })
+    expect(localStorage.getItem('textileops_auth_token')).toBe('fresh-token')
+    expect(window.location.search).not.toContain('line_code')
   })
 })

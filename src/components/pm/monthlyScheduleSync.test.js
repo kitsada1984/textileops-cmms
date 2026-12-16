@@ -217,6 +217,16 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     expect(wos.some((w) => w.Job_ID === 'WO-X')).toBe(true)
   })
 
+  it('A-11: does not resurrect stale cached work orders when the cloud list succeeds empty', async () => {
+    vi.spyOn(WorkOrderAPI, 'list').mockResolvedValue([])
+    localStorage.setItem('textileops_tbl_workorders', JSON.stringify([{ Job_ID: 'WO-STALE', Status: 'IN_PROGRESS' }]))
+
+    const wos = await loadSyncWorkOrders({ Job_ID: 'WO-NEW', Status: 'COMPLETED' })
+
+    expect(wos.some((w) => w.Job_ID === 'WO-STALE')).toBe(false)
+    expect(wos.map((w) => w.Job_ID)).toEqual(['WO-NEW'])
+  })
+
   it('guards the monthly schedule write with updated_at and surfaces a conflict instead of overwriting', async () => {
     vi.spyOn(AppConfigAPI, 'list').mockResolvedValue([
       { id: 'cfg-1', key: 'pm_monthly_schedule_2026-11', value: '[]', updated_at: '2026-11-01T00:00:00.000Z' },
@@ -352,6 +362,17 @@ describe('monthlySyncItem & monthlyScheduleSync guards', () => {
     expect(snapshot.readFailed).toBe(true)
     expect(snapshot.updatedAt).toBeNull()
     expect(snapshot.items).toEqual([{ id: 'nov-a' }])
+  })
+
+  it('A-11: drops stale localStorage items when the cloud confirms the month has no config row', async () => {
+    vi.spyOn(AppConfigAPI, 'list').mockResolvedValueOnce([])
+    localStorage.setItem('pm_monthly_schedule_2026-11', JSON.stringify([{ id: 'stale-month-item' }]))
+
+    const snapshot = await loadScheduleSnapshot('pm_monthly_schedule_2026-11')
+
+    expect(snapshot.readFailed).toBe(false)
+    expect(snapshot.items).toEqual([])
+    expect(localStorage.getItem('pm_monthly_schedule_2026-11')).toBeNull()
   })
 
   it('conflicts instead of writing unguarded when the loaded version is unknown', async () => {

@@ -255,4 +255,27 @@ describe('QuickSparePartPurchaseModal', () => {
     expect(PurchaseOrderAPI.create).not.toHaveBeenCalled()
     expect(mockToast.warning).toHaveBeenCalled()
   })
+
+  it('A-10: aborts instead of creating a RECEIVED PO when immediate stock receipt target is missing', async () => {
+    SparePartAPI.get.mockResolvedValueOnce(null)
+    await expect(persistQuickPurchaseOrder({
+      formState: {
+        poNumber: 'PO-MISS-1',
+        partCode: 'SP-001',
+        partName: 'Bearing 6204',
+        category: 'ลูกปืน',
+        unit: 'ตลับ',
+        locationStore: 'Store',
+        qty: 2,
+        unitPrice: 120,
+        supplier: 'SKF',
+        status: 'RECEIVED',
+        note: '',
+      },
+      existingParts,
+      totalAmount: 240,
+      performedBy: 'Kitsada Buyer',
+    })).rejects.toThrow()
+    expect(PurchaseOrderAPI.create).not.toHaveBeenCalled()
+  })
 })

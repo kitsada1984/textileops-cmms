@@ -77,6 +77,7 @@ export const SCHEDULE_STATUS_OPTIONS = [
   { value: 'COMPLETED', label: 'เสร็จสิ้น', badgeClass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' },
   { value: 'DELAYED', label: 'ล่าช้า', badgeClass: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20' },
   { value: 'POSTPONED', label: 'เลื่อนแผน', badgeClass: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20' },
+  { value: 'CANCELLED', label: 'ยกเลิก', badgeClass: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20' },
 ]
 
 export const THAI_MONTHS = [

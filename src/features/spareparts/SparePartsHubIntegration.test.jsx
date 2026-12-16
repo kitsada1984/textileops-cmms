@@ -176,6 +176,20 @@ describe('SpareParts Unified Inventory Hub Integration', () => {
     expect(screen.queryByTestId('pr-part-code')).not.toBeInTheDocument()
   })
 
+  it('A-18: disables the quick purchase action when the user lacks purchasing add permission', () => {
+    hubMocks.canAccessPurchasing = true
+    hubMocks.canAddPurchasing = false
+
+    render(
+      <MemoryRouter initialEntries={['/spareparts']}>
+        <SpareParts defaultTab="parts" />
+      </MemoryRouter>
+    )
+
+    const quickPurchaseBtn = screen.getByRole('button', { name: /สั่งซื้อ/ })
+    expect(quickPurchaseBtn).toBeDisabled()
+  })
+
   it('OLD-1: blocks purchasing actions and full-tab switch in SpareParts when user lacks purchasing access', () => {
     hubMocks.canAccessPurchasing = false
     hubMocks.canAddPurchasing = false
@@ -189,6 +203,7 @@ describe('SpareParts Unified Inventory Hub Integration', () => {
 
     fireEvent.click(screen.getAllByText('Belt X-01')[0])
     expect(screen.queryByTitle('เปิดใบขอซื้อ (1-Click PR)')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /สั่งซื้อ/ })).toBeDisabled()
     expect(screen.queryByTestId('purchasing-module')).not.toBeInTheDocument()
   })
 })

@@ -60,11 +60,19 @@ function makeDb({
   function updatePart(sql, args) {
     const setKeys = parseSetKeys(sql)
     const values = args.slice(0, setKeys.length)
-    const id = args[args.length - 2]
-    const expectedStock = args[args.length - 1]
+    const id = args[setKeys.length]
+    const expectedStock = args[setKeys.length + 1]
+    const hasVersionGuard = /\b(Cas_Version|updated_at) IS \?/.test(sql)
+    const versionGuard = hasVersionGuard ? args[setKeys.length + 2] : undefined
     const row = state.parts.find((r) => String(r.id) === String(id))
     if (!row || Number(row.Stock_Qty) !== Number(expectedStock)) {
       return { results: [], meta: { changes: 0 } }
+    }
+    if (hasVersionGuard) {
+      const column = sql.includes('Cas_Version IS ?') ? 'Cas_Version' : 'updated_at'
+      if ((row[column] ?? null) !== (versionGuard ?? null)) {
+        return { results: [], meta: { changes: 0 } }
+      }
     }
     setKeys.forEach((key, idx) => {
       row[key] = values[idx]
@@ -445,5 +453,28 @@ describe('stock-txn-update endpoint', () => {
     expect(res.status).toBe(200)
     expect(state.txns[0].created_date).toBeUndefined()
     expect(state.txns[0].Note).toBe('วันที่จากฟอร์ม')
+  })
+
+  it('guards metadata-only concurrent edits via sparepart Cas_Version even when stock is unchanged', async () => {
+    const { db, state } = makeDb()
+    const token = await adminToken()
+    const body = validBody({
+      part: { id: 'sp-1', expectedStock: 10, nextStock: 10, status: 'IN_STOCK', fields: {} },
+      txn: { TXN_Type: 'RECEIVE', Note: 'metadata only' },
+    })
+    // Simulate another writer bumping Cas_Version between this request's read
+    // and its batch execution by using a stale snapshot in the test harness.
+    const originalBatch = db.batch
+    let first = true
+    db.batch = async (statements) => {
+      if (first) {
+        first = false
+        state.parts[0].Cas_Version = 'OTHER_WRITER'
+      }
+      return originalBatch(statements)
+    }
+    const { res } = await post(body, db, token)
+    expect(res.status).toBe(409)
+    expect(state.txns[0].Note).toBeNull()
   })
 })

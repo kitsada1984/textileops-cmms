@@ -350,12 +350,14 @@ export function syncWorkOrdersToMonthlyPlan(
 // table falls back to the cached copy.
 async function loadWorkOrdersForScheduleSync() {
   let wos = []
+  let tableMissing = false
   try {
     wos = await WorkOrderAPI.list()
   } catch (err) {
     if (!isMissingScheduleTableError(err)) throw createScheduleReadFailedError()
+    tableMissing = true
   }
-  if (!Array.isArray(wos) || wos.length === 0) {
+  if (tableMissing && (!Array.isArray(wos) || wos.length === 0)) {
     try {
       const raw = localStorage.getItem('textileops_tbl_workorders') || localStorage.getItem('txops_tbl_workorders')
       wos = raw ? JSON.parse(raw) : []
@@ -548,8 +550,8 @@ export function autoGenerateMonthlySchedule(year, month1Indexed, machines = [], 
  * Calculates monthly schedule statistics.
  */
 export function calculateMonthlyStats(items = []) {
-  const total = items.length
-  if (total === 0) {
+  const list = Array.isArray(items) ? items : []
+  if (list.length === 0) {
     return {
       total: 0,
       completed: 0,
@@ -557,6 +559,7 @@ export function calculateMonthlyStats(items = []) {
       delayed: 0,
       scheduled: 0,
       postponed: 0,
+      cancelled: 0,
       completionRate: 0,
       onTimeCount: 0,
       onTimeRate: 0,
@@ -568,23 +571,28 @@ export function calculateMonthlyStats(items = []) {
   let delayed = 0
   let scheduled = 0
   let postponed = 0
+  let cancelled = 0
   let onTimeCount = 0
 
-  items.forEach(item => {
-    if (item.status === 'COMPLETED') {
+  list.forEach(item => {
+    const status = String(item?.status || '').toUpperCase()
+    if (status === 'COMPLETED') {
       completed++
       if (!item.isUnplanned && item.isOnTime !== false) onTimeCount++
-    } else if (item.status === 'IN_PROGRESS') {
+    } else if (status === 'IN_PROGRESS') {
       inProgress++
-    } else if (item.status === 'DELAYED') {
+    } else if (status === 'DELAYED') {
       delayed++
-    } else if (item.status === 'POSTPONED') {
+    } else if (status === 'POSTPONED') {
       postponed++
+    } else if (status === 'CANCELLED' || status === 'CANCELED') {
+      cancelled++
     } else {
       scheduled++
     }
   })
 
+  const total = list.length - cancelled
   const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0
   const onTimeRate = completed > 0 ? Math.round((onTimeCount / completed) * 100) : 0
 
@@ -595,6 +603,7 @@ export function calculateMonthlyStats(items = []) {
     delayed,
     scheduled,
     postponed,
+    cancelled,
     completionRate,
     onTimeCount,
     onTimeRate,
@@ -702,6 +711,7 @@ export default function PMMonthlyScheduleView({
   // Storage state
   const [allSchedules, setAllSchedules] = useState({})
   const [loadingSchedule, setLoadingSchedule] = useState(false)
+  const [monthlyLoadFailed, setMonthlyLoadFailed] = useState(false)
   // The annual summary must not present unread months as a real zero.
   const [annualPrefetchFailed, setAnnualPrefetchFailed] = useState(false)
   const [annualPrefetchRetry, setAnnualPrefetchRetry] = useState(0)
@@ -817,9 +827,10 @@ export default function PMMonthlyScheduleView({
 
     try {
       // 2. Background revalidation from AppConfigAPI
-      const list = await AppConfigAPI.list().catch(() => [])
+      const list = await AppConfigAPI.list()
       if (!mountedRef.current || reqSeq !== loadSeqRef.current) return localParsed || []
-      const found = list.find(c => c.key === key)
+      setMonthlyLoadFailed(false)
+      const found = Array.isArray(list) ? list.find(c => c.key === key) : null
       if (found && found.value !== undefined && found.value !== null) {
         let parsed = null
         try { parsed = JSON.parse(found.value) } catch { parsed = null }
@@ -834,20 +845,24 @@ export default function PMMonthlyScheduleView({
         }
       }
 
-      if (localParsed) {
+      const cloudListHasRows = Array.isArray(list) && list.length > 0
+      if (localParsed && !cloudListHasRows) {
         setLoadingSchedule(false)
         return localParsed
       }
 
-      // If no schedule exists yet, return empty
+      // Cloud read succeeded and the table contains other rows but no row for
+      // this month: drop the stale local cache instead of resurrecting it.
+      try { if (cloudListHasRows) localStorage.removeItem(key) } catch {}
       setAllSchedules(prev => ({ ...prev, [key]: [] }))
       return []
     } catch (err) {
       console.warn('Failed to load monthly schedule:', err)
-      if (mountedRef.current && reqSeq === loadSeqRef.current && !localParsed) {
-        setAllSchedules(prev => ({ ...prev, [key]: [] }))
+      if (mountedRef.current && reqSeq === loadSeqRef.current) {
+        if (!localParsed) setMonthlyLoadFailed(true)
+        toast.error('โหลดแผน PM ไม่สำเร็จ', err?.message || 'ไม่สามารถโหลดแผน PM ได้')
       }
-      return localParsed || []
+      return localParsed || null
     } finally {
       if (mountedRef.current && reqSeq === loadSeqRef.current) {
         setLoadingSchedule(false)
@@ -989,8 +1004,8 @@ export default function PMMonthlyScheduleView({
   useEffect(() => {
     let isMounted = true
     loadMonthSchedule(configKey).then(items => {
-      if (isMounted) {
-        syncWithWorkOrders(items || [], false)
+      if (isMounted && Array.isArray(items)) {
+        syncWithWorkOrders(items, false)
       }
     })
     return () => { isMounted = false }
@@ -1004,8 +1019,8 @@ export default function PMMonthlyScheduleView({
   useRealtimeTables(['workorders'], () => {
     const capturedKey = configKey
     loadMonthSchedule(capturedKey).then(items => {
-      if (mountedRef.current && capturedKey === activeConfigKeyRef.current) {
-        syncWithWorkOrders(items || [], false)
+      if (mountedRef.current && capturedKey === activeConfigKeyRef.current && Array.isArray(items)) {
+        syncWithWorkOrders(items, false)
       }
     })
   }, { debounceMs: 350, syncOnFocus: false })
@@ -1178,9 +1193,14 @@ export default function PMMonthlyScheduleView({
     }
 
     // Apply to the live month so a concurrent device's other items survive.
-    const ok = await saveSchedule((live) => live.map(item => (
-      item.id === selectedItem.id ? { ...item, ...updatedItem } : item
-    )))
+    const ok = await saveSchedule((live) => {
+      if (!Array.isArray(live) || !live.some(item => item.id === selectedItem.id)) {
+        throw new Error('ไม่พบรายการแผน PM นี้ในระบบ (อาจถูกลบโดยผู้ใช้อื่น)')
+      }
+      return live.map(item => (
+        item.id === selectedItem.id ? { ...item, ...updatedItem } : item
+      ))
+    })
     if (ok) {
       setUpdateModalOpen(false)
       setSelectedItem(null)
@@ -1253,7 +1273,11 @@ export default function PMMonthlyScheduleView({
     let ok
     if (editItemForm.id) {
       const editingId = editItemForm.id
-      ok = await saveSchedule((live) => live.map(item => {
+      ok = await saveSchedule((live) => {
+        if (!Array.isArray(live) || !live.some(item => item.id === editingId)) {
+          throw new Error('ไม่พบรายการแผน PM นี้ในระบบ (อาจถูกลบโดยผู้ใช้อื่น)')
+        }
+        return live.map(item => {
         if (item.id !== editingId) return item
         const nextIsOnTime =
           editItemForm.status === 'COMPLETED' && item.actualEndDate && editItemForm.plannedEndDate
@@ -1273,7 +1297,8 @@ export default function PMMonthlyScheduleView({
           isOnTime: nextIsOnTime,
           updatedAt: new Date().toISOString(),
         }
-      }))
+        })
+      })
     } else {
       const newItem = {
         id: `PMSCH-${monthKey.replace('-', '')}-${Date.now().toString(36)}`,
@@ -1362,7 +1387,10 @@ export default function PMMonthlyScheduleView({
       if (!Object.hasOwn(allSchedules, cKey)) {
         try {
           const raw = localStorage.getItem(cKey)
-          if (raw) effectiveItems = JSON.parse(raw) || []
+          if (raw) {
+            const parsed = JSON.parse(raw)
+            effectiveItems = Array.isArray(parsed) ? parsed : []
+          }
         } catch {}
       }
 
@@ -1716,7 +1744,7 @@ export default function PMMonthlyScheduleView({
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredItems.length === 0 ? (
                         <div className="py-12 text-center text-slate-400">
-                          <MonthlyEmptyState loadingSchedule={loadingSchedule} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
+                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
                         </div>
                       ) : (
                         filteredItems.map((item, idx) => {
@@ -1834,7 +1862,7 @@ export default function PMMonthlyScheduleView({
                     {filteredItems.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="py-8 text-center text-slate-400">
-                          <MonthlyEmptyState loadingSchedule={loadingSchedule} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
+                          <MonthlyEmptyState loadingSchedule={loadingSchedule} loadFailed={monthlyLoadFailed} selectedMonth={selectedMonth} selectedYear={selectedYear} canAdd={canAdd} handleAutoGenerate={handleAutoGenerate} daysPerMachine={daysPerMachine} />
                         </td>
                       </tr>
                     ) : (

@@ -28,7 +28,7 @@ import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, 
 import { buildAddTechForm, buildEditTechForm, selectUserForTech, saveTech, deleteTech, loadTechData, TECH_LOAD_ERROR_KEYS } from './workOrderTechHandlers.js'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId, resolveInterruptionBusyExemptIds } from './workOrderSubmitHandlers.js'
 import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadErrors.js'
-import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
+import { canUserCompleteJob, getCompletionPermissionNotice, isPrivilegedStaff, isUserAssignedTechnician } from './workOrderPermissions.js'
 import { matchActiveMachine, matchEditActiveMachine } from './workOrderMachines.js'
 import { confirmAndRemoveJob, saveEditJob, syncEditStatusOnTechToggle } from './workOrderEdit.js'
 import { WorkOrderTechModal } from './WorkOrderTechModal.jsx'
@@ -984,7 +984,17 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         }
         const targetJobId = searchParams.get('jobId')
         const targetLogId = searchParams.get('logId')
-        const techName = searchParams.get('tech')
+        const urlTechName = String(searchParams.get('tech') || '').trim()
+        const selfTechName = String(
+          user?.full_name || user?.line_display_name || user?.name || user?.username || ''
+        ).trim()
+        // Only privileged staff may accept on behalf of the tech named in the
+        // URL; a technician can only accept as their own authenticated identity.
+        const techName = isPrivilegedStaff(user)
+          ? urlTechName
+          : (urlTechName && isUserAssignedTechnician({ Technicians: urlTechName }, user)
+              ? urlTechName
+              : selfTechName)
         const urlJobType = searchParams.get('jobType')
 
         const routeAfterAccept = (logRef) => {

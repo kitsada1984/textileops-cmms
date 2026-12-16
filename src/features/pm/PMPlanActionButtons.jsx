@@ -24,7 +24,7 @@ export default function PMPlanActionButtons({
       className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar py-0.5 select-none"
     >
       {/* 1. ปุ่มอัพเดตแผน PM (ปุ่มหลักสไตล์กระบอก/ใบสั่งงาน: h-7 min-h-[28px], text-[11px], px-2.5 py-1) */}
-      {canAdd && openSyncPMModal && (
+      {(canAdd || canEdit) && openSyncPMModal && (
         <button
           type="button"
           onClick={openSyncPMModal}
@@ -38,7 +38,7 @@ export default function PMPlanActionButtons({
       )}
 
       {/* 2. ปุ่มซิงค์วันที่เช็คศูนย์ (ขนาดเล็กลงเท่ากระบอก: h-7 min-h-[28px], text-[11px], px-2.5 py-1) */}
-      {(canAdd || canEdit) && syncLatestFromCenterCheck && (
+      {canEdit && syncLatestFromCenterCheck && (
         <button
           type="button"
           onClick={syncLatestFromCenterCheck}

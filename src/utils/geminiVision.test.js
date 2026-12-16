@@ -187,6 +187,36 @@ describe('geminiVision - Google Gemini Vision AI Integration', () => {
       expect(result.rankedCandidates[1].similarity).toBe(2)
     })
 
+    it('A-13: preserves an explicit zero confidence instead of promoting it to 90/95', async () => {
+      await saveGeminiConfig({
+        apiKey: 'AIzaSyTestKey123',
+        model: 'gemini-1.5-flash',
+        isEnabled: true,
+      })
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  identified_object: 'ไม่แน่ใจ',
+                  best_match_code: 'SP-062',
+                  best_match_confidence: 0,
+                  reasoning: 'ไม่ตรงกัน',
+                }),
+              }],
+            },
+          }],
+        }),
+      })
+
+      const result = await identifySparePartWithGemini('data:image/jpeg;base64,ZmFrZQ==', [
+        { Part_Code: 'SP-062', Name: 'test' },
+      ])
+      expect(result.confidence).toBe(0)
+    })
+
     it('throws error if Gemini returns malformed response', async () => {
       await saveGeminiConfig({
         apiKey: 'AIzaSyTestKey123',

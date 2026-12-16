@@ -68,6 +68,17 @@ describe('imageUrlUtils', () => {
       expect(getGoogleDriveFileId('')).toBeNull()
       expect(getGoogleDriveFileId(null)).toBeNull()
     })
+
+    it('A-14: rejects non-Drive hosts even when the path or host looks like Drive', () => {
+      for (const url of [
+        'https://cdn.example.com/file/d/abc123',
+        'https://evildrive.google.com/open?id=abc123',
+        'https://notgoogleusercontent.com/d/abc123',
+      ]) {
+        expect(getGoogleDriveFileId(url)).toBeNull()
+        expect(getDirectImageUrl(url)).toBe(url)
+      }
+    })
   })
 
   describe('isGoogleDriveUrl', () => {

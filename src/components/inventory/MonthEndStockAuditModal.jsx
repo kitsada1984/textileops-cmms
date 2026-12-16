@@ -133,29 +133,43 @@ async function commitSingleAuditRow(row, { performedBy, periodLabel, date }) {
       casFields[key] = plan.partUpdatePayload[key]
     }
   }
-  let previousPart = latestPart
   if (typeof SparePartAPI.updateStockCas === 'function') {
-    const cas = await SparePartAPI.updateStockCas({
+    const txn = plan.stockTxnPayload
+    await SparePartAPI.updateStockCas({
       id: plan.partId,
       part: latestPart,
       expectedStock: actualSystemStock,
       nextStock,
       status: nextStatus,
       fields: casFields,
+      // Commit the ledger row in the same atomic D1 batch as the stock write.
+      txn: {
+        TXN_Type: txn.TXN_Type,
+        Reference: txn.Reference || '',
+        Reference_Type: txn.Reference_Type || 'AUDIT',
+        Note: txn.Note || '',
+        Performed_By: txn.Performed_By || performedBy || '',
+      },
     })
-    previousPart = cas.previousPart || latestPart
-  } else {
-    await SparePartAPI.update(plan.partId, plan.partUpdatePayload)
+    return true
   }
+  await SparePartAPI.update(plan.partId, plan.partUpdatePayload)
   try {
     await StockTxnAPI.create(plan.stockTxnPayload)
   } catch (txnErr) {
-    await rollbackSparePartMutation({
-      sparePartApi: SparePartAPI,
-      stockTxnApi: StockTxnAPI,
-      previousPart,
-      appliedQty: nextStock,
-    }).catch(() => {})
+    try {
+      await rollbackSparePartMutation({
+        sparePartApi: SparePartAPI,
+        stockTxnApi: StockTxnAPI,
+        previousPart: latestPart,
+        appliedQty: nextStock,
+      })
+    } catch (rollbackErr) {
+      throw new Error(
+        `บันทึกประวัติสต็อกไม่สำเร็จ และคืนยอดอะไหล่ไม่สำเร็จ: ${txnErr?.message || txnErr} / ${rollbackErr?.message || rollbackErr}`,
+        { cause: rollbackErr }
+      )
+    }
     throw txnErr
   }
   return true

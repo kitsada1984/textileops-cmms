@@ -721,7 +721,7 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         fields: updatedSet,
         // ...but the metadata still needs a version guard, or a concurrent
         // grade/remark edit is silently overwritten with this modal's snapshot.
-        expectedUpdatedAt: quantityEdited ? undefined : liveUpdatedAt,
+        ...(liveUpdatedAt ? { expectedUpdatedAt: liveUpdatedAt } : {}),
       })
       try {
         await NeedleHistoryAPI.create(newLog)
@@ -729,13 +729,14 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         // Undo through the same quantity CAS: guard on the value this flow
         // just wrote. A grade-only save never touched Quantity, so its undo
         // keeps the live quantity; a conflict means leave it alone.
+        const savedUpdatedAt = savedSet?.updated_at || undefined
         await NeedleSetAPI.updateStockCas({
           id: targetSetId,
           expectedQty: resolvedQty,
           nextQty: quantityEdited ? liveQty : null,
           fields: latestSet,
           // Undo the metadata only if nobody else edited it after this save.
-          expectedUpdatedAt: quantityEdited ? undefined : (savedSet?.updated_at || undefined),
+          ...(savedUpdatedAt ? { expectedUpdatedAt: savedUpdatedAt } : (!quantityEdited && liveUpdatedAt ? { expectedUpdatedAt: liveUpdatedAt } : {})),
         }).catch(() => {})
         throw histErr
       }

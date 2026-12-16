@@ -427,3 +427,29 @@ describe('StepComplete characterization', () => {
     expect(onUpdated).toHaveBeenCalled()
   })
 })
+
+describe('StepComplete cancel permission helper parity (B-05)', () => {
+  it('allows a privileged role alias (head_tech) to cancel a repair request', async () => {
+    completeRepairRequest.mockClear()
+    render(
+      <StepComplete
+        request={{ ...base, status: 'APPROVED', id: 'r-headtech', request_no: 'RR-HT' }}
+        onUpdated={vi.fn()}
+        currentUser={{ role: 'head_tech', full_name: 'หัวหน้าช่าง' }}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText('ชื่อช่างผู้ปฏิบัติงาน'), { target: { value: 'ช่างหนึ่ง' } })
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'ยกเลิกงานซ่อม' } })
+    fireEvent.change(await screen.findByTitle('สถานะหลังบันทึกปิดงาน'), { target: { value: 'CANCELLED' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(completeRepairRequest).toHaveBeenCalledWith(
+        'r-headtech',
+        expect.objectContaining({ status: 'CANCELLED' }),
+        { expectedStatus: 'APPROVED' }
+      )
+    })
+  })
+})

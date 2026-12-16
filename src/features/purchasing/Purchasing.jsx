@@ -83,6 +83,7 @@ import {
   doesPOItemMatchSelectedCode,
   buildPOReceiveKey,
   buildPOReverseKey,
+  resolvePOReverseCycleId,
   appendPOReceiveKeyToNote,
   extractPOReceiveKey,
   parsePOReceiveKey,
@@ -404,14 +405,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const handleItemPartCodeChange = (index, partCode) => {
     const code = String(partCode || '').trim()
-    const part = code
-      ? (findMatchingSparePart(parts, code) || parts.find((item) => String(item.Part_Code || '').toLowerCase() === code.toLowerCase()))
-      : null
 
     setForm((prev) => {
       const currentItems = Array.isArray(prev.Items) ? [...prev.Items] : []
       if (!currentItems[index]) return prev
       const current = currentItems[index]
+      const lineLoc = String(current.Location_Store || prev.Location_Store || '').trim()
+      const part = code ? findMatchingSparePart(parts, code, lineLoc) : null
       const nextUnitPrice = part?.Unit_Price !== undefined && part?.Unit_Price !== null ? toNumber(part.Unit_Price) : current.UnitPrice
       const nextQty = toNumber(current.Qty) || 1
       const updatedItem = {
@@ -420,7 +420,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Part_Name_EN: part ? (part.Part_Name_EN || part.Part_Name_TH || current.Part_Name_EN) : current.Part_Name_EN,
         Category: part?.Category || current.Category,
         Unit: part?.Unit || current.Unit || '',
-        Location_Store: part?.Location_Store || current.Location_Store || '',
+        Location_Store: current.Location_Store || part?.Location_Store || prev.Location_Store || '',
         UnitPrice: nextUnitPrice,
         Total_Amount: (part && part.Unit_Price !== undefined && part.Unit_Price !== null)
           ? toNumber(nextUnitPrice) * nextQty
@@ -443,12 +443,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const handleItemPartNameChange = (index, partName) => {
     const name = String(partName || '').trim()
-    const part = name ? findMatchingSparePart(parts, name) : null
 
     setForm((prev) => {
       const currentItems = Array.isArray(prev.Items) ? [...prev.Items] : []
       if (!currentItems[index]) return prev
       const current = currentItems[index]
+      const lineLoc = String(current.Location_Store || prev.Location_Store || '').trim()
+      const part = name ? findMatchingSparePart(parts, name, lineLoc) : null
       let code = part?.Part_Code || current.Part_Code
       if (!part && !code && name) {
         code = generateNextUniquePartCode(parts, currentItems, index)
@@ -461,7 +462,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         Part_Code: code,
         Category: part?.Category || current.Category,
         Unit: part?.Unit || current.Unit || '',
-        Location_Store: part?.Location_Store || current.Location_Store || '',
+        Location_Store: current.Location_Store || part?.Location_Store || prev.Location_Store || '',
         UnitPrice: nextUnitPrice,
         Total_Amount: (part && part.Unit_Price !== undefined && part.Unit_Price !== null)
           ? toNumber(nextUnitPrice) * nextQty
@@ -569,15 +570,56 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
   }
 
-  const findExistingReceiveTxn = async (receiveKey, { allowPendingFallback = false, partCode = '' } = {}) => {
+  const findPendingReverseTxn = (txns, parsed, liveStock = 0) => {
+    const list = Array.isArray(txns) ? txns : []
+    const timeOf = (txn) => {
+      const raw = txn?.created_at || txn?.created_date || txn?.updated_at || 0
+      const t = new Date(raw).getTime()
+      return Number.isFinite(t) ? t : 0
+    }
+    const candidates = []
+    for (const txn of list) {
+      const rawKey = extractPOReceiveKey(txn?.Note)
+      const candidate = parsePOReceiveKey(rawKey)
+      if (!candidate?.isReverse) continue
+      if (candidate.poId !== parsed.poId || candidate.applyKey !== parsed.applyKey) continue
+      if (toNumber(candidate.prevAppliedQty) !== toNumber(parsed.prevAppliedQty)) continue
+      if (toNumber(candidate.targetQty) !== toNumber(parsed.targetQty)) continue
+      if (!rawKey.includes('#')) {
+        // Legacy markers had no cycle discriminator; only treat one as pending
+        // when its recorded stock transition still matches live stock.
+        const replay = resolvePOReceiveReplay({ txn, liveStock })
+        if (replay.action === 'conflict') continue
+      }
+      candidates.push({ txn, time: timeOf(txn) })
+    }
+    if (candidates.length === 0) return null
+    const newest = candidates.sort((a, b) => b.time - a.time)[0]
+    // A later receive transaction means this reverse belonged to an older
+    // cycle and was already followed by a fresh receipt.
+    const followedByReceive = list.some((txn) => {
+      const rawKey = extractPOReceiveKey(txn?.Note)
+      const candidate = parsePOReceiveKey(rawKey)
+      if (!candidate || candidate.isReverse) return false
+      if (candidate.poId !== parsed.poId || candidate.applyKey !== parsed.applyKey) return false
+      return timeOf(txn) > newest.time
+    })
+    return followedByReceive ? null : newest.txn
+  }
+
+  const findExistingReceiveTxn = async (receiveKey, { allowPendingFallback = false, partCode = '', liveStock = 0 } = {}) => {
     if (!receiveKey || typeof StockTxnAPI?.list !== 'function') return null
     try {
       const txns = await StockTxnAPI.list()
       const exact = findStockTxnByReceiveKey(txns, receiveKey)
       if (exact) return exact
-      if (!allowPendingFallback) return null
       const parsed = parsePOReceiveKey(receiveKey)
       if (!parsed) return null
+      if (parsed.isReverse) {
+        const pendingReverse = findPendingReverseTxn(txns, parsed, liveStock)
+        if (pendingReverse) return pendingReverse
+      }
+      if (!allowPendingFallback) return null
       const fallback = (Array.isArray(txns) ? txns : []).find((txn) => {
         const candidateKey = extractPOReceiveKey(txn?.Note)
         const candidate = parsePOReceiveKey(candidateKey)
@@ -660,16 +702,20 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // Resolve it against the live stock before mutating anything.
     let existingReceiveTxn = null
     if (receiveKey) {
+      const parsedReceiveKey = parsePOReceiveKey(receiveKey)
+      const liveStockForReplay = existing ? toNumber(existing.Stock_Qty) : 0
       existingReceiveTxn = await findExistingReceiveTxn(receiveKey, {
         allowPendingFallback: Boolean(options?.allowPendingFallback),
         partCode,
+        liveStock: liveStockForReplay,
       })
       if (existingReceiveTxn) {
-        const liveStock = existing ? toNumber(existing.Stock_Qty) : 0
+        const liveStock = liveStockForReplay
         const replay = resolvePOReceiveReplay({ txn: existingReceiveTxn, liveStock })
         const existingKey = extractPOReceiveKey(existingReceiveTxn?.Note)
         const isFallbackLookup = existingKey !== receiveKey
         if (
+          !parsedReceiveKey?.isReverse &&
           isFallbackLookup &&
           (replay.action === 'skip' || replay.action === 'apply') &&
           toNumber(existingReceiveTxn.Qty_After) !== toNumber(options?.targetQty)
@@ -778,7 +824,12 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       if (existing && typeof SparePartAPI.updateStockCas === 'function') {
         const casFields = {}
         for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
-          if (Object.prototype.hasOwnProperty.call(partPayload, key)) casFields[key] = partPayload[key]
+          if (
+            Object.prototype.hasOwnProperty.call(partPayload, key)
+            && partPayload[key] !== existing[key]
+          ) {
+            casFields[key] = partPayload[key]
+          }
         }
         const cas = await SparePartAPI.updateStockCas({
           id: existingId,
@@ -787,6 +838,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           nextStock: after,
           status: partPayload.Status,
           fields: casFields,
+          ...(existing?.updated_at ? { expectedUpdatedAt: existing.updated_at } : {}),
         })
         savedPart = cas.data
         if (Array.isArray(operations)) {
@@ -892,9 +944,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     return true
   }
 
-  const rollbackPOAppliedItems = async (po, operations = null) => {
+  const rollbackPOAppliedItems = async (po, operations = null, options = {}) => {
     const plan = resolvePORollbackPlan(po)
     if (plan.length === 0) return false
+    const cycleId = options.cycleId || resolvePOReverseCycleId(po)
 
     for (const step of plan) {
       await updateSparePartStock(step.partCode, -step.prevQty, po, {
@@ -906,6 +959,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           poId: po?.id || po?._id || '',
           applyKey: step.appliedKey,
           prevAppliedQty: step.prevQty,
+          cycleId,
         }),
       })
     }
@@ -916,6 +970,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
   const syncInventoryOnStatusChange = async (nextForm, currentRecord, selectedCodes = null, operations = null, options = {}) => {
     const nextStatus = nextForm.Status
     const previousStatus = currentRecord?.Status || 'ORDERED'
+    const reverseCycleId = resolvePOReverseCycleId(currentRecord || nextForm)
     const items = parsePOItems(nextForm)
     if (!items || items.length === 0) return nextForm
 
@@ -1014,7 +1069,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               poId: currentRecord?.id || currentRecord?._id || nextForm?.id || '',
               applyKey: prevKey,
               prevAppliedQty: toNumber(prevQty),
-              cycleId: String(Date.now()),
+              cycleId: reverseCycleId,
             }),
           })
         }
@@ -1022,7 +1077,11 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
       await loadParts()
     } else if (shouldRollbackPOInventory({ nextStatus, previousStatus, previousAppliedItems })) {
-      await rollbackPOAppliedItems({ ...currentRecord, ...nextForm, Items: currentRecord?.Items ?? nextForm.Items, Note: currentRecord?.Note || nextForm.Note }, operations)
+      await rollbackPOAppliedItems(
+        { ...currentRecord, ...nextForm, Items: currentRecord?.Items ?? nextForm.Items, Note: currentRecord?.Note || nextForm.Note },
+        operations,
+        { cycleId: reverseCycleId }
+      )
       nextAppliedItems = {}
     } else {
       nextAppliedItems = { ...previousAppliedItems }
@@ -1075,6 +1134,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
               applyKey: prevKey,
               prevAppliedQty: prevQty,
               targetQty: 0,
+              cycleId: reverseCycleId,
             }),
           })
           delete nextAppliedItems[prevKey]
@@ -1088,6 +1148,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
                 applyKey: prevKey,
                 prevAppliedQty: prevQty,
                 targetQty: matchedGroup.totalQty,
+                cycleId: reverseCycleId,
               }),
             })
           }
@@ -1193,6 +1254,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // decision is the one the save must use: re-reading would allow the status
     // to flip to RECEIVED between the check and the save.
     let claimConflictLive = null
+    let draftPoId = null
     try {
       // Claim before reading: the live row is only trustworthy once no other
       // tab/device can mutate this PO. A stale claim (a crashed receive holds it
@@ -1249,6 +1311,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         }))
         const draftId = draftRes.saved?.id || draftRes.saved?._id
         if (!draftId) throw new Error('ไม่สามารถสร้างใบสั่งซื้อฉบับร่างเพื่อรับของได้')
+        draftPoId = draftId
         workingForm = { ...workingForm, id: draftId }
       }
 
@@ -1263,6 +1326,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         // past the claim cannot be overwritten by this modal snapshot.
         currentRecord?.updated_at ? { expectedUpdatedAt: currentRecord.updated_at } : {}
       )
+      draftPoId = null
       if (createdCount > 0 || form.Status === 'RECEIVED') {
         onPartsMutated?.()
       }
@@ -1289,6 +1353,15 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         })
         await loadParts().catch(() => {})
       }
+      if (draftPoId) {
+        // New PO created directly as RECEIVED: the ORDERED draft must not
+        // survive a failed receive as an orphan row.
+        try {
+          await remove(draftPoId)
+        } catch {
+          try { await PurchaseOrderAPI.delete(draftPoId) } catch {}
+        }
+      }
       toast.error('เกิดข้อผิดพลาด', e.message)
     } finally {
       if (claimHeld) await releasePOClaim(editId)
@@ -1298,12 +1371,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
   const del = async (id) => {
     if (deletingId) return false
+    if (!canDelete) {
+      toast.warning('ไม่มีสิทธิ์', 'คุณไม่มีสิทธิ์ลบใบสั่งซื้อ')
+      return false
+    }
     if (!confirm('ยืนยันการลบใบสั่งซื้อนี้?')) return false
     setDeletingId(id)
     const rollbackOps = []
     let claimHeld = false
     try {
-      if (canEdit) claimHeld = await claimPOForWrite(id)
+      claimHeld = await claimPOForWrite(id)
       const targetPO = await resolveLivePO(id, data.find((item) => (item.id || item._id) === id))
       if (!targetPO) {
         toast.warning('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')

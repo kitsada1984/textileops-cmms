@@ -46,6 +46,16 @@ function mergeRegistryLists(live, local, activeLocalIds) {
 // Mirrors one channel's technician roster into its appconfigs row.
 // Returns `{ channel, message }` on a rejected read/write, or null on success.
 // Throws only on unexpected failures (the caller reports those as 'ALL').
+function parsePlainObject(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList, toEntry }) {
   const { data, error } = await db.from('appconfigs').select('value, updated_at').eq('key', configKey).maybeSingle()
   if (error) {
@@ -53,11 +63,9 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
     return { channel, message: errorMessage(error) }
   }
 
-  let cfg = {}
-  if (data?.value) {
-    try { cfg = JSON.parse(data.value) } catch {}
-  } else {
-    try { cfg = JSON.parse(localStorage.getItem(localCacheKey) || '{}') } catch {}
+  let cfg = data?.value ? parsePlainObject(data.value) : null
+  if (!cfg) {
+    cfg = parsePlainObject(typeof localStorage !== 'undefined' ? localStorage.getItem(localCacheKey) : null) || {}
   }
   cfg.technicians = techList.map(toEntry)
   const nextUpdatedAt = new Date().toISOString()
@@ -76,14 +84,39 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       if (!writeErr && matched === 0) {
         return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
       }
-    } else {
-      const { error: upsertErr } = await db
+    } else if (data) {
+      // Legacy row with NULL updated_at: guard the metadata write with
+      // `updated_at IS NULL` so a concurrent first save cannot be clobbered.
+      const { data: updatedRows, error: updErr } = await db
         .from('appconfigs')
-        .upsert(
+        .update({ value: JSON.stringify(cfg), updated_at: nextUpdatedAt })
+        .eq('key', configKey)
+        .is('updated_at', null)
+        .select()
+      writeErr = updErr
+      const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
+      if (!writeErr && matched === 0) {
+        return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
+      }
+    } else {
+      const tableQuery = db.from('appconfigs')
+      if (typeof tableQuery.insert === 'function') {
+        const { error: insertErr } = await tableQuery.insert({
+          key: configKey,
+          value: JSON.stringify(cfg),
+          updated_at: nextUpdatedAt,
+        })
+        if (insertErr && /unique|duplicate|constraint failed/i.test(String(insertErr.message || insertErr))) {
+          return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
+        }
+        writeErr = insertErr
+      } else {
+        const { error: upsertErr } = await tableQuery.upsert(
           { key: configKey, value: JSON.stringify(cfg), updated_at: nextUpdatedAt },
           { onConflict: 'key' }
         )
-      writeErr = upsertErr
+        writeErr = upsertErr
+      }
     }
     if (writeErr) {
       console.warn(`${configKey} upsert error:`, writeErr)

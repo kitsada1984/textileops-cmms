@@ -471,5 +471,24 @@ describe('Document Generation Deep Module', () => {
       expect(Array.isArray(context.needleConditions)).toBe(true)
       expect(Array.isArray(context.repairRequests)).toBe(true)
     })
+
+    it('A-04: reads current textileops_tbl_* cache keys and respects explicit empty context arrays', () => {
+      localStorage.setItem('textileops_tbl_cylinders', JSON.stringify([{ Serial_NOW: 'C1' }]))
+      localStorage.setItem('txops_tbl_machines', JSON.stringify([{ Mc: 'STALE-MC' }]))
+      try {
+        expect(getCachedTable('cylinders')).toEqual([{ Serial_NOW: 'C1' }])
+        const context = resolveDocumentContext('machine', { Mc: 'MC-01' }, {
+          machines: [],
+          cylinders: [],
+          centerChecks: [],
+          needleConditions: [],
+          repairRequests: [],
+        })
+        expect(context.machines).toEqual([])
+        expect(context.cylinders).toEqual([])
+      } finally {
+        localStorage.clear()
+      }
+    })
   })
 })

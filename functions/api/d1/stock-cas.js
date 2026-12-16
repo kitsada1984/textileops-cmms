@@ -105,16 +105,25 @@ function parseStockTxn(input) {
   return { value: txn }
 }
 
+export function parseStrictFiniteNumber(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (typeof value === 'string' && value.trim() === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 function parseStockCasBody(body = {}) {
   const id = String(body?.id || '').trim()
-  const expectedStock = Number(body?.expectedStock)
-  const stockQty = Number(body?.stockQty)
+  const expectedStock = parseStrictFiniteNumber(body?.expectedStock)
+  const stockQty = parseStrictFiniteNumber(body?.stockQty)
   const status = String(body?.status ?? '').trim()
+  const expectedUpdatedAt = String(body?.expectedUpdatedAt ?? '').trim()
 
   if (!id) return { error: 'id is required' }
   if (id.length > MAX_ID_LENGTH) return { error: 'id is too long' }
-  if (!Number.isFinite(expectedStock)) return { error: 'expectedStock must be a finite number' }
-  if (!Number.isFinite(stockQty) || stockQty < 0) return { error: 'stockQty must be a non-negative number' }
+  if (expectedStock === null) return { error: 'expectedStock must be a finite number' }
+  if (stockQty === null || stockQty < 0) return { error: 'stockQty must be a non-negative number' }
   if (!status) return { error: 'status is required' }
   if (status.length > MAX_STATUS_LENGTH) return { error: 'status is too long' }
 
@@ -137,7 +146,7 @@ function parseStockCasBody(body = {}) {
   const txn = parseStockTxn(body?.txn)
   if (txn.error) return { error: txn.error }
 
-  return { value: { id, expectedStock, stockQty, status, fields, txn: txn.value } }
+  return { value: { id, expectedStock, stockQty, status, fields, txn: txn.value, expectedUpdatedAt } }
 }
 
 function newRowId() {
@@ -214,7 +223,8 @@ export async function onRequestPost(context) {
     return jr({ data: null, error: parsed.error }, 400)
   }
 
-  const { id, expectedStock, stockQty, status, fields, txn } = parsed.value
+  const { id, expectedStock, stockQty, status, fields, txn, expectedUpdatedAt } = parsed.value
+  const hasExpectedUpdatedAt = Boolean(expectedUpdatedAt)
   const now = new Date().toISOString()
   const actor = String(auth.username || auth.full_name || auth.uid || 'system')
   // Ledger attribution must come from the authenticated session, never from
@@ -222,6 +232,21 @@ export async function onRequestPost(context) {
   if (txn) txn.Performed_By = actor
 
   try {
+    let existingPart = null
+    try {
+      existingPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(id).first()
+    } catch {
+      return jr(
+        { data: null, error: 'ไม่สามารถตรวจสอบเวอร์ชันอะไหล่ได้ชั่วคราว กรุณาลองใหม่อีกครั้ง' },
+        503
+      )
+    }
+    if (!existingPart) {
+      return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
+    }
+    const useCasVersion = Object.prototype.hasOwnProperty.call(existingPart, 'Cas_Version')
+    const casToken = useCasVersion ? `${now}_${newRowId()}` : ''
+
     const fieldEntries = Object.entries(fields)
     const setClauses = ['Stock_Qty = ?', 'Status = ?']
     const binds = [stockQty, status]
@@ -229,18 +254,24 @@ export async function onRequestPost(context) {
       setClauses.push(`"${field}" = ?`)
       binds.push(value)
     }
+    if (useCasVersion) {
+      setClauses.push('"Cas_Version" = ?')
+      binds.push(casToken)
+    }
+    const partVersionColumn = useCasVersion ? 'Cas_Version' : 'updated_at'
+    const partVersionValue = existingPart?.[partVersionColumn] ?? null
     setClauses.push('updated_at = ?')
-    binds.push(now, id, expectedStock)
+    binds.push(now, id, expectedStock, partVersionValue)
 
     // Single atomic statement: the row only updates when the stock the caller
-    // computed from is still the live stock. A concurrent writer makes this
-    // return no row, which is surfaced as 409 instead of overwriting.
+    // computed from is still the live stock and the row version read above has
+    // not moved. A concurrent writer makes this return no row, surfaced as 409.
+    const updateSql = `UPDATE spareparts SET ${setClauses.join(', ')} WHERE id = ? AND Stock_Qty = ? AND ${partVersionColumn} IS ?${hasExpectedUpdatedAt ? ' AND updated_at = ?' : ''} RETURNING *`
+    const updateBinds = hasExpectedUpdatedAt ? [...binds, expectedUpdatedAt] : binds
     const statements = [
       db
-        .prepare(
-          `UPDATE spareparts SET ${setClauses.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`
-        )
-        .bind(...binds),
+        .prepare(updateSql)
+        .bind(...updateBinds),
     ]
 
     // Follow-up rows commit in the SAME D1 batch as the stock update. They are

@@ -383,3 +383,96 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () => {
+  let mockFetch
+  beforeEach(() => {
+    mockFetch = vi.fn()
+    globalThis.fetch = mockFetch
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const makeDb = (lineSettings) => ({
+    prepare: (sql) => ({
+      first: async () => (sql.includes('line_settings') ? { value: JSON.stringify(lineSettings) } : null),
+      all: async () => ({ results: [] }),
+    }),
+  })
+
+  it('returns ok:false when a Messaging API push fails', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 500,
+      text: async () => JSON.stringify({ message: 'push failed' }),
+    })
+    const db = makeDb({
+      is_enabled: true,
+      notify_on_new_request: true,
+      channel_access_token: 'valid-test-token-123',
+      technicians: [{ name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' }],
+    })
+    const result = await dispatchServerRepairNotification(db, {}, 'new_repair', {
+      id: 'rep-fail',
+      request_no: 'RR202612-0001',
+      cylinder_serial: 'CYL-1',
+      machine_mc: 'MC-1',
+      problem_description: 'เข็มขาด',
+      reported_by: 'ผู้แจ้ง',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    })
+    expect(result.sent.technician).toBe(0)
+    expect(result.errors.length).toBeGreaterThan(0)
+    expect(result.ok).toBe(false)
+  })
+
+  it('returns ok:false when no recipient LINE ID is found', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' })
+    const db = makeDb({
+      is_enabled: true,
+      notify_on_new_request: true,
+      channel_access_token: 'valid-test-token-123',
+      technicians: [],
+      supervisors: [],
+    })
+    const result = await dispatchServerRepairNotification(db, {}, 'new_repair', {
+      id: 'rep-norecipient',
+      request_no: 'RR202612-0002',
+      cylinder_serial: 'CYL-2',
+      machine_mc: 'MC-2',
+      problem_description: 'เข็มขาด',
+      reported_by: 'ผู้แจ้ง',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+      technician_name: 'ช่างไม่มีไลน์',
+    })
+    expect(result.sent.technician).toBe(0)
+    expect(result.sent.supervisors).toBe(0)
+    expect(result.ok).toBe(false)
+    expect(result.skipped).toBe(true)
+  })
+
+  it('marks event-disabled dispatch as skipped so callers return HTTP 200', async () => {
+    const db = makeDb({
+      is_enabled: true,
+      notify_on_new_request: false,
+      channel_access_token: 'valid-test-token-123',
+      supervisors: [{ name: 'หัวหน้า', user_id: 'U22222222222222222222222222222222' }],
+    })
+    const result = await dispatchServerRepairNotification(db, {}, 'new_repair', {
+      id: 'rep-skip',
+      request_no: 'RR202612-0003',
+      cylinder_serial: 'CYL-3',
+      machine_mc: 'MC-3',
+      problem_description: 'เข็มขาด',
+      repair_type: 'COMPLEX',
+      status: 'PENDING',
+    })
+    expect(result.ok).toBe(false)
+    expect(result.skipped).toBe(true)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})

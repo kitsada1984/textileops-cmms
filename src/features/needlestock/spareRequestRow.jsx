@@ -62,6 +62,11 @@ export function SpareRequestRow({ req, canEdit = true, canDelete = true, setSele
                                     ✅ รับเข็มเรียบร้อย
                                   </span>
                                 )}
+                                {req.status === 'DELETING' && (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 dark:bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-500/30">
+                                    ⏳ กำลังถูกลบ (กู้คืนรายการค้าง)
+                                  </span>
+                                )}
                               </td>
                               <td className="p-3.5 text-center whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5 justify-center">
@@ -95,7 +100,7 @@ export function SpareRequestRow({ req, canEdit = true, canDelete = true, setSele
                                     </button>
                                   )}
 
-                                  {canEdit && (
+                                  {canEdit && req.status !== 'DELETING' && (
                                     <button
                                       type="button"
                                       onClick={() => {

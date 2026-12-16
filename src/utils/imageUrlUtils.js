@@ -25,26 +25,40 @@ export function extractImageUrl(img) {
   return ''
 }
 
+const DRIVE_HOSTS = new Set(['drive.google.com', 'docs.google.com'])
+const DRIVE_CONTENT_HOSTS = new Set([
+  'lh3.googleusercontent.com',
+  'drive.usercontent.google.com',
+  'googleusercontent.com',
+])
+
 export function getGoogleDriveFileId(url = '') {
   const actualUrl = typeof url === 'string' ? url : extractImageUrl(url)
   if (!actualUrl || typeof actualUrl !== 'string') return null
   const trimmed = actualUrl.trim()
 
-  // Match /file/d/FILE_ID or /file/u/0/d/FILE_ID (multi-account)
-  const fileDMatch = trimmed.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i)
-  if (fileDMatch && fileDMatch[1]) return fileDMatch[1]
+  let hostname = ''
+  try {
+    hostname = new URL(trimmed).hostname.toLowerCase()
+  } catch {}
 
-  // Match id=FILE_ID
-  const idParamMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/i)
-  if (idParamMatch && idParamMatch[1]) return idParamMatch[1]
+  // Match /file/d/FILE_ID or /file/u/0/d/FILE_ID (multi-account) only on Drive hosts.
+  if (DRIVE_HOSTS.has(hostname)) {
+    const fileDMatch = trimmed.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i)
+    if (fileDMatch && fileDMatch[1]) return fileDMatch[1]
 
-  // Match googleusercontent.com/d/FILE_ID
-  const lh3Match = trimmed.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/i)
-  if (lh3Match && lh3Match[1]) return lh3Match[1]
+    const idParamMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/i)
+    if (idParamMatch && idParamMatch[1]) return idParamMatch[1]
 
-  // Match drive.google.com/open?id=FILE_ID
-  const openMatch = trimmed.match(/drive\.google\.com\/open\?.*id=([a-zA-Z0-9_-]+)/i)
-  if (openMatch && openMatch[1]) return openMatch[1]
+    const openMatch = trimmed.match(/drive\.google\.com\/open\?.*id=([a-zA-Z0-9_-]+)/i)
+    if (openMatch && openMatch[1]) return openMatch[1]
+  }
+
+  // Match googleusercontent.com/d/FILE_ID only on known Google content hosts.
+  if (DRIVE_CONTENT_HOSTS.has(hostname) || hostname.endsWith('.googleusercontent.com')) {
+    const lh3Match = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/i)
+    if (lh3Match && lh3Match[1]) return lh3Match[1]
+  }
 
   return null
 }

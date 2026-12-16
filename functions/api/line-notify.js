@@ -6,8 +6,22 @@ import {
   dispatchServerPMNotification,
   dispatchServerSpareNeedleNotification,
 } from './line-dispatch.js'
-import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from './_auth.js'
+import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser, hasMenuWritePermission } from './_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './d1/rateLimit.js'
+
+function sanitizeLineNotifyResult(res) {
+  if (!res || typeof res !== 'object') return res
+  const out = { ...res }
+  delete out.sent_to
+  if (Array.isArray(out.errors)) {
+    out.errors = out.errors.map((err) => {
+      if (!err || typeof err !== 'object') return err
+      const { targetId, ...safe } = err
+      return safe
+    })
+  }
+  return out
+}
 
 function collectLineTargetsFromSettings(settings = {}) {
   const ids = new Set()
@@ -86,6 +100,20 @@ async function resolveRepairRecord(db, record = {}) {
   return null
 }
 
+async function resolveCylinderForRepair(db, record = {}) {
+  if (!db?.prepare) return null
+  const serial = String(record?.cylinder_serial || '').trim()
+  if (!serial) return null
+  try {
+    return await db
+      .prepare('SELECT * FROM cylinders WHERE Serial_NOW = ? OR Serial_OLD = ? LIMIT 1')
+      .bind(serial, serial)
+      .first()
+  } catch {
+    return null
+  }
+}
+
 export async function onRequestOptions(context) {
   return new Response(null, {
     status: 204,
@@ -154,6 +182,11 @@ export async function onRequestPost(context) {
           status: 403,
           headers: jsonHeaders,
         })
+      } else if (auth && !hasMenuWritePermission(auth, ['needlestock', 'workorders'])) {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: spare-needle write permission required' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
       }
       const res = await dispatchServerSpareNeedleNotification(
         db,
@@ -162,7 +195,7 @@ export async function onRequestPost(context) {
         body.request || body.record,
         new URL(request.url).origin
       )
-      return new Response(JSON.stringify(res), {
+      return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : (res.status || 400)),
         headers: jsonHeaders,
       })
@@ -242,10 +275,17 @@ export async function onRequestPost(context) {
             headers: jsonHeaders,
           })
         }
+        if (!hasMenuWritePermission(auth, ['workorders'])) {
+          return new Response(JSON.stringify({ ok: false, error: 'Forbidden: work-order write permission required' }), {
+            status: 403,
+            headers: jsonHeaders,
+          })
+        }
         targetRecord = verified
       }
-      const res = await dispatchServerRepairNotification(db, env, 'new_repair', targetRecord, body.cylinder)
-      return new Response(JSON.stringify(res), {
+      const trustedCylinder = await resolveCylinderForRepair(db, targetRecord)
+      const res = await dispatchServerRepairNotification(db, env, 'new_repair', targetRecord, trustedCylinder)
+      return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
         headers: jsonHeaders,
       })
@@ -293,13 +333,19 @@ export async function onRequestPost(context) {
           headers: jsonHeaders,
         })
       }
+      if (!hasMenuWritePermission(auth, ['workorders'])) {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: work-order write permission required' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
       const res = await dispatchServerRepairNotification(
         db,
         env,
         body.type === 'repair_approve' ? 'approve' : 'complete',
         verifiedRecord
       )
-      return new Response(JSON.stringify(res), {
+      return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
         headers: jsonHeaders,
       })
@@ -315,7 +361,7 @@ export async function onRequestPost(context) {
         })
       }
       const res = await dispatchServerPMNotification(db, env, body.record || body.request || body.data)
-      return new Response(JSON.stringify(res), {
+      return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
         headers: jsonHeaders,
       })
@@ -338,6 +384,15 @@ export async function onRequestPost(context) {
         return new Response(JSON.stringify({
           ok: false,
           error: 'Forbidden: target is not an organization LINE recipient',
+        }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
+      if (!hasMenuWritePermission(auth, ['workorders'])) {
+        return new Response(JSON.stringify({
+          ok: false,
+          error: 'Forbidden: work-order write permission required to relay LINE content',
         }), {
           status: 403,
           headers: jsonHeaders,

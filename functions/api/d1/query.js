@@ -78,10 +78,10 @@ export function projectPublicTechnicians(value) {
     try {
       parsed = JSON.parse(parsed)
     } catch {
-      return value
+      return '[]'
     }
   }
-  if (!Array.isArray(parsed)) return value
+  if (!Array.isArray(parsed)) return '[]'
   return JSON.stringify(
     parsed.map((t) => {
       if (!t || typeof t !== 'object') return t
@@ -344,14 +344,38 @@ const EMPTY_TECHNICIAN_REGISTRY_ERROR =
 // redacted projection back would silently delete stored PII.
 const TECHNICIAN_READ_FAILED_ERROR =
   'ไม่อนุญาต: ไม่สามารถอ่านทะเบียนช่างได้ชั่วคราว กรุณาลองใหม่'
+const APP_CONFIG_READ_FAILED_ERROR =
+  'ไม่อนุญาต: ไม่สามารถตรวจสอบข้อมูลการตั้งค่าได้ชั่วคราว กรุณาลองใหม่'
+const SPAREPART_VERSION_READ_FAILED_ERROR =
+  'ไม่สามารถตรวจสอบเวอร์ชันอะไหล่ได้ชั่วคราว กรุณาลองใหม่อีกครั้ง'
 const WORKORDER_READ_FAILED_ERROR =
   'ไม่สามารถตรวจสอบข้อมูลใบสั่งงานได้ชั่วคราว กรุณาลองใหม่'
 const EMPTY_REGISTRY_WRITE = Object.freeze({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
 
-const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic)_/i
+const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic|exchange)_/i
+const LINE_SECURITY_FIELDS = new Set([
+  'channel_access_token',
+  'channel_secret',
+  'channel_id',
+  'notify_token',
+  'needle_keeper_notify_token',
+  'login_enabled',
+  'login_channel_id',
+  'login_channel_secret',
+  'login_callback_url',
+  'login_default_role',
+  'login_mode',
+  'supervisors',
+  'app_base_url',
+])
+const TELEGRAM_SECURITY_FIELDS = new Set(['bot_token', 'app_base_url'])
+
+function normalizeAppConfigKey(key) {
+  return String(key ?? '').trim().toLowerCase()
+}
 
 export function isSecretAppConfigKey(key) {
-  const k = String(key || '')
+  const k = normalizeAppConfigKey(key)
   if (SECRET_ROW_KEYS.has(k) || JSON_SECRET_KEYS.has(k)) return true
   if (SESSION_CONFIG_KEY_RE.test(k)) return true
   return /token|secret|api[_-]?key|client_secret|password|private/i.test(k)
@@ -360,10 +384,11 @@ export function isSecretAppConfigKey(key) {
 // Redact secret subfields inside known JSON config values.
 // Returns the (possibly unchanged) value, or null when the whole row is secret.
 export function redactAppConfigValue(key, value) {
-  if (PII_APP_CONFIG_KEYS.has(String(key).trim().toLowerCase())) {
+  const normalizedKey = normalizeAppConfigKey(key)
+  if (PII_APP_CONFIG_KEYS.has(normalizedKey)) {
     return redactPiiAppConfigValue(key, value)
   }
-  if (!JSON_SECRET_KEYS.has(String(key))) {
+  if (!JSON_SECRET_KEYS.has(normalizedKey)) {
     return isSecretAppConfigKey(key) ? null : value
   }
   if (typeof value !== 'string') return value
@@ -387,9 +412,9 @@ function redactPiiAppConfigValue(key, value) {
   try {
     parsed = JSON.parse(value)
   } catch {
-    return value
+    return '[]'
   }
-  if (!Array.isArray(parsed)) return value
+  if (!Array.isArray(parsed)) return '[]'
   const safe = parsed.map((entry) => {
     if (!entry || typeof entry !== 'object') return entry
     const out = {}
@@ -486,6 +511,28 @@ function resolveWorkOrderRowId(row) {
   return String(row.WO_ID ?? row.wo_id ?? row.Job_ID ?? row.job_id ?? row.id ?? '').trim()
 }
 
+// Recognises technician-registry payloads from content as well as RecordID:
+// the legacy SYS_TECHNICIANS row is stored under a UUID `id`, so audit rows
+// keyed by that UUID still carry its Comment roster and must be redacted.
+function isTechnicianRegistryAuditPayload(recId, payload) {
+  if (String(recId || '').trim().toUpperCase() === SYS_TECHNICIANS_WO_ID) return true
+  if (payload === null || payload === undefined) return false
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim()
+    if (!trimmed) return false
+    try {
+      return isTechnicianRegistryAuditPayload(recId, JSON.parse(trimmed))
+    } catch {
+      return false
+    }
+  }
+  if (typeof payload !== 'object' || Array.isArray(payload)) return false
+  if (resolveWorkOrderRowId(payload).toUpperCase() === SYS_TECHNICIANS_WO_ID) return true
+  const commentField = getFieldCaseInsensitive(payload, 'Comment')
+  if (!commentField.has) return false
+  return looksLikeTechnicianRegistry(commentField.value) || isEmptyJsonArray(commentField.value)
+}
+
 function isEmptyRegistryWrite(result) {
   return (
     Boolean(result) &&
@@ -501,6 +548,73 @@ function isEmptyRegistryWrite(result) {
 // deletes Line_ID/Telegram_ID/Phone/User_ID for every technician.
 // Non-PII edits win, non-blank incoming PII wins, technicians absent from
 // `incoming` stay deleted, and an unparseable shape passes through untouched.
+// Non-admin callers with the `settings` menu permission may edit LINE /
+// Telegram / Gemini settings, but their reads come back with secret subfields
+// redacted. Restore any stored secret the client did not provide a new value for.
+function parsePlainConfigObject(value) {
+  let parsed = value
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value) } catch { return null }
+  }
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+}
+
+function parseConfigArray(value) {
+  let parsed = value
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value) } catch { return null }
+  }
+  return Array.isArray(parsed) ? parsed : null
+}
+
+export function isProtectedAppConfigPayloadValid(key, value) {
+  const normalizedKey = normalizeAppConfigKey(key)
+  if (JSON_SECRET_KEYS.has(normalizedKey)) return parsePlainConfigObject(value) !== null
+  if (PII_APP_CONFIG_KEYS.has(normalizedKey)) return parseConfigArray(value) !== null
+  return true
+}
+
+function preserveNonAdminConfigSecurityFields(key, incoming, live) {
+  const normalizedKey = normalizeAppConfigKey(key)
+  const protectedFields = normalizedKey === 'line_settings'
+    ? LINE_SECURITY_FIELDS
+    : (normalizedKey === 'telegram_settings' ? TELEGRAM_SECURITY_FIELDS : null)
+  if (!protectedFields) return incoming
+  const incomingObj = parsePlainConfigObject(incoming)
+  if (!incomingObj) return incoming
+  const liveObj = parsePlainConfigObject(live) || {}
+  const out = { ...incomingObj }
+  for (const field of protectedFields) {
+    if (Object.prototype.hasOwnProperty.call(liveObj, field)) out[field] = liveObj[field]
+    else delete out[field]
+  }
+  return typeof incoming === 'string' ? JSON.stringify(out) : out
+}
+
+export function mergeSecretAppConfigValue(key, incoming, live) {
+  if (!JSON_SECRET_KEYS.has(normalizeAppConfigKey(key))) return incoming
+  const returnsString = typeof incoming === 'string'
+  let incomingObj = incoming
+  let liveObj = live
+  if (returnsString) {
+    try { incomingObj = JSON.parse(incoming) } catch { return incoming }
+  }
+  if (typeof liveObj === 'string') {
+    try { liveObj = JSON.parse(liveObj) } catch { return incoming }
+  }
+  if (!incomingObj || typeof incomingObj !== 'object' || Array.isArray(incomingObj)) return incoming
+  if (!liveObj || typeof liveObj !== 'object' || Array.isArray(liveObj)) return incoming
+  const out = { ...incomingObj }
+  for (const [k, v] of Object.entries(liveObj)) {
+    if (!SECRET_SUBFIELD_RE.test(k)) continue
+    const current = out[k]
+    if (current === undefined || current === null || (typeof current === 'string' && current.trim() === '')) {
+      out[k] = v
+    }
+  }
+  return returnsString ? JSON.stringify(out) : out
+}
+
 export function mergeTechnicianPiiValue(incoming, live) {
   const returnsString = typeof incoming === 'string'
   let incomingList = incoming
@@ -589,12 +703,28 @@ function redactTechnicianValueForRole(role, value) {
   return role === 'admin' ? value : redactPiiAppConfigValue('technicians', value)
 }
 
+const USER_AUDIT_PII_KEYS = new Set([
+  'line_user_id',
+  'line_display_name',
+  'line_picture_url',
+])
+
 function stripHashFields(row) {
   if (!row || typeof row !== 'object') return row
   const safe = {}
   for (const [k, v] of Object.entries(row)) {
     const lower = String(k).toLowerCase()
     if (lower === 'password_hash' || lower === 'password_salt') continue
+    safe[k] = v
+  }
+  return safe
+}
+
+function stripUserAuditPiiFields(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return row
+  const safe = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (USER_AUDIT_PII_KEYS.has(String(k).toLowerCase())) continue
     safe[k] = v
   }
   return safe
@@ -610,10 +740,13 @@ function getRecordAppConfigKey(rec) {
 }
 
 // Strip/redact sensitive fields for non-admin readers. Admin sees everything.
-export function sanitizeRowForRole(table, row, role) {
+export function sanitizeRowForRole(table, row, role, options = {}) {
   if (!row || role === 'admin') return row
   const normTable = String(table || '').toLowerCase()
-  if (normTable === 'users') return stripHashFields(row)
+  if (normTable === 'users') {
+    const safe = stripHashFields(row)
+    return options?.allowUserLinePii ? safe : stripUserAuditPiiFields(safe)
+  }
   if (normTable === 'appconfigs') {
     const keyVal = getRecordAppConfigKey(row)
     const valueKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'value')
@@ -638,25 +771,52 @@ export function sanitizeRowForRole(table, row, role) {
     return commentKey === undefined ? row : { ...row, [commentKey]: redactedComment }
   }
   if (normTable === 'auditlogs') {
-    const recId = String(row.RecordID || row.recordid || '').toUpperCase()
-    if (recId !== SYS_TECHNICIANS_WO_ID) return row
+    const recId = String(row.RecordID || row.recordid || '')
+    const oldKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'oldvalue')
+    const newKey = Object.keys(row).find((k) => String(k).toLowerCase() === 'newvalue')
+    const isTechnicianAudit = isTechnicianRegistryAuditPayload(recId, oldKey ? row[oldKey] : null)
+      || isTechnicianRegistryAuditPayload(recId, newKey ? row[newKey] : null)
+    const moduleName = String(row.Module || row.module || '').trim().toUpperCase()
+    const isUserAudit = moduleName === 'USER'
+      || [oldKey, newKey].some((key) => {
+        const raw = key ? row[key] : null
+        if (typeof raw !== 'string' || !raw.trim().startsWith('{')) return false
+        try {
+          const parsed = JSON.parse(raw)
+          return Boolean(parsed && typeof parsed === 'object'
+            && Object.keys(parsed).some((k) => USER_AUDIT_PII_KEYS.has(String(k).toLowerCase())))
+        } catch {
+          return false
+        }
+      })
+    if (!isTechnicianAudit && !isUserAudit) return row
     const redactAuditJson = (raw) => {
       if (typeof raw !== 'string' || !raw.trim().startsWith('{')) return raw
       try {
         const parsed = JSON.parse(raw)
-        const cField = getFieldCaseInsensitive(parsed, 'Comment')
-        if (!cField.has) return raw
-        const redacted = redactTechnicianValueForRole(role, cField.value)
-        if (redacted === cField.value) return raw
-        const cKey = Object.keys(parsed).find((k) => String(k).toLowerCase() === 'comment')
-        return JSON.stringify({ ...parsed, [cKey]: redacted })
+        let nextObj = parsed
+        if (isUserAudit || (parsed && typeof parsed === 'object' && Object.keys(parsed).some((k) => USER_AUDIT_PII_KEYS.has(String(k).toLowerCase())))) {
+          nextObj = stripUserAuditPiiFields(nextObj)
+        }
+        if (isTechnicianAudit) {
+          const cField = getFieldCaseInsensitive(nextObj, 'Comment')
+          if (cField.has) {
+            const redacted = redactTechnicianValueForRole(role, cField.value)
+            if (redacted !== cField.value) {
+              const cKey = Object.keys(nextObj).find((k) => String(k).toLowerCase() === 'comment')
+              nextObj = { ...nextObj, [cKey]: redacted }
+            }
+          }
+        }
+        if (nextObj === parsed) return raw
+        return JSON.stringify(nextObj)
       } catch {
         return raw
       }
     }
     const next = { ...row }
-    if (next.OldValue !== undefined) next.OldValue = redactAuditJson(next.OldValue)
-    if (next.NewValue !== undefined) next.NewValue = redactAuditJson(next.NewValue)
+    if (oldKey && next[oldKey] !== undefined) next[oldKey] = redactAuditJson(next[oldKey])
+    if (newKey && next[newKey] !== undefined) next[newKey] = redactAuditJson(next[newKey])
     return next
   }
   return row
@@ -678,12 +838,22 @@ function extractAppConfigKeys(data, filters) {
   if (Array.isArray(filters)) {
     for (const f of filters) {
       if (String(f?.column || '').toLowerCase() === 'key') {
-        if (f?.op === 'eq' || f?.op === 'is') push(f.value)
-        else if (f?.op === 'in' && Array.isArray(f.value)) f.value.forEach(push)
+        const op = String(f?.op || 'eq').trim().toLowerCase()
+        if (op === 'eq' || op === 'is') push(f.value)
+        else if (op === 'in' && Array.isArray(f.value)) f.value.forEach(push)
       }
     }
   }
   return keys
+}
+
+function hasAmbiguousAppConfigKeyFilter(filters) {
+  if (!Array.isArray(filters)) return false
+  return filters.some((f) => {
+    if (String(f?.column || '').toLowerCase() !== 'key') return false
+    const op = String(f?.op || 'eq').trim().toLowerCase()
+    return !(op === 'eq' || op === 'is' || op === 'in')
+  })
 }
 
 // Tables whose writes are additionally governed by a menu permission.
@@ -693,12 +863,92 @@ const WRITE_PERMISSION_BY_TABLE = {
   purchaseorders: ['purchasing'],
   spareparts: ['spareparts', 'stock', 'purchasing'],
   stocktransactions: ['stock', 'spareparts', 'purchasing'],
+  machines: ['machines'],
+  cylinders: ['cylinders'],
+  workorders: ['workorders'],
+  repair_requests: ['workorders'],
+  pmplans: ['pm'],
+  center_checks: ['pm'],
+  centerchecks: ['pm'],
+  needle_conditions: ['pm'],
+  needleconditionchecks: ['pm'],
+  checklist_configs: ['pm', 'settings'],
+  needle_sets: ['needlestock'],
+  needlesets: ['needlestock'],
+  needle_history_logs: ['needlestock'],
+  needlelogs: ['needlestock'],
+  needle_configs: ['needlestock'],
+  spare_needle_requests: ['needlestock'],
+  spareneedlerequests: ['needlestock'],
+  design_bom: ['designbom'],
+  designboms: ['designbom'],
+  kpi_settings: ['reports', 'settings', 'workorders'],
+}
+
+function requiredMenusForAppConfig(keysOrData, filters) {
+  const keys = extractAppConfigKeys(keysOrData, filters)
+    .map((key) => String(key || '').trim().toLowerCase())
+    .filter(Boolean)
+  if (keys.length === 0) return ['settings', 'webbuilder', 'workorders', 'pm', 'needlestock']
+  const menus = new Set()
+  for (const key of keys) {
+    if (key === 'technicians' || key === 'line_contacts') {
+      menus.add('workorders')
+      menus.add('settings')
+    } else if (key === 'web_builder_config') {
+      menus.add('webbuilder')
+    } else if (key === 'sparepart_categories') {
+      menus.add('spareparts')
+      menus.add('stock')
+      menus.add('purchasing')
+      menus.add('settings')
+    } else if (key === 'line_settings' || key === 'telegram_settings' || key === 'gemini_settings') {
+      menus.add('settings')
+    } else if (key === 'track_needle_config' || key.startsWith('needle_sets') || key.startsWith('needle_history_logs') || key === 'needle_configs' || key === 'spare_needle_requests') {
+      menus.add('needlestock')
+    } else if (key.startsWith('pm_monthly_schedule_') || key.includes('center_check') || key === 'needle_conditions' || key.startsWith('needle_condition_') || key === 'center_checks' || key === 'center_checks_initialized' || key === 'checklist_configs') {
+      menus.add('pm')
+    } else {
+      menus.add('settings')
+    }
+  }
+  return [...menus]
 }
 
 function requiredPermissionAction(action) {
   if (action === 'insert') return 'add'
   if (action === 'delete') return 'delete'
   return 'edit'
+}
+
+function isSettingsManagedSecretConfigKey(key) {
+  return JSON_SECRET_KEYS.has(normalizeAppConfigKey(key))
+}
+
+function isAdminOnlySecretConfigKey(key) {
+  return isSecretAppConfigKey(key) && !isSettingsManagedSecretConfigKey(key)
+}
+
+function hasSettingsWritePermission(action, permissions) {
+  const actions = permissions && typeof permissions === 'object' ? permissions.settings : null
+  if (!Array.isArray(actions)) return false
+  if (actions.includes(requiredPermissionAction(action))) return true
+  // AppConfig rows are singleton settings keys: an edit-only settings grant
+  // must be able to create a missing key (the UI only gates these saves on edit).
+  return action === 'insert' && actions.includes('edit')
+}
+
+function hasWorkordersWritePermission(permissions) {
+  const actions = permissions && typeof permissions === 'object' ? permissions.workorders : null
+  return Array.isArray(actions) && (actions.includes('add') || actions.includes('edit'))
+}
+
+function deleteFieldCaseInsensitive(record, key) {
+  if (!record || typeof record !== 'object') return
+  const wanted = String(key).toLowerCase()
+  for (const k of Object.keys(record)) {
+    if (String(k).toLowerCase() === wanted) delete record[k]
+  }
 }
 
 // Write gate: admin can write anything; viewer nothing;
@@ -712,23 +962,45 @@ export function canWriteTable(role, table, action, keysOrData, filters, permissi
   if (normTable === 'users') return false
   if (normTable === 'auditlogs' && ['update', 'delete', 'upsert'].includes(action)) return false
   if (normTable === 'appconfigs') {
+    if (hasAmbiguousAppConfigKeyFilter(filters)) return false
     const keys = extractAppConfigKeys(keysOrData, filters)
-    if (keys.some(isSecretAppConfigKey)) return false
+    if (keys.some(isAdminOnlySecretConfigKey)) return false
+    if (keys.some(isSettingsManagedSecretConfigKey) && !hasSettingsWritePermission(action, permissions)) {
+      return false
+    }
   }
-  const requiredMenus = WRITE_PERMISSION_BY_TABLE[normTable]
+  const CYLINDER_INSPECTION_SYNC_FIELDS = ['Last_Check_Date', 'Last_Check_At', 'Status_Now']
+  const cylinderSyncKeys = keysOrData && typeof keysOrData === 'object' && !Array.isArray(keysOrData)
+    ? Object.keys(keysOrData)
+    : []
+  const isCylinderInspectionSync =
+    normTable === 'cylinders' &&
+    action === 'update' &&
+    cylinderSyncKeys.some((key) => CYLINDER_INSPECTION_SYNC_FIELDS.includes(key)) &&
+    cylinderSyncKeys.every((key) => CYLINDER_INSPECTION_SYNC_FIELDS.includes(key) || key === 'updated_at')
+  if (isCylinderInspectionSync) {
+    const pmActions = permissions && typeof permissions === 'object' ? permissions.pm : null
+    if (Array.isArray(pmActions) && (pmActions.includes('add') || pmActions.includes('edit'))) return true
+  }
+  const requiredMenus = normTable === 'appconfigs'
+    ? requiredMenusForAppConfig(keysOrData, filters)
+    : WRITE_PERMISSION_BY_TABLE[normTable]
   if (requiredMenus) {
     const menus = Array.isArray(requiredMenus) ? requiredMenus : [requiredMenus]
-    const actionNames = action === 'insert' && ['stocktransactions', 'spareparts'].includes(normTable)
+    const actionNames = action === 'insert' && (['stocktransactions', 'spareparts'].includes(normTable) || normTable === 'appconfigs')
       ? ['add', 'edit']
       : [requiredPermissionAction(action)]
     const granted = permissions && typeof permissions === 'object' && menus.some((menu) => {
       const actions = permissions[menu]
       return Array.isArray(actions) && actionNames.some((name) => actions.includes(name))
     })
-    // Missing permissions must fail closed for stock/purchasing writes; a
-    // transient live-user read failure must not re-open the old any-non-viewer
-    // write path.
+    // Missing permissions must fail closed for operational writes; a transient
+    // live-user read failure must not re-open the old any-non-viewer write path.
     if (!granted) return false
+  } else if (!['appconfigs', 'auditlogs'].includes(normTable)) {
+    // Unknown/new tables fail closed for non-admins until an explicit menu
+    // mapping is added above.
+    return false
   }
   return true
 }
@@ -854,27 +1126,45 @@ export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onCo
     if (action === 'upsert') {
       const records = Array.isArray(data) ? data : [data]
       const conflictCol = String(onConflict || 'id').trim().toLowerCase()
-      const affectedAdminIds = new Set()
+      const activeAdminIds = new Set(admins.map((admin) => String(admin.id)))
+      let syntheticSeq = 0
       for (const record of records) {
         if (!record || typeof record !== 'object') continue
-        if (!recordRemovesAdmin(record, 'admin', 'active')) continue
         // A conflict column other than id/username can still identify an admin
         // in a custom schema; fail closed rather than risk the last admin.
         if (!['id', 'username'].includes(conflictCol)) return true
-        let identified = false
+        const roleField = getFieldCaseInsensitive(record, 'role')
+        const statusField = getFieldCaseInsensitive(record, 'status')
+        const removesAdmin = recordRemovesAdmin(record, 'admin', 'active')
+        const matchedAdmins = []
         for (const admin of admins) {
           const target = upsertTargetsAdmin(record, onConflict, admin)
           // null: no id/username/conflict value -> fail closed rather than risk
           // an ON CONFLICT update against an active admin.
-          if (target === null) return true
-          if (target) {
-            identified = true
-            affectedAdminIds.add(String(admin.id))
-          }
+          if (removesAdmin && target === null) return true
+          if (target) matchedAdmins.push(admin)
         }
-        if (!identified) continue
+        if (matchedAdmins.length > 0) {
+          for (const admin of matchedAdmins) {
+            const nextRole = roleField.has ? roleField.value : admin.role
+            const nextStatus = statusField.has ? statusField.value : admin.status
+            if (nextRole !== 'admin' || nextStatus === 'inactive') {
+              activeAdminIds.delete(String(admin.id))
+            }
+          }
+          continue
+        }
+        // A record that promotes/inserts an active admin offsets a demotion in
+        // the same batch. Only count it when it does not target an existing
+        // admin row (which was handled above).
+        const promotesAdmin = roleField.has && roleField.value === 'admin'
+          && !(statusField.has && statusField.value === 'inactive')
+        if (promotesAdmin) {
+          syntheticSeq += 1
+          activeAdminIds.add(`new:${syntheticSeq}`)
+        }
       }
-      return affectedAdminIds.size > 0 && affectedAdminIds.size >= admins.length
+      return activeAdminIds.size === 0 && admins.length > 0
     }
 
     if (action === 'update' && !recordRemovesAdmin(data, admins[0].role, admins[0].status)) {
@@ -894,12 +1184,34 @@ export async function wouldRemoveLastActiveAdmin(db, action, data, filters, onCo
   }
 }
 
+// Atomic last-admin guards. The targeted-admin subquery reuses the statement's
+// filter placeholders (callers rebind whereParams a second time) and compares
+// the live admin count against every admin the statement could touch, so a
+// multi-row demotion cannot remove the whole admin set in one statement.
+function buildLastAdminTargetGuardSql(whereSql) {
+  const filterCondition = String(whereSql || '').trim().replace(/^WHERE\s+/i, '').trim() || '1 = 1'
+  const activeAdmin = `"role" = 'admin' AND ("status" IS NULL OR "status" != 'inactive')`
+  return ` AND (
+    (SELECT COUNT(*) FROM "users" WHERE ${activeAdmin}) = 0
+    OR (SELECT COUNT(*) FROM "users" WHERE ${activeAdmin}) > (
+      SELECT COUNT(*) FROM "users" WHERE ${activeAdmin} AND (${filterCondition})
+    )
+  )`
+}
+
+function buildLastAdminUpsertGuardSql(tableName) {
+  const ref = `"${tableName}"`
+  return `(${ref}."role" != 'admin' OR (${ref}."status" IS NOT NULL AND ${ref}."status" = 'inactive') OR (SELECT COUNT(*) FROM "users" AS u WHERE u."role" = 'admin' AND (u."status" IS NULL OR u."status" != 'inactive')) > 1)`
+}
+
 // Columns whose values must never be used as a filter/order key by non-admins.
 // SELECT hides the value, but row counts (or ordering + LIMIT) would still act
 // as an oracle that reveals it character by character.
 const RESTRICTED_QUERY_COLUMNS = {
-  users: new Set(['password_hash', 'password_salt']),
+  users: new Set(['password_hash', 'password_salt', 'line_user_id', 'line_display_name', 'line_picture_url']),
   appconfigs: new Set(['value']),
+  auditlogs: new Set(['oldvalue', 'newvalue', 'comment']),
+  workorders: new Set(['comment']),
 }
 
 export function isRestrictedQueryColumn(table, column) {
@@ -918,6 +1230,12 @@ export function canCountWithFilters(role, table, filters) {
       if (isRestrictedQueryColumn('users', f?.column)) return false
     }
     return true
+  }
+  if (normTable === 'auditlogs') {
+    return !filters.some((f) => isRestrictedQueryColumn('auditlogs', f?.column))
+  }
+  if (normTable === 'workorders') {
+    return !filters.some((f) => isRestrictedQueryColumn('workorders', f?.column))
   }
   if (normTable === 'appconfigs') {
     for (const f of filters) {
@@ -1136,6 +1454,16 @@ export async function onRequestPost(context) {
     // canWriteTable via id/like filters on update/delete or conflicting id on upsert.
     if (auth?.role !== 'admin' && normTable === 'appconfigs') {
       if ((normAction === 'update' || normAction === 'delete') && whereSql) {
+        const incomingKeyField = normAction === 'update' ? getFieldCaseInsensitive(data, 'key') : { has: false }
+        if (normAction === 'update' && incomingKeyField.has) {
+          const incomingKey = String(incomingKeyField.value ?? '').trim()
+          if (!incomingKey || !canWriteTable(auth.role, 'appconfigs', normAction, { key: incomingKey }, [], auth.permissions)) {
+            return jr({
+              data: null,
+              error: 'ไม่อนุญาต: บัญชีนี้ไม่มีสิทธิ์แก้ไขการตั้งค่าส่วนนี้',
+            }, 403)
+          }
+        }
         // A technicians write is recognisable from its payload/filters even when
         // the guard read below fails; that read is the only PII source, so it
         // must fail closed instead of skipping the merge.
@@ -1143,11 +1471,31 @@ export async function onRequestPost(context) {
         try {
           const checkRes = await db.prepare(`SELECT "key", "value" FROM "appconfigs"${whereSql}`).bind(...whereParams).all()
           const matchedConfigRows = Array.isArray(checkRes?.results) ? checkRes.results : []
-          if (matchedConfigRows.some((r) => isSecretAppConfigKey(getRecordAppConfigKey(r)))) {
+          if (matchedConfigRows.some((r) => isAdminOnlySecretConfigKey(getRecordAppConfigKey(r)))) {
             return jr({
               data: null,
               error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
             }, 403)
+          }
+          for (const matchedRow of matchedConfigRows) {
+            const matchedKey = getRecordAppConfigKey(matchedRow)
+            if (!matchedKey) continue
+            if (!canWriteTable(auth.role, 'appconfigs', normAction, { key: matchedKey }, [], auth.permissions)) {
+              return jr({
+                data: null,
+                error: 'ไม่อนุญาต: บัญชีนี้ไม่มีสิทธิ์แก้ไขการตั้งค่าส่วนนี้',
+              }, 403)
+            }
+            if (
+              normAction === 'update'
+              && incomingKeyField.has
+              && String(incomingKeyField.value ?? '').trim() !== String(matchedKey).trim()
+            ) {
+              return jr({
+                data: null,
+                error: 'ไม่อนุญาต: ไม่สามารถเปลี่ยน key ของการตั้งค่าได้',
+              }, 403)
+            }
           }
           // A non-admin writes back the PII-redacted technicians value it read.
           // Merge the stored PII for retained technicians so the write cannot wipe it.
@@ -1155,6 +1503,9 @@ export async function onRequestPost(context) {
           if (normAction === 'update' && valueField.has) {
             const technicianRow = matchedConfigRows.find((r) => isTechniciansConfigKey(getRecordAppConfigKey(r)))
             if (technicianRow) {
+              if (!isProtectedAppConfigPayloadValid('technicians', valueField.value)) {
+                return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
+              }
               const storedValue = getFieldCaseInsensitive(technicianRow, 'value').value
               const mergedValue = mergeTechnicianPiiValue(valueField.value, storedValue)
               if (isEmptyRegistryWrite(mergedValue)) {
@@ -1162,25 +1513,47 @@ export async function onRequestPost(context) {
               }
               data[valueField.key] = mergedValue
             }
+            const secretRow = matchedConfigRows.find((r) => isSettingsManagedSecretConfigKey(getRecordAppConfigKey(r)))
+            if (secretRow) {
+              const secretKey = getRecordAppConfigKey(secretRow)
+              if (!isProtectedAppConfigPayloadValid(secretKey, valueField.value)) {
+                return jr({ data: null, error: 'Invalid app config payload' }, 400)
+              }
+              const storedValue = getFieldCaseInsensitive(secretRow, 'value').value
+              const mergedValue = mergeSecretAppConfigValue(
+                secretKey,
+                valueField.value,
+                storedValue
+              )
+              data[valueField.key] = preserveNonAdminConfigSecurityFields(secretKey, mergedValue, storedValue)
+            }
           }
         } catch {
-          if (techniciansWrite) {
-            return jr({ data: null, error: TECHNICIAN_READ_FAILED_ERROR }, 503)
-          }
+          return jr({
+            data: null,
+            error: techniciansWrite ? TECHNICIAN_READ_FAILED_ERROR : APP_CONFIG_READ_FAILED_ERROR,
+          }, 503)
         }
       } else if (normAction === 'upsert') {
         const conflictCol = assertIdent(onConflict || 'id', 'conflict column')
         const records = Array.isArray(data) ? data : [data]
         for (const rec of records) {
-          if (rec && isSecretAppConfigKey(getRecordAppConfigKey(rec))) {
+          const recKey = getRecordAppConfigKey(rec)
+          if (rec && isAdminOnlySecretConfigKey(recKey)) {
             return jr({
               data: null,
               error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
             }, 403)
           }
+          if (recKey && !canWriteTable(auth.role, 'appconfigs', normAction, { key: recKey }, [], auth.permissions)) {
+            return jr({
+              data: null,
+              error: 'ไม่อนุญาต: บัญชีนี้ไม่มีสิทธิ์แก้ไขการตั้งค่าส่วนนี้',
+            }, 403)
+          }
           // The deployed client saves technicians through upsert, so the same
           // merge (and empty-registry guard) must also protect this branch.
-          const techniciansWrite = isTechniciansConfigKey(getRecordAppConfigKey(rec))
+          const techniciansWrite = isTechniciansConfigKey(recKey)
           const conflictField = getFieldCaseInsensitive(rec, conflictCol)
           const conflictVal = conflictField.has ? conflictField.value : undefined
           if (conflictVal === undefined || conflictVal === null || conflictVal === '') continue
@@ -1188,23 +1561,51 @@ export async function onRequestPost(context) {
           try {
             existing = await db.prepare(`SELECT "key", "value" FROM "appconfigs" WHERE "${conflictCol}" = ? LIMIT 1`).bind(conflictVal).first()
           } catch {
-            if (techniciansWrite) {
-              return jr({ data: null, error: TECHNICIAN_READ_FAILED_ERROR }, 503)
-            }
-            continue
+            return jr({
+              data: null,
+              error: techniciansWrite ? TECHNICIAN_READ_FAILED_ERROR : APP_CONFIG_READ_FAILED_ERROR,
+            }, 503)
           }
-          if (existing && isSecretAppConfigKey(getRecordAppConfigKey(existing))) {
+          if (existing && isAdminOnlySecretConfigKey(getRecordAppConfigKey(existing))) {
             return jr({
               data: null,
               error: 'ไม่อนุญาต: บัญชีนี้จัดการข้อมูลส่วนนี้ไม่ได้ (ต้องเป็นผู้ดูแลระบบ)',
             }, 403)
           }
+          if (existing) {
+            const existingKey = getRecordAppConfigKey(existing)
+            if (existingKey && !canWriteTable(auth.role, 'appconfigs', normAction, { key: existingKey }, [], auth.permissions)) {
+              return jr({
+                data: null,
+                error: 'ไม่อนุญาต: บัญชีนี้ไม่มีสิทธิ์แก้ไขการตั้งค่าส่วนนี้',
+              }, 403)
+            }
+            if (recKey && existingKey && String(recKey).trim() !== String(existingKey).trim()) {
+              return jr({
+                data: null,
+                error: 'ไม่อนุญาต: ไม่สามารถเปลี่ยน key ของการตั้งค่าได้',
+              }, 403)
+            }
+          }
           // An absent row means the upsert inserts: there is no stored PII in
           // `appconfigs` to lose, but the legacy roster may still hold it.
           if (!existing) {
+            if (isSettingsManagedSecretConfigKey(recKey)) {
+              const valueField = getFieldCaseInsensitive(rec, 'value')
+              if (valueField.has) {
+                if (!isProtectedAppConfigPayloadValid(recKey, valueField.value)) {
+                  return jr({ data: null, error: 'Invalid app config payload' }, 400)
+                }
+                rec[valueField.key] = preserveNonAdminConfigSecurityFields(recKey, valueField.value, null)
+              }
+              continue
+            }
             if (!techniciansWrite) continue
             const legacyValueField = getFieldCaseInsensitive(rec, 'value')
             if (!legacyValueField.has) continue
+            if (!isProtectedAppConfigPayloadValid('technicians', legacyValueField.value)) {
+              return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
+            }
             const legacyMerge = await mergeLegacyTechnicianPiiForWrite(db, legacyValueField.value)
             if (!legacyMerge.ok) {
               return jr({ data: null, error: legacyMerge.error }, legacyMerge.status)
@@ -1212,9 +1613,25 @@ export async function onRequestPost(context) {
             rec[legacyValueField.key] = legacyMerge.value
             continue
           }
-          if (!techniciansWrite && !isTechniciansConfigKey(getRecordAppConfigKey(existing))) continue
+          const existingKey = getRecordAppConfigKey(existing)
+          if (isSettingsManagedSecretConfigKey(existingKey)) {
+            const valueField = getFieldCaseInsensitive(rec, 'value')
+            if (valueField.has) {
+              if (!isProtectedAppConfigPayloadValid(existingKey, valueField.value)) {
+                return jr({ data: null, error: 'Invalid app config payload' }, 400)
+              }
+              const storedValue = getFieldCaseInsensitive(existing, 'value').value
+              const mergedValue = mergeSecretAppConfigValue(existingKey, valueField.value, storedValue)
+              rec[valueField.key] = preserveNonAdminConfigSecurityFields(existingKey, mergedValue, storedValue)
+            }
+            continue
+          }
+          if (!techniciansWrite && !isTechniciansConfigKey(existingKey)) continue
           const valueField = getFieldCaseInsensitive(rec, 'value')
           if (!valueField.has) continue
+          if (!isProtectedAppConfigPayloadValid('technicians', valueField.value)) {
+            return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
+          }
           const storedValue = getFieldCaseInsensitive(existing, 'value').value
           const mergedValue = mergeTechnicianPiiValue(valueField.value, storedValue)
           if (isEmptyRegistryWrite(mergedValue)) {
@@ -1223,13 +1640,34 @@ export async function onRequestPost(context) {
           rec[valueField.key] = mergedValue
         }
       } else if (normAction === 'insert') {
-        // The documented migration path: no `appconfigs` row yet, so the legacy
-        // roster is the only full-PII source and the incoming value is redacted.
         const records = Array.isArray(data) ? data : [data]
         for (const rec of records) {
-          if (!rec || typeof rec !== 'object' || !isTechniciansConfigKey(getRecordAppConfigKey(rec))) continue
+          const recKey = getRecordAppConfigKey(rec)
+          if (recKey && !canWriteTable(auth.role, 'appconfigs', normAction, { key: recKey }, [], auth.permissions)) {
+            return jr({
+              data: null,
+              error: 'ไม่อนุญาต: บัญชีนี้ไม่มีสิทธิ์แก้ไขการตั้งค่าส่วนนี้',
+            }, 403)
+          }
+          if (!rec || typeof rec !== 'object') continue
+          if (isSettingsManagedSecretConfigKey(recKey)) {
+            const valueField = getFieldCaseInsensitive(rec, 'value')
+            if (valueField.has) {
+              if (!isProtectedAppConfigPayloadValid(recKey, valueField.value)) {
+                return jr({ data: null, error: 'Invalid app config payload' }, 400)
+              }
+              rec[valueField.key] = preserveNonAdminConfigSecurityFields(recKey, valueField.value, null)
+            }
+            continue
+          }
+          // The documented migration path: no `appconfigs` row yet, so the legacy
+          // roster is the only full-PII source and the incoming value is redacted.
+          if (!isTechniciansConfigKey(recKey)) continue
           const valueField = getFieldCaseInsensitive(rec, 'value')
           if (!valueField.has) continue
+          if (!isProtectedAppConfigPayloadValid('technicians', valueField.value)) {
+            return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
+          }
           const legacyMerge = await mergeLegacyTechnicianPiiForWrite(db, valueField.value)
           if (!legacyMerge.ok) {
             return jr({ data: null, error: legacyMerge.error }, legacyMerge.status)
@@ -1284,12 +1722,16 @@ export async function onRequestPost(context) {
       let auditOld = oldValue
       let auditNew = newValue
       if (normTable === 'users') {
-        if (auditOld && typeof auditOld === 'object') auditOld = stripHashFields(auditOld)
-        if (auditNew && typeof auditNew === 'object') auditNew = stripHashFields(auditNew)
+        if (auditOld && typeof auditOld === 'object') auditOld = stripUserAuditPiiFields(stripHashFields(auditOld))
+        if (auditNew && typeof auditNew === 'object') auditNew = stripUserAuditPiiFields(stripHashFields(auditNew))
       } else if (normTable === 'appconfigs') {
         if (auditOld != null) auditOld = '[redacted config value]'
         if (auditNew != null) auditNew = '[redacted config value]'
-      } else if (normTable === 'workorders' && String(recId || '').toUpperCase() === SYS_TECHNICIANS_WO_ID) {
+      } else if (normTable === 'workorders' && (
+        String(recId || '').toUpperCase() === SYS_TECHNICIANS_WO_ID
+        || isTechnicianRegistryAuditPayload(recId, auditOld)
+        || isTechnicianRegistryAuditPayload(recId, auditNew)
+      )) {
         const redactCommentObj = (obj) => {
           if (!obj || typeof obj !== 'object') return obj
           const cField = getFieldCaseInsensitive(obj, 'Comment')
@@ -1395,8 +1837,12 @@ export async function onRequestPost(context) {
 
       const stmt = db.prepare(query).bind(...whereParams)
       const res = await stmt.all()
+      const sanitizeOptions = normTable === 'users' && auth?.role !== 'admin'
+        && hasWorkordersWritePermission(auth?.permissions)
+        ? { allowUserLinePii: true }
+        : undefined
       let rows = (res.results || [])
-        .map((r) => sanitizeRowForRole(table, r, effectiveRole))
+        .map((r) => sanitizeRowForRole(table, r, effectiveRole, sanitizeOptions))
         .filter((r) => r !== null)
       if (needsAppConfigKeyInjection) rows = stripInjectedColumns(rows, ['key'])
       if (needsWorkOrderIdInjection) rows = stripInjectedColumns(rows, ['WO_ID'])
@@ -1523,10 +1969,26 @@ export async function onRequestPost(context) {
         keys.forEach((k) => assertIdent(k, 'column name'))
         const cols = keys.map((k) => `"${k}"`).join(', ')
         const placeholders = keys.map(() => '?').join(', ')
-        const values = keys.map((k) => serialize(rec[k]))
 
         const insertSql = `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) RETURNING *`
-        const res = await db.prepare(insertSql).bind(...values).first()
+        let res = null
+        const attemptedRequestNos = new Set()
+        for (let attempt = 0; ; attempt += 1) {
+          const values = keys.map((k) => serialize(rec[k]))
+          try {
+            res = await db.prepare(insertSql).bind(...values).first()
+            break
+          } catch (insertErr) {
+            const uniqueRequestNo = normTable === 'repair_requests'
+              && publicRepairInsert
+              && /UNIQUE constraint failed: repair_requests\.request_no/i.test(String(insertErr?.message || insertErr))
+            if (!uniqueRequestNo || attempt >= 4) throw insertErr
+            if (rec.request_no) attemptedRequestNos.add(String(rec.request_no))
+            const nextRequestNo = await generatePublicRequestNo(db, new Date(), Math.random, attemptedRequestNos)
+            attemptedRequestNos.add(String(nextRequestNo))
+            rec.request_no = nextRequestNo
+          }
+        }
         const saved = res || rec
         inserted.push(saved)
 
@@ -1555,8 +2017,11 @@ export async function onRequestPost(context) {
       // be trusted to compute the next token_version (a stale read can equal the
       // new version and leave sessions alive), so bump it atomically here and
       // ignore whatever the client sent.
-      const bumpTokenVersion = normTable === 'users' && Object.prototype.hasOwnProperty.call(updateData, 'password_hash')
-      if (bumpTokenVersion) delete updateData.token_version
+      const bumpTokenVersion = normTable === 'users' && getFieldCaseInsensitive(updateData, 'password_hash').has
+      if (normTable === 'users') {
+        deleteFieldCaseInsensitive(updateData, 'token_version')
+        deleteFieldCaseInsensitive(updateData, 'tokens_revoked_before')
+      }
 
       // Fetch existing rows before update to compute diff. This read also feeds
       // the technician PII merge below, so it must run before the payload is
@@ -1601,22 +2066,41 @@ export async function onRequestPost(context) {
       }
       keys.forEach((k) => assertIdent(k, 'column name'))
 
-      const setClauses = keys.map((k) => `"${k}" = ?`).join(', ') + (bumpTokenVersion ? ', "token_version" = COALESCE("token_version", 0) + 1' : '')
+      const bumpCasVersion = normTable === 'spareparts'
+        && oldRows.some((row) => row && Object.prototype.hasOwnProperty.call(row, 'Cas_Version'))
+      if (normTable === 'spareparts' && oldRowsReadFailed) {
+        return jr({ data: null, error: SPAREPART_VERSION_READ_FAILED_ERROR }, 503)
+      }
+      const casVersionToken = bumpCasVersion
+        ? `${new Date().toISOString()}_${Math.random().toString(36).slice(2, 10)}`
+        : ''
+
+      const setClauses = keys.map((k) => `"${k}" = ?`).join(', ')
+        + (bumpTokenVersion ? ', "token_version" = COALESCE("token_version", 0) + 1' : '')
+        + (bumpCasVersion ? ', "Cas_Version" = ?' : '')
       const setValues = keys.map((k) => serialize(updateData[k]))
+      if (bumpCasVersion) setValues.push(casVersionToken)
 
       const atomicLastAdminGuard =
         normTable === 'users' && auth?.role === 'admin' && recordRemovesAdmin(updateData, 'admin', 'active')
-          ? ` AND ("role" != 'admin' OR ("status" IS NOT NULL AND "status" = 'inactive') OR (SELECT COUNT(*) FROM "users" WHERE "role" = 'admin' AND ("status" IS NULL OR "status" != 'inactive')) > 1)`
+          ? buildLastAdminTargetGuardSql(whereSql)
           : ''
       const effectiveWhereSql = atomicLastAdminGuard
         ? (whereSql ? `${whereSql}${atomicLastAdminGuard}` : ` WHERE 1=1${atomicLastAdminGuard}`)
         : whereSql
 
       const updateSql = `UPDATE "${table}" SET ${setClauses}${effectiveWhereSql} RETURNING *`
-      const stmt = db.prepare(updateSql).bind(...setValues, ...whereParams)
+      const updateBindParams = atomicLastAdminGuard && whereSql
+        ? [...setValues, ...whereParams, ...whereParams]
+        : [...setValues, ...whereParams]
+      const stmt = db.prepare(updateSql).bind(...updateBindParams)
       const res = await stmt.all()
       const updatedRows = res.results || []
-      if (atomicLastAdminGuard && updatedRows.length === 0 && oldRows.some((r) => r.role === 'admin' && r.status !== 'inactive')) {
+      if (
+        atomicLastAdminGuard
+        && updatedRows.length === 0
+        && (oldRowsReadFailed || oldRows.some((r) => r.role === 'admin' && r.status !== 'inactive'))
+      ) {
         return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
       }
 
@@ -1667,19 +2151,33 @@ export async function onRequestPost(context) {
       }
 
       let deletedRecs = []
+      let deletedRecsReadFailed = false
       try {
         const findSql = `SELECT * FROM "${table}"${whereSql}`
         const findRes = await db.prepare(findSql).bind(...whereParams).all()
         deletedRecs = findRes?.results || []
-      } catch {}
+      } catch {
+        deletedRecsReadFailed = true
+      }
+      if (normTable === 'users' && auth?.role === 'admin' && deletedRecsReadFailed) {
+        return jr(
+          { data: null, error: 'ไม่สามารถตรวจสอบผู้ดูแลระบบได้ชั่วคราว กรุณาลองใหม่อีกครั้ง' },
+          503
+        )
+      }
 
-      const atomicLastAdminDeleteGuard =
-        normTable === 'users' && auth?.role === 'admin' && deletedRecs.some((r) => r.role === 'admin' && r.status !== 'inactive')
-          ? ` AND ("role" != 'admin' OR ("status" IS NOT NULL AND "status" = 'inactive') OR (SELECT COUNT(*) FROM "users" WHERE "role" = 'admin' AND ("status" IS NULL OR "status" != 'inactive')) > 1)`
+      const lastAdminDeleteGuard =
+        normTable === 'users' && auth?.role === 'admin'
+          ? buildLastAdminTargetGuardSql(whereSql)
           : ''
-      const effectiveDeleteWhere = atomicLastAdminDeleteGuard ? `${whereSql}${atomicLastAdminDeleteGuard}` : whereSql
+      const atomicLastAdminDeleteGuard =
+        lastAdminDeleteGuard && deletedRecs.some((r) => r.role === 'admin' && r.status !== 'inactive')
+      const effectiveDeleteWhere = lastAdminDeleteGuard ? `${whereSql}${lastAdminDeleteGuard}` : whereSql
       const deleteSql = `DELETE FROM "${table}"${effectiveDeleteWhere}`
-      const delRes = await db.prepare(deleteSql).bind(...whereParams).run()
+      const deleteBindParams = lastAdminDeleteGuard && whereSql
+        ? [...whereParams, ...whereParams]
+        : [...whereParams]
+      const delRes = await db.prepare(deleteSql).bind(...deleteBindParams).run()
       if (atomicLastAdminDeleteGuard && delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0) {
         return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
       }
@@ -1704,6 +2202,7 @@ export async function onRequestPost(context) {
         const upsertStmts = []
         const preparedRecords = []
         const preparedHasUpdate = []
+        const preparedGuardApplied = []
 
         for (const source of records) {
           if (!source || typeof source !== 'object') {
@@ -1711,6 +2210,10 @@ export async function onRequestPost(context) {
           }
           const rec = { ...source }
           delete rec._id
+          if (normTable === 'users') {
+            deleteFieldCaseInsensitive(rec, 'token_version')
+            deleteFieldCaseInsensitive(rec, 'tokens_revoked_before')
+          }
           const sourceKeys = Object.keys(rec).filter((k) => k !== 'id')
           if (sourceKeys.length === 0) {
             return jr({ data: null, error: 'Upsert requires at least one column value' }, 400)
@@ -1720,8 +2223,22 @@ export async function onRequestPost(context) {
           keys.forEach((k) => assertIdent(k, 'column name'))
           const cols = keys.map((k) => `"${k}"`).join(', ')
           const placeholders = keys.map(() => '?').join(', ')
-          const updateSets = keys.filter((k) => k !== conflictCol && k !== 'id').map((k) => `"${k}" = excluded."${k}"`).join(', ')
+          const updateKeys = keys.filter((k) => k !== conflictCol && k !== 'id')
+          const passwordChanged = normTable === 'users' && getFieldCaseInsensitive(rec, 'password_hash').has
           const values = keys.map((k) => serialize(rec[k]))
+          const guardApplied = updateKeys.length > 0
+            && normTable === 'users'
+            && auth?.role === 'admin'
+            && recordRemovesAdmin(rec, 'admin', 'active')
+          const guardCondition = guardApplied ? buildLastAdminUpsertGuardSql(table) : ''
+          const updateSetParts = updateKeys.map((k, idx) => {
+            if (guardCondition && idx === 0) {
+              return `"${k}" = CASE WHEN ${guardCondition} THEN excluded."${k}" ELSE json('last_admin_guard') END`
+            }
+            return `"${k}" = excluded."${k}"`
+          })
+          if (passwordChanged) updateSetParts.push('"token_version" = COALESCE("token_version", 0) + 1')
+          const updateSets = updateSetParts.join(', ')
 
           const upsertSql = updateSets
             ? `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateSets} RETURNING *`
@@ -1729,9 +2246,37 @@ export async function onRequestPost(context) {
           upsertStmts.push(db.prepare(upsertSql).bind(...values))
           preparedRecords.push(rec)
           preparedHasUpdate.push(Boolean(updateSets))
+          preparedGuardApplied.push(guardApplied)
         }
 
-        const batchResults = await db.batch(upsertStmts)
+        // Run promotions/inserts before guarded demotions so a batch that both
+        // promotes a new admin and demotes an old one is not rejected merely
+        // because the demotion statement appears first in the payload.
+        const batchOrder = [
+          ...upsertStmts.map((_, i) => i).filter((i) => !preparedGuardApplied[i]),
+          ...upsertStmts.map((_, i) => i).filter((i) => preparedGuardApplied[i]),
+        ]
+        const orderedUpsertStmts = batchOrder.map((i) => upsertStmts[i])
+        let batchResults = []
+        try {
+          const orderedResults = await db.batch(orderedUpsertStmts)
+          batchResults = new Array(upsertStmts.length)
+          batchOrder.forEach((originalIndex, position) => {
+            batchResults[originalIndex] = orderedResults[position]
+          })
+        } catch (batchErr) {
+          const batchMsg = String(batchErr?.message || batchErr || '')
+          if (/last_admin_guard|malformed JSON/i.test(batchMsg)) {
+            return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+          }
+          throw batchErr
+        }
+        const blockedIndex = preparedGuardApplied.findIndex((applied, i) => (
+          applied && !(batchResults[i]?.results?.[0])
+        ))
+        if (blockedIndex !== -1) {
+          return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+        }
         for (let i = 0; i < batchResults.length; i++) {
           const rawRow = batchResults[i]?.results?.[0] || null
           if (!preparedHasUpdate[i] && !rawRow) continue
@@ -1754,6 +2299,10 @@ export async function onRequestPost(context) {
         }
         const rec = { ...source }
         delete rec._id
+        if (normTable === 'users') {
+          deleteFieldCaseInsensitive(rec, 'token_version')
+          deleteFieldCaseInsensitive(rec, 'tokens_revoked_before')
+        }
         const sourceKeys = Object.keys(rec).filter((k) => k !== 'id')
         if (sourceKeys.length === 0) {
           return jr({ data: null, error: 'Upsert requires at least one column value' }, 400)
@@ -1763,13 +2312,24 @@ export async function onRequestPost(context) {
         keys.forEach((k) => assertIdent(k, 'column name'))
         const cols = keys.map((k) => `"${k}"`).join(', ')
         const placeholders = keys.map(() => '?').join(', ')
-        const updateSets = keys.filter((k) => k !== conflictCol && k !== 'id').map((k) => `"${k}" = excluded."${k}"`).join(', ')
+        const passwordChanged = normTable === 'users' && getFieldCaseInsensitive(rec, 'password_hash').has
+        const updateSetParts = keys.filter((k) => k !== conflictCol && k !== 'id').map((k) => `"${k}" = excluded."${k}"`)
+        if (passwordChanged) updateSetParts.push('"token_version" = COALESCE("token_version", 0) + 1')
+        const updateSets = updateSetParts.join(', ')
         const values = keys.map((k) => serialize(rec[k]))
+        const guardApplied = Boolean(updateSets)
+          && normTable === 'users'
+          && auth?.role === 'admin'
+          && recordRemovesAdmin(rec, 'admin', 'active')
+        const guardSql = guardApplied ? ` WHERE ${buildLastAdminUpsertGuardSql(table)}` : ''
 
         const upsertSql = updateSets
-          ? `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateSets} RETURNING *`
+          ? `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateSets}${guardSql} RETURNING *`
           : `INSERT INTO "${table}" (${cols}) VALUES (${placeholders}) ON CONFLICT ("${conflictCol}") DO NOTHING RETURNING *`
         const res = await db.prepare(upsertSql).bind(...values).first()
+        if (guardApplied && !res) {
+          return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+        }
         if (!updateSets && !res) continue
         const saved = res || rec
         savedRows.push(saved)
@@ -1801,7 +2361,7 @@ export async function onRequestPost(context) {
     if (/UNIQUE constraint failed: repair_requests\.request_no/i.test(message)) {
       return jr({ data: null, error: 'เลขที่ใบแจ้งซ่อมนี้ถูกใช้แล้ว กรุณาใช้เลขอื่น' }, 409)
     }
-    const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON)/i.test(message)
+    const isClientError = /Unsupported filter operator|Invalid (identifier|table|conflict|JSON|filter column|order column|column name)/i.test(message)
     return jr(
       { data: null, error: isClientError ? 'Invalid request' : (message || 'เกิดข้อผิดพลาดของระบบ') },
       isClientError ? 400 : 500

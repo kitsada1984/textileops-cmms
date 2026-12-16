@@ -15,6 +15,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
+import { parseStrictFiniteNumber } from './stock-cas.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -59,14 +60,14 @@ function parseBody(body = {}) {
   const part = body?.part && typeof body.part === 'object' && !Array.isArray(body.part) ? body.part : null
   if (!part) return { error: 'part is required' }
   const id = String(part.id || '').trim()
-  const expectedStock = Number(part.expectedStock)
-  const nextStock = Number(part.nextStock)
+  const expectedStock = parseStrictFiniteNumber(part.expectedStock)
+  const nextStock = parseStrictFiniteNumber(part.nextStock)
   const status = String(part.status || '').trim()
   if (!id || id.length > MAX_ID_LENGTH) return { error: 'part.id is required' }
   // A negative nextStock is allowed through validation because the server may
   // skip the stock update entirely for an already-reversed orphan. The
   // non-orphan path still rejects it below.
-  if (!Number.isFinite(expectedStock) || !Number.isFinite(nextStock)) {
+  if (expectedStock === null || nextStock === null) {
     return { error: 'part stock values must be finite' }
   }
   if (!status || status.length > 50) return { error: 'part.status is required' }
@@ -165,6 +166,8 @@ export async function onRequestPost(context) {
     // timestamp for documents/exports. Older schemas without the column fall
     // back to the request-unique token in `updated_at`.
     const useCasVersion = Object.prototype.hasOwnProperty.call(previousPart, 'Cas_Version')
+    const partVersionColumn = useCasVersion ? 'Cas_Version' : 'updated_at'
+    const partVersionValue = previousPart?.[partVersionColumn] ?? null
     const partSets = ['Stock_Qty = ?', 'Status = ?']
     const partBinds = [part.nextStock, part.status]
     for (const [key, value] of Object.entries(part.fields)) {
@@ -182,8 +185,8 @@ export async function onRequestPost(context) {
     const statements = []
     if (!skipStock) {
       statements.push(
-        db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? RETURNING *`)
-          .bind(...partBinds, part.id, part.expectedStock)
+        db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? AND ${partVersionColumn} IS ? RETURNING *`)
+          .bind(...partBinds, part.id, part.expectedStock, partVersionValue)
       )
     }
     // Abort before the DELETE when the row vanished or moved to another part

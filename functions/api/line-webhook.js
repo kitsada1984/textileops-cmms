@@ -7,6 +7,7 @@ import {
   createAuthToken,
   getBearerToken,
   getLiveTokenVersion,
+  getLiveTokenRevokedBefore,
   resolveLiveAuthUser,
   verifyAuthToken,
   verifyLineSignature,
@@ -42,6 +43,73 @@ async function saveConfigValue(db, key, value) {
     )
     .bind(`cfg_${key}`, key, JSON.stringify(value), new Date().toISOString())
     .run()
+}
+
+function parseLineContactsValue(raw) {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function nextContactUpdatedAt(expected, now) {
+  if (!expected) return now
+  const expectedMs = new Date(expected).getTime()
+  const nowMs = new Date(now).getTime()
+  if (!Number.isFinite(expectedMs) || !Number.isFinite(nowMs) || nowMs > expectedMs) return now
+  return new Date(expectedMs + 1).toISOString()
+}
+
+async function saveLineContactsWithCas(db, updates) {
+  const now = new Date().toISOString()
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let row = null
+    try {
+      row = await db
+        .prepare('SELECT value, updated_at FROM appconfigs WHERE key = ? LIMIT 1')
+        .bind('line_contacts')
+        .first()
+    } catch {}
+    const current = parseLineContactsValue(row?.value)
+    const byId = new Map()
+    for (const contact of current) {
+      if (contact?.user_id) byId.set(contact.user_id, contact)
+    }
+    for (const [userId, patch] of updates.entries()) {
+      const existing = byId.get(userId) || {}
+      byId.set(userId, { ...existing, ...patch, user_id: userId })
+    }
+    const serialized = JSON.stringify(Array.from(byId.values()))
+    if (!row) {
+      try {
+        const res = await db
+          .prepare(
+            'INSERT INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, ?, ?) ' +
+            'ON CONFLICT (key) DO NOTHING'
+          )
+          .bind('cfg_line_contacts', 'line_contacts', serialized, now)
+          .run()
+        const changes = res?.meta?.changes
+        if (changes === undefined || changes > 0) return
+      } catch {}
+      continue
+    }
+    const expectedUpdatedAt = row.updated_at ?? null
+    const nextUpdatedAt = nextContactUpdatedAt(expectedUpdatedAt, now)
+    try {
+      const res = await db
+        .prepare('UPDATE appconfigs SET value = ?, updated_at = ? WHERE key = ? AND updated_at IS ?')
+        .bind(serialized, nextUpdatedAt, 'line_contacts', expectedUpdatedAt)
+        .run()
+      const changes = res?.meta?.changes
+      if (changes === undefined || changes > 0) return
+    } catch {}
+  }
+  throw new Error('บันทึกข้อมูลผู้ติดต่อ LINE ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
 }
 
 function generateMagicCode(len = 10) {
@@ -161,13 +229,14 @@ export async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
     }
   }
 
-  await db
+  const insertRes = await db
     .prepare(
       `INSERT INTO users (
         id, username, full_name, role, status, permissions,
         line_user_id, line_display_name, line_picture_url,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, datetime('now'), datetime('now'))`
+      ) SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, datetime('now'), datetime('now')
+      WHERE NOT EXISTS (SELECT 1 FROM users WHERE line_user_id = ?)`
     )
     .bind(
       newId,
@@ -177,9 +246,38 @@ export async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
       JSON.stringify(defaultPerms),
       userId,
       displayName,
-      pictureUrl
+      pictureUrl,
+      userId
     )
     .run()
+  const insertedCount = Number(insertRes?.meta?.changes ?? insertRes?.changes ?? 1)
+  if (insertedCount === 0) {
+    const existingNow = await db
+      .prepare(
+        'SELECT id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url FROM users WHERE line_user_id = ?'
+      )
+      .bind(userId)
+      .first()
+    if (existingNow) {
+      let permissions = {}
+      try {
+        permissions = typeof existingNow.permissions === 'string'
+          ? JSON.parse(existingNow.permissions)
+          : existingNow.permissions || {}
+      } catch {}
+      return {
+        id: existingNow.id,
+        username: existingNow.username,
+        full_name: existingNow.full_name || displayName || existingNow.username,
+        role: existingNow.role || defaultRole,
+        status: existingNow.status || 'active',
+        permissions,
+        line_user_id: userId,
+        line_display_name: existingNow.line_display_name || displayName,
+        line_picture_url: existingNow.line_picture_url || pictureUrl,
+      }
+    }
+  }
 
   const newUser = {
     id: newId,
@@ -199,7 +297,7 @@ export async function upsertLineUserInDb(db, lineProfile, lineSettings = {}) {
       .prepare(
         "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES ('users', 'INSERT', ?, ?, datetime('now'))"
       )
-      .bind(newId, JSON.stringify(newUser))
+      .bind(newId, JSON.stringify({ ...newUser, line_user_id: undefined, line_display_name: undefined, line_picture_url: undefined }))
       .run()
   } catch (changeErr) {
     console.warn('Realtime change log insert failed:', changeErr?.message)
@@ -303,7 +401,7 @@ export async function cleanupExpiredLineAuthRows(db) {
   if (!db?.prepare) return
   try {
     await db
-      .prepare("DELETE FROM appconfigs WHERE (key LIKE 'line_magic_%' OR key LIKE 'line_login_session_%') AND created_at < datetime('now', '-1 day')")
+      .prepare("DELETE FROM appconfigs WHERE (key LIKE 'line_magic_%' OR key LIKE 'line_login_session_%' OR key LIKE 'line_exchange_%') AND created_at < datetime('now', '-1 day')")
       .run()
   } catch {}
 }
@@ -381,6 +479,7 @@ export async function onRequestPost({ request, env }) {
     }
 
     let contactsUpdated = false
+    const contactUpdates = new Map()
 
     for (const event of events) {
       const source = event.source || {}
@@ -423,6 +522,7 @@ export async function onRequestPost({ request, env }) {
         } else {
           contacts.push(contactObj)
         }
+        contactUpdates.set(userId, { ...(contactUpdates.get(userId) || {}), ...contactObj })
         contactsUpdated = true
 
         // Upsert user in D1 `users` table so they immediately appear in Users management page
@@ -458,15 +558,16 @@ export async function onRequestPost({ request, env }) {
           continue
         }
 
-        if (appUser && appUser.status !== 'inactive') {
+        if (appUser && appUser.status !== 'inactive' && settings.login_enabled !== false && settings.login_enabled !== 'false') {
           const tokenVersion = await getLiveTokenVersion(db, appUser.id)
+          const revokedBefore = await getLiveTokenRevokedBefore(db, appUser.id)
           const authToken = await createAuthToken(env, {
             uid: appUser.id,
             username: appUser.username,
             role: appUser.role,
             line_user_id: appUser.line_user_id,
             ver: tokenVersion,
-          })
+          }, { minIssuedAt: revokedBefore })
 
           // Check if message contains a specific QR session code (e.g. #A8K2M9)
           const codeMatch = msgText.match(/#([A-Z0-9]{4,8})/i)
@@ -474,9 +575,16 @@ export async function onRequestPost({ request, env }) {
 
           if (matchedCode) {
             const existingSession = await getConfigValue(db, `line_login_session_${matchedCode}`)
+            const existingRawCreated = existingSession?.created_at
+            const existingCreatedMs = typeof existingRawCreated === 'number'
+              ? existingRawCreated
+              : (typeof existingRawCreated === 'string' && existingRawCreated.trim() !== ''
+                  ? (/^\d+$/.test(existingRawCreated.trim()) ? Number(existingRawCreated.trim()) : Date.parse(existingRawCreated))
+                  : NaN)
             const isExistingExpired =
-              Boolean(existingSession?.created_at) &&
-              Date.now() - Number(existingSession.created_at) > 10 * 60 * 1000
+              !Number.isFinite(existingCreatedMs) ||
+              existingCreatedMs <= 0 ||
+              Date.now() - existingCreatedMs > 10 * 60 * 1000
             const canBindSession = Boolean(
               existingSession && existingSession.status === 'pending' && !isExistingExpired
             )
@@ -642,12 +750,13 @@ export async function onRequestPost({ request, env }) {
         } else {
           contacts.push(groupObj)
         }
+        contactUpdates.set(groupId, { ...(contactUpdates.get(groupId) || {}), ...groupObj })
         contactsUpdated = true
       }
     }
 
-    if (contactsUpdated && contactsLoaded) {
-      await saveConfigValue(db, 'line_contacts', contacts)
+    if (contactsUpdated && contactsLoaded && contactUpdates.size > 0) {
+      await saveLineContactsWithCas(db, contactUpdates)
     }
 
     return new Response(JSON.stringify({ ok: true, processed: events.length }), {
