@@ -74,6 +74,24 @@ export const COMMON_SOLUTIONS = [
   'ทำความสะอาดชุดส่งด้าย',
 ]
 
+// A-17: preserve local closed logs and append interruption logs added on another device.
+function mergeInterruptionLogs(localClosed = [], liveInterruptions = []) {
+  const merged = []
+  const seen = new Set()
+  for (const source of [localClosed, liveInterruptions]) {
+    for (const log of Array.isArray(source) ? source : []) {
+      const key = log?.id ?? log?.log_id ?? log?.logId
+      if (key !== undefined && key !== null && String(key).trim() !== '') {
+        const normalized = String(key)
+        if (seen.has(normalized)) continue
+        seen.add(normalized)
+      }
+      merged.push(log)
+    }
+  }
+  return merged
+}
+
 export function Btn({ onClick, disabled, loading, children, variant = 'primary', style, className = '' }) {
   const styles = {
     primary: {
@@ -1236,10 +1254,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           const liveInterruptions = Array.isArray(existingCommentMeta.interruption_logs)
             ? existingCommentMeta.interruption_logs
             : parseLogsArray(liveWo?.Interruption_Logs ?? liveWo?.interruption_logs)
-          const mergedInterruptions =
-            closedInterruptions.length > 0
-              ? closedInterruptions
-              : (Array.isArray(liveInterruptions) ? liveInterruptions : [])
+          const mergedInterruptions = mergeInterruptionLogs(closedInterruptions, liveInterruptions)
           return buildRepairWorkOrderPayload({
             woId: liveWo?.WO_ID || matchedWo?.WO_ID || woId,
             record: {

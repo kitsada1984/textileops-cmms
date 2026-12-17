@@ -426,6 +426,67 @@ describe('StepComplete characterization', () => {
     expect(meta.interruption_logs).toEqual([{ id: 'I-LEGACY' }])
     expect(onUpdated).toHaveBeenCalled()
   })
+
+  it('A-17 regression: merges local closed interruptions with concurrent live WO interruption logs', async () => {
+    const localLog = {
+      id: 'int-local-a17',
+      task_name: 'งานในมือ',
+      is_active: true,
+      start_time: '2026-06-01T08:00:00Z',
+    }
+    const liveConcurrentLog = {
+      id: 'int-live-a17',
+      task_name: 'งานแทรกจากอีกอุปกรณ์',
+      is_active: false,
+      start_time: '2026-06-01T08:15:00Z',
+      end_time: '2026-06-01T08:30:00Z',
+    }
+    const listRow = {
+      id: 'wo-a17',
+      WO_ID: 'WO-RR-A17',
+      JobType: 'REPAIR',
+      updated_at: 'U1',
+      Comment: 'งานซ่อมเดิม',
+      Interruption_Logs: [localLog],
+    }
+    const liveRow = {
+      ...listRow,
+      updated_at: 'U2',
+      Interruption_Logs: [localLog, liveConcurrentLog],
+    }
+    WorkOrderAPI.list.mockResolvedValue([listRow])
+    WorkOrderAPI.get.mockResolvedValue(liveRow)
+    WorkOrderAPI.update.mockClear()
+    WorkOrderAPI.updateCas.mockClear()
+    WorkOrderAPI.updateCas.mockResolvedValue({ ...liveRow, updated_at: 'U3' })
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-a17',
+          request_no: 'RR-A17',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+          interruption_logs: [localLog],
+        }}
+        onUpdated={vi.fn()}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'ซ่อมเสร็จ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => {
+      expect(WorkOrderAPI.updateCas).toHaveBeenCalledWith('wo-a17', expect.any(Object), { expectedUpdatedAt: 'U2' })
+    })
+    const patch = WorkOrderAPI.updateCas.mock.calls[0][1]
+    const meta = JSON.parse(patch.Comment)
+    const ids = meta.interruption_logs.map((log) => log.id)
+    expect(ids).toEqual(expect.arrayContaining(['int-local-a17', 'int-live-a17']))
+    expect(meta.interruption_logs.find((log) => log.id === 'int-local-a17').is_active).toBe(false)
+  })
 })
 
 describe('StepComplete cancel permission helper parity (B-05)', () => {

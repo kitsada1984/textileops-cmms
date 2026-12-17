@@ -554,3 +554,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `workOrderTechSync.test.js` — A-06 regression (registry error + channel success abort)
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3669; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a06-rostersync-registry-error` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-06\\]'`)
+
+### Root-cause fix A-17 — StepComplete interruption log merge (2026-12-17)
+
+- `[A-17]` อาการ: มี local closed interruption แล้วปิดงาน ขณะอีกอุปกรณ์เพิ่ม interruption log ใน linked WO → live log ใหม่หาย
+- Root cause + ประเภท: `mergedInterruptions = closedInterruptions.length > 0 ? closedInterruptions : liveInterruptions` เลือกชุดเดียว ไม่ union (merge logic / lossy condition)
+- จุดแก้: `src/features/repairflow/repairSteps.jsx` — pure helper `mergeInterruptionLogs(localClosed, live)` local closed ชนะ same id + append live-only; ใช้ใน `buildWoPayload`
+- Regression tests: `stepComplete.test.jsx` — A-17 regression (local closed + live concurrent) + legacy live-only characterization เดิม
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3670; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a17-interruption-merge` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-17\\]'`)
