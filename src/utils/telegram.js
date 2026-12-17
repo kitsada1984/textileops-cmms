@@ -59,7 +59,9 @@ export const saveTelegramSettings = (cfg) => {
   rememberTelegramBaseline(cfg)
 }
 
-const TELEGRAM_NOTIFY_LOAD_OPTIONS = { throwOnCloudError: true, fallbackOnUnauthorized: true }
+// Telegram notification sends are side-effecting: fail closed on every cloud
+// read error (including 401) instead of sending with stale local credentials.
+const TELEGRAM_NOTIFY_LOAD_OPTIONS = { throwOnCloudError: true }
 
 export const loadTelegramSettingsDB = async (options = {}) => {
   const throwOnCloudError = Boolean(options?.throwOnCloudError)

@@ -795,3 +795,15 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; new-format path ยัง return เร็วเหมือนเดิม; query legacy ทำงานเฉพาะกรณี same bucket และไม่พบ new marker; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix RK-2 — Telegram notification fail-closed on 401 (owner policy: Telegram strict, LINE keeps offline fallback) (2026-12-17)
+
+- `[RK-2]` อาการ: Telegram notification callers ใช้ `TELEGRAM_NOTIFY_LOAD_OPTIONS` ที่มี `fallbackOnUnauthorized: true` → cloud read ได้ 401 แล้ว fallback ไปใช้ bot token/roster เก่าใน localStorage แล้วส่งต่อ แทนที่จะ fail closed
+- Root cause + ประเภท: notification loader options ผ่อน 401 เป็น offline fallback ทั้งที่การส่ง notification เป็น side effect (policy/options mismatch)
+- Owner decision: fail closed เฉพาะ Telegram; คง LINE offline fallback ตามนโยบายเดิม (loader-level explicit `fallbackOnUnauthorized` option และ test เดิมไม่แก้)
+- จุดแก้: `src/utils/telegram.js` — `TELEGRAM_NOTIFY_LOAD_OPTIONS = { throwOnCloudError: true }` (เอา `fallbackOnUnauthorized` ออกจาก notification callers ทั้ง 6 ฟังก์ชัน)
+- Regression tests: `src/utils/notificationSettingsFailClosed.regression.test.js` — RK-2 2 cases (Telegram notification ทั้ง 6 ฟังก์ชัน reject บน 401 และไม่ยิง fetch; LINE ยัง fallback ส่งต่อบน 401 ตาม policy)
+- รอบลูป: 0; targeted 124 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 1/pass 1; full suite 433 files / 3955 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; callers ของ Telegram notifications (repairDispatcher/SpareNeedleFlow/CreateSpareNeedleModal) มี catch อยู่แล้ว; LINE และ explicit loader option เดิมไม่เปลี่ยน; notifySystemCrash คง offline fallback best-effort เดิม
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

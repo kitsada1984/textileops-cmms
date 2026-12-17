@@ -27,6 +27,11 @@ import {
 import {
   loadTelegramSettingsDB,
   notifySupervisor,
+  notifyTechnician,
+  notifyCompleted,
+  notifySpareNeedleRequested,
+  notifySpareNeedlePrepared,
+  notifySpareNeedleReceived,
   notifySystemCrash,
 } from './telegram'
 
@@ -160,5 +165,79 @@ describe('BUG-028 (C-5): remaining callers fail closed on cloud read errors', ()
     })
     expect(res.ok).toBe(true)
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('api.telegram.org'))).toBe(true)
+  })
+})
+
+describe('RK-2 regression: Telegram notifications fail closed on 401 while LINE keeps offline fallback', () => {
+  let fetchMock
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+    mocks.selectError = null
+    mocks.selectData = null
+    fetchMock = vi.fn(() => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ ok: true, result: { message_id: 1 } }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('rejects Telegram notification callers on 401 instead of sending with stale local settings', async () => {
+    localStorage.setItem('telegram_settings', JSON.stringify({
+      bot_token: 'stale-bot-token',
+      admins: [{ name: 'Admin', chat_id: '111' }],
+      supervisors: [{ name: 'หัวหน้า', chat_id: '111' }],
+      needle_keepers: [{ name: 'สโตร์', chat_id: '222' }],
+      technicians: [{ name: 'ช่างหนึ่ง', chat_id: '333' }],
+      app_base_url: '',
+    }))
+    mocks.selectError = { message: 'Unauthorized', status: 401 }
+
+    const request = {
+      id: 'rr-rk2-1',
+      request_no: 'RR-RK2-1',
+      machine_mc: 'MC-1',
+      cylinder_serial: 'SER-1',
+      problem_description: 'เข็มหัก',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    }
+
+    await expect(notifySupervisor(request, null, false)).rejects.toThrow(/Unauthorized/)
+    await expect(notifyTechnician(request)).rejects.toThrow(/Unauthorized/)
+    await expect(notifyCompleted(request)).rejects.toThrow(/Unauthorized/)
+    await expect(notifySpareNeedleRequested(snr, null)).rejects.toThrow(/Unauthorized/)
+    await expect(notifySpareNeedlePrepared(snr, null)).rejects.toThrow(/Unauthorized/)
+    await expect(notifySpareNeedleReceived(snr, null)).rejects.toThrow(/Unauthorized/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps LINE notification offline fallback on 401 per owner policy', async () => {
+    localStorage.setItem('line_settings', JSON.stringify({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: 'stale-line-token',
+      supervisors: [{ name: 'หัวหน้า', user_id: 'U99999999999999999999999999999999' }],
+      technicians: [{ name: 'ช่างหนึ่ง', user_id: 'U88888888888888888888888888888888' }],
+    }))
+    mocks.selectError = { message: 'Unauthorized', status: 401 }
+
+    const res = await notifyLineNewRepair({
+      id: 'rr-rk2-line',
+      request_no: 'RR-RK2-LINE',
+      machine_mc: 'MC-1',
+      cylinder_serial: 'SER-1',
+      problem_description: 'เข็มหัก',
+      repair_type: 'EASY',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    }, null, true)
+
+    expect(res.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/line-notify', expect.any(Object))
   })
 })
