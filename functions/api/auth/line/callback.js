@@ -30,6 +30,25 @@ async function saveConfigValue(db, key, value) {
     .run()
 }
 
+const OAUTH_STATE_COOKIE = 'line_oauth_state'
+const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
+
+function readCookieValue(request, name) {
+  const header = request?.headers?.get?.('cookie') || ''
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 0) continue
+    if (part.slice(0, eq).trim() !== name) continue
+    const raw = part.slice(eq + 1).trim()
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      return raw
+    }
+  }
+  return ''
+}
+
 export const VIEWER_DEFAULT_PERMISSIONS = {
   dashboard: ['view'],
   machines: ['view'],
@@ -72,11 +91,17 @@ export async function onRequestGet(context) {
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
-  // Verify HMAC-signed CSRF state
+  // Verify HMAC-signed CSRF state and that it is bound to this browser session
   const stateData = await verifyAuthToken(env, state)
   if (!stateData || stateData.purpose !== 'line_login_state') {
     const redirectUrl = new URL('/', urlObj.origin)
     redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนหมดอายุหรือไม่ถูกต้อง (CSRF Failed) กรุณาลองใหม่อีกครั้ง')
+    return Response.redirect(redirectUrl.toString(), 302)
+  }
+  const browserNonce = readCookieValue(request, OAUTH_STATE_COOKIE)
+  if (!stateData.nonce || !browserNonce || browserNonce !== String(stateData.nonce)) {
+    const redirectUrl = new URL('/', urlObj.origin)
+    redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนไม่ผูกกับเบราว์เซอร์นี้ (CSRF Failed) กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
@@ -399,5 +424,15 @@ export async function onRequestGet(context) {
   targetUrl.searchParams.set('line_auth', 'success')
   targetUrl.searchParams.set('line_code', exchangeCode)
 
-  return Response.redirect(targetUrl.toString(), 302)
+  const redirectResponse = Response.redirect(targetUrl.toString(), 302)
+  const headers = new Headers(redirectResponse.headers)
+  headers.append(
+    'Set-Cookie',
+    `${OAUTH_STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=${OAUTH_STATE_COOKIE_PATH}; Max-Age=0${urlObj.protocol === 'https:' ? '; Secure' : ''}`
+  )
+  return new Response(redirectResponse.body, {
+    status: redirectResponse.status,
+    statusText: redirectResponse.statusText,
+    headers,
+  })
 }

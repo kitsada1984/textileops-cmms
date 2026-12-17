@@ -326,6 +326,16 @@ export async function onRequestGet(context) {
     nonce,
     returnTo,
   })
+  const stateCookie = `line_oauth_state=${encodeURIComponent(nonce)}; HttpOnly; SameSite=Lax; Path=/api/auth/line; Max-Age=600${urlObj.protocol === 'https:' ? '; Secure' : ''}`
+  const withStateCookie = (response) => {
+    const headers = new Headers(response.headers)
+    headers.append('Set-Cookie', stateCookie)
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    })
+  }
 
   const lineAuthUrl = new URL('https://access.line.me/oauth2/v2.1/authorize')
   lineAuthUrl.searchParams.set('response_type', 'code')
@@ -336,7 +346,7 @@ export async function onRequestGet(context) {
   lineAuthUrl.searchParams.set('bot_prompt', 'normal')
 
   if (urlObj.searchParams.get('format') === 'json') {
-    return jsonResponse({
+    return withStateCookie(jsonResponse({
       ok: true,
       mode: 'oauth',
       session_code: sessionCode,
@@ -344,8 +354,8 @@ export async function onRequestGet(context) {
       state,
       redirect_uri: redirectUri,
       channel_id: channelId,
-    }, 200, request)
+    }, 200, request))
   }
 
-  return Response.redirect(lineAuthUrl.toString(), 302)
+  return withStateCookie(Response.redirect(lineAuthUrl.toString(), 302))
 }
