@@ -160,6 +160,17 @@ export function normalizePositiveKpi(val, fallback = 1.0) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
+export function areKpiTargetsEqual(a, b) {
+  return ['REPAIR', 'DESIGN', 'PM', 'SETUP'].every((key) => {
+    const av = a?.[key]
+    const bv = b?.[key]
+    const an = typeof av === 'string' && av.trim() === '' ? NaN : Number(av)
+    const bn = typeof bv === 'string' && bv.trim() === '' ? NaN : Number(bv)
+    if (Number.isFinite(an) && Number.isFinite(bn)) return an === bn
+    return String(av ?? '') === String(bv ?? '')
+  })
+}
+
 // Was `const handleSaveKpiSettings = async () => {...}` in the component.
 export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKpiVersions = null, setKpiTargets, setKpiModalOpen, toast, canEdit = true }) {
   if (!canEdit) {

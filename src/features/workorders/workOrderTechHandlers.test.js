@@ -282,6 +282,39 @@ describe('workOrderTechHandlers behavior', () => {
     })
   })
 
+  it('AO-9 regression: updates kpiTargets without clobbering draftKpi when draft is dirty', async () => {
+    TechnicianAPI.list = vi.fn().mockResolvedValue([])
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([{ Key: 'kpi_target_repair', Value: '4', updated_at: 'V4' }])
+    const d = {
+      setTechLoading: vi.fn(), setSystemUsers: vi.fn(), setCylinders: vi.fn(),
+      setTechnicians: vi.fn(), setKpiTargets: vi.fn(), setDraftKpi: vi.fn(),
+      defaultKpiTargets: { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }, defaultTechs: [],
+      shouldPreserveKpiDraft: () => true,
+    }
+    await loadTechData(d)
+
+    expect(d.setKpiTargets).toHaveBeenCalledWith({ REPAIR: 4, DESIGN: 3, PM: 2, SETUP: 1 })
+    expect(d.setDraftKpi).not.toHaveBeenCalled()
+  })
+
+  it('AO-9 regression: still refreshes draftKpi when no unsaved draft exists', async () => {
+    TechnicianAPI.list = vi.fn().mockResolvedValue([])
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([{ Key: 'kpi_target_repair', Value: '4', updated_at: 'V4' }])
+    const d = {
+      setTechLoading: vi.fn(), setSystemUsers: vi.fn(), setCylinders: vi.fn(),
+      setTechnicians: vi.fn(), setKpiTargets: vi.fn(), setDraftKpi: vi.fn(),
+      defaultKpiTargets: { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }, defaultTechs: [],
+      shouldPreserveKpiDraft: () => false,
+    }
+    await loadTechData(d)
+
+    expect(d.setDraftKpi).toHaveBeenCalledWith({ REPAIR: 4, DESIGN: 3, PM: 2, SETUP: 1 })
+  })
+
   it('loadTechData: falls back to localStorage when APIs fail', async () => {
     TechnicianAPI.list = vi.fn().mockRejectedValue(new Error('down'))
     UserAPI.list = vi.fn().mockResolvedValue([])

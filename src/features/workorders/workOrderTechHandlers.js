@@ -224,14 +224,14 @@ export async function loadTechData({
   setTechLoading, setSystemUsers, setCylinders, setTechnicians,
   setKpiTargets, setDraftKpi, setKpiVersions = null, defaultKpiTargets, defaultTechs,
   currentTechnicians = [], setTechLoadError = null,
-  retry = null, errorTokens = {},
+  retry = null, errorTokens = {}, shouldPreserveKpiDraft = null,
 }) {
   const retryFn = typeof retry === 'function'
     ? retry
     : () => loadTechData({
         setTechLoading, setSystemUsers, setCylinders, setTechnicians,
         setKpiTargets, setDraftKpi, setKpiVersions, defaultKpiTargets, defaultTechs,
-        currentTechnicians, setTechLoadError, errorTokens,
+        currentTechnicians, setTechLoadError, errorTokens, shouldPreserveKpiDraft,
       })
   const tokenFor = (key) => {
     if (!errorTokens[key]) errorTokens[key] = {}
@@ -379,7 +379,9 @@ export async function loadTechData({
     }
     if (hasKpiUpdate) {
       setKpiTargets(map)
-      setDraftKpi(map)
+      if (!(typeof shouldPreserveKpiDraft === 'function' && shouldPreserveKpiDraft())) {
+        setDraftKpi(map)
+      }
     }
   } catch (err) {
     console.warn('Could not load technicians/settings, using defaults:', err)

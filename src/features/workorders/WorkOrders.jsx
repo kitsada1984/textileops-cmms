@@ -15,7 +15,7 @@ import {
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
 import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, getJobYear } from './workOrderFilters.js'
-import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings } from './workOrderStats.js'
+import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings, areKpiTargetsEqual } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
@@ -593,6 +593,9 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   const [kpiModalOpen, setKpiModalOpen] = useState(false)
   const [draftKpi, setDraftKpi] = useState(DEFAULT_KPI_TARGETS)
+  const kpiTargetsRef = useRef(kpiTargets)
+  const kpiDraftDirtyRef = useRef(false)
+  const kpiPrevTabRef = useRef(currentTab)
 
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyJob, setHistoryJob] = useState(null)
@@ -824,6 +827,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       setTechLoadError,
       retry: () => loadTechsAndSettings(),
       errorTokens: techLoadErrorTokensRef.current,
+      shouldPreserveKpiDraft: () => kpiDraftDirtyRef.current,
     })
   }
 
@@ -1565,10 +1569,34 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   useEffect(() => {
-    if (currentTab === 'settings') {
-      setDraftKpi({ ...kpiTargets })
+    const prevTargets = kpiTargetsRef.current
+    const prevTab = kpiPrevTabRef.current
+    kpiTargetsRef.current = kpiTargets
+    kpiPrevTabRef.current = currentTab
+    const targetsChanged = prevTargets !== kpiTargets
+    const enteredSettings = currentTab === 'settings' && prevTab !== 'settings'
+    const draftMatchesTargets = areKpiTargetsEqual(draftKpi, kpiTargets)
+
+    if (enteredSettings) {
+      kpiDraftDirtyRef.current = false
+      if (!draftMatchesTargets) setDraftKpi({ ...kpiTargets })
+      return
     }
-  }, [currentTab, kpiTargets])
+    if (targetsChanged) {
+      const draftMatchedPrev = areKpiTargetsEqual(draftKpi, prevTargets)
+      if (draftMatchesTargets) {
+        kpiDraftDirtyRef.current = false
+        if (currentTab === 'settings') setDraftKpi({ ...kpiTargets })
+      } else if (!kpiDraftDirtyRef.current && draftMatchedPrev) {
+        kpiDraftDirtyRef.current = false
+        if (currentTab === 'settings') setDraftKpi({ ...kpiTargets })
+      } else {
+        kpiDraftDirtyRef.current = true
+      }
+      return
+    }
+    kpiDraftDirtyRef.current = !draftMatchesTargets
+  }, [currentTab, kpiTargets, draftKpi])
 
   // Open Print Sheet Modal
   const openPrintModal = (job) => {
