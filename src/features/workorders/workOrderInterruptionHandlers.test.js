@@ -1049,6 +1049,61 @@ describe('workOrderInterruptionHandlers behavior', () => {
     )
   })
 
+  it('AO-16 regression: logs and surfaces a linked-WO sync failure for an interruption repair target', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-approved', status: 'APPROVED', technician_name: 'ช่างเดิม, ช่าง1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset()
+      .mockRejectedValueOnce(new Error('linked WO down'))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onRepairChanged = vi.fn()
+    const liveRow = {
+      id: 'rr-approved',
+      request_no: 'RR202612-0010',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      approved_by: 'หัวหน้ากะเดิม',
+      approved_at: '2026-11-01T07:00:00.000Z',
+      updated_at: 'R1',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-0010',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [liveRow],
+      repairRequestApi: { get: vi.fn().mockResolvedValue(liveRow) },
+      targetInfo: { reqId: 'rr-approved', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-approved',
+        reqId: 'rr-approved',
+        request_no: 'RR202612-0010',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+      onRepairChanged,
+    })
+
+    try {
+      await startInterruption(d)
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Repair target WO sync failed'),
+        expect.any(Error)
+      )
+      expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'update',
+        woSyncAction: 'failed',
+      }))
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
   it('start: CASes the approved-repair technician merge with the live version', async () => {
     vi.mocked(repairModule.approveRepairRequest).mockClear()
     vi.mocked(repairModule.updateRepairRequest).mockClear()

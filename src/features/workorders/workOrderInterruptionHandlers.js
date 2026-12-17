@@ -46,6 +46,15 @@ export function restoreTechnicians(currentTechs = [], returnedTechs = []) {
   return Array.from(new Set([...current, ...returned]))
 }
 
+async function syncRepairTargetWorkOrderRecord(record, label) {
+  try {
+    return await syncRepairWorkOrderRecord(record, { createIfMissing: false })
+  } catch (syncErr) {
+    console.warn(label, syncErr)
+    return { action: 'failed', error: syncErr }
+  }
+}
+
 export function resolveInterruptionStartContext({
   targetTask = null,
   name = '',
@@ -674,7 +683,7 @@ export async function startInterruption({
           const approvedRecord = res?.data || null
           updatedTargetRepairRecord = approvedRecord
           const woSyncRes = approvedRecord
-            ? await syncRepairWorkOrderRecord(approvedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
+            ? await syncRepairTargetWorkOrderRecord(approvedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
           if (approvedRecord && typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: approvedRecord, woSyncAction: woSyncRes?.action || 'none' })
@@ -711,7 +720,7 @@ export async function startInterruption({
           const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
           updatedTargetRepairRecord = updatedRecord
           const woSyncRes = updatedRecord
-            ? await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
+            ? await syncRepairTargetWorkOrderRecord(updatedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
           if (updatedRecord && typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
@@ -1335,7 +1344,7 @@ async function releaseInterruptionTargets({
           if (targetReleasedVersion === undefined) targetReleasedVersion = savedRepair?.updated_at
           targetRepairSnapshot = matchedReq
           targetRepairReleasedVersion = savedRepair?.updated_at ?? updatedRecord?.updated_at
-          const woSyncRes = await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
+          const woSyncRes = await syncRepairTargetWorkOrderRecord(updatedRecord, '[releaseInterruptionTargets] Repair target WO sync failed:')
           if (typeof onRepairChanged === 'function') {
             onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
           }
