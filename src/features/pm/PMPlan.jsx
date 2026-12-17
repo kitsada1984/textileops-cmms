@@ -25,6 +25,7 @@ import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { applyFilterSort } from '../../utils/filterSort'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { uploadMedia } from '../../modules/media'
 import { useAuth } from '../../contexts/AuthContext'
 import PMLog from './PMLog'
@@ -595,9 +596,10 @@ export default function PMPlan({ defaultTab = 'plan' }) {
     if (!id || typeof PMPlanAPI.get !== 'function') return null
     try {
       return await PMPlanAPI.get(id)
-    } catch {
-      // Missing or unreadable live row — callers fall back to their snapshot.
-      return null
+    } catch (err) {
+      // Missing row may fall back to snapshot; transient read errors must abort writes.
+      if (isMissingRowErrorStrict(err)) return null
+      throw err
     }
   }
 

@@ -572,3 +572,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `sheetExportConfigs.test.js` — A-21 regression 3 cases (Tape5/strip, sparepart image meta, PO_RECEIVE)
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3673; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a21-sheet-export-meta` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-21\\]'`)
+
+### Root-cause fix A-05 — PMPlan live-read error fails open (2026-12-17)
+
+- `[A-05]` อาการ: edit PMPlan ขณะ `PMPlanAPI.get` ล้มเหลวชั่วคราว → `fetchLivePMPlan` คืน null → save แบบไม่มี `expectedUpdatedAt` ทับข้อมูลผู้ใช้อื่น
+- Root cause + ประเภท: `fetchLivePMPlan` catch ทุก error เป็น `null` (missing vs transient error collapse / error handling)
+- จุดแก้: `src/features/pm/PMPlan.jsx` — ใช้ `isMissingRowErrorStrict`: missing row คืน null ได้; transient error rethrow เพื่อ fail closed
+- Regression tests: `pmLiveReadBatch.regression.test.jsx` — A-05 regression (edit save rejects transient live read, no save)
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3674; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a05-pmplan-live-read` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-05\\]'`)

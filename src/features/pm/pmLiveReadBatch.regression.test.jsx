@@ -279,6 +279,19 @@ describe('PMPlan live-read guards', () => {
     expect(payload.Next_PM_Date).toBe('2027-01-04')
     expect(payload.Status).toBe('COMPLETED')
   })
+
+  it('A-05 regression: edit save fails closed when live PM plan read fails transiently', async () => {
+    PMPlanAPI.get.mockRejectedValueOnce(new Error('network timeout'))
+    render(<PMPlan defaultTab="plan" />)
+    await screen.findAllByText('MC-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลแผน PM')[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'save' }))
+
+    await waitFor(() => expect(PMPlanAPI.get).toHaveBeenCalledWith('pm-1'))
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(mockSavePMPlan).not.toHaveBeenCalled()
+  })
 })
 
 describe('PMPlan effective status display', () => {
