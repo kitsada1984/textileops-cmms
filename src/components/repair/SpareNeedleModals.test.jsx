@@ -207,6 +207,72 @@ describe('EditSpareNeedleModal', () => {
     })
   })
 
+  it('residual A-12: live read failure does not send the fabricated req.updated_at and marks fail-closed', async () => {
+    const mockReq = {
+      id: 'SNR-EDIT-FAIL-1',
+      request_no: 'SNR-EDIT-FAIL-1',
+      machine_mc: 'DG-341M',
+      gauge: '28G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PENDING',
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { dial: { t1: 50 }, cylinder: { t1: 50 } },
+      request_comment: 'old',
+    }
+    SpareNeedleRequestAPI.getById.mockRejectedValueOnce(new Error('network down'))
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mockReq, request_comment: 'new' })
+
+    render(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={mockReq}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-EDIT-FAIL-1', { withMeta: true }))
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/i }))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+    expect(payload).toMatchObject({ expectedStatus: 'PENDING', __versionReadFailed: true })
+  })
+
+  it('residual A-12: legacy versionless live meta omits fabricated expectedUpdatedAt without failing closed', async () => {
+    const mockReq = {
+      id: 'SNR-EDIT-LEGACY-1',
+      request_no: 'SNR-EDIT-LEGACY-1',
+      machine_mc: 'DG-341M',
+      gauge: '28G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PENDING',
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { dial: { t1: 50 }, cylinder: { t1: 50 } },
+      request_comment: 'old',
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValueOnce({ record: mockReq, storedUpdatedAt: null })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mockReq, request_comment: 'new' })
+
+    render(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={mockReq}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-EDIT-LEGACY-1', { withMeta: true }))
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/i }))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+    expect(payload).not.toHaveProperty('__versionReadFailed')
+  })
+
   it('A-5: surfaces a server status conflict instead of reporting a successful stale edit', async () => {
     const mockReq = {
       id: 'SNR-STALE-1',

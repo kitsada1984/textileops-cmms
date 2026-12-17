@@ -950,3 +950,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing AO-7 tests (update ถูกเรียก, ไม่มี expectedUpdatedAt) ผ่านต่อ; legacy versionless row path ไม่改變; API strip flag ไม่หลุดลง DB
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A12 — EditSpareNeedleModal stops fabricated version fallback and fails closed on live read failure (2026-12-18)
+
+- `[A12]` อาการ: legacy row/`getById` ล้มเหลวทำให้ EditSpareNeedleModal ใช้ `req.updated_at` ที่ normalize สร้างขึ้นเอง หรือ version prop เก่าเป็น `expectedUpdatedAt` → เกิด false `SPARE_REQUEST_CLAIM_CONFLICT` หรือเขียนด้วย version เก่า; sibling ของ A-09/AO-7 ที่ Edit modal ยังไม่ถูกแก้
+- Root cause + ประเภท: optimistic-concurrency version fallback fabricated on live read failure (sibling-path omission)
+- จุดแก้: `src/components/repair/EditSpareNeedleModal.jsx` — ตัด fallback `req.updated_at` เมื่อมี `getById` และ live metadata ไม่มี `storedUpdatedAt`/อ่านล้มเหลว; track `versionFailedRef` แล้วส่ง `__versionReadFailed` ให้ API (R-0 strip + reject โหลดเวอร์ชันไม่สำเร็จก่อนแตะ DB); legacy row ที่ `storedUpdatedAt:null` ยังคงส่ง expectedStatus-only ตามเดิม; fallback `req.updated_at` ใช้เฉพาะเมื่อ API ไม่มี `getById`
+- Regression tests: `src/components/repair/SpareNeedleModals.test.jsx` — 2 cases (live read reject ไม่ส่ง fabricated + flag fail-closed; legacy null meta ไม่ส่ง fabricated และไม่ fail-closed)
+- รอบลูป: 0; targeted 22 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 1; full suite 435 files / 4002 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; A-7 captured-version behavior เดิมไม่เปลี่ยน; API sentinel ถูก strip ไม่หลุด DB; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

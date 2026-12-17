@@ -58,12 +58,13 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const versionPromiseRef = useRef(Promise.resolve(null))
+  const versionFailedRef = useRef(false)
 
   useEffect(() => {
     if (!isOpen || !req) return
     let cancelled = false
 
-    const fallback = req.updated_at || null
+    versionFailedRef.current = false
     let versionPromise
     if (typeof SpareNeedleRequestAPI?.getById === 'function') {
       versionPromise = Promise.resolve()
@@ -72,12 +73,15 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
             return live.storedUpdatedAt ?? null
           }
-          if (live === null) return null
-          return fallback
+          versionFailedRef.current = true
+          return null
         })
-        .catch(() => fallback)
+        .catch(() => {
+          versionFailedRef.current = true
+          return null
+        })
     } else {
-      versionPromise = Promise.resolve(fallback)
+      versionPromise = Promise.resolve(req.updated_at || null)
     }
     versionPromiseRef.current = versionPromise
     versionPromise.then((version) => {
@@ -216,6 +220,7 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       if (req.status) updatedFields.expectedStatus = req.status
       const expectedVersion = await versionPromiseRef.current
       if (expectedVersion) updatedFields.expectedUpdatedAt = expectedVersion
+      else if (versionFailedRef.current) updatedFields.__versionReadFailed = true
 
       if (isPending) {
         updatedFields.tracks_requested = {
