@@ -1625,7 +1625,31 @@ export const SparePartAPI = {
   updateStockTxnAtomic,
   updateStockTxnAtomicDelete,
 }
-export const AuditLogAPI        = createEntityClient('auditlogs')
+const rawAuditLogClient = createEntityClient('auditlogs')
+async function appendAuditLogViaD1(item = {}) {
+  const token = getAuthToken()
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+  const res = await fetch('/api/d1/audit-log', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(item || {}),
+  })
+  let json = null
+  try { json = await res.json() } catch {}
+  if (!res.ok || json?.error) {
+    throw new Error(json?.error || `${res.status} ${res.statusText}`)
+  }
+  return json?.data ?? json
+}
+export const AuditLogAPI = {
+  ...rawAuditLogClient,
+  create: (item) => getActiveDbProvider() === 'd1'
+    ? appendAuditLogViaD1(item)
+    : rawAuditLogClient.create(item),
+}
 export const PurchaseOrderAPI   = {
   ...createEntityClient('purchaseorders'),
   claimReceive: claimPurchaseOrderReceive,

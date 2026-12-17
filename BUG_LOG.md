@@ -873,3 +873,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; offline cache fallback ของ CenterCheck ยังทำงาน (test เดิมผ่าน); error code ของ Supabase ใช้ร่วมกับ R-6; missing table fallback เดิมไม่เปลี่ยน
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-7 — preserve non-admin detailed audit entries via sanitized append endpoint (2026-12-18)
+
+- `[R-7 / AO-14 residual]` อาการ: หลัง AO-14 ปิด `auditlogs` ของ `/api/d1/query` สำหรับ non-admin ทั้งหมด ทำให้ `AuditLogAPI.create` จากหน้า PM/Cylinders (CenterCheck `CHECK_PLAN`, NeedleCondition, PM backfill, Cylinder update/swap) โดน 403 และ caller catch เงียบ → detailed audit entries หายถาวร เหลือแค่ generic server mutation audit
+- Root cause + ประเภท: security fix denied the table path but did not provide a safe replacement for legitimate detailed client audit entries (trust-boundary fix incomplete)
+- จุดแก้: `functions/api/d1/audit-log.js` — endpoint ใหม่รับ POST จาก active non-viewer, derive `User` จาก token, รับเฉพาะ allowlist fields (`Module`, `ActionType`, `RecordID`, `FieldName`, `OldValue`, `NewValue`, `Comment`) แบบ string จำกัดความยาว, ปฏิเสธ object/field แปลกปลอม; `src/api/entities.js` — `AuditLogAPI.create` route ไป endpoint นี้เมื่อ provider เป็น d1 (Supabase คง generic เดิม); `/api/d1/query` auditlogs gate เดิมยัง 403 กับ non-admin
+- Regression tests: `functions/api/d1/auditLogAppend.regression.test.js` — 4 cases (non-admin append derive User/ignore forged, viewer 403, missing Module/ActionType 400, object field 400); `src/api/auditLogAppendClient.regression.test.js` — 2 cases (D1 client POST + Bearer, error propagation)
+- รอบลูป: 0; targeted 70 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 2/pass 0 (endpoint/library missing; client 2 failures); full suite 435 files / 3989 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; direct query auditlogs non-admin ยัง denied; admin write path เดิมไม่เปลี่ยน; client callers เดิม catch best-effort ไม่ تغییر
+- Rollback plan: revert commit นี้ได้จบ (ลบ endpoint ใหม่ + คืน AuditLogAPI เดิม; ไม่แตะ schema/ข้อมูล)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
