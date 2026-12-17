@@ -9,6 +9,19 @@ vi.mock('../../api/realtimeSync', () => ({
   useRealtimeTables: () => {},
 }))
 
+vi.mock('../../utils/trackNeedleConfig', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    loadTrackNeedleConfigDB: vi.fn(async () => ({
+      rules: actual.DEFAULT_TRACK_NEEDLE_RULES,
+      updatedAt: 'V1',
+      source: 'cloud',
+      failed: false,
+    })),
+  }
+})
+
 vi.mock('../../api/entities', async (importOriginal) => {
   const actual = await importOriginal()
   return {
