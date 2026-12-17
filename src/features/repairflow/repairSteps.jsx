@@ -1044,7 +1044,19 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           technician_name: techName,
           status_history: nextHist,
         }
-        await syncRepairWorkOrderRecord(nextRecord, { workOrderApi: WorkOrderAPI, createIfMissing: false }).catch(() => {})
+        let woSyncRes
+        try {
+          woSyncRes = await syncRepairWorkOrderRecord(nextRecord, { workOrderApi: WorkOrderAPI, createIfMissing: false })
+        } catch (syncErr) {
+          console.warn('[StepComplete] Auto-accept sync warning:', syncErr)
+          woSyncRes = { action: 'failed', error: syncErr }
+        }
+        if (!cancelled && woSyncRes?.action === 'failed') {
+          setError(
+            'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ' +
+            (woSyncRes.error?.message || 'กรุณาตรวจสอบใบสั่งงานที่เชื่อมโยง')
+          )
+        }
         if (!cancelled && typeof onRequestChange === 'function') {
           onRequestChange(nextRecord)
         }

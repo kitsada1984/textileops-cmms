@@ -961,3 +961,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; A-7 captured-version behavior เดิมไม่เปลี่ยน; API sentinel ถูก strip ไม่หลุด DB; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A5 — StepComplete auto-accept surfaces linked-WO sync failure (2026-12-18)
+
+- `[A5 / AO-16 sibling]` อาการ: `repairSteps.jsx` auto-accept (`StepComplete`) เรียก `syncRepairWorkOrderRecord(...).catch(() => {})` กลืน error เงียบ; เมื่อ linked-WO sync ล้มเหลว ผู้ใช้ไม่รู้ว่า linked WO อาจ stale (caller สุดท้ายที่ยัง swallow หลังแก้ handler + modal)
+- Root cause + ประเภท: remaining sibling caller still swallowed sync error in auto-accept background flow (cross-record sync error hidden from UI)
+- จุดแก้: `src/features/repairflow/repairSteps.jsx` — เปลี่ยน `.catch(() => {})` เป็น try/catch log warning (`[StepComplete] Auto-accept sync warning`) และตั้ง error banner ว่า `ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ` โดยยังคง auto-accept + `onRequestChange` ตามเดิม
+- Regression tests: `src/features/repairflow/stepComplete.test.jsx` — residual test sync fail → แสดง warning, log warning, ยังคง onRequestChange IN_PROGRESS
+- รอบลูป: 0; targeted 50 tests ×3 ผ่าน; lint 0 errors (2381 warnings); build clean; revert-check source-only fail 1/pass 19; full suite 435 files / 4003 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; success/auto-accept behavior เดิมไม่เปลี่ยน; ไม่มี caller `syncRepairWorkOrderRecord` ที่ swallow เงียบเหลือใน flow นี้ (rollback path อื่นมี console.warn)
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

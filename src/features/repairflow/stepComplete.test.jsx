@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { StepComplete } from './repairSteps'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
-import { approveRepairRequest, completeRepairRequest, updateRepairRequest } from '../../modules/repair'
+import { approveRepairRequest, completeRepairRequest, updateRepairRequest, syncRepairWorkOrderRecord } from '../../modules/repair'
 
 // Characterization: lock StepComplete status-gate behavior before
 // splitting the gates out (no logic change).
@@ -43,6 +43,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
     approveRepairRequest: vi.fn(async () => ({ ok: true, data: { id: 'r1', status: 'APPROVED' } })),
     completeRepairRequest: vi.fn(async () => ({ ok: true, data: { id: 'r1', status: 'COMPLETED' } })),
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
+    syncRepairWorkOrderRecord: vi.fn(async () => ({ action: 'none' })),
   }
 })
 
@@ -68,6 +69,7 @@ describe('StepComplete characterization', () => {
     workOrderApiMocks.create.mockReset().mockResolvedValue({})
     completeRepairRequest.mockReset().mockResolvedValue({ ok: true, data: { id: 'r1', status: 'COMPLETED' } })
     updateRepairRequest.mockReset().mockImplementation(async (id, payload) => ({ ok: true, data: { id, ...payload } }))
+    syncRepairWorkOrderRecord.mockReset().mockResolvedValue({ action: 'none' })
     SparePartAPI.list.mockReset().mockResolvedValue([{ id: 'p1', Part_Code: 'NDL-01', Part_Name_EN: 'เข็ม', Unit: 'ชิ้น', Unit_Price: 10, Stock_Qty: 5 }])
     SparePartAPI.update.mockReset().mockResolvedValue({})
     StockTxnAPI.create.mockReset().mockResolvedValue({})
@@ -259,6 +261,36 @@ describe('StepComplete characterization', () => {
       />
     )
     expect(updateRepairRequest).not.toHaveBeenCalled()
+  })
+
+  it('residual A-5: warns the user and logs when auto-accept linked-WO sync fails', async () => {
+    syncRepairWorkOrderRecord.mockRejectedValueOnce(new Error('linked WO down'))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onRequestChange = vi.fn()
+    render(
+      <StepComplete
+        request={{ ...base, id: 'r-auto-sync', request_no: 'RR-AUTO-SYNC', status: 'APPROVED', technician_name: 'kitsada' }}
+        onUpdated={() => {}}
+        onRequestChange={onRequestChange}
+        currentUser={{ role: 'technician', full_name: 'kitsada' }}
+      />
+    )
+
+    try {
+      await waitFor(() => expect(syncRepairWorkOrderRecord).toHaveBeenCalled())
+      await waitFor(() => {
+        expect(screen.getByText(/ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ/)).toBeInTheDocument()
+      })
+      expect(onRequestChange).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'r-auto-sync', status: 'IN_PROGRESS' })
+      )
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Auto-accept sync warning'),
+        expect.any(Error)
+      )
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 
   it('fails closed when mounted inside AuthProvider with unauthenticated user (user: null)', () => {
