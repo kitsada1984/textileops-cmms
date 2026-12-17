@@ -917,3 +917,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; non-duplicate rollback behavior เดิมไม่เปลี่ยน; existing #10 test (ไม่ revert PREPARED) ผ่านต่อ; deterministic log id ยังผูก request+track
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-9 — refuse deleting spare parts with remaining stock or stock ledger history (2026-12-18)
+
+- `[R-9]` อาการ: `SpareParts.del` ลบอะไหล่ที่มี `Stock_Qty > 0` หรือมี `stocktransactions` อ้าง `Part_ID` ได้ทันที → แถวอะไหล่หายแต่ ledger ยังอยู่เป็น orphan; ต่อมาแก้/ลบ ledger แถวนั้นไม่ได้เพราะ resolve part ไม่เจอ
+- Root cause + ประเภท: delete path ไม่มี stock/history guard (missing referential guard ก่อนลบ)
+- จุดแก้: `src/features/spareparts/SpareParts.jsx` — `del` อ่าน live part ก่อน, ปฏิเสธถ้า `Stock_Qty > 0` หรือมี stocktxn ที่ `Part_ID` ตรง; ถ้าอ่านประวัติไม่ได้ fail closed; แสดง toast ชัดเจน และย้าย confirm ไปหลัง guard
+- Regression tests: `src/features/spareparts/inventorySiblingGuards.regression.test.jsx` — 2 cases (สต็อกคงเหลือปฏิเสธ, zero-stock แต่มี ledger history ปฏิเสธ; remove/confirm ไม่ถูกเรียก)
+- รอบลูป: 0; targeted 60 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 2/pass 4; full suite 435 files / 3995 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; ยังลบอะไหล่ใหม่ที่ไม่มีสต็อก/ประวัติได้ตามเดิม; rollback paths ที่เรียก SparePartAPI.delete ตรงไม่ถูก guard นี้กระทบ
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

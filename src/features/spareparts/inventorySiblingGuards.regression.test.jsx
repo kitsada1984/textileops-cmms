@@ -219,4 +219,56 @@ describe('Inventory & SpareParts OLD_SIBLING guards (#4, #5, #14, #28, #29, #30)
     )
     expect(screen.getByRole('button', { name: /save/i })).toBeDisabled()
   })
+
+  it('residual: refuses to delete a spare part that still has remaining stock', async () => {
+    mockState.parts[0].Stock_Qty = 10
+    SparePartAPI.get.mockResolvedValueOnce(mockState.parts[0])
+    mockToast.warning.mockClear()
+    mockRemove.mockClear()
+    render(
+      <MemoryRouter>
+        <SpareParts />
+      </MemoryRouter>
+    )
+    fireEvent.click(await screen.findByLabelText('ลบข้อมูล'))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ไม่สามารถลบอะไหล่ได้',
+        expect.stringContaining('สต็อก')
+      )
+    })
+    expect(mockRemove).not.toHaveBeenCalled()
+    expect(window.confirm).not.toHaveBeenCalled()
+  })
+
+  it('residual: refuses to delete a zero-stock spare part that is referenced by stock history', async () => {
+    mockState.parts[0].Stock_Qty = 0
+    SparePartAPI.get.mockResolvedValueOnce(mockState.parts[0])
+    mockToast.warning.mockClear()
+    mockRemove.mockClear()
+    const listSpy = vi.spyOn(StockTxnAPI, 'list').mockResolvedValueOnce([
+      { id: 'txn-1', Part_ID: 'sp-1', Part_Code: 'SP-001' },
+    ])
+    try {
+      render(
+        <MemoryRouter>
+          <SpareParts />
+        </MemoryRouter>
+      )
+      fireEvent.click(await screen.findByLabelText('ลบข้อมูล'))
+
+      await waitFor(() => {
+        expect(mockToast.warning).toHaveBeenCalledWith(
+          'ไม่สามารถลบอะไหล่ได้',
+          expect.stringContaining('ประวัติการเคลื่อนไหว')
+        )
+      })
+      expect(mockRemove).not.toHaveBeenCalled()
+      expect(window.confirm).not.toHaveBeenCalled()
+    } finally {
+      listSpy.mockRestore()
+      mockState.parts[0].Stock_Qty = 10
+    }
+  })
 })

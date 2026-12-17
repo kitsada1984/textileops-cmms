@@ -37,6 +37,7 @@ import {
   resolveLatestPartRecord,
   rollbackSparePartMutation,
   toNumber,
+  isMissingRowErrorStrict,
 } from '../../utils/inventory'
 import { uploadMedia } from '../../modules/media'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
@@ -922,9 +923,60 @@ export default function SpareParts({ defaultTab = 'parts' }) {
 
   const del = async (id) => {
     if (deletingId || !canDelete) return false
-    if (!confirm(t('sp_del_confirm'))) return false
     setDeletingId(id)
     try {
+      let livePart = data.find((p) => p && (p.id === id || p._id === id)) || null
+      if (typeof SparePartAPI?.get === 'function') {
+        try {
+          const fetched = await SparePartAPI.get(id)
+          if (fetched) {
+            livePart = fetched
+          } else if (livePart) {
+            toast.warning('ไม่พบข้อมูลอะไหล่', 'รายการนี้อาจถูกลบไปแล้ว')
+            await load().catch(() => {})
+            return false
+          }
+        } catch (getErr) {
+          if (isMissingRowErrorStrict(getErr)) {
+            toast.warning('ไม่พบข้อมูลอะไหล่', 'รายการนี้อาจถูกลบไปแล้ว')
+            await load().catch(() => {})
+            return false
+          }
+          console.warn('[SpareParts] Live part read before delete failed:', getErr)
+        }
+      }
+      if (livePart && toNumber(livePart.Stock_Qty) > 0) {
+        toast.warning(
+          'ไม่สามารถลบอะไหล่ได้',
+          'อะไหล่นี้ยังมีสต็อกคงเหลือ กรุณาปรับยอดสต็อกให้เป็น 0 ก่อนลบ'
+        )
+        return false
+      }
+      if (typeof StockTxnAPI?.list === 'function') {
+        let linkedTxns = []
+        try {
+          const rows = await StockTxnAPI.list()
+          const identityIds = new Set(
+            [id, livePart?.id, livePart?._id].filter(Boolean).map(String)
+          )
+          linkedTxns = (Array.isArray(rows) ? rows : []).filter((tx) => {
+            if (!tx || tx.Part_ID === undefined || tx.Part_ID === null) return false
+            return identityIds.has(String(tx.Part_ID))
+          })
+        } catch (txnErr) {
+          console.warn('[SpareParts] Stock history read before delete failed:', txnErr)
+          toast.error('ลบไม่สำเร็จ', 'ไม่สามารถตรวจสอบประวัติการเคลื่อนไหวสต็อกได้ กรุณาลองใหม่อีกครั้ง')
+          return false
+        }
+        if (linkedTxns.length > 0) {
+          toast.warning(
+            'ไม่สามารถลบอะไหล่ได้',
+            `อะไหล่นี้มีประวัติการเคลื่อนไหวสต็อก ${linkedTxns.length} รายการ ไม่สามารถลบเพื่อป้องกันข้อมูลกำพร้าได้`
+          )
+          return false
+        }
+      }
+      if (!confirm(t('sp_del_confirm'))) return false
       await remove(id)
       toast.success('ลบข้อมูลสำเร็จ')
       return true
