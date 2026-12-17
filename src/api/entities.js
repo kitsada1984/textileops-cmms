@@ -44,8 +44,10 @@ function buildSpareRequestClaimConflictError() {
 function isAuthOrPermError(err) {
   if (!err) return false
   if (err.status === 401 || err.status === 403) return true
+  const code = String(err.code || '').trim().toUpperCase()
+  if (['401', '403', '42501', 'PGRST301', 'PGRST302', '28P01'].includes(code)) return true
   const msg = String(err.message || err || '')
-  return /unauthorized|forbidden|401|403|ไม่อนุญาต|view only/i.test(msg)
+  return /unauthorized|forbidden|401|403|permission denied|row[- ]level security|invalid jwt|jwt\b.*(expired|invalid)|ไม่อนุญาต|view only/i.test(msg)
 }
 
 function shouldPropagateListError(error) {

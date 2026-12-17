@@ -851,3 +851,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; non-conflict errors ยังแค่ toast; success path refresh version เดิมไม่เปลี่ยน
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-6 — classify Supabase/PostgREST auth and permission error shapes (2026-12-18)
+
+- `[R-6 / AO-6 residual]` อาการ: บน Supabase/PostgREST error 401/403 มาพร้อม `code` (`42501`, `PGRST301`, `PGRST302`, `28P01`) และข้อความ `permission denied`, `row-level security`, `JWT expired` แต่ไม่มี numeric `status` → `isAuthOrPermError`/`shouldPropagateListError` คืน false → `SpareNeedleRequestAPI.list` / `NeedleSetAPI.list` / `NeedleHistoryAPI.list` ยัง fallback เป็น legacy cache แทน fail-closed
+- Root cause + ประเภท: auth/permission error classification incomplete for Supabase error shape (error collapse fail-open)
+- จุดแก้: `src/api/entities.js` — `isAuthOrPermError` ตรวจ `code` ของ Supabase/PostgREST และ message patterns เพิ่ม (`permission denied`, `row-level security`, `JWT expired/invalid`)
+- Regression tests: `src/api/listErrorPropagation.regression.test.js` — 12 cases ครอบ 3 list APIs × `42501`/`PGRST301`/`PGRST302`/RLS error
+- รอบลูป: 0; targeted 93 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 12/pass 16; full suite 433 files / 3973 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; unsupported/unclassified read failure (`D1 read failed`) ยัง fallback เดิมตาม characterization test
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

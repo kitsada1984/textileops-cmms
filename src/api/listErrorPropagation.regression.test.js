@@ -89,4 +89,24 @@ describe('AO-6: table list APIs do not swallow auth/permission or server errors'
     await expect(NeedleSetAPI.list()).resolves.toEqual(expect.any(Array))
     expect(mocks.getSystemConfig).toHaveBeenCalled()
   })
+
+  for (const [name, callList, table] of [
+    ['SpareNeedleRequestAPI', () => SpareNeedleRequestAPI.list(), 'spare_needle_requests'],
+    ['NeedleSetAPI', () => NeedleSetAPI.list(), 'needle_sets'],
+    ['NeedleHistoryAPI', () => NeedleHistoryAPI.list(), 'needle_history_logs'],
+  ]) {
+    for (const error of [
+      { message: `permission denied for table ${table}`, code: '42501' },
+      { message: 'JWT expired', code: 'PGRST301' },
+      { message: 'new row violates row-level security policy', code: '42501' },
+      { message: 'invalid JWT: token is expired', code: 'PGRST302' },
+    ]) {
+      it(`${name}.list propagates Supabase-shaped ${error.code} error instead of stale fallback`, async () => {
+        mocks.errors[table] = error
+
+        await expect(callList()).rejects.toThrow(error.message)
+        expect(mocks.getSystemConfig).not.toHaveBeenCalled()
+      })
+    }
+  }
 })
