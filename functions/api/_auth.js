@@ -228,7 +228,33 @@ export async function isTokenRevokedByEpoch(db, auth, revokedBefore) {
     // If another token was recorded at this exact cutoff, this token is a
     // same-millisecond collision sibling and must stay alive. With no tracked
     // row, treat the cutoff as legacy/inclusive (revoked).
-    return !marker
+    if (marker) return false
+    // Markers written before millisecond-bucket keys used the raw slot-scaled
+    // iat in the key. Compare their bucket in code so same-ms siblings stay
+    // alive across that format change.
+    const legacyPrefix = `auth_revoked:${utf8ToHex(auth.uid)}:`
+    const legacyStmt = db.prepare('SELECT key FROM appconfigs WHERE key LIKE ?')
+    const legacyBound = legacyStmt?.bind?.(`${legacyPrefix}%`)
+    const legacyResult = typeof legacyBound?.all === 'function' ? await legacyBound.all() : []
+    const legacyRows = Array.isArray(legacyResult)
+      ? legacyResult
+      : (Array.isArray(legacyResult?.results) ? legacyResult.results : [])
+    const jtiHex = utf8ToHex(String(jti || '').trim())
+    let legacySibling = false
+    for (const row of legacyRows) {
+      const storedKey = typeof row === 'string' ? row : row?.key
+      if (typeof storedKey !== 'string' || !storedKey.startsWith(legacyPrefix)) continue
+      const rest = storedKey.slice(legacyPrefix.length)
+      const sep = rest.indexOf(':')
+      if (sep <= 0) continue
+      const iatPart = rest.slice(0, sep)
+      const jtiPart = rest.slice(sep + 1)
+      if (!/^\d+$/.test(iatPart)) continue
+      if (tokenIssuedAtBucket(Number(iatPart)) !== cutoffBucket) continue
+      if (jtiPart === jtiHex) return true
+      legacySibling = true
+    }
+    return !legacySibling
   } catch {
     return true
   }

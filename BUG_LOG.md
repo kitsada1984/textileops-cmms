@@ -784,3 +784,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; leaseLost behavior เดิมไม่เปลี่ยน; rollback failure branch ยังคง pending lease
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix RK-1 — legacy logout marker raw-iat compatibility (2026-12-17)
+
+- `[RK-1]` อาการ: marker logout เก่าก่อน A-08 ใช้ raw slot-scaled iat ใน key (`auth_revoked:<uid>:<ms*4096+slot>:<jti>`) แต่ lookup ใหม่ใช้ prefix bucket ms → ไม่เจอ marker → same-ms sibling token ถูก revoke ผิด
+- Root cause + ประเภท: legacy marker key format drift หลังเปลี่ยนเป็น millisecond bucket (legacy data compatibility)
+- จุดแก้: `functions/api/_auth.js` — `isTokenRevokedByEpoch` หลังตรวจ new-format marker แล้ว สแกน `SELECT key FROM appconfigs WHERE key LIKE 'auth_revoked:<uid>:%'`, parse raw iatPart → `tokenIssuedAtBucket` เทียบ cutoffBucket; ถ้า jti ตรง revoke, ถ้ามี sibling jti อื่นใน bucket เดียวกันให้ alive, ถ้าไม่มี marker เลยคง legacy inclusive fail-closed เดิม
+- Regression tests: `functions/api/d1/auth/legacyRevocationMarker.regression.test.js` — 2 cases (legacy raw-iat marker + same-ms sibling alive / logged-out token revoked; no marker ยัง inclusive fail-closed)
+- รอบลูป: 0; targeted 19 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 1/pass 1; full suite 433 files / 3953 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; new-format path ยัง return เร็วเหมือนเดิม; query legacy ทำงานเฉพาะกรณี same bucket และไม่พบ new marker; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
