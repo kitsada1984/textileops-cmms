@@ -97,11 +97,12 @@ describe('query.js server-side data guards (TDD)', () => {
     expect(canWriteTable('technician', 'appconfigs', 'update', { key: 'track_needle_config' }, [], { needlestock: ['view', 'edit'] })).toBe(true)
   })
 
-  it('keeps audit logs append-only for non-admins and permission-gates purchasing writes', () => {
-    expect(canWriteTable('technician', 'auditlogs', 'insert')).toBe(true)
+  it('keeps audit logs server-written for non-admins and permission-gates purchasing writes (AO-14)', () => {
+    expect(canWriteTable('technician', 'auditlogs', 'insert')).toBe(false)
     expect(canWriteTable('technician', 'auditlogs', 'update')).toBe(false)
     expect(canWriteTable('technician', 'auditlogs', 'delete')).toBe(false)
     expect(canWriteTable('technician', 'auditlogs', 'upsert')).toBe(false)
+    expect(canWriteTable('admin', 'auditlogs', 'insert')).toBe(true)
     expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], { purchasing: ['view'] })).toBe(false)
     expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], null)).toBe(false)
     expect(canWriteTable('technician', 'purchaseorders', 'update', {}, [], {})).toBe(false)

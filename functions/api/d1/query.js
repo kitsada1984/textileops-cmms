@@ -958,13 +958,13 @@ function deleteFieldCaseInsensitive(record, key) {
 // Write gate: admin can write anything; viewer nothing;
 // other roles cannot touch users table or secret appconfig keys
 // (prevents both secret theft via overwrite and secret clobbering via redacted read-back).
-// Audit logs are append-only for non-admins; purchasing requires the matching menu action.
+// Audit logs are written server-side only; purchasing requires the matching menu action.
 export function canWriteTable(role, table, action, keysOrData, filters, permissions = null) {
   if (role === 'admin') return true
   if (role === 'viewer') return false
   const normTable = String(table || '').toLowerCase()
   if (normTable === 'users') return false
-  if (normTable === 'auditlogs' && ['update', 'delete', 'upsert'].includes(action)) return false
+  if (normTable === 'auditlogs') return false
   if (normTable === 'appconfigs') {
     if (hasAmbiguousAppConfigKeyFilter(filters)) return false
     const keys = extractAppConfigKeys(keysOrData, filters)
