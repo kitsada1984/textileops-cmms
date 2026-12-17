@@ -204,7 +204,7 @@ function notifyTableMutation(tableName, eventType, payload) {
   }
 }
 
-export function createEntityClient(tableName, { omitUpdatedAtOnUpdate = false } = {}) {
+export function createEntityClient(tableName, { omitUpdatedAtOnUpdate = false, stampUpdatedAtOnCreate = false } = {}) {
   return {
     tableName,
     realtimeTables: [tableName],
@@ -253,7 +253,11 @@ export function createEntityClient(tableName, { omitUpdatedAtOnUpdate = false } 
 
     create: async (item) => {
       const { id, _id, ...clean } = item
-      const payload = sanitizeForSupabase(clean)
+      const payload = sanitizeForSupabase(
+        stampUpdatedAtOnCreate && clean.updated_at === undefined
+          ? { ...clean, updated_at: new Date().toISOString() }
+          : clean
+      )
       try {
         const { data, error } = await runWithMissingColumnRetry(payload, (nextPayload) =>
           db.from(tableName).insert(nextPayload).select().single()

@@ -587,7 +587,7 @@ export const TechnicianAPI = {
   },
 }
 
-export const KpiSettingsAPI     = createEntityClient('kpi_settings')
+export const KpiSettingsAPI     = createEntityClient('kpi_settings', { stampUpdatedAtOnCreate: true })
 export const PMPlanAPI          = createEntityClient('pmplans')
 
 const CENTER_CHECK_INIT_KEY = 'center_checks_initialized'
@@ -775,7 +775,7 @@ async function updateRowInLegacyBlob({
   return null
 }
 
-const rawCenterCheckClient = createEntityClient('center_checks')
+const rawCenterCheckClient = createEntityClient('center_checks', { stampUpdatedAtOnCreate: true })
 export const CenterCheckAPI = {
   ...rawCenterCheckClient,
   list: async () => {
