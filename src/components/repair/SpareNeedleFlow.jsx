@@ -1541,6 +1541,15 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
         onSaved={(updatedRules) => {
           rulesRef.current = updatedRules
           setRules(updatedRules)
+          setErrorMsg('')
+          initPromiseRef.current = Promise.resolve(initPromiseRef.current)
+            .catch(() => null)
+            .then((prev) => ({
+              machines: prev?.machines ?? machines,
+              rules: updatedRules,
+              issuerName: prev?.issuerName ?? issuerName,
+              configFailed: false,
+            }))
         }}
       />
     </div>

@@ -818,3 +818,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; dirty draft ยังไม่ถูกทับ; successful validation clears stale error even when dirty
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix AO-8 residual — clear configFailed after track config modal saves (2026-12-18)
+
+- `[AO-8 residual]` อาการ: เมื่อ initial `loadTrackNeedleConfigDB` ล้มเหลว `initPromiseRef` จำ `configFailed:true`; ผู้ใช้เปิด modal ตั้งค่ารหัสเข็มแล้วบันทึกสำเร็จ แต่ `onSaved` อัปเดตแค่ rules/state ไม่ clear configFailed → กดยืนยันจัดเตรียมเข็มยังถูกบล็อกถาวรจนต้อง reload
+- Root cause + ประเภท: recovery path after fail-closed load failure missing (stale init promise state)
+- จุดแก้: `src/components/repair/SpareNeedleFlow.jsx` — `TrackNeedleConfigModal onSaved` clear errorMsg และอัปเดต `initPromiseRef` เป็น `configFailed:false` พร้อม rules/machines/issuerName ล่าสุด
+- Regression tests: `src/components/repair/SpareNeedleFlow.test.jsx` — AO-8 residual (initial load failed → modal save success → confirm prepare ผ่านและเรียก onPrepared)
+- รอบลูป: 0; targeted 41 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 1/pass 22; full suite 433 files / 3959 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; failure path เดิมยัง fail-closed; modal save ยังไม่เขียนทับ machines/issuer
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

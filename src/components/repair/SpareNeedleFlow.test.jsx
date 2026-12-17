@@ -8,7 +8,7 @@ import {
   StepPrepareSpareNeedle,
 } from './SpareNeedleFlow'
 import { NeedleSetAPI, SpareNeedleRequestAPI, NeedleHistoryAPI } from '../../api/entities'
-import { loadTrackNeedleConfigDB } from '../../utils/trackNeedleConfig'
+import { loadTrackNeedleConfigDB, saveTrackNeedleConfigDB } from '../../utils/trackNeedleConfig'
 
 vi.mock('../../utils/trackNeedleConfig', async (importOriginal) => {
   const actual = await importOriginal()
@@ -20,6 +20,7 @@ vi.mock('../../utils/trackNeedleConfig', async (importOriginal) => {
       source: 'cloud',
       failed: false,
     })),
+    saveTrackNeedleConfigDB: vi.fn((rules) => Promise.resolve(rules)),
   }
 })
 
@@ -386,6 +387,60 @@ describe('SpareNeedleFlow Components', () => {
     })
     expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
+  })
+
+  it('AO-8 residual: saving the track-needle config modal clears configFailed for Prepare', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.create.mockResolvedValue({})
+    saveTrackNeedleConfigDB.mockClear()
+    vi.mocked(loadTrackNeedleConfigDB).mockResolvedValueOnce({
+      rules: [],
+      updatedAt: null,
+      source: 'default',
+      failed: true,
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-CONFIG-RECOVER-1', status: 'PREPARED' })
+    const onPrepared = vi.fn()
+    const snr = {
+      id: 'SNR-CONFIG-RECOVER-1',
+      request_no: 'SNR-CONFIG-RECOVER-1',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={onPrepared}
+        onClose={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(loadTrackNeedleConfigDB).toHaveBeenCalledWith({ withMeta: true }))
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+    await waitFor(() => {
+      expect(screen.getByText(/โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ/)).toBeInTheDocument()
+    })
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /ตั้งค่ารหัสเข็ม/ }))
+    const saveBtn = await screen.findByRole('button', { name: /บันทึกการตั้งค่ารหัสเข็ม/ })
+    await waitFor(() => expect(saveBtn).not.toBeDisabled())
+    fireEvent.click(saveBtn)
+    await waitFor(() => expect(saveTrackNeedleConfigDB).toHaveBeenCalledTimes(1))
+    await screen.findByText('บันทึกตารางรหัสเข็มประจำ Track เรียบร้อยแล้ว!')
+    await waitFor(() => expect(screen.queryByRole('button', { name: /บันทึกการตั้งค่ารหัสเข็ม/ })).not.toBeInTheDocument(), { timeout: 1500 })
+
+    fireEvent.click(screen.getByTestId('one-click-confirm-prepare-btn'))
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    expect(onPrepared).toHaveBeenCalledTimes(1)
   })
 
   it('AO-7 regression: prepare getById failure omits fabricated expectedUpdatedAt', async () => {
