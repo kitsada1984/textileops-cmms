@@ -515,3 +515,14 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0; revert-check: source revert fail regression 1 / characterization pass, restore pass 2
 - เหตุผลที่ไม่กลับมา: shared helper คืน `LINE Notify HTTP ${res.status}` สำหรับ non-2xx, push error เสมอ, ไม่ set skipped เมื่อมี errors; claim ถูก release และ retry ได้
 - Commit: branch `fix/old-repeat-a26-line-notify-complete` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-26\\]'`)
+
+### Root-cause fix A-19 — Settings test buttons dirty flag (2026-12-17)
+
+- `[A-19]` อาการ: ปุ่มทดสอบ Telegram/LINE save settings แต่ไม่ clear `dirtySectionsRef` ทำให้ realtime/focus reload ข้าม section ถาวร
+- Root cause + ประเภท: duplicate save handlers (`handleTestTg`/`handleTestLine`) persist cloud settings without clearing dirty flag used by `reloadSettings` (state/guard inconsistency)
+- จุดแก้: `src/features/settings/SettingsPage.jsx` — clear `dirtySectionsRef.current.tg/.line` หลัง save สำเร็จใน test handlers
+- Regression tests: `SettingsPage.guards.test.jsx` — A-19 success reload (2) + failed save keeps draft (2)
+- รอบลูป: 0; revert-check: source revert fail 2 success-path regressions; restore pass
+- เหตุผลที่ไม่กลับมา: flags ถูก clear หลัง await save เท่านั้น (failed save ยัง dirty) และมี test ครอบทั้ง success/failed paths
+- Residual/รออนุมัติ: พบ pre-existing AGENTS §2.8 `setTgTesting(false)` / `setLineTesting(false)` อยู่นอก finally ใน handler เดียวกัน; ไม่แก้ใน diff นี้ (นอก scope A-19)
+- Commit: branch `fix/old-repeat-a19-settings-test-dirty` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-19\\]'`)

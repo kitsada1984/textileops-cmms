@@ -424,6 +424,7 @@ export default function SettingsPage() {
     setTgTesting(true); setTgMsg('')
     try {
       await saveTelegramSettingsDB(tg)   // save current state first before testing
+      dirtySectionsRef.current.tg = false
       setTg(loadTelegramSettings())
       const r = await testTelegram()
       setTgMsg(r.ok ? '✓ ส่งข้อความทดสอบสำเร็จ' : `ผิดพลาด: ${r.description || r.error || 'unknown'}`)
@@ -482,6 +483,7 @@ export default function SettingsPage() {
     setLineMsg('')
     try {
       await saveLineSettingsDB(line)
+      dirtySectionsRef.current.line = false
       setLine(loadLineSettings())
       const r = await testLineNotification()
       if (r.ok) {

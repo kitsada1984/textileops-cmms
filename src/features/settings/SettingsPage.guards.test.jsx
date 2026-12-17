@@ -339,4 +339,94 @@ describe('SettingsPage guards', () => {
     await act(async () => { await appCfgReg.cb() })
     expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('unsaved-tg-token')
   })
+
+  it('A-19 regression: Telegram test button clears dirty flag so next reload applies server settings', async () => {
+    render(<SettingsPage />)
+    const tokenInput = await screen.findByDisplayValue('db-tg-token')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    fireEvent.change(tokenInput, { target: { value: 'draft-tg-token' } })
+    fireEvent.click(screen.getByRole('button', { name: /^ทดสอบการเชื่อมต่อ$/ }))
+    await waitFor(() => expect(telegramUtils.saveTelegramSettingsDB).toHaveBeenCalled())
+
+    mockMaybeSingleData = {
+      data: {
+        value: JSON.stringify({
+          bot_token: 'server-refreshed-tg',
+          admins: [{ name: 'Admin One', chat_id: '111' }],
+          supervisors: [],
+          technicians: [],
+        }),
+      },
+    }
+    await act(async () => { await appCfgReg.cb() })
+    expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('server-refreshed-tg')
+  })
+
+  it('A-19 regression: LINE test button clears dirty flag so next reload applies server settings', async () => {
+    const lineModule = await import('../../utils/line')
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    const lineReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    const lineInput = await screen.findByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')
+    fireEvent.change(lineInput, { target: { value: 'draft-line-token' } })
+    fireEvent.click(screen.getByRole('button', { name: /ทดสอบส่งข้อความเข้า LINE/ }))
+    await waitFor(() => expect(lineModule.saveLineSettingsDB).toHaveBeenCalled())
+
+    lineModule.loadLineSettingsDB.mockResolvedValue({
+      provider: 'line_oa',
+      channel_access_token: 'server-refreshed-line',
+      supervisors: [],
+      technicians: [],
+      needle_keepers: [],
+    })
+    mockAppConfigResponses.line_settings = { data: { value: JSON.stringify({ provider: 'line_oa' }) }, error: null }
+    await act(async () => { await lineReg.cb() })
+    expect(screen.getByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')).toHaveValue('server-refreshed-line')
+  })
+
+  it('A-19 regression: failed Telegram test save keeps dirty draft across reload', async () => {
+    telegramUtils.saveTelegramSettingsDB.mockRejectedValueOnce(new Error('DB down'))
+    render(<SettingsPage />)
+    const tokenInput = await screen.findByDisplayValue('db-tg-token')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    fireEvent.change(tokenInput, { target: { value: 'draft-tg-failed' } })
+    fireEvent.click(screen.getByRole('button', { name: /^ทดสอบการเชื่อมต่อ$/ }))
+    await waitFor(() => expect(telegramUtils.saveTelegramSettingsDB).toHaveBeenCalled())
+
+    mockMaybeSingleData = {
+      data: {
+        value: JSON.stringify({
+          bot_token: 'server-refreshed-tg',
+          admins: [{ name: 'Admin One', chat_id: '111' }],
+          supervisors: [],
+          technicians: [],
+        }),
+      },
+    }
+    await act(async () => { await appCfgReg.cb() })
+    expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('draft-tg-failed')
+  })
+
+  it('A-19 regression: failed LINE test save keeps dirty draft across reload', async () => {
+    const lineModule = await import('../../utils/line')
+    lineModule.saveLineSettingsDB.mockRejectedValueOnce(new Error('DB down'))
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    const lineReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    const lineInput = await screen.findByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')
+    fireEvent.change(lineInput, { target: { value: 'draft-line-failed' } })
+    fireEvent.click(screen.getByRole('button', { name: /ทดสอบส่งข้อความเข้า LINE/ }))
+    await waitFor(() => expect(lineModule.saveLineSettingsDB).toHaveBeenCalled())
+
+    lineModule.loadLineSettingsDB.mockResolvedValue({
+      provider: 'line_oa',
+      channel_access_token: 'server-refreshed-line',
+      supervisors: [],
+      technicians: [],
+      needle_keepers: [],
+    })
+    mockAppConfigResponses.line_settings = { data: { value: JSON.stringify({ provider: 'line_oa' }) }, error: null }
+    await act(async () => { await lineReg.cb() })
+    expect(screen.getByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')).toHaveValue('draft-line-failed')
+  })
 })
