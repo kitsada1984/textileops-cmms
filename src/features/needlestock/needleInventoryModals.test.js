@@ -42,6 +42,26 @@ describe('recordOpeningStockLog', () => {
     )
   })
 
+  it('uses one canonical ledger id for both id and logId of the opening row', async () => {
+    const setHistoryLogs = vi.fn()
+    const needleHistoryApi = { create: vi.fn().mockResolvedValue({}) }
+    let tick = 1000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => { tick += 1; return tick })
+    try {
+      const log = await recordOpeningStockLog({
+        newSet,
+        user: { full_name: 'ผู้ดูแล' },
+        needleHistoryApi,
+        setHistoryLogs,
+        toast: { warning: vi.fn() },
+      })
+      expect(log.id).toBe(log.logId)
+      expect(String(log.id)).toMatch(/^LOG-OPEN-/)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
   it('does not write a row for a zero opening quantity', async () => {
     const needleHistoryApi = { create: vi.fn() }
     const log = await recordOpeningStockLog({

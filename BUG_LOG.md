@@ -972,3 +972,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; success/auto-accept behavior เดิมไม่เปลี่ยน; ไม่มี caller `syncRepairWorkOrderRecord` ที่ swallow เงียบเหลือใน flow นี้ (rollback path อื่นมี console.warn)
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A14 remainder — shared canonical needle ledger id across all log creators (2026-12-18)
+
+- `[A14 / sibling]` อาการ: นอกจาก `StockTransactionModal` แล้ว ยังมี `UpdateGradeModal` (`needleSetModals.jsx`) และ `recordOpeningStockLog` (`needleInventoryModals.jsx`) ที่สร้าง `id` กับ `logId` ด้วย `Date.now()` สองครั้งแยกกัน → ข้าม ms/same-ms แล้ว id ไม่ตรง logId, void marker lookup ผิด/ชน PK ได้
+- Root cause + ประเภท: duplicated ledger-id generation across sibling creators (exception ของ R-10 ที่แก้เฉพาะ StockTransactionModal)
+- จุดแก้: `src/utils/needleLedger.js` — เพิ่ม `createNeedleLedgerId(prefix='LOG')` ใช้ `crypto.randomUUID()` fallback `Date.now()+random`; ใช้ helper นี้ใน `StockTransactionModal.jsx`, `needleSetModals.jsx` (UpdateGradeModal), `needleInventoryModals.jsx` (`recordOpeningStockLog`) โดยใช้ค่าเดียวเป็นทั้ง `id`/`logId`
+- Regression tests: `src/utils/needleLedger.test.js` — same-ms 2 calls ได้ id ไม่ซ้ำ + prefix; `src/features/needlestock/StockTransactionModal.test.jsx` — UpdateGradeModal `id === logId`; `src/features/needlestock/needleInventoryModals.test.js` — opening log `id === logId` + prefix `LOG-OPEN-`
+- รอบลูป: 0; targeted 82 tests ×3 ผ่าน; lint 0 errors (2381 warnings); build clean; revert-check source-only fail 2; full suite 435 files / 4006 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; รูปแบบ prefix `LOG-` / `LOG-OPEN-` เดิมคงอยู่; normalizeNeedleLog/void/return helpers ไม่เปลี่ยน; R-10 test เดิมผ่าน
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

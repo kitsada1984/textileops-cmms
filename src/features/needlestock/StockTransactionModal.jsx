@@ -10,7 +10,7 @@ import { NeedleSetAPI, NeedleHistoryAPI } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
-import { formatLocalDateYMD } from '../../utils/needleLedger'
+import { formatLocalDateYMD, createNeedleLedgerId } from '../../utils/needleLedger'
 import { extractImageUrl, getImageFallbackUrls, getDirectImageUrl } from '../../utils/imageUrlUtils'
 
 export const NEEDLE_IMAGE_FOLDER = 'Stock-เข็ม'
@@ -341,11 +341,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
         Image_URLs: mergedImages,
       }
 
-      const logId = `LOG-${
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-      }`
+      const logId = createNeedleLedgerId('LOG')
       const newLogData = {
         id: logId,
         logId,

@@ -5,7 +5,7 @@ import {
   Image as ImageIcon, PlusCircle, RefreshCw, Sparkles, Upload, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { useToast } from '../../components/ui/Toast'
-import { classifyNeedleAction, needleActionLabel } from '../../utils/needleLedger'
+import { classifyNeedleAction, needleActionLabel, createNeedleLedgerId } from '../../utils/needleLedger'
 import { NeedleSetAPI, NeedleHistoryAPI, normalizeNeedleSet } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
@@ -692,9 +692,10 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
         Status: nextStatus,
       }
 
+      const newLogId = createNeedleLedgerId('LOG')
       const newLog = {
-        id: `LOG-${Date.now()}`,
-        logId: `LOG-${Date.now()}`,
+        id: newLogId,
+        logId: newLogId,
         setId: latestSet.setId,
         actionType,
         oldGrade: latestSet.grade,

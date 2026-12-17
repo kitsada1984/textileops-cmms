@@ -1,7 +1,7 @@
 import { ArrowLeftRight } from 'lucide-react'
 import { StockTransactionModal } from './StockTransactionModal.jsx'
 import { AddNewNeedleSetModal, UpdateGradeModal, TimelineHistoryModal, ImageGalleryModal } from './needleSetModals.jsx'
-import { formatLocalDateYMD } from '../../utils/needleLedger'
+import { formatLocalDateYMD, createNeedleLedgerId } from '../../utils/needleLedger'
 
 /**
  * Writes the opening-stock ledger row for a newly created needle set.
@@ -11,9 +11,10 @@ import { formatLocalDateYMD } from '../../utils/needleLedger'
 export async function recordOpeningStockLog({ newSet, user, needleHistoryApi, setHistoryLogs, toast }) {
   const openingQty = parseInt(newSet?.quantity, 10) || 0
   if (openingQty <= 0) return null
+  const openingLogId = createNeedleLedgerId('LOG-OPEN')
   const openingLog = {
-    id: `LOG-OPEN-${Date.now()}`,
-    logId: `LOG-OPEN-${Date.now()}`,
+    id: openingLogId,
+    logId: openingLogId,
     setId: newSet.setId,
     actionType: 'รับเข้า (Stock In)',
     movementType: 'IN',

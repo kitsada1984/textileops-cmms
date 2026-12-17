@@ -13,6 +13,18 @@
 export const NEEDLE_LEDGER_TYPES = ['all', 'qr_spare', 'in', 'out', 'adjust', 'scrap', 'other']
 
 /**
+ * Builds one canonical ledger id used for both `id` and `logId`. callers must
+ * reuse the same value for both fields so void/refund markers always match the
+ * stored canonical id after a reload.
+ */
+export function createNeedleLedgerId(prefix = 'LOG') {
+  const suffix = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  return `${prefix}-${suffix}`
+}
+
+/**
  * Checks whether a ledger log or actionType came from the QR-scanned spare needle requisition flow.
  */
 export function isQrSpareLedgerAction(logOrAction) {

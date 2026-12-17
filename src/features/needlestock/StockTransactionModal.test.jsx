@@ -534,6 +534,50 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
+  it('residual A-14: UpdateGradeModal uses one canonical ledger id for both id and logId', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const gradeSet = {
+      id: 's1',
+      setId: 'SET-A-01',
+      grade: 'เกรด A',
+      conditionDetail: 'ปกติ',
+      machineId: 'MC-01',
+      quantity: 50,
+      location: 'STORE',
+    }
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...gradeSet, quantity: 50 })
+    const updateSpy = vi.spyOn(NeedleSetAPI, 'update').mockResolvedValue({})
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
+    const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+    let tick = 1000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => { tick += 1; return tick })
+    try {
+      render(
+        <UpdateGradeModal
+          isOpen
+          currentSet={gradeSet}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={() => {}}
+          onClose={() => {}}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
+
+      await waitFor(() => expect(historySpy).toHaveBeenCalled())
+      const log = historySpy.mock.calls.at(-1)[0]
+      expect(log.id).toBe(log.logId)
+      expect(String(log.id)).toMatch(/^LOG-/)
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      updateSpy.mockRestore()
+      casSpy.mockRestore()
+      historySpy.mockRestore()
+      nowSpy.mockRestore()
+    }
+  })
+
   it('residual: StockTransactionModal uses one canonical ledger id for both id and logId', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   VOID_ACTION_LABEL,
   MANUAL_MOVEMENT_ACTIONS,
@@ -21,6 +21,7 @@ import {
   doesLedgerLogBelongToSpareRequest,
   buildSpareReturnLogId,
   findSpareReturnLog,
+  createNeedleLedgerId,
 } from './needleLedger'
 
 describe('classifyNeedleAction', () => {
@@ -342,5 +343,21 @@ describe('QR spare needle ledger helpers', () => {
     const issueLog = { id: 'random-log-id', actionType: 'ISSUE_SPARE', requestId: 'req-1', setId: 's2' }
     expect(findSpareReturnLog([issueLog], { id: 'req-1' }, 's2')).toBeNull()
     expect(findSpareReturnLog([], { id: 'req-1' }, 's2')).toBeNull()
+  })
+})
+
+describe('createNeedleLedgerId', () => {
+  it('builds unique prefixed ids for two logs created in the same millisecond', () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1234567890)
+    try {
+      const first = createNeedleLedgerId('LOG')
+      const second = createNeedleLedgerId('LOG')
+      expect(first).toMatch(/^LOG-/)
+      expect(second).toMatch(/^LOG-/)
+      expect(first).not.toBe(second)
+      expect(createNeedleLedgerId('LOG-OPEN')).toMatch(/^LOG-OPEN-/)
+    } finally {
+      nowSpy.mockRestore()
+    }
   })
 })
