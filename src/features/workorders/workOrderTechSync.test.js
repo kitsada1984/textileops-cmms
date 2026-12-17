@@ -90,6 +90,27 @@ describe('workOrderTechSync behavior', () => {
     expect(upsert).not.toHaveBeenCalled()
   })
 
+  it('A-06 regression: aborts roster mirror when live registry read errors instead of overwriting other admin additions', async () => {
+    upsert.mockClear()
+    maybeSingle.mockReset()
+    maybeSingle
+      .mockResolvedValueOnce({ data: null, error: { message: 'registry timeout' } })
+      .mockResolvedValue({
+        data: {
+          value: JSON.stringify({ technicians: [{ name: 'ช่างใหม่', user_id: 'L2' }] }),
+          updated_at: 'V1',
+        },
+        error: null,
+      })
+
+    const res = await syncTechToNotifications([{ id: 'T1', Name: 'ช่างA', Line_ID: 'L1' }])
+
+    expect(res.ok).toBe(false)
+    expect(res.errors[0].channel).toBe('ALL')
+    expect(maybeSingle).toHaveBeenCalledTimes(1)
+    expect(upsert).not.toHaveBeenCalled()
+  })
+
   it('reports the rejected channel instead of pretending the roster synced', async () => {
     upsert.mockClear()
     maybeSingle.mockResolvedValue({ data: null })

@@ -545,3 +545,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0; revert-check fail 1/pass; full suite 420/3668; lint 0 errors; build clean
 - Residual: review ชี้ `catch {}` live-read failure pre-existing; Acknowledge ยังมี `expectedStatus:'PREPARED'` claim guard และ update throw เองเมื่อ conflict/row หาย; ไม่ขยาย diff
 - Commit: branch `fix/old-repeat-a09-ack-version-fallback` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-09\\]'`)
+
+### Root-cause fix A-06 — roster sync registry read error (2026-12-17)
+
+- `[A-06]` อาการ: live technician registry อ่านไม่ได้ → `syncTechToNotifications` ใช้ local `techList` ต่อ และ mirror ทับ LINE/Telegram roster ทำให้ช่างที่ admin อื่นเพิ่มหาย
+- Root cause + ประเภท: `readLiveTechnicianRegistry` collapse `error`/exception เป็น `null` เหมือนไม่มี registry (error handling / fallback state collapse)
+- จุดแก้: `src/features/workorders/workOrderTechSync.js` — คืน `{ok,list,error}`; `!ok` abort พร้อม `{ok:false, errors:[{channel:'ALL',message}]}` ก่อน mirror
+- Regression tests: `workOrderTechSync.test.js` — A-06 regression (registry error + channel success abort)
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3669; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a06-rostersync-registry-error` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-06\\]'`)

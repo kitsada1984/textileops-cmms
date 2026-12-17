@@ -11,11 +11,12 @@ function errorMessage(err) {
 async function readLiveTechnicianRegistry() {
   try {
     const { data, error } = await db.from('appconfigs').select('value').eq('key', 'technicians').maybeSingle()
-    if (error || !data?.value) return null
+    if (error) return { ok: false, error }
+    if (!data?.value) return { ok: true, list: null }
     const parsed = JSON.parse(data.value)
-    return Array.isArray(parsed) ? parsed : null
-  } catch {
-    return null
+    return { ok: true, list: Array.isArray(parsed) ? parsed : null }
+  } catch (err) {
+    return { ok: false, error: err }
   }
 }
 
@@ -144,7 +145,11 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
 export async function syncTechToNotifications(techList, { activeLocalIds } = {}) {
   const errors = []
   let roster = Array.isArray(techList) ? techList : []
-  const liveRegistry = await readLiveTechnicianRegistry()
+  const liveRegistryResult = await readLiveTechnicianRegistry()
+  if (!liveRegistryResult.ok) {
+    return { ok: false, errors: [{ channel: 'ALL', message: errorMessage(liveRegistryResult.error) }] }
+  }
+  const liveRegistry = liveRegistryResult.list
   if (liveRegistry) roster = mergeRegistryLists(liveRegistry, roster, activeLocalIds)
   try {
     const lineError = await mirrorChannelRoster({
