@@ -216,7 +216,11 @@ export function createEntityClient(tableName, { omitUpdatedAtOnUpdate = false, s
             console.warn(`[db] ตาราง "${tableName}" ไม่อยู่ในฐานข้อมูล — แสดงข้อมูลสำรองในเครื่องแทน`)
             return getLocalTable(tableName)
           }
-          throw new Error(error.message)
+          const err = new Error(error.message)
+          if (error.status !== undefined) err.status = error.status
+          if (error.statusCode !== undefined) err.statusCode = error.statusCode
+          if (error.code !== undefined) err.code = error.code
+          throw err
         }
         // Successful read = source of truth. Always refresh the local mirror
         // (including an empty result) so deleted rows never reappear from cache.

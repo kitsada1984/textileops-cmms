@@ -862,3 +862,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; unsupported/unclassified read failure (`D1 read failed`) ยัง fallback เดิมตาม characterization test
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-8 — CenterCheckAPI/NeedleConditionAPI list propagate auth and server errors (2026-12-18)
+
+- `[R-8]` อาการ: `CenterCheckAPI.list` catch ทิ้ง error ของ `center_checks` แล้ว fallback cache/[]; `NeedleConditionAPI.list` catch ทิ้ง error ของ `needle_conditions` แล้วเรียก `needleConditionBlob()` แบบ non-strict → 401/403/42501/JWT expired/5xx ถูกกลืนเป็นรายการว่าง/แคชเก่า และ `useEntity` ไม่ขึ้น error banner
+- Root cause + ประเภท: list wrapper swallows errors before `shouldPropagateListError` (error collapse fail-open; sibling-path omission จาก AO-6)
+- จุดแก้: `src/api/supabaseClient.js` — `createEntityClient.list` preserve `status`/`statusCode`/`code` ใน Error ที่ throw; `src/api/entities.js` — `CenterCheckAPI.list` และ `NeedleConditionAPI.list` เรียก `shouldPropagateListError(e)` แล้ว rethrow; blob fallback ของ NeedleCondition ใช้ strict read ก่อน fallback cache เมื่อ error ไม่ใช่ auth/server
+- Regression tests: `src/api/listErrorPropagation.regression.test.js` — 10 cases (2 APIs × 401/403/500/42501/PGRST301) ยืนยัน reject และไม่เรียก getSystemConfig fallback
+- รอบลูป: 0; targeted 109 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 10/pass 28; full suite 433 files / 3983 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; offline cache fallback ของ CenterCheck ยังทำงาน (test เดิมผ่าน); error code ของ Supabase ใช้ร่วมกับ R-6; missing table fallback เดิมไม่เปลี่ยน
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

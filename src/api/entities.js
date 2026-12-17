@@ -916,7 +916,9 @@ export const CenterCheckAPI = {
           return data
         }
       }
-    } catch {}
+    } catch (e) {
+      if (shouldPropagateListError(e)) throw e
+    }
 
     const alreadyInitialized = await isCenterCheckInitialized()
 
@@ -931,6 +933,7 @@ export const CenterCheckAPI = {
         defaultValue: alreadyInitialized ? [] : initialCenterChecks,
       })
     } catch (err) {
+      if (shouldPropagateListError(err)) throw err
       // The strict read skips getSystemConfig's own cache fallback, so serve the
       // rows it cached on its last successful read: an offline device keeps its
       // real data. With no usable cache, fail closed to [] (never the samples).
@@ -1086,11 +1089,12 @@ async function needleConditionTableReady() {
   }
 }
 
-const needleConditionBlob = () =>
+const needleConditionBlob = (options = {}) =>
   getSystemConfig('needle_conditions', {
     legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
     localCacheKey: 'txops_tbl_needle_conditions',
     defaultValue: [],
+    ...options,
   })
 
 export const NeedleConditionAPI = {
@@ -1132,11 +1136,17 @@ export const NeedleConditionAPI = {
         return data
       }
     } catch (e) {
+      if (shouldPropagateListError(e)) throw e
       console.warn('NeedleCondition direct table load error, falling back to sys config:', e)
     }
 
     // Fallback: legacy blob (records written before the table existed)
-    return needleConditionBlob()
+    try {
+      return await needleConditionBlob({ throwOnCloudError: true })
+    } catch (e) {
+      if (shouldPropagateListError(e)) throw e
+      return needleConditionBlob()
+    }
   },
   saveAll: async (recordsList) => {
     const list = Array.isArray(recordsList) ? recordsList : []
