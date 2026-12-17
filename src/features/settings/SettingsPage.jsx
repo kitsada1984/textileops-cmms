@@ -218,6 +218,8 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
+    const seq = ++reloadSeqRef.current
+    const stale = () => seq !== reloadSeqRef.current
     ;(async () => {
       const loadErrors = { tg: false, line: false, gemini: false }
       try {
@@ -226,62 +228,79 @@ export default function SettingsPage() {
           .select('value')
           .eq('key', 'telegram_settings')
           .maybeSingle()
+        if (stale()) return
         if (tgReadErr) {
           loadErrors.tg = true
         } else if (data?.value) {
           // DB has data — load it
-          const cfg = JSON.parse(data.value)
-          if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-          if (!cfg.supervisors) cfg.supervisors = []
-          if (!cfg.technicians) cfg.technicians = []
-          setTg(cfg)
-          saveTelegramSettings(cfg)
+          if (!dirtySectionsRef.current.tg) {
+            const cfg = JSON.parse(data.value)
+            if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+            if (!cfg.supervisors) cfg.supervisors = []
+            if (!cfg.technicians) cfg.technicians = []
+            setTg(cfg)
+            saveTelegramSettings(cfg)
+          }
         } else {
           // DB genuinely empty (not read error) — populate state and only seed DB if privileged
-          const local = loadTelegramSettings()
-          if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
-          if (!local.supervisors) local.supervisors = []
-          if (!local.technicians) local.technicians = []
-          setTg(local)
-          if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
+          if (!dirtySectionsRef.current.tg) {
+            const local = loadTelegramSettings()
+            if (!local.admins) local.admins = [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
+            if (!local.supervisors) local.supervisors = []
+            if (!local.technicians) local.technicians = []
+            setTg(local)
+            if (canEdit) saveTelegramSettingsDB(local).catch(() => {})
+          }
         }
       } catch {
-        loadErrors.tg = true
+        if (!stale()) loadErrors.tg = true
       }
 
       // Load LINE settings from DB
       try {
-        await assertAppConfigReadable('line_settings')
-        const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
-        if (lineCfg) setLine(lineCfg)
-      } catch {
-        loadErrors.line = true
-      }
-      try {
-        await assertAppConfigReadable('gemini_settings')
-        const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
-          ? await geminiVision.refreshGeminiConfig()
-          : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
-        const geminiCfg = geminiResult?.config ?? geminiResult
-        geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
-          ? (geminiResult.updatedAt ?? null)
-          : null
-        if (geminiCfg) {
-          setGeminiKey(geminiCfg.apiKey || '')
-          const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-          setGeminiModel(
-            loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-              ? DEFAULT_GEMINI_MODEL
-              : loadedModel
-          )
-        } else {
-          setGeminiKey('')
-          setGeminiModel(DEFAULT_GEMINI_MODEL)
+        if (!dirtySectionsRef.current.line) {
+          await assertAppConfigReadable('line_settings')
+          if (stale()) return
+          const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
+          if (stale()) return
+          if (!dirtySectionsRef.current.line && lineCfg) setLine(lineCfg)
         }
       } catch {
-        loadErrors.gemini = true
+        if (!stale()) loadErrors.line = true
       }
-      markSettingsLoadErrors(loadErrors)
+      try {
+        if (!dirtySectionsRef.current.gemini) {
+          await assertAppConfigReadable('gemini_settings')
+          if (stale()) return
+          if (!dirtySectionsRef.current.gemini) {
+            const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
+              ? await geminiVision.refreshGeminiConfig()
+              : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
+            if (stale()) return
+            if (!dirtySectionsRef.current.gemini) {
+              const geminiCfg = geminiResult?.config ?? geminiResult
+              geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
+                ? (geminiResult.updatedAt ?? null)
+                : null
+              if (geminiCfg) {
+                setGeminiKey(geminiCfg.apiKey || '')
+                const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+                setGeminiModel(
+                  loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+                    ? DEFAULT_GEMINI_MODEL
+                    : loadedModel
+                )
+              } else {
+                setGeminiKey('')
+                setGeminiModel(DEFAULT_GEMINI_MODEL)
+              }
+            }
+          }
+        }
+      } catch {
+        if (!stale()) loadErrors.gemini = true
+      }
+      if (!stale()) markSettingsLoadErrors(loadErrors)
     })()
   }, [])
 

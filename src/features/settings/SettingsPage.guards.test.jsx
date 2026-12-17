@@ -429,4 +429,111 @@ describe('SettingsPage guards', () => {
     await act(async () => { await lineReg.cb() })
     expect(screen.getByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')).toHaveValue('draft-line-failed')
   })
+
+  it('AO-5 regression: slow initial Telegram read does not overwrite an unsaved edit', async () => {
+    let resolveInitial
+    mockMaybeSingleData = new Promise((resolve) => { resolveInitial = resolve })
+    render(<SettingsPage />)
+    const tokenInput = screen.getByPlaceholderText('123456789:AAF…')
+    fireEvent.change(tokenInput, { target: { value: 'typed-tg' } })
+
+    await act(async () => {
+      resolveInitial({
+        data: {
+          value: JSON.stringify({
+            bot_token: 'server-tg',
+            admins: [{ name: 'Admin One', chat_id: '111' }],
+            supervisors: [],
+            technicians: [],
+          }),
+        },
+        error: null,
+      })
+    })
+
+    expect(tokenInput).toHaveValue('typed-tg')
+  })
+
+  it('AO-5 regression: slow initial LINE read does not overwrite an unsaved edit', async () => {
+    const lineModule = await import('../../utils/line')
+    let resolveLine
+    lineModule.loadLineSettingsDB.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLine = resolve })
+    )
+    render(<SettingsPage />)
+    await waitFor(() => expect(lineModule.loadLineSettingsDB).toHaveBeenCalled())
+    const lineInput = screen.getByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')
+    fireEvent.change(lineInput, { target: { value: 'typed-line' } })
+
+    await act(async () => {
+      resolveLine({
+        provider: 'line_oa',
+        channel_access_token: 'server-line',
+        supervisors: [],
+        technicians: [],
+        needle_keepers: [],
+      })
+    })
+
+    expect(lineInput).toHaveValue('typed-line')
+  })
+
+  it('AO-5 regression: slow initial Gemini read does not overwrite an unsaved edit', async () => {
+    const gemini = await import('../../utils/geminiVision')
+    let resolveGemini
+    gemini.refreshGeminiConfig.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveGemini = resolve })
+    )
+    render(<SettingsPage />)
+    await waitFor(() => expect(gemini.refreshGeminiConfig).toHaveBeenCalled())
+    const geminiInput = screen.getByPlaceholderText('AIzaSy...')
+    fireEvent.change(geminiInput, { target: { value: 'typed-gemini-key' } })
+
+    await act(async () => {
+      resolveGemini({
+        config: { apiKey: 'server-gemini-key', model: 'gemini-2.0-flash', isEnabled: true },
+        updatedAt: 'GV1',
+      })
+    })
+
+    expect(geminiInput).toHaveValue('typed-gemini-key')
+  })
+
+  it('AO-5 regression: a late initial Telegram read does not overwrite a newer reload result', async () => {
+    let resolveInitial
+    mockMaybeSingleData = new Promise((resolve) => { resolveInitial = resolve })
+    render(<SettingsPage />)
+    await screen.findByPlaceholderText('123456789:AAF…')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+
+    mockMaybeSingleData = {
+      data: {
+        value: JSON.stringify({
+          bot_token: 'server-newer-token',
+          admins: [{ name: 'Admin One', chat_id: '111' }],
+          supervisors: [],
+          technicians: [],
+        }),
+      },
+      error: null,
+    }
+    await act(async () => { await appCfgReg.cb() })
+    expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('server-newer-token')
+
+    await act(async () => {
+      resolveInitial({
+        data: {
+          value: JSON.stringify({
+            bot_token: 'server-stale-token',
+            admins: [{ name: 'Admin One', chat_id: '111' }],
+            supervisors: [],
+            technicians: [],
+          }),
+        },
+        error: null,
+      })
+    })
+
+    expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('server-newer-token')
+  })
 })
