@@ -10,7 +10,7 @@
 import { db } from '../../api/dbClient'
 import { WorkOrderAPI, RepairRequestAPI } from '../../api/entities'
 import { triggerLocalTableChange } from '../../api/realtimeSync'
-import { normalizeRepairRecord, encodeRepairProblemDescription } from './repairNormalizer'
+import { normalizeRepairRecord, encodeRepairProblemDescription, buildRepairProblemDescriptionMeta } from './repairNormalizer'
 import { buildRepairWorkOrderPayload, durationHoursBetween, parseLogsArray, writeSyncedWorkOrder } from './repairWorkOrderSync'
 import { parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
@@ -965,7 +965,12 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
     const rawTech = workOrder.Technicians !== undefined ? workOrder.Technicians : workOrder.Tech
     const techVal = String(rawTech || '').trim()
     const cleanedTech = ['-', '—', '--'].includes(techVal) ? '' : techVal
-    const causeVal = String(workOrder.ProblemCause || workOrder.problem_cause || '').trim()
+    // A-23: explicit empty ProblemCause must clear both dual keys + PROD meta;
+    // omitted cause fields must preserve the linked repair cause.
+    const hasCauseField = workOrder.ProblemCause != null || workOrder.problem_cause != null
+    const causeVal = hasCauseField
+      ? String(workOrder.ProblemCause ?? workOrder.problem_cause ?? '').trim()
+      : ''
     // Read the durations from the PROD meta too: D1 has no duration columns, so
     // a completed repair keeps them only in the encoded problem description.
     const currentNorm = normalizeRepairRecord(current)
@@ -987,7 +992,7 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
           roll_no: currentNorm.roll_no,
           priority: currentNorm.priority,
           repair_type: currentNorm.repair_type,
-          problem_cause: causeVal || currentNorm.problem_cause,
+          problem_cause: hasCauseField ? causeVal : currentNorm.problem_cause,
           status_history: updatedHist,
           interruption_logs: currentNorm.interruption_logs,
           gross_duration_hours: currentNorm.gross_duration_hours,
@@ -1002,8 +1007,36 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
         nextPatch.technician_name = cleanedTech
       }
     }
-    if (causeVal && current.problem_cause !== causeVal) {
+    const rawDescForMeta = [
+      current.problem_description,
+      current.raw_problem_description,
+      currentNorm.raw_problem_description,
+    ].find((value) => typeof value === 'string' && value.includes('<!--PROD:')) || ''
+    const storedMetaCause = rawDescForMeta
+      ? normalizeRepairRecord({
+          ...current,
+          problem_cause: '',
+          ProblemCause: '',
+          problem_description: rawDescForMeta,
+          raw_problem_description: rawDescForMeta,
+        }).problem_cause
+      : ''
+    const causeChanged = hasCauseField && (
+      currentNorm.problem_cause !== causeVal ||
+      storedMetaCause !== causeVal
+    )
+    if (causeChanged) {
       nextPatch.problem_cause = causeVal
+      if (!nextPatch.problem_description) {
+        nextPatch.problem_description = encodeRepairProblemDescription(
+          currentNorm.problem_description || current.problem_description || '',
+          {
+            ...buildRepairProblemDescriptionMeta(currentNorm),
+            problem_cause: causeVal,
+            status_history: parseStatusHistory(current),
+          }
+        )
+      }
     }
     if (nextStatus === 'COMPLETED') {
       const endIso = workOrder.EndTimestamp || workOrder.DateEnd || new Date().toISOString()
@@ -1044,7 +1077,7 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
         roll_no: currentNorm.roll_no,
         priority: currentNorm.priority,
         repair_type: currentNorm.repair_type,
-        problem_cause: nextPatch.problem_cause || currentNorm.problem_cause,
+        problem_cause: hasCauseField ? causeVal : currentNorm.problem_cause,
         status_history: sourceHistory,
         interruption_logs: currentNorm.interruption_logs,
         gross_duration_hours: currentNorm.gross_duration_hours,

@@ -1290,6 +1290,381 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(mockList).not.toHaveBeenCalled()
     })
 
+    it('A-23 regression: explicit empty ProblemCause clears linked repair cause and PROD meta without status change', async () => {
+      const existingRepair = {
+        id: 1101,
+        request_no: 'RR202612-1101',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'คน',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-1',
+          KI: 'KI-1',
+          roll_no: '7',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+          interruption_logs: [{ id: 'I1', duration_hours: 1 }],
+          gross_duration_hours: 2,
+          sunday_duration_hours: 0,
+          lost_duration_hours: 1,
+          net_working_hours: 1,
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, problem_cause: '' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1101',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างเอ',
+          ProblemCause: '',
+          problem_cause: '',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1101', req_id: 1101 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      expect(mockUpdate).toHaveBeenCalledTimes(1)
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.problem_cause).toBe('')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBeUndefined()
+      expect(meta.Design).toBe('D-1')
+      expect(meta.KI).toBe('KI-1')
+      expect(meta.roll_no).toBe('7')
+      expect(meta.interruption_logs).toEqual([{ id: 'I1', duration_hours: 1 }])
+      expect(meta.net_working_hours).toBe(1)
+      expect(res.record?.problem_description).toBe('เข็มหัก')
+    })
+
+    it('A-23 regression: explicit empty ProblemCause clears PROD meta when status also changes', async () => {
+      const existingRepair = {
+        id: 1102,
+        request_no: 'RR202612-1102',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'คน',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-2',
+          KI: 'KI-2',
+          roll_no: '8',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, status: 'WAIT_PARTS', problem_cause: '' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1102',
+          Status: 'WAITING_PARTS',
+          Technicians: 'ช่างเอ',
+          ProblemCause: '',
+          problem_cause: '',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1102', req_id: 1102 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.status).toBe('WAIT_PARTS')
+      expect(patch.problem_cause).toBe('')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBeUndefined()
+    })
+
+    it('A-23 regression: explicit new ProblemCause updates both top-level cause and PROD meta', async () => {
+      const existingRepair = {
+        id: 1103,
+        request_no: 'RR202612-1103',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'คน',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-3',
+          KI: 'KI-3',
+          roll_no: '9',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, problem_cause: 'เครื่องจักร' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1103',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างเอ',
+          ProblemCause: 'เครื่องจักร',
+          problem_cause: 'เครื่องจักร',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1103', req_id: 1103 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.problem_cause).toBe('เครื่องจักร')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBe('เครื่องจักร')
+    })
+
+    it('A-23 regression: legacy PROD-meta-only cause is cleared by explicit empty ProblemCause', async () => {
+      const existingRepair = {
+        id: 1105,
+        request_no: 'RR202612-1105',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: '',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-5',
+          KI: 'KI-5',
+          roll_no: '11',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1105',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างเอ',
+          ProblemCause: '',
+          problem_cause: '',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1105', req_id: 1105 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.problem_cause).toBe('')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBeUndefined()
+    })
+
+    it('A-23 regression: snake_case-only ProblemCause updates both stored keys', async () => {
+      const existingRepair = {
+        id: 1106,
+        request_no: 'RR202612-1106',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'คน',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-6',
+          KI: 'KI-6',
+          roll_no: '12',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, problem_cause: 'เครื่องจักร' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1106',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างเอ',
+          problem_cause: 'เครื่องจักร',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1106', req_id: 1106 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.problem_cause).toBe('เครื่องจักร')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBe('เครื่องจักร')
+    })
+
+    it('A-23 regression: explicit cause equal to top-level repairs drifted PROD meta cause', async () => {
+      const existingRepair = {
+        id: 1107,
+        request_no: 'RR202612-1107',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'เครื่องจักร',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-7',
+          KI: 'KI-7',
+          roll_no: '13',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, problem_cause: 'เครื่องจักร' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1107',
+          Status: 'IN_PROGRESS',
+          Technicians: 'ช่างเอ',
+          ProblemCause: 'เครื่องจักร',
+          problem_cause: 'เครื่องจักร',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1107', req_id: 1107 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.problem_cause).toBe('เครื่องจักร')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBe('เครื่องจักร')
+    })
+
+    it('A-23 characterization: omitting cause fields preserves the linked repair cause', async () => {
+      const existingRepair = {
+        id: 1104,
+        request_no: 'RR202612-1104',
+        status: 'IN_PROGRESS',
+        technician_name: 'ช่างเอ',
+        problem_cause: 'คน',
+        problem_description: encodeRepairProblemDescription('เข็มหัก', {
+          Design: 'D-4',
+          KI: 'KI-4',
+          roll_no: '10',
+          priority: 'ปกติ',
+          repair_type: 'COMPLEX',
+          problem_cause: 'คน',
+        }),
+        updated_at: 'R1',
+      }
+      const mockMaybeSingle = vi.fn().mockResolvedValue({
+        data: { ...existingRepair, status: 'WAIT_PARTS' },
+        error: null,
+      })
+      const mockSelect = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle, single: mockMaybeSingle })
+      let mockEq
+      mockEq = vi.fn(() => ({ eq: mockEq, select: mockSelect }))
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq })
+      supabase.from.mockReturnValue({ update: mockUpdate })
+      const repairRequestApi = {
+        get: vi.fn().mockResolvedValue(existingRepair),
+        update: vi.fn(),
+        list: vi.fn(),
+      }
+
+      const res = await syncWorkOrderToRepairRequest(
+        {
+          WO_ID: 'WO-RR202612-1104',
+          Status: 'WAITING_PARTS',
+          Technicians: 'ช่างเอ',
+          updated_at: 'W2',
+          Comment: JSON.stringify({ synced_from_repair: true, request_no: 'RR202612-1104', req_id: 1104 }),
+        },
+        { repairRequests: [existingRepair], repairRequestApi }
+      )
+
+      expect(res.action).toBe('updated')
+      const patch = mockUpdate.mock.calls[0][0]
+      expect(patch.status).toBe('WAIT_PARTS')
+      expect(patch).not.toHaveProperty('problem_cause')
+      const meta = JSON.parse(patch.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+      expect(meta.problem_cause).toBe('คน')
+    })
+
     it('uses the computed start-to-end duration instead of a stale WO comment value', async () => {
       const existingWo = {
         id: 'wo-stale-duration',

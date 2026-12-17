@@ -485,3 +485,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - BUG-081 stays open/deferred; client-side availability guards from Tasks 9/10a/10b remain active.
 - Migration `0014_technician_locks.sql` was NOT applied to production and is not part of this
   deploy.
+
+### Root-cause fix A-23 — linked repair ProblemCause clear (2026-12-17)
+
+- `[A-23]` อาการ: เคลียร์ `ProblemCause` บน repair-linked WO แล้ว `problem_cause` / PROD meta ของ linked repair ยังเป็นค่าเดิม
+- Root cause + ประเภท: `buildPatch` ใช้ truthy check รวม "ไม่ได้ส่ง cause" กับ "ส่งค่าว่างเพื่อเคลียร์" และอัปเดตเฉพาะ top-level cause ไม่ซิงก์ `<!--PROD:...-->` meta (state/condition handling + dual-key drift)
+- จุดแก้: `src/modules/repair/repairLifecycle.js` `syncWorkOrderToRepairRequestNow` (`buildPatch`)
+- Regression tests: `src/modules/repair/repairLifecycle.test.js` — `A-23 regression` 6 cases + `A-23 characterization` 1 case
+- รอบลูป: 0 (ไม่มีการวนซ้ำ; review fixes: ใช้ `buildRepairProblemDescriptionMeta`, รองรับ meta drift, เพิ่ม assertions)
+- เหตุผลที่ไม่กลับมา: explicit empty vs omitted ถูกแยกด้วย `hasCauseField`; เขียนทั้ง top-level `problem_cause` และ PROD meta (ลบ key เมื่อค่าว่าง) และมี revert-check พิสูจน์ว่า test จับบัคได้
+- Commit: branch `fix/old-repeat-rootcause-20261217` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-23\\]'`)
