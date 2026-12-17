@@ -262,17 +262,11 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
     toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
     setKpiModalOpen(false)
   } catch (err) {
-    if (err?.code === 'KPI_SETTINGS_CONFLICT') {
-      toast?.error?.('บันทึกเป้าหมาย KPI ไม่สำเร็จ', err?.message || 'เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
-      return
-    }
-    try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
-    setKpiTargets({ ...normalizedKpi })
-    if (typeof toast?.warning === 'function') {
-      toast.warning('บันทึกเป้าหมาย KPI บนเครื่องชั่วคราว (Local)', err?.message || 'ไม่สามารถบันทึกลงเซิร์ฟเวอร์ได้')
-    } else {
-      toast.success?.('บันทึกเป้าหมาย KPI เรียบร้อย (Local)', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
-    }
-    setKpiModalOpen(false)
+    const message =
+      err?.message ||
+      (err?.code === 'KPI_SETTINGS_CONFLICT'
+        ? 'เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง'
+        : 'ไม่สามารถบันทึกเป้าหมาย KPI ได้')
+    toast?.error?.('บันทึกเป้าหมาย KPI ไม่สำเร็จ', message)
   }
 }

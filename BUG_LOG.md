@@ -672,3 +672,16 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Full suite: 424 files / 3881 tests passed; lint 0 errors (2315 warnings); build clean; revert-check source-only FAIL=1/PASS=0 sha256 `720f6906291e0d8c2a2bae108e7fbd334bc17075349cdda14411f69b1b78daaa`
 - Migration/deploy plan: apply `migrations/0014_technician_locks.sql` (additive `CREATE TABLE IF NOT EXISTS technician_locks` + indexes) ก่อน deploy; ถ้าไม่ apply endpoint คืน 503 `TECH_LOCK_TABLE_MISSING` และ client fail-closed; rollback = revert code commit ได้โดยไม่ต้อง drop table (table additive/ignored by prior code)
 - Commit: branch `fix/review-a03-tech-server-lock` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-03\\]'`)
+
+### Root-cause fix A-01 — KPI save generic failure fails closed (BUG-031) (2026-12-17)
+
+- `[A-01]` อาการ: `saveKpiSettings` เมื่อ `KpiSettingsAPI.list/create/updateCas/update/upsertBy` ล้มเหลวแบบ generic/partial (network down/HTTP 500) จะ fallback เขียน `localStorage`/`setKpiTargets` ด้วยค่าใหม่และปิด modal พร้อม toast warning/local-success แม้ค่าฝั่ง server ไม่ได้บันทึกจริง
+- Root cause + ประเภท: catch block รวม generic error กับ offline fallback path เดิม (silent fallback / state mutation before confirmed persistence)
+- จุดแก้: `src/features/workorders/workOrderStats.js` — generic/partial failure ทุกกรณี fail closed: ไม่ `setKpiTargets`, ไม่เขียน `localStorage`, ไม่ปิด modal, แสดง `toast.error('บันทึกเป้าหมาย KPI ไม่สำเร็จ', message)`; คง success path, canEdit guard, conflict path และ A-07 version snapshot updates (partial failure ยังเก็บ version ของ row ที่สำเร็จ)
+- Regression tests: `workOrderStats.kpiCas.regression.test.js` — A-01 generic list failure, partial generic updateCas failure, `upsertBy` rejection; ปรับ characterization test เดิม `workOrderStats.test.js` ที่ lock offline fallback ให้ทดสอบ success path และ fail-closed ตาม owner approval (FIX_PLAN §2.3)
+- รอบลูป: 1 (Step-12 Spec review: เพิ่ม coverage `upsertBy` rejection; rerun targeted 48, lint/build/full suite); bug-hunt read-only: verified no defects
+- Full suite: 424 files / 3883 tests passed; lint 0 errors (2316 warnings); build clean; revert-check source-only FAIL=1/PASS=0 sha256 `d28a12fc7e1a506a3fe0462770c089459b36c8fa3e32b6104fd3dfd9134f8446`
+- Review note: Standards no hard violations (judgement smells only: test fixture duplication/inline constants); Spec no remaining gaps after `upsertBy` test; owner approved fail-closed and updating conflicting characterization tests
+- Data plan: none (no schema/local data repair; existing local unsaved values remain untouched on failure)
+- Rollback plan: revert this commit; no schema/data migration
+- Commit: branch `fix/review-a01-kpi-save-fail-closed` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-01\\]'`)

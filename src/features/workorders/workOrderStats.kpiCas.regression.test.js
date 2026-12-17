@@ -253,7 +253,37 @@ describe('BUG-031 saveKpiSettings concurrency + failure behavior', () => {
     )
   })
 
-  it('characterization: generic remote failure still preserves the local offline fallback', async () => {
+  it('A-01 regression: upsertBy rejection fails closed without local fallback', async () => {
+    localStorage.setItem('txops_kpi_targets', JSON.stringify({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }))
+    mocks.list.mockResolvedValue([
+      { Key: 'kpi_target_repair', Value: '1', updated_at: 'U1' },
+      { Key: 'kpi_target_design', Value: '3', updated_at: 'U2' },
+      { Key: 'kpi_target_pm', Value: '2', updated_at: 'U3' },
+      { Key: 'kpi_target_setup', Value: '1', updated_at: 'U4' },
+    ])
+    mocks.upsertBy.mockRejectedValue(new Error('upsert failed'))
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+    const setKpiTargets = vi.fn()
+    const setKpiModalOpen = vi.fn()
+
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      setKpiTargets,
+      setKpiModalOpen,
+      toast,
+    })
+
+    expect(mocks.upsertBy).toHaveBeenCalledTimes(4)
+    expect(setKpiTargets).not.toHaveBeenCalled()
+    expect(setKpiModalOpen).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('txops_kpi_targets'))).toEqual({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 })
+    expect(toast.error).toHaveBeenCalledWith('บันทึกเป้าหมาย KPI ไม่สำเร็จ', 'upsert failed')
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('A-01 regression: generic remote failure fails closed without local fallback', async () => {
+    localStorage.setItem('txops_kpi_targets', JSON.stringify({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }))
     mocks.list.mockRejectedValueOnce(new Error('network down'))
     const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
     const setKpiTargets = vi.fn()
@@ -266,9 +296,50 @@ describe('BUG-031 saveKpiSettings concurrency + failure behavior', () => {
       toast,
     })
 
-    expect(setKpiTargets).toHaveBeenCalledWith({ REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 })
-    expect(setKpiModalOpen).toHaveBeenCalledWith(false)
-    expect(JSON.parse(localStorage.getItem('txops_kpi_targets'))).toEqual({ REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 })
-    expect(toast.warning).toHaveBeenCalled()
+    expect(setKpiTargets).not.toHaveBeenCalled()
+    expect(setKpiModalOpen).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('txops_kpi_targets'))).toEqual({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 })
+    expect(toast.error).toHaveBeenCalledWith('บันทึกเป้าหมาย KPI ไม่สำเร็จ', 'network down')
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('A-01 regression: partial generic failure fails closed while preserving successful row versions', async () => {
+    localStorage.setItem('txops_kpi_targets', JSON.stringify({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }))
+    mocks.updateCas.mockImplementation(async (id, payload) => {
+      if (id === 'k2') throw new Error('server 500')
+      return { id, ...payload, updated_at: `NEW-${id}` }
+    })
+    const setKpiVersions = vi.fn()
+    const setKpiTargets = vi.fn()
+    const setKpiModalOpen = vi.fn()
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiVersions,
+      setKpiTargets,
+      setKpiModalOpen,
+      toast,
+    })
+
+    expect(setKpiVersions).toHaveBeenCalledWith({
+      kpi_target_repair: 'NEW-k1',
+      kpi_target_design: 'V2',
+      kpi_target_pm: 'NEW-k3',
+      kpi_target_setup: 'NEW-k4',
+    })
+    expect(setKpiTargets).not.toHaveBeenCalled()
+    expect(setKpiModalOpen).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('txops_kpi_targets'))).toEqual({ REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 })
+    expect(toast.error).toHaveBeenCalledWith('บันทึกเป้าหมาย KPI ไม่สำเร็จ', 'server 500')
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

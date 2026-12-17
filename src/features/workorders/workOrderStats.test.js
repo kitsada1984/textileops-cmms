@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   normalizeAllJobs,
   computeTypeCounts,
@@ -8,6 +8,29 @@ import {
   computeKpiStats,
   saveKpiSettings,
 } from './workOrderStats'
+
+const kpiMocks = vi.hoisted(() => ({
+  list: vi.fn(),
+  updateCas: vi.fn(),
+  update: vi.fn(),
+  create: vi.fn(),
+  upsertBy: vi.fn(),
+}))
+
+vi.mock('../../api/entities', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    KpiSettingsAPI: {
+      ...(actual.KpiSettingsAPI || {}),
+      list: kpiMocks.list,
+      updateCas: kpiMocks.updateCas,
+      update: kpiMocks.update,
+      create: kpiMocks.create,
+      upsertBy: kpiMocks.upsertBy,
+    },
+  }
+})
 
 // Characterization: lock the moved stats computations exactly as the
 // WorkOrders memo bodies behaved (moved verbatim, params only).
@@ -19,6 +42,25 @@ const jobs = [
 ]
 
 describe('workOrderStats characterization', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    kpiMocks.list.mockResolvedValue([
+      { id: 'k1', Key: 'kpi_target_repair', Value: '1', updated_at: 'U1' },
+      { id: 'k2', Key: 'kpi_target_design', Value: '3', updated_at: 'U2' },
+      { id: 'k3', Key: 'kpi_target_pm', Value: '2', updated_at: 'U3' },
+      { id: 'k4', Key: 'kpi_target_setup', Value: '1', updated_at: 'U4' },
+    ])
+    kpiMocks.updateCas.mockImplementation(async (id, payload) => ({
+      id,
+      ...payload,
+      updated_at: 'NEW-V',
+    }))
+    kpiMocks.update.mockResolvedValue({})
+    kpiMocks.create.mockResolvedValue({})
+    kpiMocks.upsertBy.mockResolvedValue({})
+  })
+
   it('normalizes non-array input to []', () => {
     expect(normalizeAllJobs(null)).toEqual([])
     expect(normalizeAllJobs(undefined)).toEqual([])
@@ -69,26 +111,29 @@ describe('workOrderStats characterization', () => {
     expect(kpi.avgDurationText).toBe('—')
   })
 
-  it('saveKpiSettings: persists remotely, falls back to local on failure', async () => {
-    const toast = { success: vi.fn() }
+  it('saveKpiSettings: persists remotely on success, updates local targets, and closes modal', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
     const draftKpi = { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }
     const setKpiTargets = vi.fn()
     const setKpiModalOpen = vi.fn()
 
     await saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast })
+    expect(kpiMocks.updateCas).toHaveBeenCalledTimes(4)
     expect(setKpiTargets).toHaveBeenCalledWith(draftKpi)
     expect(setKpiModalOpen).toHaveBeenCalledWith(false)
+    expect(JSON.parse(localStorage.getItem('txops_kpi_targets'))).toEqual(draftKpi)
     expect(toast.success).toHaveBeenCalled()
   })
 
   it('saveKpiSettings: rejects negative and zero KPI targets by falling back to positive defaults', async () => {
+    const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
     const setKpiTargets = vi.fn()
     const setKpiModalOpen = vi.fn()
     await saveKpiSettings({
       draftKpi: { REPAIR: '-2', DESIGN: '0', PM: '0.5', SETUP: '-1' },
       setKpiTargets,
       setKpiModalOpen,
-      toast: { success: vi.fn(), warning: vi.fn() },
+      toast,
     })
     expect(setKpiTargets).toHaveBeenCalledWith({
       REPAIR: 1.0,
