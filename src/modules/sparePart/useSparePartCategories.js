@@ -5,7 +5,7 @@
  * local fallback, and full CRUD (Add, Edit, Delete, Reset).
  */
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   DEFAULT_SPARE_PART_CATEGORIES,
   cleanCategoryName,
@@ -21,35 +21,52 @@ export function useSparePartCategories(sparePartsData = []) {
   const [storedCategories, setStoredCategories] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const storedCategoriesRef = useRef(null)
+  const loadingRef = useRef(true)
+  const loadErrorRef = useRef(false)
+  const sparePartsDataRef = useRef(sparePartsData)
+  const loadPromiseRef = useRef(Promise.resolve())
+  sparePartsDataRef.current = sparePartsData
 
   // Load persisted categories on mount
   useEffect(() => {
     let active = true
-    async function load() {
+    const loadPromise = (async () => {
       try {
         const fetched = await fetchSparePartCategories()
         if (active) {
           // null = never configured (keep merging data rows); [] = configured
           // empty (the operator deleted every category — trust it).
-          setStoredCategories(Array.isArray(fetched) ? fetched : null)
+          const next = Array.isArray(fetched) ? fetched : null
+          storedCategoriesRef.current = next
+          setStoredCategories(next)
+          loadErrorRef.current = false
           setLoadError(false)
         }
       } catch {
         if (active) {
+          storedCategoriesRef.current = null
           setStoredCategories(null)
+          loadErrorRef.current = true
           setLoadError(true)
         }
       } finally {
         if (active) {
+          loadingRef.current = false
           setLoading(false)
         }
       }
-    }
-    load()
+    })()
+    loadPromiseRef.current = loadPromise
     return () => {
       active = false
     }
   }, [])
+
+  const currentAllCategories = useCallback(
+    () => mergeSparePartCategories(storedCategoriesRef.current, sparePartsDataRef.current),
+    []
+  )
 
   // Dynamic active categories list
   const allCategories = useMemo(() => {
@@ -68,44 +85,66 @@ export function useSparePartCategories(sparePartsData = []) {
     return counts
   }, [sparePartsData])
 
-  // 1. Add Category
-  const addCategory = useCallback(
-    async (rawName) => {
+  const addCategoryInternal = useCallback(
+    async (rawName, { waitForLoading = false } = {}) => {
       const clean = cleanCategoryName(rawName)
       if (!clean) {
         return { success: false, error: 'กรุณากรอกชื่อหมวดหมู่' }
       }
-      if (loadError) {
+      if (loadErrorRef.current) {
         return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
       }
-      if (loading) {
-        return { success: false, error: 'กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่' }
+      if (loadingRef.current) {
+        if (!waitForLoading) {
+          return { success: false, error: 'กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่' }
+        }
+        await loadPromiseRef.current
+        if (loadErrorRef.current) {
+          return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
+        }
       }
 
       const lower = clean.toLowerCase()
-      const currentList = storedCategories || allCategories
+      const currentList = storedCategoriesRef.current || currentAllCategories()
       const alreadyExists = currentList.some((c) => c.toLowerCase() === lower)
       if (alreadyExists) {
         return { success: true, name: clean, existed: true }
       }
 
-      const previousStored = storedCategories
+      const previousStored = storedCategoriesRef.current
       const next = [...currentList, clean].sort((a, b) =>
         a.localeCompare(b, 'th', { numeric: true, sensitivity: 'base' })
       )
+      storedCategoriesRef.current = next
       setStoredCategories(next)
       try {
         await saveSparePartCategories(next)
       } catch (err) {
         // The optimistic list must not survive a failed persistence: the UI
         // would otherwise show a category the saved config does not contain.
-        setStoredCategories((prev) => (prev === next ? previousStored : prev))
+        if (storedCategoriesRef.current === next) {
+          storedCategoriesRef.current = previousStored
+          setStoredCategories(previousStored)
+        }
         return { success: false, name: clean, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
       }
 
       return { success: true, name: clean, existed: false }
     },
-    [allCategories, storedCategories, loadError, loading]
+    [currentAllCategories]
+  )
+
+  // 1. Add Category
+  const addCategory = useCallback(
+    (rawName) => addCategoryInternal(rawName, { waitForLoading: false }),
+    [addCategoryInternal]
+  )
+
+  // 1b. Add Category from background save flows that must not drop the
+  // category just because the initial list load is still in flight.
+  const addCategoryWhenReady = useCallback(
+    (rawName) => addCategoryInternal(rawName, { waitForLoading: true }),
+    [addCategoryInternal]
   )
 
   // 2. Edit Category (Rename)
@@ -121,27 +160,31 @@ export function useSparePartCategories(sparePartsData = []) {
       if (cleanOld.toLowerCase() === cleanNew.toLowerCase()) {
         return { success: true, oldName: cleanOld, newName: cleanNew, unchanged: true }
       }
-      if (loadError) {
+      if (loadErrorRef.current) {
         return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
       }
-      if (loading) {
+      if (loadingRef.current) {
         return { success: false, error: 'กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่' }
       }
 
-      const previousStored = storedCategories
-      const currentList = storedCategories || allCategories
+      const previousStored = storedCategoriesRef.current
+      const currentList = storedCategoriesRef.current || currentAllCategories()
       const next = renameCategoryInList(currentList, cleanOld, cleanNew)
+      storedCategoriesRef.current = next
       setStoredCategories(next)
       try {
         await saveSparePartCategories(next)
       } catch (err) {
-        setStoredCategories((prev) => (prev === next ? previousStored : prev))
+        if (storedCategoriesRef.current === next) {
+          storedCategoriesRef.current = previousStored
+          setStoredCategories(previousStored)
+        }
         return { success: false, oldName: cleanOld, newName: cleanNew, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
       }
 
       return { success: true, oldName: cleanOld, newName: cleanNew }
     },
-    [allCategories, storedCategories, loadError, loading]
+    [currentAllCategories]
   )
 
   // 3. Delete Category
@@ -151,43 +194,51 @@ export function useSparePartCategories(sparePartsData = []) {
       if (!clean) {
         return { success: false, error: 'ชื่อหมวดหมู่ไม่ถูกต้อง' }
       }
-      if (loadError) {
+      if (loadErrorRef.current) {
         return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
       }
-      if (loading) {
+      if (loadingRef.current) {
         return { success: false, error: 'กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่' }
       }
 
-      const previousStored = storedCategories
-      const currentList = storedCategories || allCategories
+      const previousStored = storedCategoriesRef.current
+      const currentList = storedCategoriesRef.current || currentAllCategories()
       const next = deleteCategoryFromList(currentList, clean)
+      storedCategoriesRef.current = next
       setStoredCategories(next)
       try {
         await saveSparePartCategories(next)
       } catch (err) {
-        setStoredCategories((prev) => (prev === next ? previousStored : prev))
+        if (storedCategoriesRef.current === next) {
+          storedCategoriesRef.current = previousStored
+          setStoredCategories(previousStored)
+        }
         return { success: false, name: clean, error: err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ' }
       }
 
       return { success: true, name: clean }
     },
-    [allCategories, storedCategories, loadError, loading]
+    [currentAllCategories]
   )
 
   // 4. Reset to Default Categories
   const resetToDefaults = useCallback(async () => {
-    if (loadError) throw new Error('โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข')
-    if (loading) throw new Error('กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่')
-    const previousStored = storedCategories
+    if (loadErrorRef.current) throw new Error('โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข')
+    if (loadingRef.current) throw new Error('กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่')
+    const previousStored = storedCategoriesRef.current
+    storedCategoriesRef.current = DEFAULT_SPARE_PART_CATEGORIES
     setStoredCategories(DEFAULT_SPARE_PART_CATEGORIES)
     try {
       await saveSparePartCategories(DEFAULT_SPARE_PART_CATEGORIES)
     } catch (err) {
-      setStoredCategories((prev) => (prev === DEFAULT_SPARE_PART_CATEGORIES ? previousStored : prev))
+      if (storedCategoriesRef.current === DEFAULT_SPARE_PART_CATEGORIES) {
+        storedCategoriesRef.current = previousStored
+        setStoredCategories(previousStored)
+      }
       throw err
     }
     return { success: true }
-  }, [storedCategories, loadError, loading])
+  }, [])
 
   return {
     categories: allCategories,
@@ -197,6 +248,7 @@ export function useSparePartCategories(sparePartsData = []) {
     loading,
     loadError,
     addCategory,
+    addCategoryWhenReady,
     editCategory,
     deleteCategory,
     resetToDefaults,

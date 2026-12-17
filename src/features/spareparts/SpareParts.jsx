@@ -139,6 +139,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
     loading: categoryLoading,
     loadError: categoryLoadError,
     addCategory,
+    addCategoryWhenReady,
     editCategory,
     deleteCategory,
     resetToDefaults,
@@ -877,7 +878,21 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       }
 
       if (form.Category) {
-        addCategory(form.Category).catch(() => {})
+        const saveCategory = typeof addCategoryWhenReady === 'function' ? addCategoryWhenReady : addCategory
+        try {
+          const catRes = await saveCategory(form.Category)
+          if (catRes && catRes.success === false) {
+            toast.warning(
+              'บันทึกอะไหล่แล้ว แต่บันทึกหมวดหมู่ไม่สำเร็จ',
+              catRes.error || `ไม่สามารถบันทึกหมวดหมู่ "${form.Category}" ได้`
+            )
+          }
+        } catch (catErr) {
+          toast.warning(
+            'บันทึกอะไหล่แล้ว แต่บันทึกหมวดหมู่ไม่สำเร็จ',
+            catErr?.message || String(catErr || '')
+          )
+        }
       }
       if (removedColumns.length > 0) {
         toast.warning(

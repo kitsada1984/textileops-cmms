@@ -884,3 +884,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; direct query auditlogs non-admin ยัง denied; admin write path เดิมไม่เปลี่ยน; client callers เดิม catch best-effort ไม่ تغییر
 - Rollback plan: revert commit นี้ได้จบ (ลบ endpoint ใหม่ + คืน AuditLogAPI เดิม; ไม่แตะ schema/ข้อมูล)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-5 — save spare-part custom category after pending initial load without dropping failures (2026-12-18)
+
+- `[R-5 / AO-12 residual]` อาการ: ผู้ใช้บันทึกอะไหล่พร้อมหมวดหมู่ใหม่ระหว่างที่ initial category fetch ยังโหลดไม่เสร็จ → `SpareParts.submit` เรียก `addCategory(form.Category).catch(() => {})`; guard ใหม่คืน `{success:false}` (ไม่ throw) และ caller ไม่ตรวจผล → หมวดหมู่ใหม่ไม่ถูก persist หายจาก dropdown โดยไม่มี error
+- Root cause + ประเภท: caller ignores structured failure / stale loading guard returns object; async category creation dropped (error/failure handling omission)
+- จุดแก้: `src/modules/sparePart/useSparePartCategories.js` — ใช้ refs เป็น source of truth กัน stale closure, เพิ่ม `addCategoryWhenReady` รอ pending load แล้ว persist ต่อ; `src/features/spareparts/SpareParts.jsx` — `submit` await `addCategoryWhenReady` (fallback addCategory), ตรวจ `success:false`/exception แล้ว toast warning แทนการกลืน
+- Regression tests: `src/modules/sparePart/useSparePartCategories.test.js` — AO-12 residual (addCategoryWhenReady ขณะ loading รอ fetch resolve แล้วบันทึกหมวดหมู่สำเร็จ)
+- รอบลูป: 0; targeted 47 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 1/pass 8; full suite 435 files / 3990 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing `addCategory` ยัง reject/block while loading ตาม test เดิม; rollback/concurrent edit behavior ใช้ refs เพิ่มความถูกต้อง; mocked callers ที่ไม่มี addCategoryWhenReady ใช้ fallback เดิม
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

@@ -165,4 +165,30 @@ describe('useSparePartCategories persistence failures', () => {
     expect(view.result.current.storedCategories).toContain('ลูกปืน')
     expect(fetchSparePartCategories).toHaveBeenCalledTimes(1)
   })
+
+  it('AO-12 residual: addCategoryWhenReady waits for pending initial load before persisting', async () => {
+    let resolveFetch
+    fetchSparePartCategories.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve })
+    )
+    const view = renderHook(() => useSparePartCategories([]))
+    expect(view.result.current.loading).toBe(true)
+
+    let addPromise
+    act(() => {
+      addPromise = view.result.current.addCategoryWhenReady('ลูกปืน')
+    })
+    await act(async () => {
+      resolveFetch([...STORED])
+      await Promise.resolve()
+    })
+
+    let result
+    await act(async () => {
+      result = await addPromise
+    })
+    expect(result).toMatchObject({ success: true, name: 'ลูกปืน' })
+    expect(view.result.current.storedCategories).toEqual(expect.arrayContaining(['ลูกปืน']))
+    expect(saveSparePartCategories).toHaveBeenCalledWith(expect.arrayContaining(['ลูกปืน']))
+  })
 })
