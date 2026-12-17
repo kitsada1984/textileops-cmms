@@ -182,27 +182,38 @@ function utf8ToHex(value) {
 }
 
 function revokedTokenPrefix(uid, issuedAt) {
-  return `auth_revoked:${utf8ToHex(uid)}:${normalizeTokenIssuedAt(issuedAt)}:`
+  return `auth_revoked:${utf8ToHex(uid)}:${tokenIssuedAtBucket(issuedAt)}:`
 }
 
 export function buildRevokedTokenKey(uid, issuedAt, jti) {
   return `${revokedTokenPrefix(uid, issuedAt)}${utf8ToHex(String(jti || '').trim())}`
 }
 
+function tokenIssuedAtBucket(value) {
+  const issuedAt = normalizeTokenIssuedAt(value)
+  if (!issuedAt) return 0
+  const msBucket = Math.floor(issuedAt / TOKEN_IAT_SLOTS)
+  // New iat values encode (epoch ms * TOKEN_IAT_SLOTS + slot). Legacy/synthetic
+  // values without the slot scale are compared directly.
+  return msBucket >= 1_000_000_000_000 ? msBucket : issuedAt
+}
+
 /**
- * Evaluates logout revocation for a verified token. A token strictly older
- * than `tokens_revoked_before` is revoked. Tokens tied at the exact cutoff are
- * disambiguated by their unique `jti` row so two isolates minting in the same
- * millisecond cannot revoke each other. Tokens without `jti` and legacy cuts
- * without any tracked jti row keep the old inclusive cutoff behavior; lookup
- * failures fail closed.
+ * Evaluates logout revocation for a verified token. A token older than
+ * `tokens_revoked_before`'s wall-clock millisecond bucket is revoked. Tokens in
+ * the same millisecond bucket are disambiguated by their unique `jti` row so
+ * two isolates minting tokens in the same millisecond (even at different slots
+ * or colliding slots) cannot revoke each other. Tokens without `jti` and
+ * legacy cuts without any tracked jti row keep the old inclusive cutoff
+ * behavior; lookup failures fail closed.
  */
 export async function isTokenRevokedByEpoch(db, auth, revokedBefore) {
   const cutoff = normalizeTokenIssuedAt(revokedBefore)
   if (!(cutoff > 0)) return false
-  const issuedAt = normalizeTokenIssuedAt(auth?.iat)
-  if (issuedAt < cutoff) return true
-  if (issuedAt > cutoff) return false
+  const issuedBucket = tokenIssuedAtBucket(auth?.iat)
+  const cutoffBucket = tokenIssuedAtBucket(cutoff)
+  if (issuedBucket < cutoffBucket) return true
+  if (issuedBucket > cutoffBucket) return false
   const jti = typeof auth?.jti === 'string' ? auth.jti.trim() : ''
   if (!jti) return true
   if (!db?.prepare || !auth?.uid) return true

@@ -142,6 +142,52 @@ describe('BUG-024 (C-1): collision-safe logout revocation epoch', () => {
     }
   })
 
+  it('A-08 regression: logging out a same-millisecond higher-slot token keeps the sibling slot alive', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-16T08:00:00.000Z'))
+    const randomSpy = vi.spyOn(Math, 'random')
+    try {
+      vi.resetModules()
+      const authA = await import('../../_auth.js')
+      randomSpy.mockReturnValue(0.1)
+      const tokenA = await authA.createAuthToken(ENV, { uid: 'u1', role: 'admin', ver: 0 })
+
+      vi.resetModules()
+      const authB = await import('../../_auth.js')
+      randomSpy.mockReturnValue(0.9)
+      const tokenB = await authB.createAuthToken(ENV, { uid: 'u1', role: 'admin', ver: 0 })
+
+      const payloadA = await authA.verifyAuthToken(ENV, tokenA)
+      const payloadB = await authB.verifyAuthToken(ENV, tokenB)
+      expect(payloadA.iat).toBeLessThan(payloadB.iat)
+      expect(Math.floor(payloadA.iat / 4096)).toBe(Math.floor(payloadB.iat / 4096))
+
+      const { db } = makeAuthDb()
+      const res = await logoutPost({ request: authRequest(tokenB), env: { ...ENV, DB: db } })
+      expect(res.status).toBe(200)
+
+      const revokedB = await resolveLiveAuthUser(db, payloadB)
+      expect(revokedB._revoked).toBe(true)
+      expect(revokedB._inactive).toBe(true)
+
+      const liveA = await resolveLiveAuthUser(db, payloadA)
+      expect(liveA._inactive).toBeUndefined()
+      expect(liveA._revoked).toBeUndefined()
+      expect(liveA.role).toBe('admin')
+
+      const resA = await logoutPost({ request: authRequest(tokenA), env: { ...ENV, DB: db } })
+      expect(resA.status).toBe(200)
+      const revokedA = await resolveLiveAuthUser(db, payloadA)
+      expect(revokedA._revoked).toBe(true)
+      expect(revokedA._inactive).toBe(true)
+      const revokedBAfterA = await resolveLiveAuthUser(db, payloadB)
+      expect(revokedBAfterA._revoked).toBe(true)
+      expect(revokedBAfterA._inactive).toBe(true)
+    } finally {
+      randomSpy.mockRestore()
+    }
+  })
+
   it('still revokes legacy tokens without jti at the exact cutoff', async () => {
     const legacyIat = 123456789
     const token = await signLegacyToken({ uid: 'u1', username: 'alice', role: 'admin', ver: 0, iat: legacyIat })

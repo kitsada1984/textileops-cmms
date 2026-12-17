@@ -610,3 +610,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 2 (Standards §2.1 duplicated rule → shared helper; Spec matched empty-code fallback → omit fallback in Purchasing + test; rerun targeted 88×3, lint 0 errors, build clean, revert-check fail/pass)
 - Full suite: 420/3681 passed; lint 0 errors (2174 warnings); build clean
 - Commit: branch `fix/old-repeat-a11-po-partname-code` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-11\\]'`)
+
+### Root-cause fix A-08 — logout same-ms slot sibling revocation (2026-12-17)
+
+- `[A-08]` อาการ: token สองตัวถูก mint ใน ms เดียวกันแต่คนละ slot (มี jti ต่างกัน); logout token slot สูงกว่าทำให้ sibling slot ต่ำกว่าถูก revoke ด้วย, และ logout slot ต่ำหลัง cutoff slot สูงไม่ revoke ตัวเองเพราะ marker อยู่คนละ key
+- Root cause + ประเภท: `isTokenRevokedByEpoch` เทียบ `issuedAt` ตรง ๆ ระดับ slot แทน wall-clock ms bucket; marker key/prefix ใช้ exact iat ทำให้ same-ms siblings แยกกันไม่ตรง bucket (epoch ordering collision)
+- จุดแก้: `functions/api/_auth.js` — `tokenIssuedAtBucket` แปลง slot-scale iat (`ms*4096+slot`) เป็น ms bucket (legacy/synthetic iat คงค่าเดิม), ใช้เทียบ revocation และใช้ใน marker key/prefix ร่วมกับ `jti`; token bucket เก่ากว่า revoked, ใหม่กว่า alive, bucket เดียวกันใช้ jti marker + legacy inclusive fallback/fail-closed เดิม
+- Regression tests: `collision-revocation.regression.test.js` — A-08 regression (same-ms distinct slots: logout higher slot → sibling alive; logout lower slot ต่อ → ทั้งคู่ revoked)
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3682; lint 0 errors; build clean
+- Review note: Standards แจ้ง judgement smells (magic threshold/legacy vs slot scale, test setup ซ้ำ) — ยอมรับเพราะเป็น input format boundary เดิมและไม่ใช่ hard violation; Spec compliant
+- Commit: branch `fix/old-repeat-a08-logout-collision` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-08\\]'`)
