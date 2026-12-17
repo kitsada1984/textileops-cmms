@@ -895,3 +895,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing `addCategory` ยัง reject/block while loading ตาม test เดิม; rollback/concurrent edit behavior ใช้ refs เพิ่มความถูกต้อง; mocked callers ที่ไม่มี addCategoryWhenReady ใช้ fallback เดิม
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-4 — surface linked-WO sync failures from interruption flows (2026-12-18)
+
+- `[R-4 / AO-16 residual]` อาการ: เมื่อ linked WO sync ของ repair target ล้มเหลวใน `startInterruption`/`releaseInterruptionTargets` helper ส่ง `woSyncAction:'failed'` แต่ `WorkOrders.handleRepairChanged` ทำแค่ reload jobs ไม่แจ้งเตือน; `startInterruption` ยังขึ้น toast สำเร็จปกติ; modal manual approve ยังใช้ `.catch(() => ({action:'none'}))` กลืน error เป็น none
+- Root cause + ประเภท: failed sync result not surfaced to user and modal still catches as none (swallowed cross-record sync failure)
+- จุดแก้: `src/features/workorders/workOrderInterruptionHandlers.js` — ส่ง `error` ไปกับ event, track `linkedWoRepairSyncFailed` แล้วเปลี่ยน toast เป็น warning ระบุว่าซิงค์ linked WO ไม่สำเร็จ; `src/features/workorders/WorkOrders.jsx` — `handleRepairChanged` แสดง `toast.warning` เมื่อ `woSyncAction === 'failed'`; `src/features/workorders/WorkOrdersInterruptionModal.jsx` — เปลี่ยน `.catch` เป็น try/catch log warning + คืน `{action:'failed', error}` และส่ง event พร้อม error
+- Regression tests: `src/features/workorders/workOrderInterruptionHandlers.test.js` — AO-16 residual (toast warning แทน info + event มี error); `src/features/workorders/WorkOrdersInterruptionModal.test.jsx` — manual approve sync fail ส่ง failed/error และ log warning
+- รอบลูป: 0; targeted 179 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 1/pass 161 (modal); full suite 435 files / 3992 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; success path toast.info เดิมไม่เปลี่ยนเมื่อ sync สำเร็จ; release failure ยัง reload jobs และแจ้งเตือนผ่าน handler; modal ยังคง updatedReq ใน local state
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

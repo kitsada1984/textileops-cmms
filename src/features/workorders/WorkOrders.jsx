@@ -1273,11 +1273,17 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         return [rec, ...list]
       })
     }
+    if (event.woSyncAction === 'failed') {
+      toast?.warning?.(
+        'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+        event.error?.message || 'บันทึกงานแทรกแล้ว แต่ใบสั่งงานที่เชื่อมโยงอาจยังไม่อัปเดต กรุณาตรวจสอบ'
+      )
+    }
     if (event.woSyncAction && event.woSyncAction !== 'none' && typeof loadJobs === 'function') {
       loadJobs({ silent: true })
     }
     loadRepairRequests()
-  }, [handleRepairDeleted, loadJobs])
+  }, [handleRepairDeleted, loadJobs, toast])
 
   // Real-time Availability Maps
   const techAvailabilityMap = useMemo(() => {

@@ -387,6 +387,7 @@ export async function startInterruption({
   let targetRepairBaseline = null
   let targetRepairWriteId = null
   let targetRepairModified = false
+  let linkedWoRepairSyncFailed = false
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
@@ -685,8 +686,14 @@ export async function startInterruption({
           const woSyncRes = approvedRecord
             ? await syncRepairTargetWorkOrderRecord(approvedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
+          if (woSyncRes?.action === 'failed') linkedWoRepairSyncFailed = true
           if (approvedRecord && typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: approvedRecord, woSyncAction: woSyncRes?.action || 'none' })
+            onRepairChanged({
+              type: 'update',
+              record: approvedRecord,
+              woSyncAction: woSyncRes?.action || 'none',
+              ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+            })
           }
         } else {
           const nowIso = new Date().toISOString()
@@ -722,8 +729,14 @@ export async function startInterruption({
           const woSyncRes = updatedRecord
             ? await syncRepairTargetWorkOrderRecord(updatedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
+          if (woSyncRes?.action === 'failed') linkedWoRepairSyncFailed = true
           if (updatedRecord && typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
+            onRepairChanged({
+              type: 'update',
+              record: updatedRecord,
+              woSyncAction: woSyncRes?.action || 'none',
+              ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+            })
           }
         }
       }
@@ -801,7 +814,14 @@ export async function startInterruption({
 
     const techNotice = techList.length > 0 ? ` [ย้ายช่าง: ${techList.join(', ')}]` : ''
     const noTechNotice = effectiveNoTech ? ' (ไม่มีช่างอยู่ - หยุดเวลาชั่วคราว)' : ''
-    toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
+    if (linkedWoRepairSyncFailed) {
+      toast.warning(
+        'เริ่มจับเวลางานแทรกแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+        `${name}${techNotice}${noTechNotice}`
+      )
+    } else {
+      toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
+    }
     return newEntry.id
   } catch (err) {
     const lockClaimAbort = err?.code === 'TECH_LOCK_CLAIM_FAILED'
@@ -1346,7 +1366,12 @@ async function releaseInterruptionTargets({
           targetRepairReleasedVersion = savedRepair?.updated_at ?? updatedRecord?.updated_at
           const woSyncRes = await syncRepairTargetWorkOrderRecord(updatedRecord, '[releaseInterruptionTargets] Repair target WO sync failed:')
           if (typeof onRepairChanged === 'function') {
-            onRepairChanged({ type: 'update', record: updatedRecord, woSyncAction: woSyncRes?.action || 'none' })
+            onRepairChanged({
+              type: 'update',
+              record: updatedRecord,
+              woSyncAction: woSyncRes?.action || 'none',
+              ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+            })
           }
         } catch (rrErr) {
           const code = rrErr?.code || 'REPAIR_RELEASE_FAILED'

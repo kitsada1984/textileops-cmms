@@ -106,7 +106,13 @@ export function WorkOrdersInterruptionModal({
         approved_at: new Date().toISOString(),
       }, { expectedStatus: 'PENDING' })
       const updatedReq = res?.data || { ...req, status: 'APPROVED', technician_name: techName }
-      const woSyncRes = await syncRepairWorkOrderRecord(updatedReq).catch(() => ({ action: 'none' }))
+      let woSyncRes
+      try {
+        woSyncRes = await syncRepairWorkOrderRecord(updatedReq)
+      } catch (syncErr) {
+        console.warn('[WorkOrdersInterruptionModal] Repair target WO sync failed:', syncErr)
+        woSyncRes = { action: 'failed', error: syncErr }
+      }
       setLocalRepairRequests((prev) =>
         prev.map((r) =>
           r.id === req.id || r.request_no === req.request_no
@@ -114,7 +120,12 @@ export function WorkOrdersInterruptionModal({
             : r
         )
       )
-      onRepairChanged?.({ type: 'update', record: updatedReq, woSyncAction: woSyncRes?.action || 'none' })
+      onRepairChanged?.({
+        type: 'update',
+        record: updatedReq,
+        woSyncAction: woSyncRes?.action || 'none',
+        ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+      })
     } catch (err) {
       console.warn('Manual approve error:', err)
       try {

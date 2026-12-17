@@ -365,6 +365,51 @@ describe('WorkOrdersInterruptionModal characterization & technician pulling', ()
     })
   })
 
+  it('residual: manual approve reports linked-WO sync failure instead of swallowing it as none', async () => {
+    vi.mocked(repairLifecycle.approveRepairRequest).mockClear()
+    vi.mocked(repairLifecycle.approveRepairRequest).mockResolvedValueOnce({
+      data: { id: 'rr-sync-fail', request_no: 'RR-SYNC', machine_mc: 'MC-99', status: 'APPROVED', technician_name: 'ช่างสมชาย' },
+    })
+    vi.mocked(repairLifecycle.syncRepairWorkOrderRecord).mockReset()
+      .mockRejectedValueOnce(new Error('linked WO down'))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onRepairChanged = vi.fn()
+
+    try {
+      renderModal({
+        getJobInterruptions: () => [
+          {
+            id: 'INT-SYNC-FAIL',
+            task_name: 'ซ่อม RR-SYNC',
+            technicians: ['ช่างสมชาย'],
+            target_req_id: 'rr-sync-fail',
+            start_time: new Date(Date.now() - 10 * 60000).toISOString(),
+            end_time: new Date(Date.now() - 5 * 60000).toISOString(),
+            is_active: false,
+          },
+        ],
+        repairRequests: [{ id: 'rr-sync-fail', request_no: 'RR-SYNC', machine_mc: 'MC-99', status: 'PENDING' }],
+        onRepairChanged,
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: /กดอนุมัติงานแทรกทันที/i }))
+
+      await waitFor(() => {
+        expect(onRepairChanged).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'update',
+          woSyncAction: 'failed',
+          error: expect.any(Error),
+        }))
+      })
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Repair target WO sync failed'),
+        expect.any(Error)
+      )
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
   // BUG-032: a realtime technician-list update must not wipe the supervisor's
   // unsaved ticks while the modal is open.
   it('keeps the user technician selection when the live technician list changes while open', () => {
