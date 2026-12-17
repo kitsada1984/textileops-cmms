@@ -48,6 +48,14 @@ function isAuthOrPermError(err) {
   return /unauthorized|forbidden|401|403|ไม่อนุญาต|view only/i.test(msg)
 }
 
+function shouldPropagateListError(error) {
+  if (!error) return false
+  if (shouldFallbackSpareTableError(error)) return false
+  if (isAuthOrPermError(error)) return true
+  const status = Number(error.status ?? error.statusCode)
+  return Number.isFinite(status) && status >= 500
+}
+
 function isMissingSchemaOrTableError(err) {
   if (!err) return false
   if (err.status === 404 || err.code === '42P01' || err.code === 'PGRST205') return true
@@ -1855,6 +1863,7 @@ export const NeedleSetAPI = {
     // 1. Try dedicated table needle_sets in Supabase / D1
     try {
       const { data, error } = await db.from('needle_sets').select('*')
+      if (error && shouldPropagateListError(error)) throw error
       if (!error && Array.isArray(data)) {
         // An empty table is still a migration trigger: legacy blob rows must
         // reach the table (where they can be edited/deleted safely) instead of
@@ -1870,7 +1879,9 @@ export const NeedleSetAPI = {
         }
         tableSucceededEmpty = true
       }
-    } catch {}
+    } catch (e) {
+      if (shouldPropagateListError(e)) throw e
+    }
 
     // 2. Fallback to Supabase appconfigs cloud key-value store
     const cloudSets = await getSystemConfig('needle_sets', {
@@ -2268,6 +2279,7 @@ export const NeedleHistoryAPI = {
         .from('needle_history_logs')
         .select('*')
         .order('created_at', { ascending: false })
+      if (error && shouldPropagateListError(error)) throw error
       // An empty table is still a migration trigger: legacy blob logs must
       // reach the table (where they can be edited/deleted safely) instead of
       // living only in the blob. Once the marker exists the table is
@@ -2343,7 +2355,9 @@ export const NeedleHistoryAPI = {
         try { localStorage.setItem('textileops_tbl_needle_history_logs', JSON.stringify(mergedRows)) } catch {}
         return mergedRows.map(normalizeNeedleLog)
       }
-    } catch {}
+    } catch (e) {
+      if (shouldPropagateListError(e)) throw e
+    }
 
     const cloudLogs = await getSystemConfig('needle_history_logs', {
       legacyWorkOrderId: 'SYS_NEEDLE_HISTORY_LOGS',
@@ -3219,6 +3233,7 @@ export const SpareNeedleRequestAPI = {
         .from('spare_needle_requests')
         .select('*')
         .order('created_at', { ascending: false })
+      if (error && shouldPropagateListError(error)) throw error
       if (!error && Array.isArray(data)) {
         const normalized = data.map((row) => normalizeSpareNeedleRequest(row))
         // Persist the 24h auto-complete. d1Client resolves `{ error }`, so the
@@ -3279,6 +3294,7 @@ export const SpareNeedleRequestAPI = {
         return normalized
       }
     } catch (e) {
+      if (shouldPropagateListError(e)) throw e
       console.warn('spare_needle_requests table load error, falling back to sys config:', e)
     }
 
