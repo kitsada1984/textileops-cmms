@@ -477,13 +477,11 @@ export async function onRequestPost(context) {
           headers: jsonHeaders,
         })
       }
-      const taskName = String(body.taskName || '').slice(0, 200)
       effectiveNotifyText = [
         '📋 [ใบสั่งงานใหม่ - ได้รับมอบหมาย]',
         `เลขที่: ${job.WO_ID || job.id || jobId}`,
         `เครื่อง: ${job.MC || '-'}`,
         `ช่างผู้รับผิดชอบ: ${job.Tech || '-'}`,
-        ...(taskName ? [`งานแทรก: ${taskName}`] : []),
         `รายละเอียด: ${String(job.Problem || job.Detail || '').slice(0, 500)}`,
       ].join('\n')
     }

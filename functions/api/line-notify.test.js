@@ -320,6 +320,41 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     expect(body).not.toContain('spam text from client')
   })
 
+  it('A-24 regression: org-token assignment relay ignores client-supplied taskName', async () => {
+    const env = {
+      AUTH_SECRET: 'sec',
+      DB: makeAllowlistDb({
+        liveUser: {
+          role: 'technician',
+          status: 'active',
+          permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+        },
+        workorderRow: {
+          id: 'wo-1',
+          WO_ID: 'JOB-1',
+          MC: 'DA-301M',
+          Tech: 'ช่างเอ',
+          Problem: 'มอเตอร์ร้อน',
+        },
+      }),
+      LINE_NOTIFY_TOKEN: 'org-notify-token',
+    }
+    const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
+    const res = await onRequestPost({
+      request: genericRequest({
+        type: 'notify',
+        event: 'interruption_assigned',
+        jobId: 'wo-1',
+        taskName: 'งานจริง\nข้อความปลอมจาก client',
+      }, token),
+      env,
+    })
+    expect(res.status).toBe(200)
+    expect(lineFetch).toHaveBeenCalledTimes(1)
+    const body = new URLSearchParams(lineFetch.mock.calls[0][1].body).get('message') || ''
+    expect(body).not.toContain('ข้อความปลอมจาก client')
+  })
+
   it('rejects a notify event without a known workorder', async () => {
     const env = {
       AUTH_SECRET: 'sec',

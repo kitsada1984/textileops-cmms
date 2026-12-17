@@ -581,3 +581,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `pmLiveReadBatch.regression.test.jsx` — A-05 regression (edit save rejects transient live read, no save)
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3674; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a05-pmplan-live-read` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-05\\]'`)
+
+### Root-cause fix A-24 — org LINE Notify taskName injection (2026-12-17)
+
+- `[A-24]` อาการ: non-admin org-token notify event แทรก `taskName` จาก client ลงข้อความ LINE Notify (spoof/ข้อความอิสระ)
+- Root cause + ประเภท: guard assignment event อ่าน `body.taskName` ทั้งที่ contract ระบุข้อความต้องมาจาก live workorders row เท่านั้น (trust boundary / untrusted input)
+- จุดแก้: `functions/api/line-notify.js` — ลบ `taskName` interpolation ออกจาก `effectiveNotifyText`
+- Regression tests: `line-notify.test.js` — A-24 regression (newline/spoof taskName not in org-token message)
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3675; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a24-line-notify-taskname` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-24\\]'`)
