@@ -388,6 +388,79 @@ describe('SpareNeedleFlow Components', () => {
     expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
 
+  it('AO-7 regression: prepare getById failure omits fabricated expectedUpdatedAt', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.create.mockResolvedValue({})
+    SpareNeedleRequestAPI.getById.mockRejectedValueOnce(new Error('network down'))
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-PREP-A09-FAIL', status: 'PREPARED' })
+    const snr = {
+      id: 'SNR-PREP-A09-FAIL',
+      request_no: 'SNR-PREP-A09-FAIL',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalled())
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls.at(-1)[1]
+    expect(payload).toEqual(expect.objectContaining({ status: 'PREPARED', expectedStatus: 'PENDING' }))
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+  })
+
+  it('AO-7 regression: prepare live read without stored meta does not fall back to the prop timestamp', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.create.mockResolvedValue({})
+    SpareNeedleRequestAPI.getById.mockResolvedValueOnce({
+      record: { id: 'SNR-PREP-NOMETA', status: 'PENDING' },
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-PREP-NOMETA', status: 'PREPARED' })
+    const snr = {
+      id: 'SNR-PREP-NOMETA',
+      request_no: 'SNR-PREP-NOMETA',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalled())
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls.at(-1)[1]
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+  })
+
   it('BUG-032: StepPrepareSpareNeedle sends the stored version captured when opened', async () => {
     SpareNeedleRequestAPI.update.mockClear()
     NeedleHistoryAPI.create.mockClear()

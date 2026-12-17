@@ -1007,7 +1007,6 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
       return
     }
     let cancelled = false
-    const fallback = snr?.updated_at || null
     let versionPromise
     if (typeof SpareNeedleRequestAPI?.getById === 'function') {
       versionPromise = Promise.resolve()
@@ -1016,12 +1015,11 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
             return live.storedUpdatedAt ?? null
           }
-          if (live === null) return null
-          return fallback
+          return null
         })
-        .catch(() => fallback)
+        .catch(() => null)
     } else {
-      versionPromise = Promise.resolve(fallback)
+      versionPromise = Promise.resolve(snr?.updated_at || null)
     }
     prepareVersionRef.current = versionPromise
     versionPromise.then((version) => {
