@@ -2398,6 +2398,7 @@ export async function deleteInterruption({
       logIsOpen &&
       returnTechsToJob &&
       !targetReleaseSkipped &&
+      !isFinishedStatusValue(sourceJob.Status || sourceJob.status) &&
       restoreTechs.length > 0
     ) {
       const currentTechs = parseJobTechnicians(sourceJob)
@@ -2589,6 +2590,14 @@ export async function deleteInterruption({
       }
     }
     setInterruptionJob(updatedJob)
+    syncWorkOrderToRepairRequest(updatedJob, {
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      onRepairChanged,
+    }).catch((err) => {
+      console.warn('[deleteInterruption] Reverse sync warning:', err)
+    })
     // When the target release was skipped (or did not run because the log was
     // already stopped), do not claim the technicians were returned in the toast.
     const techNotice = logIsOpen && !targetReleaseSkipped && logToDelete?.pulled_techs?.length

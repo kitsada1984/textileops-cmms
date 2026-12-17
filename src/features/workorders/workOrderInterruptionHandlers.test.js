@@ -4166,3 +4166,84 @@ describe('BUG-075 remainder: interruption write catches map deleted rows', () =>
     expect(d.setInterruptionJob).toHaveBeenLastCalledWith(null)
   })
 })
+
+describe('BN-5 regression: deleteInterruption reverse-sync and terminal source guard', () => {
+  it('reverse-syncs the linked repair request after deleting an open interruption log', async () => {
+    const syncSpy = vi.mocked(repairModule.syncWorkOrderToRepairRequest)
+    syncSpy.mockClear()
+    syncSpy.mockResolvedValue({ action: 'none', record: null })
+    const source = {
+      id: 'wo-bn5',
+      Job_ID: 'JOB-BN5',
+      Status: 'IN_PROGRESS',
+      Technicians: '',
+      request_no: 'RR-BN5-1',
+      updated_at: 'U1',
+      Interruption_Logs: [
+        {
+          id: 'INT-BN5',
+          is_active: true,
+          pulled_techs: ['ช่าง1'],
+          start_time: '2026-12-01T08:00:00.000Z',
+        },
+      ],
+    }
+    const saveJob = vi.fn().mockResolvedValue({ ...source, updated_at: 'U2' })
+    const d = deps({
+      interruptionJob: source,
+      saveJob,
+      repairRequests: [{ id: 'rr-bn5', request_no: 'RR-BN5-1', status: 'WAITING_TECH', technician_name: '' }],
+      repairsLoaded: true,
+      repairRequestApi: {},
+      onRepairChanged: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(source) },
+    })
+
+    await deleteInterruption({ ...d, logId: 'INT-BN5' })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(syncSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'wo-bn5',
+        Status: 'IN_PROGRESS',
+        Technicians: 'ช่าง1',
+      }),
+      expect.objectContaining({
+        repairsLoaded: true,
+      })
+    )
+  })
+
+  it('does not restore technicians into a terminal source work order', async () => {
+    const source = {
+      id: 'wo-bn5-terminal',
+      Job_ID: 'JOB-BN5T',
+      Status: 'COMPLETED',
+      Technicians: 'ช่าง2',
+      EndTimestamp: '2026-12-01T09:00:00.000Z',
+      updated_at: 'U1',
+      Interruption_Logs: [
+        {
+          id: 'INT-BN5T',
+          is_active: true,
+          pulled_techs: ['ช่าง1'],
+          start_time: '2026-12-01T08:00:00.000Z',
+        },
+      ],
+    }
+    const saveJob = vi.fn().mockResolvedValue({ ...source, updated_at: 'U2', Interruption_Logs: [] })
+    const d = deps({
+      interruptionJob: source,
+      saveJob,
+      workOrderApi: { get: vi.fn().mockResolvedValue(source) },
+    })
+
+    await deleteInterruption({ ...d, logId: 'INT-BN5T' })
+
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    const saved = saveJob.mock.calls[0][0]
+    expect(saved.Status).toBe('COMPLETED')
+    expect(saved.Technicians).toBe('ช่าง2')
+    expect(saved.Interruption_Logs).toEqual([])
+  })
+})

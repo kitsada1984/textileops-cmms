@@ -762,3 +762,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing A-07/B-01/AO-10 snapshot behavior คงเดิม; failed row version ไม่ถูก rebase
 - Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-5 — deleteInterruption reverse-sync + terminal source guard (2026-12-17)
+
+- `[BN-5]` อาการ: ลบ open interruption log แล้ว restore ช่างเข้า source WO แต่ไม่ reverse-sync linked repair request (repair ยัง WAITING_TECH/ไม่มีช่าง); ถ้า source ถูก complete/cancel จากอีกอุปกรณ์ระหว่างนั้น restore ยังเขียน Technicians เพิ่มเข้างานที่จบแล้ว
+- Root cause + ประเภท: `deleteInterruption` ไม่เรียก `syncWorkOrderToRepairRequest` หลัง save source (ต่างจาก `stopInterruption`) และ restore block ไม่ตรวจ `isFinishedStatusValue(sourceJob)` (cross-record sync omission + missing terminal guard)
+- จุดแก้: `src/features/workorders/workOrderInterruptionHandlers.js` — เพิ่ม reverse-sync หลัง save/commit สำเร็จ; เพิ่ม guard `!isFinishedStatusValue(sourceJob.Status || sourceJob.status)` ก่อน restore technicians
+- Regression tests: `src/features/workorders/workOrderInterruptionHandlers.test.js` — BN-5 2 cases (delete open log เรียก reverse-sync พร้อม payload ที่ restore แล้ว; terminal source ไม่ถูกเพิ่มช่าง)
+- รอบลูป: 0; targeted 287 tests ×3 ผ่าน; lint 0 errors (2369 warnings); build clean; revert-check source-only fail 2/pass 142; full suite 432 files / 3950 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; stopInterruption behavior ไม่เปลี่ยน; sync เป็น best-effort pattern เดียวกับ stop
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
