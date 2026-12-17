@@ -717,6 +717,31 @@ describe('SpareNeedleFlow Components', () => {
     expect(payload).toEqual(expect.objectContaining({ status: 'COMPLETED', expectedStatus: 'PREPARED' }))
     expect(payload).not.toHaveProperty('expectedUpdatedAt')
   })
+
+  it('A-09 regression: getById failure does not use normalized fabricated updated_at as expectedUpdatedAt', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    SpareNeedleRequestAPI.getById.mockRejectedValueOnce(new Error('network down'))
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-A09-FAIL', status: 'COMPLETED' })
+    render(
+      <StepAcknowledgeSpareNeedle
+        snr={{
+          id: 'SNR-A09-FAIL',
+          request_no: 'SNR-A09-FAIL',
+          machine_mc: 'DG-341M',
+          status: 'PREPARED',
+          updated_at: 'fabricated-normalize-timestamp',
+          issued_items: [],
+        }}
+        cylinder={{ Machine: 'DG-341M' }}
+        canAcknowledge
+      />
+    )
+    fireEvent.click(screen.getByText(/ได้รับเข็มเรียบร้อย/i))
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalled())
+    const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
+    expect(payload).toEqual(expect.objectContaining({ status: 'COMPLETED', expectedStatus: 'PREPARED' }))
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+  })
 })
 
 

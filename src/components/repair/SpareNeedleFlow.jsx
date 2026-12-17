@@ -1557,16 +1557,16 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
     ackSubmitRef.current = true
     setSubmitting(true)
     try {
-      let expectedVersion = snr.updated_at || null
+      let expectedVersion = null
       if (typeof SpareNeedleRequestAPI.getById === 'function') {
         try {
           const live = await SpareNeedleRequestAPI.getById(snr.id, { withMeta: true })
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
             expectedVersion = live.storedUpdatedAt ?? null
-          } else if (live === null) {
-            expectedVersion = null
           }
         } catch {}
+      } else {
+        expectedVersion = snr.updated_at || null
       }
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'COMPLETED',

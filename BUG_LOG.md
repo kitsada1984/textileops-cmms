@@ -535,3 +535,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `SparePartsQuickIssue.test.jsx` — A-12 regression (null handler disabled + safe click)
 - รอบลูป: 0; revert-check fail regression/pass; full suite 420 files / 3667 tests passed; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a12-oneclick-pr-null` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-12\\]'`)
+
+### Root-cause fix A-09 — StepAcknowledge normalized version fallback (2026-12-17)
+
+- `[A-09]` อาการ: legacy row `updated_at=NULL` + `getById` ล้มเหลว → ใช้ normalized `snr.updated_at` ปลอมเป็น `expectedUpdatedAt` → false `SPARE_REQUEST_CLAIM_CONFLICT`
+- Root cause + ประเภท: `expectedVersion` initialize จาก normalized prop `snr.updated_at` ก่อน live read และ catch `{}` คงค่าเดิม (state/fallback handling)
+- จุดแก้: `src/components/repair/SpareNeedleFlow.jsx` — เริ่ม `expectedVersion = null`; ใช้ `storedUpdatedAt` จาก live read; fallback `snr.updated_at` เฉพาะเมื่อ API ไม่มี `getById`
+- Regression tests: `SpareNeedleFlow.test.jsx` — A-09 regression (getById reject omits expectedUpdatedAt) + B9 characterization เดิม
+- รอบลูป: 0; revert-check fail 1/pass; full suite 420/3668; lint 0 errors; build clean
+- Residual: review ชี้ `catch {}` live-read failure pre-existing; Acknowledge ยังมี `expectedStatus:'PREPARED'` claim guard และ update throw เองเมื่อ conflict/row หาย; ไม่ขยาย diff
+- Commit: branch `fix/old-repeat-a09-ack-version-fallback` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-09\\]'`)
