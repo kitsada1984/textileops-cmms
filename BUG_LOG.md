@@ -563,3 +563,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `stepComplete.test.jsx` — A-17 regression (local closed + live concurrent) + legacy live-only characterization เดิม
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3670; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a17-interruption-merge` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-17\\]'`)
+
+### Root-cause fix A-21 — Sheet export hidden metadata + Tape5 (2026-12-17)
+
+- `[A-21]` อาการ: Sheet export ออก `ImageFingerprint:`/`ImageEmbedding:`/`PO_RECEIVE:`/`Tape5:` ใน Remark/Note และคอลัมน์ `Tape5_No` ว่าง
+- Root cause + ประเภท: exporter blacklist/prefix drift จาก writer metadata contract (missing prefixes + อ่าน `Tape5_No:` ผิดจาก `Tape5:`) — duplicated metadata contract
+- จุดแก้: `src/utils/sheetExportConfigs.js` — เพิ่ม hidden prefixes (`ImageFingerprint:`, `ImageEmbedding:`, `Tape5:`, `PO_RECEIVE:`) + แก้ machines Tape5 getter อ่าน `Tape5:` พร้อม legacy `Tape5_No:` fallback
+- Regression tests: `sheetExportConfigs.test.js` — A-21 regression 3 cases (Tape5/strip, sparepart image meta, PO_RECEIVE)
+- รอบลูป: 0; revert-check fail/pass; full suite 420/3673; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a21-sheet-export-meta` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-21\\]'`)
