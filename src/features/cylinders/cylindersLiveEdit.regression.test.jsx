@@ -15,6 +15,7 @@ const {
   mockState: {
     cylinders: [],
     liveCylinder: null,
+    machines: [],
   },
 }))
 
@@ -61,6 +62,9 @@ vi.mock('../../hooks/useEntity', () => ({
         remove: vi.fn(),
       }
     }
+    if (kind === 'machine') {
+      return { data: mockState.machines, loading: false, load: vi.fn(), save: vi.fn(), remove: vi.fn() }
+    }
     return { data: [], loading: false, load: vi.fn(), save: vi.fn(), remove: vi.fn() }
   },
 }))
@@ -103,6 +107,7 @@ beforeEach(() => {
   mockPerms.canEdit = true
   mockPerms.canDelete = true
   mockState.cylinders = [snapshotCylinder()]
+  mockState.machines = []
   mockState.liveCylinder = {
     ...snapshotCylinder(),
     Serial_NOW: 'SN-LIVE',
@@ -149,6 +154,31 @@ describe('Cylinders edit live-read guard', () => {
       expect(casSpy).toHaveBeenCalledWith(
         'cyl-1',
         expect.objectContaining({ Serial_NOW: 'SN-LIVE' }),
+        expect.objectContaining({ expectedUpdatedAt: 'CYL-V1' })
+      )
+      expect(mockSaveCylinder).not.toHaveBeenCalled()
+    } finally {
+      CylinderAPI.updateCas = priorCas
+    }
+  })
+
+  it('A-16 regression: machine batch import UPDATE uses CAS with snapshot version', async () => {
+    mockState.cylinders = [{ ...snapshotCylinder(), Standard: 'MC-01', NewMC: 'MC-01', updated_at: 'CYL-V1' }]
+    mockState.machines = [
+      { id: 'm1', Mc: 'MC-01', Location: 'GK1', Type: 'S', Serial_OLD: 'SN-MACHINE-NEW' },
+    ]
+    const casSpy = vi.fn(async () => ({ id: 'cyl-1', updated_at: 'CYL-V2' }))
+    const priorCas = CylinderAPI.updateCas
+    CylinderAPI.updateCas = casSpy
+    try {
+      render(<Cylinders />)
+      await screen.findAllByText('SN-01')
+      fireEvent.click(await screen.findByRole('button', { name: /ดึงจากเครื่องจักร/i }))
+      fireEvent.click(await screen.findByRole('button', { name: /ยืนยันนำเข้า/i }))
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      expect(casSpy).toHaveBeenCalledWith(
+        'cyl-1',
+        expect.objectContaining({ id: 'cyl-1' }),
         expect.objectContaining({ expectedUpdatedAt: 'CYL-V1' })
       )
       expect(mockSaveCylinder).not.toHaveBeenCalled()

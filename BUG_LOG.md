@@ -590,3 +590,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - Regression tests: `line-notify.test.js` — A-24 regression (newline/spoof taskName not in org-token message)
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3675; lint 0 errors; build clean
 - Commit: branch `fix/old-repeat-a24-line-notify-taskname` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-24\\]'`)
+
+### Root-cause fix A-16 — cylinder machine batch import UPDATE unguarded (2026-12-17)
+
+- `[A-16]` อาการ: batch import จากเครื่องจักรอัปเดต cylinder ด้วย `saveWithImageFallback` แบบไม่มี version guard ทับข้อมูลที่ผู้ใช้อื่นแก้พร้อมกัน
+- Root cause + ประเภท: `handleBatchImportCylinders` UPDATE branch ไม่ใช้ CAS จาก `existingCylinder.updated_at` (lost update / missing concurrency guard; ซ้ำ logic กับ single edit)
+- จุดแก้: `src/features/cylinders/Cylinders.jsx` — helper `saveCylinderUpdateWithVersion` ใช้ร่วม batch import + single edit: มี version → `updateCylinderWithImageFallback({ expectedUpdatedAt })`; versionless legacy → `saveWithImageFallback`
+- Regression tests: `cylindersLiveEdit.regression.test.jsx` — A-16 regression (batch import UPDATE เรียก `updateCas` ด้วย `CYL-V1`, ไม่เรียก unguarded save)
+- รอบลูป: 1 (Standards §2.1 duplicated CAS dispatch → shared helper; rerun targeted 6×3, lint 0 errors, build clean, revert-check fail/pass)
+- Full suite: 420/3676 passed; lint 0 errors (2174 warnings); build clean
+- Commit: branch `fix/old-repeat-a16-cylinder-batch-cas` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-16\\]'`)

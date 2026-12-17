@@ -810,6 +810,13 @@ export default function Cylinders() {
     }
   }
 
+  const saveCylinderUpdateWithVersion = async (id, payload, expectedUpdatedAt) => {
+    if (expectedUpdatedAt) {
+      return updateCylinderWithImageFallback(id, payload, { expectedUpdatedAt })
+    }
+    return saveWithImageFallback(payload)
+  }
+
   const handleBatchImportCylinders = async (selectedCandidates = []) => {
     if (!canAdd && !canEdit) return
     if (!selectedCandidates.length || importingBatchRef.current || importingBatch) return
@@ -842,7 +849,7 @@ export default function Cylinders() {
               ...item.payload,
               id: editId,
             }
-            await saveWithImageFallback(payload)
+            await saveCylinderUpdateWithVersion(editId, payload, item.existingCylinder.updated_at || null)
             successCount++
           }
         } catch (err) {
@@ -910,11 +917,7 @@ export default function Cylinders() {
         Comment: appendCylinderImageMeta(formToSave.Comment, formToSave.ImageUrl),
       }
       const editVersion = origCyl?.updated_at || null
-      if (isEdit && editVersion) {
-        await updateCylinderWithImageFallback(editId, editPayload, { expectedUpdatedAt: editVersion })
-      } else {
-        await saveWithImageFallback(editPayload)
-      }
+      await saveCylinderUpdateWithVersion(editId, editPayload, isEdit ? editVersion : null)
 
       if (isEdit && origCyl) {
         const mcChanged = (origCyl.NewMC || '') !== (formToSave.NewMC || '')
