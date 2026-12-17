@@ -669,7 +669,7 @@ export default function RepairRequests({
             failureTitle,
             `ไม่สามารถลบใบแจ้งซ่อม ${persistedRepair.request_no || createdId || ''} ได้ กรุณาลบด้วยตนเองแล้วลองใหม่`
           )
-          return
+          return false
         }
         try {
           await remove(createdId)
@@ -677,12 +677,14 @@ export default function RepairRequests({
             failureTitle,
             `ยกเลิกใบแจ้งซ่อม ${persistedRepair.request_no || createdId} แล้ว กรุณาลองใหม่อีกครั้ง`
           )
+          return true
         } catch (rollbackErr) {
           console.warn('[RepairRequests] Rollback created repair after lock failure failed:', rollbackErr)
           toast.error(
             failureTitle,
             `ไม่สามารถลบใบแจ้งซ่อม ${persistedRepair.request_no || createdId} ได้ กรุณาลบด้วยตนเองแล้วลองใหม่`
           )
+          return false
         }
       }
       if (techLockLeaseId) {
@@ -729,8 +731,17 @@ export default function RepairRequests({
           if (!commit.ok) {
             if (commit.leaseLost) {
               await releaseWorkOrderTechLocks({ holder: commitHolder, techs: techLockTechs, leaseId })
+              await rollbackCreatedRepair('ยืนยันการล็อกช่างไม่สำเร็จ')
+            } else {
+              const rolledBack = await rollbackCreatedRepair('ยืนยันการล็อกช่างไม่สำเร็จ')
+              // The created row is gone: release its pending lease immediately
+              // instead of blocking the technicians for the full 2-minute TTL.
+              // If deletion failed, keep the pending lease until TTL so the
+              // surviving row stays protected.
+              if (rolledBack) {
+                await releaseWorkOrderTechLocks({ holder: commitHolder, techs: techLockTechs, leaseId })
+              }
             }
-            await rollbackCreatedRepair('ยืนยันการล็อกช่างไม่สำเร็จ')
             return
           }
         }

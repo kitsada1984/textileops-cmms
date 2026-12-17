@@ -1274,6 +1274,49 @@ describe('A-03 direct RepairRequests technician locks', () => {
     expect(toastSpies.success).not.toHaveBeenCalled()
   })
 
+  it('BN-6 regression: create commit unavailable releases the pending lease after rollback succeeds', async () => {
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    createRepairRequest.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: 'new-unavailable',
+        request_no: 'REQ-NEW-U',
+        status: 'IN_PROGRESS',
+        repair_type: 'COMPLEX',
+        technician_name: 'ช่างทดสอบ',
+        updated_at: 'U1',
+      },
+      requestNoReplaced: false,
+    })
+    render(
+      <RepairRequests
+        passedRepairRequests={[]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(await screen.findByText('แจ้งซ่อมใหม่'))
+    fireEvent.change(screen.getByPlaceholderText('เลือกหรือพิมพ์ซีเรียล...'), { target: { value: 'CYL-U' } })
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.change(screen.getByLabelText('wo_th_tech'), { target: { value: 'ช่างทดสอบ' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'new-unavailable',
+        techs: ['ช่างทดสอบ'],
+        leaseId: 'lease-test',
+      }))
+    })
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(toastSpies.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(toastSpies.success).not.toHaveBeenCalled()
+  })
+
   it('delete releases committed REPAIR locks after the cascade delete succeeds', async () => {
     renderAssigned({
       id: 'r-lock-del',

@@ -773,3 +773,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; stopInterruption behavior ไม่เปลี่ยน; sync เป็น best-effort pattern เดียวกับ stop
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-6 — Repair create commit-unavailable pending lease cleanup (2026-12-17)
+
+- `[BN-6]` อาการ: create repair request สำเร็จแล้ว `commitWorkOrderTechLocks` unavailable → rollback ลบ row ที่สร้างแต่ pending lease ยังค้างจนหมด TTL 2 นาที → ช่างถูกมองว่าไม่ว่าง; ถ้า rollback row fail row ยังอยู่แต่ lock หมดอายุใน 2 นาที
+- Root cause + ประเภท: create commit failure branch release lease เฉพาะ `leaseLost`; `unavailable` หลัง rollbackCreatedRepair ไม่ release pending lease (lease cleanup incomplete)
+- จุดแก้: `src/features/workorders/RepairRequests.jsx` — `rollbackCreatedRepair` คืน boolean สำเร็จ; กรณี `unavailable` release lease ด้วย holder/leaseId เดิมหลัง rollback row สำเร็จจริงเท่านั้น (ถ้า rollback fail คง pending lease ไว้จน TTL เพื่อปกป้อง row ที่ยังอยู่)
+- Regression tests: `src/features/workorders/RepairRequestsView.test.jsx` — BN-6 regression (commit unavailable + rollback สำเร็จ → releaseTechnicianLocks ถูกเรียกด้วย holder/leaseId เดิม, ไม่ success toast)
+- รอบลูป: 0; targeted 104 tests ×3 ผ่าน; lint 0 errors (2369 warnings); build clean; revert-check source-only fail 1/pass 34; full suite 432 files / 3951 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; leaseLost behavior เดิมไม่เปลี่ยน; rollback failure branch ยังคง pending lease
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
