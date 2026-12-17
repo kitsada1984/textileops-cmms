@@ -45,6 +45,22 @@ describe('monthEndStockAudit pure logic', () => {
     expect(summary.totalVarianceValue).toBe(-100)
   })
 
+  it('AO-13 regression: clamps negative counted input like the modal and commit path', () => {
+    const rows = [
+      { part: { ...samplePart, Unit_Price: 100 }, systemStock: 10, countedInput: '-5' },
+    ]
+
+    const summary = summarizeAuditRows(rows)
+    expect(summary.checkedCount).toBe(1)
+    expect(summary.shortageCount).toBe(1)
+    expect(summary.discrepantCount).toBe(1)
+    expect(summary.totalVarianceValue).toBe(-1000)
+
+    const plan = buildAuditReconciliationPayloads({ part: samplePart, countedQty: '-5' })
+    expect(plan.partUpdatePayload.Stock_Qty).toBe(0)
+    expect(plan.stockTxnPayload.Qty_Change).toBe(-10)
+  })
+
   it('builds UNRECORDED_ISSUE (ISSUE) payload with machine metadata when stock is short', () => {
     const plan = buildAuditReconciliationPayloads({
       part: samplePart,

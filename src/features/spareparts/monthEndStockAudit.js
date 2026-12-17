@@ -74,7 +74,7 @@ export function summarizeAuditRows(rows = []) {
     if (row.countedInput === '' || row.countedInput === null || row.countedInput === undefined) {
       continue
     }
-    const counted = toNumber(row.countedInput)
+    const counted = Math.max(0, toNumber(row.countedInput))
     const system = toNumber(row.systemStock)
     const diff = counted - system
     summary.checkedCount += 1
