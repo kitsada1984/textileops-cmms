@@ -251,10 +251,12 @@ async function startJobUnlocked({
     let liveJob = lockContext.sourceJob || null
     if (typeof workOrderApi?.get === 'function' && sourceRef) {
       try {
-        liveJob = (await workOrderApi.get(sourceRef)) || null
+        const fresh = await workOrderApi.get(sourceRef)
+        if (fresh) liveJob = fresh
       } catch (err) {
+        // Fail closed: keep the snapshot's active-log evidence and reclaim the
+        // interruption lock rather than leaving the technicians unprotected.
         console.warn('[startJob] Interruption source read before lock reclaim failed:', err)
-        return
       }
     }
     if (!liveJob) return
@@ -308,7 +310,7 @@ async function startJobUnlocked({
             holder: lockContext.holder,
             techs: lockContext.techs.length > 0 ? lockContext.techs : null,
           })
-          if (!releaseResult?.skipped) {
+          if (releaseResult?.ok && !releaseResult?.skipped) {
             pendingInterruptionLock = lockContext
             pendingInterruptionLockReleased = true
           }

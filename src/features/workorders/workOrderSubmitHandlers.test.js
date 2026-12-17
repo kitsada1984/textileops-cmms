@@ -2436,6 +2436,76 @@ describe('BUG-081 v2 review fixes: create canonical status, retry re-key, post-s
     expect(d.toast.success).not.toHaveBeenCalled()
   })
 
+  it('BN-2 regression: reclaims interruption lock from source snapshot when live read fails', async () => {
+    const sourceJob = {
+      id: 'src-handoff-snapshot',
+      Job_ID: 'JOB-SRC-SNAP',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        { id: 'INT-HANDOFF-SNAP', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    claimTechnicianLocks
+      .mockResolvedValueOnce({ ok: false, busy: true, conflicts: [{ tech: 'ช่างA' }] })
+      .mockResolvedValueOnce({ ok: true, leaseId: 'lease-int-snapshot' })
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff-snapshot', interruptionLogId: 'INT-HANDOFF-SNAP' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockRejectedValue(new Error('network down')) },
+    })
+
+    await startJob(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-SNAP',
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-SNAP',
+      techs: ['ช่างA'],
+    })
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-SNAP',
+      leaseId: 'lease-int-snapshot',
+    }))
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('BN-2 regression: a failed interruption release does not trigger a bogus reclaim claim', async () => {
+    const sourceJob = {
+      id: 'src-handoff-release-fail',
+      Job_ID: 'JOB-SRC-RF',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        { id: 'INT-HANDOFF-RF', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    releaseTechnicianLocks.mockResolvedValueOnce({ ok: false, released: 0, error: 'network down' })
+    claimTechnicianLocks.mockResolvedValueOnce({ ok: false, busy: true, conflicts: [{ tech: 'ช่างA' }] })
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff-release-fail', interruptionLogId: 'INT-HANDOFF-RF' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(sourceJob) },
+    })
+
+    await startJob(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
   it('start: claims only for canonical IN_PROGRESS statuses (PENDING/APPROVED do not claim)', async () => {
     for (const status of ['IN_PROGRESS', 'กำลังทำ']) {
       resetLockMocks()

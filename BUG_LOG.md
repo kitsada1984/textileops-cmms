@@ -718,3 +718,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย, ป้องกัน double-book ทั้ง lock row และ log-only paths; existing expired committed lock without active log ยัง evict ได้ตาม test เดิม
 - Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-2 — create-from-interruption lock reclaim fail-open (2026-12-17)
+
+- `[BN-2]` อาการ: สร้าง WO จาก targetless interruption → release INTERRUPTION lock แล้ว claim WO ใหม่ล้มเหลว → `reclaimPendingInterruptionLock` อ่าน source job live ไม่ได้แล้ว return ทันที (ไม่ reclaim จาก snapshot) → source log ยัง active แต่ไม่มี lock → ช่างถูก claim ซ้ำได้; และ release ที่ fail (`ok:false`) ถูกนับว่า released ทำให้ reclaim ผิดเงื่อนไข
+- Root cause + ประเภท: error catch ใน reclaim ทิ้ง snapshot (`lockContext.sourceJob`) และ fail-open; เงื่อนไข mark released ตรวจแค่ `!skipped` ไม่ตรวจ `ok` (lease reclaim fail-open)
+- จุดแก้: `src/features/workorders/workOrderSubmitHandlers.js` — เก็บ snapshot เป็น fallback เมื่อ live read reject/คืน null (fail-closed reclaim); mark `pendingInterruptionLockReleased` เฉพาะ `releaseResult?.ok && !skipped`
+- Regression tests: `src/features/workorders/workOrderSubmitHandlers.test.js` — BN-2 2 cases (live read fail → reclaim จาก snapshot สำเร็จ; release fail → ไม่ trigger bogus reclaim)
+- รอบลูป: 0; targeted 333 tests ×3 ผ่าน; lint 0 errors (2368 warnings); build clean; revert-check source-only fail 2/pass 85; full suite 431 files / 3941 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; live read return stoppedSource ยัง skip reclaim ตาม test เดิม; caller/helper อื่นไม่กระทบ
+- Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
