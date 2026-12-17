@@ -495,3 +495,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0 (ไม่มีการวนซ้ำ; review fixes: ใช้ `buildRepairProblemDescriptionMeta`, รองรับ meta drift, เพิ่ม assertions)
 - เหตุผลที่ไม่กลับมา: explicit empty vs omitted ถูกแยกด้วย `hasCauseField`; เขียนทั้ง top-level `problem_cause` และ PROD meta (ลบ key เมื่อค่าว่าง) และมี revert-check พิสูจน์ว่า test จับบัคได้
 - Commit: branch `fix/old-repeat-rootcause-20261217` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-23\\]'`)
+
+### Root-cause fix A-18 — reopen CANCELLED/REJECTED after COMPLETED (2026-12-17)
+
+- `[A-18]` อาการ: `COMPLETED → CANCELLED → IN_PROGRESS` ยังค้าง `completed_at`/`completed_by`/duration meta/interruption logs
+- Root cause + ประเภท: `isReopeningFromCompleted` เช็กเฉพาะ previous status `COMPLETED`; สูญเสียประวัติ completion เมื่อผ่าน `CANCELLED`/`REJECTED` (state/condition handling + duplicated rule across modal/quick)
+- จุดแก้: `src/features/workorders/RepairRequests.jsx` — pure helpers `hasCompletionArtifacts` / `isReopeningCompletedRecord` ใช้ทั้ง `submit` และ `quickRepairStatus`
+- Regression tests: `RepairRequestsView.test.jsx` — 2 A-18 regression + 1 characterization
+- รอบลูป: 0; revert-check: source revert fail 2 regression / characterization pass, restore pass 3
+- เหตุผลที่ไม่กลับมา: ตรวจ completion artifacts (completed_at/by, meta durations, COMPLETED history) และใช้ helper เดียวทั้ง 2 path; existing active rows ที่ไม่เคย complete ยังคง interruption meta เดิม
+- Commit: branch `fix/old-repeat-a18-reopen-metrics` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-18\\]'`)

@@ -850,6 +850,165 @@ describe('RepairRequests characterization', () => {
     expect(meta.lost_duration_hours).toBe(0.5)
     expect(meta.interruption_logs).toEqual([{ id: 'I1', duration_hours: 0.5 }])
   })
+
+  it('A-18 regression: edit modal reopening CANCELLED-after-COMPLETED repair clears stale completion metrics', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cancel-reopen',
+            request_no: 'REQ-CANCEL-REOPEN',
+            status: 'CANCELLED',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-CR1',
+            machine_mc: 'MC-06',
+            technician_name: 'ช่างว่าง',
+            completed_at: '2026-06-02T12:00:00Z',
+            completed_by: 'ช่างว่าง',
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D2',
+              interruption_logs: [{ id: 'I2', duration_hours: 1 }],
+              gross_duration_hours: 12,
+              sunday_duration_hours: 2,
+              lost_duration_hours: 1,
+              net_working_hours: 9,
+            }),
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+    const rows = await screen.findAllByText('REQ-CANCEL-REOPEN')
+    expect(rows.length).toBeGreaterThan(0)
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.change(await screen.findByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-cancel-reopen',
+        expect.objectContaining({
+          status: 'IN_PROGRESS',
+          completed_at: null,
+          completed_by: null,
+        })
+      )
+    })
+    const payload = updateRepairRequest.mock.calls.at(-1)[1]
+    const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.net_working_hours).toBeUndefined()
+    expect(meta.gross_duration_hours).toBeUndefined()
+    expect(meta.sunday_duration_hours).toBeUndefined()
+    expect(meta.lost_duration_hours).toBeUndefined()
+    expect(meta.interruption_logs).toBeUndefined()
+  })
+
+  it('A-18 regression: quick status reopening CANCELLED-after-COMPLETED repair clears stale completion metrics', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cancel-quick',
+            request_no: 'REQ-CANCEL-QUICK',
+            status: 'CANCELLED',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-CQ1',
+            machine_mc: 'MC-07',
+            technician_name: 'ช่างว่าง',
+            completed_at: '2026-06-02T12:00:00Z',
+            completed_by: 'ช่างว่าง',
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D3',
+              interruption_logs: [{ id: 'I3', duration_hours: 1 }],
+              gross_duration_hours: 12,
+              sunday_duration_hours: 2,
+              lost_duration_hours: 1,
+              net_working_hours: 9,
+            }),
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+    const rows = await screen.findAllByText('REQ-CANCEL-QUICK')
+    fireEvent.click(rows[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalledWith(
+        'r-cancel-quick',
+        expect.objectContaining({
+          status: 'IN_PROGRESS',
+          completed_at: null,
+          completed_by: null,
+        }),
+        { expectedStatus: 'CANCELLED' }
+      )
+    })
+    const payload = updateRepairRequest.mock.calls.at(-1)[1]
+    const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.net_working_hours).toBeUndefined()
+    expect(meta.gross_duration_hours).toBeUndefined()
+    expect(meta.sunday_duration_hours).toBeUndefined()
+    expect(meta.lost_duration_hours).toBeUndefined()
+    expect(meta.interruption_logs).toBeUndefined()
+  })
+
+  it('A-18 characterization: reopening CANCELLED repair that never completed keeps existing interruption meta', async () => {
+    render(
+      <RepairRequests
+        passedRepairRequests={[
+          {
+            id: 'r-cancel-never-done',
+            request_no: 'REQ-CANCEL-OPEN',
+            status: 'CANCELLED',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-CO1',
+            machine_mc: 'MC-08',
+            technician_name: 'ช่างว่าง',
+            problem_description: encodeRepairProblemDescription('เข็มหัก', {
+              Design: 'D4',
+              interruption_logs: [{ id: 'I4', duration_hours: 0.5 }],
+            }),
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /ค้นหา & ตัวกรอง/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /งานที่เสร็จแล้ว/ }))
+    const rows = await screen.findAllByText('REQ-CANCEL-OPEN')
+    fireEvent.click(rows[0])
+    fireEvent.change(await screen.findByLabelText('เปลี่ยนสถานะใบแจ้งซ่อม'), { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(updateRepairRequest).toHaveBeenCalled()
+    })
+    const payload = updateRepairRequest.mock.calls.at(-1)[1]
+    expect(payload).not.toHaveProperty('completed_at')
+    expect(payload).not.toHaveProperty('completed_by')
+    const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
+    expect(meta.interruption_logs).toEqual([{ id: 'I4', duration_hours: 0.5 }])
+  })
 })
 
 describe('RepairRequests quickRepairStatus CAS version (A-09)', () => {

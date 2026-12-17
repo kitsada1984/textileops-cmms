@@ -54,6 +54,7 @@ import {
   parseStatusHistory,
   computeStatusDurations,
   formatStatusDurationsText,
+  isCompletedStatusValue,
 } from '../../modules/repair'
 import CylinderQRModal from '../../components/CylinderQR'
 import { useT } from '../../contexts/LanguageContext'
@@ -101,6 +102,33 @@ const STATUS_CFG = {
 function fmt(dt) {
   if (!dt) return '-'
   try { return format(new Date(dt), 'dd/MM/yy HH:mm') } catch { return dt }
+}
+
+// A-18: reopening a previously completed repair must clear completion metadata
+// even when it passed through CANCELLED/REJECTED before becoming active again.
+function hasCompletionArtifacts(record) {
+  if (!record) return false
+  const norm = normalizeRepairRecord(record)
+  return Boolean(
+    record.completed_at ||
+    record.completed_by ||
+    norm.completed_at ||
+    norm.completed_by ||
+    norm.gross_duration_hours != null ||
+    norm.sunday_duration_hours != null ||
+    norm.lost_duration_hours != null ||
+    norm.net_working_hours != null ||
+    parseStatusHistory(record).some((entry) => isCompletedStatusValue(entry?.status))
+  )
+}
+
+function isReopeningCompletedRecord(record, nextStatus) {
+  if (!record) return false
+  const prev = String(record.status || '').trim().toUpperCase()
+  const next = String(nextStatus || '').trim().toUpperCase()
+  if (!next || next === 'COMPLETED' || next === 'CANCELLED' || next === 'REJECTED') return false
+  if (prev === 'COMPLETED') return true
+  return (prev === 'CANCELLED' || prev === 'REJECTED') && hasCompletionArtifacts(record)
 }
 
 function toDateTimeLocalInput(dt) {
@@ -504,10 +532,7 @@ export default function RepairRequests({
       }
       const isReopeningFromCompleted =
         isEdit &&
-        wasCompleted &&
-        effectiveStatus !== 'COMPLETED' &&
-        effectiveStatus !== 'CANCELLED' &&
-        effectiveStatus !== 'REJECTED'
+        isReopeningCompletedRecord(existing, effectiveStatus)
       let completedAt = form.completed_at ? fromDateTimeLocalInput(form.completed_at) : form.completed_at
       let completedBy = form.completed_by
       if (effectiveStatus === 'COMPLETED' && !completedAt) {
@@ -722,6 +747,7 @@ export default function RepairRequests({
         }
       }
       const updateData = { status: effectiveStatus }
+      const isReopeningFromCompleted = isReopeningCompletedRecord(rec, effectiveStatus)
       if (rec.status === 'PENDING' && ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus)) {
         if (!rec.approved_by) {
           updateData.approved_by = user?.full_name || user?.username || 'หัวหน้าช่าง'
@@ -735,15 +761,10 @@ export default function RepairRequests({
         if (!rec.completed_by) {
           updateData.completed_by = user?.full_name || user?.username || 'ช่างซ่อมบำรุง'
         }
-      } else if (wasCompleted && effectiveStatus !== 'COMPLETED' && effectiveStatus !== 'CANCELLED' && effectiveStatus !== 'REJECTED') {
+      } else if (isReopeningFromCompleted) {
         updateData.completed_at = null
         updateData.completed_by = null
       }
-      const isReopeningFromCompleted =
-        wasCompleted &&
-        effectiveStatus !== 'COMPLETED' &&
-        effectiveStatus !== 'CANCELLED' &&
-        effectiveStatus !== 'REJECTED'
       const nextHist = appendStatusHistoryEntry(parseStatusHistory(rec), effectiveStatus, {
         nowIso: new Date().toISOString(),
         techNames: rec.technician_name || '',
