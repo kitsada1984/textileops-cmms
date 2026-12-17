@@ -79,4 +79,30 @@ describe('WorkOrdersKpiModal characterization', () => {
       kpi_target_design: 'V2',
     })
   })
+
+  it('AO-10 regression: adopts KPI versions that finish loading while the modal is open', () => {
+    const handleSaveKpiSettings = vi.fn()
+    const baseProps = {
+      kpiModalOpen: true,
+      draftKpi: { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 },
+      setDraftKpi: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      handleSaveKpiSettings,
+      kpiVersions: null,
+    }
+    const { rerender } = render(<WorkOrdersKpiModal {...baseProps} />)
+
+    rerender(
+      <WorkOrdersKpiModal
+        {...baseProps}
+        kpiVersions={{ kpi_target_repair: 'V2', kpi_target_design: 'V3' }}
+      />
+    )
+    fireEvent.click(screen.getByText('บันทึกเป้าหมาย'))
+
+    expect(handleSaveKpiSettings).toHaveBeenCalledWith({
+      kpi_target_repair: 'V2',
+      kpi_target_design: 'V3',
+    })
+  })
 })

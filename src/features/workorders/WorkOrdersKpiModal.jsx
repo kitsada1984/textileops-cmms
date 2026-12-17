@@ -30,6 +30,16 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
     wasOpenRef.current = Boolean(kpiModalOpen)
   }, [kpiModalOpen, draftKpi, kpiVersions])
 
+  useEffect(() => {
+    if (
+      versionsSnapshotRef.current === null &&
+      kpiVersions &&
+      typeof kpiVersions === 'object'
+    ) {
+      versionsSnapshotRef.current = { ...kpiVersions }
+    }
+  }, [kpiVersions])
+
   const handleCancel = () => {
     if (snapshotRef.current) {
       setDraftKpi(snapshotRef.current)
