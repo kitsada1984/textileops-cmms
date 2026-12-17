@@ -533,4 +533,31 @@ describe('StockTransactionModal characterization', () => {
       historySpy.mockRestore()
     }
   })
+
+  it('residual: StockTransactionModal uses one canonical ledger id for both id and logId', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockResolvedValue({ ...sets[0], quantity: 10 })
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
+    const createSpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+    let tick = 1000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => { tick += 1; return tick })
+    try {
+      renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => expect(createSpy).toHaveBeenCalled())
+      const log = createSpy.mock.calls.at(-1)[0]
+      expect(log.id).toBe(log.logId)
+      expect(String(log.id)).toMatch(/^LOG-/)
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      casSpy.mockRestore()
+      createSpy.mockRestore()
+      nowSpy.mockRestore()
+    }
+  })
 })

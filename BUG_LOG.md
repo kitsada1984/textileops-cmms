@@ -829,3 +829,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; failure path เดิมยัง fail-closed; modal save ยังไม่เขียนทับ machines/issuer
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-10 — single canonical needle ledger id (id === logId) (2026-12-18)
+
+- `[R-10]` อาการ: `StockTransactionModal` สร้าง `id` และ `logId` ด้วย `Date.now()` สองครั้งติดกัน ถ้าข้ามมิลลิวินาทีหรือชนกันใน ms เดียวกัน id กับ logId ไม่ตรงกัน/ซ้ำ ทำให้ void marker (อ้าง logId) หาไม่เจอเมื่อโหลดใหม่ → เสี่ยง void ซ้ำ/คืนสต็อกซ้ำ หรือชน PK ของ `needle_history_logs`
+- Root cause + ประเภท: ledger identity generated twice instead of one canonical id (idempotency key mismatch)
+- จุดแก้: `src/features/needlestock/StockTransactionModal.jsx` — สร้าง `logId` ครั้งเดียวด้วย `crypto.randomUUID()` (fallback `Date.now()+random`) แล้วใช้ทั้ง `id` และ `logId`
+- Regression tests: `src/features/needlestock/StockTransactionModal.test.jsx` — residual test บังคับ Date.now เพิ่มทีละครั้งและยืนยัน `id === logId`
+- รอบลูป: 0; targeted 76 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 1/pass 15; full suite 433 files / 3960 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; รูปแบบ LOG-* เดิมคงอยู่; normalizeNeedleLog ยังใช้ canonical id เดียวกัน
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
