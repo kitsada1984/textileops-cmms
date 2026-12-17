@@ -620,3 +620,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0; revert-check fail/pass; full suite 420/3682; lint 0 errors; build clean
 - Review note: Standards แจ้ง judgement smells (magic threshold/legacy vs slot scale, test setup ซ้ำ) — ยอมรับเพราะเป็น input format boundary เดิมและไม่ใช่ hard violation; Spec compliant
 - Commit: branch `fix/old-repeat-a08-logout-collision` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-08\\]'`)
+
+### Root-cause fix A-07 — KPI modal/Settings save uses stale row versions (2026-12-17)
+
+- `[A-07]` อาการ: เปิด KPI modal/Settings draft ค้างไว้แล้วผู้ใช้อื่นแก้ KPI → save ดึง `KpiSettingsAPI.list()` สดแล้วใช้ `updated_at` สดทันที ทำให้เขียนทับการแก้ของผู้ใช้อื่นเงียบ ๆ; หลัง save สำเร็จ/partial failure versions snapshot ไม่อัปเดตทำให้ save ครั้งถัดไป conflict ผิด
+- Root cause + ประเภท: draft ไม่ได้ผูก version snapshot จากตอนโหลด/เปิด modal; `saveKpiSettings` ใช้ fresh list versions เป็น CAS expected; versions state ไม่ refresh จาก write results (optimistic concurrency / stale snapshot)
+- จุดแก้: `workOrderTechHandlers.js` — `loadTechData` ส่ง KPI row versions map (`setKpiVersions`), `WorkOrders.jsx` เก็บ `kpiVersions` ส่งเข้า modal/Settings และ `saveKpiSettings`; `WorkOrdersKpiModal.jsx` + `WorkOrdersSettings.jsx` — snapshot versions ตอนเปิด/ mount และส่งเข้า save; `workOrderStats.js` — รับ `expectedVersions` ใช้กับ `updateCas`, conflict เมื่อ row ถูกสร้าง/ลบหลัง snapshot, ใช้ `Promise.allSettled` อัปเดต versions จาก successful writes แม้ partial failure (conflict precedence), fallback legacy เมื่อไม่มี snapshot
+- Regression tests: `workOrderStats.kpiCas.regression.test.js` — 5 A-07 tests (expected versions, rows appear, versions refresh, partial failure, rows deleted); `workOrderTechHandlers.test.js` loader versions; `WorkOrdersKpiModal.test.jsx` open snapshot; `WorkOrdersSettings.test.jsx` mount snapshot
+- รอบลูป: 2 (Spec review 1: Settings snapshot + refresh + deleted-row test; Spec follow-up: partial failure allSettled + test; rerun targeted 61×3, lint 0 errors, build clean, revert-check fail/pass)
+- Full suite: 420/3690 passed; lint 0 errors (2178 warnings); build clean
+- Commit: branch `fix/old-repeat-a07-kpi-modal-versions` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-07\\]'`)

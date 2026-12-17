@@ -105,6 +105,154 @@ describe('BUG-031 saveKpiSettings concurrency + failure behavior', () => {
     expect(toast.error).toHaveBeenCalled()
   })
 
+  it('A-07 regression: uses row versions captured when values were loaded instead of freshly listed versions', async () => {
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiTargets: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      toast,
+    })
+
+    expect(mocks.updateCas).toHaveBeenCalledWith(
+      'k1',
+      { Key: 'kpi_target_repair', Value: '2' },
+      expect.objectContaining({ expectedUpdatedAt: 'V1' })
+    )
+    expect(mocks.updateCas).toHaveBeenCalledWith(
+      'k2',
+      { Key: 'kpi_target_design', Value: '4' },
+      expect.objectContaining({ expectedUpdatedAt: 'V2' })
+    )
+    expect(mocks.updateCas).toHaveBeenCalledWith(
+      'k3',
+      { Key: 'kpi_target_pm', Value: '3' },
+      expect.objectContaining({ expectedUpdatedAt: 'V3' })
+    )
+    expect(mocks.updateCas).toHaveBeenCalledWith(
+      'k4',
+      { Key: 'kpi_target_setup', Value: '2' },
+      expect.objectContaining({ expectedUpdatedAt: 'V4' })
+    )
+  })
+
+  it('A-07 regression: conflicts when KPI rows appear after the loaded snapshot', async () => {
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {},
+      setKpiTargets: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      toast,
+    })
+
+    expect(mocks.updateCas).not.toHaveBeenCalled()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      'บันทึกเป้าหมาย KPI ไม่สำเร็จ',
+      expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น')
+    )
+  })
+
+  it('A-07 regression: refreshes the version snapshot after a successful save', async () => {
+    mocks.updateCas.mockImplementation(async (id, payload) => ({
+      id,
+      ...payload,
+      updated_at: `NEW-${id}`,
+    }))
+    const setKpiVersions = vi.fn()
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiVersions,
+      setKpiTargets: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      toast,
+    })
+
+    expect(setKpiVersions).toHaveBeenCalledWith({
+      kpi_target_repair: 'NEW-k1',
+      kpi_target_design: 'NEW-k2',
+      kpi_target_pm: 'NEW-k3',
+      kpi_target_setup: 'NEW-k4',
+    })
+  })
+
+  it('A-07 regression: still records successful row versions on partial save failure', async () => {
+    mocks.updateCas.mockImplementation(async (id, payload) => {
+      if (id === 'k1') {
+        throw Object.assign(new Error('เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น'), { code: 'KPI_SETTINGS_CONFLICT' })
+      }
+      return { id, ...payload, updated_at: `NEW-${id}` }
+    })
+    const setKpiVersions = vi.fn()
+    const setKpiTargets = vi.fn()
+    const setKpiModalOpen = vi.fn()
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiVersions,
+      setKpiTargets,
+      setKpiModalOpen,
+      toast,
+    })
+
+    expect(setKpiVersions).toHaveBeenCalledWith({
+      kpi_target_repair: 'V1',
+      kpi_target_design: 'NEW-k2',
+      kpi_target_pm: 'NEW-k3',
+      kpi_target_setup: 'NEW-k4',
+    })
+    expect(setKpiTargets).not.toHaveBeenCalled()
+    expect(setKpiModalOpen).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalled()
+  })
+
+  it('A-07 regression: conflicts when KPI rows loaded earlier were deleted', async () => {
+    mocks.list.mockResolvedValue([])
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+    await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiTargets: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      toast,
+    })
+
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.updateCas).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      'บันทึกเป้าหมาย KPI ไม่สำเร็จ',
+      expect.stringContaining('ถูกแก้ไขโดยผู้ใช้อื่น')
+    )
+  })
+
   it('characterization: generic remote failure still preserves the local offline fallback', async () => {
     mocks.list.mockRejectedValueOnce(new Error('network down'))
     const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }

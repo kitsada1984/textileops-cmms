@@ -4,16 +4,17 @@ import Modal from '../../components/ui/Modal'
 import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Quick KPI-settings modal moved verbatim from WorkOrders (props only).
-export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpiModalOpen, handleSaveKpiSettings }) {
+export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpiModalOpen, handleSaveKpiSettings, kpiVersions = null }) {
   const wasOpenRef = useRef(false)
   const snapshotRef = useRef(null)
+  const versionsSnapshotRef = useRef(null)
   const [saving, setSaving] = useState(false)
 
   const onSaveClick = async () => {
     if (saving) return
     setSaving(true)
     try {
-      await handleSaveKpiSettings?.()
+      await handleSaveKpiSettings?.(versionsSnapshotRef.current)
     } finally {
       setSaving(false)
     }
@@ -22,9 +23,12 @@ export function WorkOrdersKpiModal({ kpiModalOpen, draftKpi, setDraftKpi, setKpi
   useEffect(() => {
     if (kpiModalOpen && !wasOpenRef.current) {
       snapshotRef.current = { ...draftKpi }
+      versionsSnapshotRef.current = kpiVersions && typeof kpiVersions === 'object'
+        ? { ...kpiVersions }
+        : null
     }
     wasOpenRef.current = Boolean(kpiModalOpen)
-  }, [kpiModalOpen, draftKpi])
+  }, [kpiModalOpen, draftKpi, kpiVersions])
 
   const handleCancel = () => {
     if (snapshotRef.current) {

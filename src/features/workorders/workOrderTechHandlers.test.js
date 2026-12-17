@@ -254,6 +254,34 @@ describe('workOrderTechHandlers behavior', () => {
     expect(d.setTechLoading).toHaveBeenLastCalledWith(false)
   })
 
+  it('A-07 regression: loadTechData exposes loaded KPI row versions for modal saves', async () => {
+    TechnicianAPI.list = vi.fn().mockResolvedValue([])
+    UserAPI.list = vi.fn().mockResolvedValue([])
+    CylinderAPI.list = vi.fn().mockResolvedValue([])
+    KpiSettingsAPI.list = vi.fn().mockResolvedValue([
+      { Key: 'kpi_target_repair', Value: '2', updated_at: 'V1' },
+      { Key: 'kpi_target_design', Value: '4', updated_at: 'V2' },
+      { Key: 'kpi_target_pm', Value: '3', updated_at: 'V3' },
+      { Key: 'kpi_target_setup', Value: '2', updated_at: 'V4' },
+    ])
+    const setKpiVersions = vi.fn()
+    const d = {
+      setTechLoading: vi.fn(), setSystemUsers: vi.fn(), setCylinders: vi.fn(),
+      setTechnicians: vi.fn(), setKpiTargets: vi.fn(), setDraftKpi: vi.fn(),
+      setKpiVersions,
+      defaultKpiTargets: { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 }, defaultTechs: [],
+    }
+
+    await loadTechData(d)
+
+    expect(setKpiVersions).toHaveBeenCalledWith({
+      kpi_target_repair: 'V1',
+      kpi_target_design: 'V2',
+      kpi_target_pm: 'V3',
+      kpi_target_setup: 'V4',
+    })
+  })
+
   it('loadTechData: falls back to localStorage when APIs fail', async () => {
     TechnicianAPI.list = vi.fn().mockRejectedValue(new Error('down'))
     UserAPI.list = vi.fn().mockResolvedValue([])

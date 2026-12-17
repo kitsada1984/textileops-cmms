@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, Target } from 'lucide-react'
 import { normalizePositiveKpi } from './workOrderStats.js'
 
 // Settings tab content moved verbatim from WorkOrders (props only).
-export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSettings, user, canEdit = true }) {
+export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSettings, user, canEdit = true, kpiVersions = null }) {
   const [saving, setSaving] = useState(false)
+  const versionsSnapshotRef = useRef(
+    kpiVersions && typeof kpiVersions === 'object' ? { ...kpiVersions } : null
+  )
   const onSaveClick = async () => {
     if (saving) return
     setSaving(true)
     try {
-      await handleSaveKpiSettings?.()
+      await handleSaveKpiSettings?.(versionsSnapshotRef.current)
     } finally {
       setSaving(false)
     }

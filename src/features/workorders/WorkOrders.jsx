@@ -450,6 +450,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // KPI Settings State
   const [kpiTargets, setKpiTargets] = useState(DEFAULT_KPI_TARGETS)
+  const [kpiVersions, setKpiVersions] = useState(null)
 
   // Cylinders State (for in-use machines auto-suggest)
   const [cylinders, setCylinders] = useState(() => {
@@ -817,7 +818,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   // Load Technicians & KPI Settings from Supabase / Storage
   const loadTechsAndSettings = async () => {
     await loadTechData({
-      setTechLoading, setSystemUsers, setCylinders, setTechnicians, setKpiTargets, setDraftKpi,
+      setTechLoading, setSystemUsers, setCylinders, setTechnicians, setKpiTargets, setDraftKpi, setKpiVersions,
       defaultKpiTargets: DEFAULT_KPI_TARGETS, defaultTechs: DEFAULT_TECHS,
       currentTechnicians: techniciansRef.current,
       setTechLoadError,
@@ -1555,8 +1556,12 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   // Save KPI Settings
-  const handleSaveKpiSettings = async () => {
-    await saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast, canEdit })
+  const handleSaveKpiSettings = async (versionsOverride) => {
+    await saveKpiSettings({
+      draftKpi,
+      expectedVersions: versionsOverride !== undefined ? versionsOverride : kpiVersions,
+      setKpiVersions, setKpiTargets, setKpiModalOpen, toast, canEdit,
+    })
   }
 
   useEffect(() => {
@@ -1713,7 +1718,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* ── TAB 4: KPI & SLA SETTINGS ────────────────────────────── */}
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'settings' && (
-        <WorkOrdersSettings draftKpi={draftKpi} setDraftKpi={setDraftKpi} handleSaveKpiSettings={handleSaveKpiSettings} user={user} canEdit={canEdit} />
+        <WorkOrdersSettings draftKpi={draftKpi} setDraftKpi={setDraftKpi} handleSaveKpiSettings={handleSaveKpiSettings} user={user} canEdit={canEdit} kpiVersions={kpiVersions} />
       )}
 
       {/* ══════════════════════════════════════════════════════════ */}
@@ -1761,7 +1766,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       <WorkOrderTechModal techModalOpen={techModalOpen} setTechModalOpen={setTechModalOpen} editingTechId={editingTechId} techForm={techForm} setTechForm={setTechForm} selectedUserId={selectedUserId} systemUsers={systemUsers} technicians={technicians} handleSaveTech={handleSaveTech} handleSelectUserForTech={handleSelectUserForTech} />
 
       {/* 4. Quick KPI Settings Modal */}
-      <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} />
+      <WorkOrdersKpiModal kpiModalOpen={kpiModalOpen} draftKpi={draftKpi} setDraftKpi={setDraftKpi} setKpiModalOpen={setKpiModalOpen} handleSaveKpiSettings={handleSaveKpiSettings} kpiVersions={kpiVersions} />
 
       {/* 6. Interruption & Lost Time Modal */}
         <WorkOrdersInterruptionModal interruptionModalOpen={interruptionModalOpen} interruptionJob={interruptionJob} setInterruptionModalOpen={setInterruptionModalOpen} interruptionTaskName={interruptionTaskName} setInterruptionTaskName={setInterruptionTaskName} interruptionManualMins={interruptionManualMins} setInterruptionManualMins={setInterruptionManualMins} interruptionManualNotes={interruptionManualNotes} setInterruptionManualNotes={setInterruptionManualNotes} showManualAdd={showManualAdd} setShowManualAdd={setShowManualAdd} handleAddManualInterruption={handleAddManualInterruption} handleDeleteInterruption={handleDeleteInterruption} handleStartInterruption={handleStartInterruption} handleStopInterruption={handleStopInterruption} getJobInterruptions={getJobInterruptions} QUICK_INTERRUPTION_PRESETS={QUICK_INTERRUPTION_PRESETS} allJobs={allJobs} technicians={technicians} techAvailabilityMap={interruptionAvailabilityMap} repairRequests={repairRequests} onOpenCreateWorkOrder={handleOpenCreateWorkOrderFromInterruption} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} user={user} onRepairChanged={handleRepairChanged} toast={toast} onCloseModal={() => setInterruptionTargetInfo(null)} />

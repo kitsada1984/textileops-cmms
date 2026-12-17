@@ -51,4 +51,32 @@ describe('WorkOrdersKpiModal characterization', () => {
     fireEvent.blur(repairInput, { target: { value: '-2' } })
     expect(h.setDraftKpi).toHaveBeenLastCalledWith(expect.objectContaining({ REPAIR: 1.0 }))
   })
+
+  it('A-07 regression: saves with the KPI row versions captured when the modal opened', () => {
+    const setDraftKpi = vi.fn()
+    const setKpiModalOpen = vi.fn()
+    const handleSaveKpiSettings = vi.fn()
+    const baseProps = {
+      kpiModalOpen: true,
+      draftKpi: { REPAIR: 1, DESIGN: 3, PM: 2, SETUP: 1 },
+      setDraftKpi,
+      setKpiModalOpen,
+      handleSaveKpiSettings,
+      kpiVersions: { kpi_target_repair: 'V1', kpi_target_design: 'V2' },
+    }
+    const { rerender } = render(<WorkOrdersKpiModal {...baseProps} />)
+
+    rerender(
+      <WorkOrdersKpiModal
+        {...baseProps}
+        kpiVersions={{ kpi_target_repair: 'V9', kpi_target_design: 'V9' }}
+      />
+    )
+    fireEvent.click(screen.getByText('บันทึกเป้าหมาย'))
+
+    expect(handleSaveKpiSettings).toHaveBeenCalledWith({
+      kpi_target_repair: 'V1',
+      kpi_target_design: 'V2',
+    })
+  })
 })

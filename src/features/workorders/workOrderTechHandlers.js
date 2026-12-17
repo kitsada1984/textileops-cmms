@@ -222,7 +222,7 @@ export const TECH_LOAD_ERROR_KEYS = {
 
 export async function loadTechData({
   setTechLoading, setSystemUsers, setCylinders, setTechnicians,
-  setKpiTargets, setDraftKpi, defaultKpiTargets, defaultTechs,
+  setKpiTargets, setDraftKpi, setKpiVersions = null, defaultKpiTargets, defaultTechs,
   currentTechnicians = [], setTechLoadError = null,
   retry = null, errorTokens = {},
 }) {
@@ -230,7 +230,7 @@ export async function loadTechData({
     ? retry
     : () => loadTechData({
         setTechLoading, setSystemUsers, setCylinders, setTechnicians,
-        setKpiTargets, setDraftKpi, defaultKpiTargets, defaultTechs,
+        setKpiTargets, setDraftKpi, setKpiVersions, defaultKpiTargets, defaultTechs,
         currentTechnicians, setTechLoadError, errorTokens,
       })
   const tokenFor = (key) => {
@@ -326,24 +326,30 @@ export async function loadTechData({
     }
 
     const map = { ...defaultKpiTargets }
+    const kpiVersions = {}
+    const hasLoadedKpiRows = kpiRes.status === 'fulfilled' && Array.isArray(kpiRes.value)
     let hasKpiUpdate = false
-    if (kpiRes.status === 'fulfilled' && Array.isArray(kpiRes.value)) {
+    if (hasLoadedKpiRows) {
       clearFailure('kpi')
       hasKpiUpdate = true
       kpiRes.value.forEach((item) => {
         if (item.Key === 'kpi_target_repair') {
+          kpiVersions.kpi_target_repair = item.updated_at || null
           const v = parseFloat(item.Value)
           if (Number.isFinite(v) && v > 0) map.REPAIR = v
         }
         if (item.Key === 'kpi_target_design') {
+          kpiVersions.kpi_target_design = item.updated_at || null
           const v = parseFloat(item.Value)
           if (Number.isFinite(v) && v > 0) map.DESIGN = v
         }
         if (item.Key === 'kpi_target_pm') {
+          kpiVersions.kpi_target_pm = item.updated_at || null
           const v = parseFloat(item.Value)
           if (Number.isFinite(v) && v > 0) map.PM = v
         }
         if (item.Key === 'kpi_target_setup') {
+          kpiVersions.kpi_target_setup = item.updated_at || null
           const v = parseFloat(item.Value)
           if (Number.isFinite(v) && v > 0) map.SETUP = v
         }
@@ -367,6 +373,9 @@ export async function loadTechData({
           }
         }
       } catch {}
+    }
+    if (typeof setKpiVersions === 'function') {
+      setKpiVersions(hasLoadedKpiRows ? kpiVersions : null)
     }
     if (hasKpiUpdate) {
       setKpiTargets(map)

@@ -161,11 +161,14 @@ export function normalizePositiveKpi(val, fallback = 1.0) {
 }
 
 // Was `const handleSaveKpiSettings = async () => {...}` in the component.
-export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen, toast, canEdit = true }) {
+export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKpiVersions = null, setKpiTargets, setKpiModalOpen, toast, canEdit = true }) {
   if (!canEdit) {
     toast?.warning?.('ไม่มีสิทธิ์', 'บัญชีนี้ไม่สามารถแก้ไขเป้าหมาย KPI ได้')
     return
   }
+  const hasExpectedVersions = Boolean(
+    expectedVersions && typeof expectedVersions === 'object' && !Array.isArray(expectedVersions)
+  )
   const normalizedKpi = {
     REPAIR: normalizePositiveKpi(draftKpi?.REPAIR, 1.0),
     DESIGN: normalizePositiveKpi(draftKpi?.DESIGN, 3.0),
@@ -188,33 +191,72 @@ export async function saveKpiSettings({ draftKpi, setKpiTargets, setKpiModalOpen
     const existingByKey = new Map(
       existingRows.map((row) => [String(row?.Key ?? row?.key ?? ''), row])
     )
-    await Promise.all(kpiRows.map(async ({ key, value }) => {
+    const settledRows = await Promise.allSettled(kpiRows.map(async ({ key, value }) => {
       const existing = existingByKey.get(key)
       const payload = { Key: key, Value: String(value) }
+      const hasExpectedKey = hasExpectedVersions && Object.prototype.hasOwnProperty.call(expectedVersions, key)
+      const expectedVersion = hasExpectedVersions ? expectedVersions[key] : existing?.updated_at
       if (!existing) {
+        if (hasExpectedKey) throw conflictError()
         try {
-          await KpiSettingsAPI.create(payload)
+          const created = await KpiSettingsAPI.create(payload)
+          return { key, version: created?.updated_at || null }
         } catch (err) {
           if (/unique|duplicate|constraint/i.test(String(err?.message || err))) throw conflictError()
           throw err
         }
-        return
       }
+      if (hasExpectedVersions && !hasExpectedKey) throw conflictError()
       const rowId = existing.id || existing._id
       if (!rowId) {
-        await KpiSettingsAPI.upsertBy('Key', payload)
-        return
+        const upserted = await KpiSettingsAPI.upsertBy('Key', payload)
+        return { key, version: upserted?.updated_at || null }
       }
-      if (existing.updated_at && typeof KpiSettingsAPI.updateCas === 'function') {
-        await KpiSettingsAPI.updateCas(rowId, payload, {
-          expectedUpdatedAt: existing.updated_at,
+      if (expectedVersion && typeof KpiSettingsAPI.updateCas === 'function') {
+        const updated = await KpiSettingsAPI.updateCas(rowId, payload, {
+          expectedUpdatedAt: expectedVersion,
           conflictCode: 'KPI_SETTINGS_CONFLICT',
           conflictMessage: conflictError().message,
         })
+        return { key, version: updated?.updated_at || null }
+      } else if (hasExpectedKey && !expectedVersion && existing.updated_at) {
+        throw conflictError()
       } else {
-        await KpiSettingsAPI.update(rowId, payload)
+        const updated = await KpiSettingsAPI.update(rowId, payload)
+        return { key, version: updated?.updated_at || null }
       }
     }))
+    const savedRows = []
+    const failedRows = []
+    settledRows.forEach((outcome) => {
+      if (outcome.status === 'fulfilled') savedRows.push(outcome.value)
+      else failedRows.push(outcome.reason)
+    })
+    if (typeof setKpiVersions === 'function' && (failedRows.length === 0 || savedRows.length > 0)) {
+      if (hasExpectedVersions) {
+        const nextVersions = { ...expectedVersions }
+        let hasUnknownSavedVersion = false
+        savedRows.forEach(({ key, version }) => {
+          nextVersions[key] = version || null
+          if (!version) hasUnknownSavedVersion = true
+        })
+        setKpiVersions(hasUnknownSavedVersion ? null : nextVersions)
+      } else if (failedRows.length === 0) {
+        const nextVersions = {}
+        let hasAllVersions = true
+        savedRows.forEach(({ key, version }) => {
+          nextVersions[key] = version || null
+          if (!version) hasAllVersions = false
+        })
+        setKpiVersions(hasAllVersions ? nextVersions : null)
+      } else {
+        setKpiVersions(null)
+      }
+    }
+    if (failedRows.length > 0) {
+      const conflictFailure = failedRows.find((failure) => failure?.code === 'KPI_SETTINGS_CONFLICT')
+      throw conflictFailure || failedRows[0]
+    }
     try { localStorage.setItem('txops_kpi_targets', JSON.stringify(normalizedKpi)) } catch {}
     setKpiTargets({ ...normalizedKpi })
     toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
