@@ -928,3 +928,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; ยังลบอะไหล่ใหม่ที่ไม่มีสต็อก/ประวัติได้ตามเดิม; rollback paths ที่เรียก SparePartAPI.delete ตรงไม่ถูก guard นี้กระทบ
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-1 — cross-device LINE OAuth QR handoff binds cookie on scanning browser (2026-12-18)
+
+- `[R-1 / AO-15 residual]` อาการ: โหมด `oauth_only` บนหน้าจอ QR (`/api/auth/line/login?format=json`) แสดง LINE authorize URL ตรง ๆ; เมื่อสแกนด้วยโทรศัพท์ callback มาที่เบราว์เซอร์โทรศัพท์ซึ่งไม่มี `line_oauth_state` cookie ของเครื่อง desktop → ถูกปฏิเสธ `ไม่ผูกกับเบราว์เซอร์นี้ (CSRF Failed)` (cross-device QR regression)
+- Root cause + ประเภท: browser-binding cookie ถูกตั้งเฉพาะเครื่องที่เรียก JSON แต่ QR ถูกเปิดบนอีกเครื่อง; ไม่มี handoff endpoint ให้เครื่องสแกนผูก cookie (cross-device auth flow regression)
+- จุดแก้: `functions/api/auth/line/login.js` — ในโหมด OAuth JSON ส่ง `url` เป็น same-origin `/api/auth/line/login?resume_state=<signed state>`; เพิ่ม branch `resume_state` ตรวจ HMAC state (`purpose/nonce`) แล้วตั้ง `line_oauth_state` cookie บนเบราว์เซอร์ที่เปิด handoff ก่อน redirect ไป LINE authorize (`state` เดิม); state ปลอม/หมดอายุ reject ด้วย `line_error`; same-device direct flow และ cookie check ใน callback เดิมยังทำงานเหมือนเดิม
+- Regression tests: `functions/api/auth/line/oauthCookieBinding.regression.test.js` — 3 cases (JSON คืน handoff URL; resume_state ตั้ง cookie + redirect ไป LINE ด้วย state/config เดิม; forged resume_state reject)
+- รอบลูป: 0; targeted 17 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 3/pass 4; full suite 435 files / 3998 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; callback ยังบังคับ cookie ทุกครั้ง; state HMAC ต้องถูกต้องและหมดอายุตาม token; bot QR flow เดิมไม่เปลี่ยน; ไม่มี schema/data change
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

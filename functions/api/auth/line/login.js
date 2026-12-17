@@ -1,7 +1,7 @@
 // functions/api/auth/line/login.js
 // Cloudflare Pages Function: Initiate LINE Login (QR Bot Session + OAuth 2.1 + Magic Link Exchange)
 
-import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
+import { corsHeaders, jsonResponse, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
 
 function getDb(env) {
@@ -37,6 +37,10 @@ function generateShortCode(len = 6) {
     out += chars.charAt(Math.floor(Math.random() * chars.length))
   }
   return out
+}
+
+function buildOAuthStateCookie(urlObj, nonce) {
+  return `line_oauth_state=${encodeURIComponent(nonce)}; HttpOnly; SameSite=Lax; Path=/api/auth/line; Max-Age=600${urlObj.protocol === 'https:' ? '; Secure' : ''}`
 }
 
 export async function onRequestOptions(context) {
@@ -153,6 +157,46 @@ export async function onRequestGet(context) {
     const errUrl = new URL('/', urlObj.origin)
     errUrl.searchParams.set('line_error', msg)
     return Response.redirect(errUrl.toString(), 302)
+  }
+
+  // QR/OAuth handoff: the QR encodes this same-origin URL so the scanning
+  // device receives the HttpOnly state cookie before redirecting to LINE.
+  const resumeState = urlObj.searchParams.get('resume_state')?.trim()
+  if (resumeState) {
+    const stateData = await verifyAuthToken(env, resumeState)
+    if (!stateData || stateData.purpose !== 'line_login_state' || !stateData.nonce) {
+      const errUrl = new URL('/', urlObj.origin)
+      errUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนหมดอายุหรือไม่ถูกต้อง (CSRF Failed) กรุณาลองใหม่อีกครั้ง')
+      return Response.redirect(errUrl.toString(), 302)
+    }
+    const resumeChannelId =
+      lineSettings.login_channel_id ||
+      lineSettings.channel_id ||
+      env?.LINE_LOGIN_CHANNEL_ID ||
+      env?.LINE_CHANNEL_ID ||
+      ''
+    if (!resumeChannelId) {
+      const errUrl = new URL('/', urlObj.origin)
+      errUrl.searchParams.set('line_error', 'ยังไม่ได้ตั้งค่า LINE Login Channel ID')
+      return Response.redirect(errUrl.toString(), 302)
+    }
+    const configuredResumeCallback = lineSettings.login_callback_url?.trim()
+    const resumeRedirectUri = configuredResumeCallback || `${urlObj.origin}/api/auth/line/callback`
+    const resumeAuthUrl = new URL('https://access.line.me/oauth2/v2.1/authorize')
+    resumeAuthUrl.searchParams.set('response_type', 'code')
+    resumeAuthUrl.searchParams.set('client_id', resumeChannelId)
+    resumeAuthUrl.searchParams.set('redirect_uri', resumeRedirectUri)
+    resumeAuthUrl.searchParams.set('state', resumeState)
+    resumeAuthUrl.searchParams.set('scope', 'profile openid')
+    resumeAuthUrl.searchParams.set('bot_prompt', 'normal')
+    const resumeResponse = Response.redirect(resumeAuthUrl.toString(), 302)
+    const resumeHeaders = new Headers(resumeResponse.headers)
+    resumeHeaders.append('Set-Cookie', buildOAuthStateCookie(urlObj, stateData.nonce))
+    return new Response(resumeResponse.body, {
+      status: resumeResponse.status,
+      statusText: resumeResponse.statusText,
+      headers: resumeHeaders,
+    })
   }
 
   // 1. Poll session status for QR Code auto-login on PC / Browser
@@ -326,7 +370,7 @@ export async function onRequestGet(context) {
     nonce,
     returnTo,
   })
-  const stateCookie = `line_oauth_state=${encodeURIComponent(nonce)}; HttpOnly; SameSite=Lax; Path=/api/auth/line; Max-Age=600${urlObj.protocol === 'https:' ? '; Secure' : ''}`
+  const stateCookie = buildOAuthStateCookie(urlObj, nonce)
   const withStateCookie = (response) => {
     const headers = new Headers(response.headers)
     headers.append('Set-Cookie', stateCookie)
@@ -346,11 +390,13 @@ export async function onRequestGet(context) {
   lineAuthUrl.searchParams.set('bot_prompt', 'normal')
 
   if (urlObj.searchParams.get('format') === 'json') {
+    const handoffUrl = new URL('/api/auth/line/login', urlObj.origin)
+    handoffUrl.searchParams.set('resume_state', state)
     return withStateCookie(jsonResponse({
       ok: true,
       mode: 'oauth',
       session_code: sessionCode,
-      url: lineAuthUrl.toString(),
+      url: handoffUrl.toString(),
       state,
       redirect_uri: redirectUri,
       channel_id: channelId,

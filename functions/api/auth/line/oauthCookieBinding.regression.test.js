@@ -165,4 +165,45 @@ describe('AO-15: LINE OAuth state is bound to the initiating browser', () => {
     expect(cookie).toContain('line_oauth_state=;')
     expect(cookie).toMatch(/Max-Age=0/i)
   })
+
+  it('returns a same-origin handoff URL for QR OAuth login so another device can bind its cookie', async () => {
+    const res = await loginGet({
+      request: new Request('https://x.test/api/auth/line/login?format=json'),
+      env: { ...ENV, DB: loginDb() },
+    })
+    const body = await res.json()
+    expect(body.ok).toBe(true)
+    expect(body.mode).toBe('oauth')
+    const handoff = new URL(body.url)
+    expect(handoff.origin).toBe('https://x.test')
+    expect(handoff.pathname).toBe('/api/auth/line/login')
+    expect(handoff.searchParams.get('resume_state')).toBe(body.state)
+  })
+
+  it('resume_state handoff sets the state cookie on the scanning browser before LINE authorize', async () => {
+    const state = await makeState('nonce-scan')
+    const res = await loginGet({
+      request: new Request(`https://x.test/api/auth/line/login?resume_state=${encodeURIComponent(state)}`),
+      env: { ...ENV, DB: loginDb() },
+    })
+
+    expect(res.status).toBe(302)
+    expect(res.headers.get('set-cookie') || '').toContain('line_oauth_state=nonce-scan')
+    const location = new URL(res.headers.get('Location'))
+    expect(location.origin).toBe('https://access.line.me')
+    expect(location.searchParams.get('state')).toBe(state)
+    expect(location.searchParams.get('client_id')).toBe('2001234567')
+    expect(location.searchParams.get('redirect_uri')).toBe('https://x.test/api/auth/line/callback')
+  })
+
+  it('rejects a resume_state handoff with an invalid signature', async () => {
+    const res = await loginGet({
+      request: new Request('https://x.test/api/auth/line/login?resume_state=forged-state'),
+      env: { ...ENV, DB: loginDb() },
+    })
+
+    expect(res.status).toBe(302)
+    expect(res.headers.get('Location')).toContain('line_error=')
+    expect(res.headers.get('Location')).not.toContain('access.line.me')
+  })
 })
