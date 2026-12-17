@@ -526,3 +526,12 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - เหตุผลที่ไม่กลับมา: flags ถูก clear หลัง await save เท่านั้น (failed save ยัง dirty) และมี test ครอบทั้ง success/failed paths
 - Residual/รออนุมัติ: พบ pre-existing AGENTS §2.8 `setTgTesting(false)` / `setLineTesting(false)` อยู่นอก finally ใน handler เดียวกัน; ไม่แก้ใน diff นี้ (นอก scope A-19)
 - Commit: branch `fix/old-repeat-a19-settings-test-dirty` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-19\\]'`)
+
+### Root-cause fix A-12 — SparePartsTable 1-Click PR null handler (2026-12-17)
+
+- `[A-12]` อาการ: ผู้ใช้มี spareparts add/edit แต่ไม่มี purchasing add กดปุ่ม 1-Click PR แล้วเกิด `TypeError` (handler เป็น null)
+- Root cause + ประเภท: `SparePartsTable` gate ปุ่มด้วย `canMutate` เท่านั้น ไม่ตรวจว่า `handle1ClickPR` เป็น function (null handling / contract mismatch)
+- จุดแก้: `src/features/spareparts/sparePartsTable.jsx` — `canOpen1ClickPR = canMutate && typeof handle1ClickPR === 'function'` ใช้กับ onClick/disabled/class/title
+- Regression tests: `SparePartsQuickIssue.test.jsx` — A-12 regression (null handler disabled + safe click)
+- รอบลูป: 0; revert-check fail regression/pass; full suite 420 files / 3667 tests passed; lint 0 errors; build clean
+- Commit: branch `fix/old-repeat-a12-oneclick-pr-null` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-12\\]'`)

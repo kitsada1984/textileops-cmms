@@ -94,4 +94,30 @@ describe('SparePartsTable Quick Issue Action', () => {
     fireEvent.click(issueButtons[0])
     expect(handleQuickIssue).not.toHaveBeenCalled()
   })
+
+  it('A-12 regression: 1-Click PR button is disabled and safe when handler is null', () => {
+    render(
+      <MemoryRouter>
+        <SparePartsTable
+          displayRows={mockRows}
+          cols={mockCols}
+          loading={false}
+          canEdit={true}
+          canDelete={true}
+          canMutate={true}
+          setDetailRec={vi.fn()}
+          handle1ClickPR={null}
+          setPdfItem={vi.fn()}
+          openEdit={vi.fn()}
+          del={vi.fn()}
+          renderCellContent={(row, col) => <span>{row[col.field]}</span>}
+          t={(k) => k}
+        />
+      </MemoryRouter>
+    )
+
+    const prButtons = screen.getAllByLabelText('เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)')
+    expect(prButtons[0]).toBeDisabled()
+    expect(() => fireEvent.click(prButtons[0])).not.toThrow()
+  })
 })

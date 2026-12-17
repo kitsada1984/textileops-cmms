@@ -19,6 +19,7 @@ export function SparePartsTable({
   renderCellContent,
   t,
 }) {
+  const canOpen1ClickPR = canMutate && typeof handle1ClickPR === 'function'
   return (
       <div className="card overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
         <div className="overflow-x-auto">
@@ -105,16 +106,16 @@ export function SparePartsTable({
                       )}
                       <button
                         type="button"
-                        onClick={() => canMutate && handle1ClickPR(p)}
-                        disabled={!canMutate}
+                        onClick={() => canOpen1ClickPR && handle1ClickPR(p)}
+                        disabled={!canOpen1ClickPR}
                         className={`p-1.5 rounded-lg transition-all border ${
-                          !canMutate
+                          !canOpen1ClickPR
                             ? 'text-slate-300 dark:text-slate-600 border-slate-200 dark:border-slate-800 cursor-not-allowed opacity-50'
                             : getSparePartStatus(p) !== 'IN_STOCK'
                               ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border-amber-300 dark:border-amber-700 font-bold cursor-pointer'
                               : 'text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-slate-200 dark:border-slate-700 cursor-pointer'
                         }`}
-                        title={canMutate ? 'เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)' : 'ไม่มีสิทธิ์ทำรายการ'}
+                        title={canOpen1ClickPR ? 'เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)' : 'ไม่มีสิทธิ์ทำรายการ'}
                         aria-label="เปิดใบขอซื้ออะไหล่นี้ทันที (1-Click PR)"
                       >
                         <ShoppingCart size={13} />
