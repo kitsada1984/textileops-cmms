@@ -2,6 +2,18 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRealtimeTables, triggerLocalTableChange } from '../api/realtimeSync'
 import { reportDataLoadError, clearDataLoadError, entityLabel } from '../stores/dataLoadErrors'
 
+function sameFieldValue(a, b) {
+  if (Object.is(a, b)) return true
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b)
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 export default function useEntity(api) {
   const [data,    setData]    = useState([])
   const [loading, setLoading] = useState(true)
@@ -127,12 +139,23 @@ export default function useEntity(api) {
         const previousRow = previousSnapshot.find(matchesTarget)
         const current = dataRef.current
         if (previousRow) {
-          // Restore only the optimistic row that is still in the live list. When
-          // the row vanished (another device deleted it while this save was in
-          // flight), re-adding `previousRow` would resurrect a ghost row: the
-          // delete won, so leave the live list alone.
-          if (current.some(matchesTarget)) {
-            commitData(current.map((r) => (matchesTarget(r) ? previousRow : r)))
+          // Restore only the optimistic fields that were not changed by a newer
+          // realtime update to the same row. When the row vanished (another
+          // device deleted it while this save was in flight), leave the live
+          // list alone so a ghost row is never resurrected.
+          const currentRow = current.find(matchesTarget)
+          if (currentRow) {
+            const optimisticRow = { ...previousRow, ...item }
+            const nextRow = { ...currentRow }
+            for (const key of Object.keys(item)) {
+              if (!sameFieldValue(currentRow[key], optimisticRow[key])) continue
+              if (Object.prototype.hasOwnProperty.call(previousRow, key)) {
+                nextRow[key] = previousRow[key]
+              } else {
+                delete nextRow[key]
+              }
+            }
+            commitData(current.map((r) => (matchesTarget(r) ? nextRow : r)))
           }
         } else {
           commitData(current.filter((r) => !matchesTarget(r)))

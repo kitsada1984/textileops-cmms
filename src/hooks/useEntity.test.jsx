@@ -107,6 +107,53 @@ describe('useEntity optimistic save rollback', () => {
     expect(result.current.data[0]).toEqual(initialRows[0])
   })
 
+  it('AO-11 regression: rollback preserves a newer realtime edit to the same row', async () => {
+    const initialRows = [
+      { id: '1', name: 'Original Machine', status: 'RUNNING' },
+      { id: '2', name: 'Backup Machine', status: 'IDLE' },
+    ]
+    let rejectUpdate
+    const api = {
+      list: vi.fn().mockResolvedValue(initialRows),
+      update: vi.fn().mockImplementation(() => new Promise((_, reject) => { rejectUpdate = reject })),
+      create: vi.fn(),
+      delete: vi.fn(),
+    }
+
+    const { result } = renderHook(() => useEntity(api))
+    await waitFor(() => expect(result.current.data).toHaveLength(2))
+
+    let savePromise
+    act(() => {
+      // Only change `name`; another device changes `status` while the save is pending.
+      savePromise = result.current.save({ id: '1', name: 'Tampered Machine' })
+    })
+
+    api.list.mockResolvedValueOnce([
+      { id: '1', name: 'Original Machine', status: 'BROKEN' },
+      { id: '2', name: 'Backup Machine', status: 'IDLE' },
+    ])
+    await act(async () => {
+      await result.current.load({ silent: true })
+    })
+    expect(result.current.data[0]).toEqual({
+      id: '1',
+      name: 'Original Machine',
+      status: 'BROKEN',
+    })
+
+    await act(async () => {
+      rejectUpdate(new Error('403 Forbidden'))
+      await expect(savePromise).rejects.toThrow('403 Forbidden')
+    })
+
+    expect(result.current.data[0]).toEqual({
+      id: '1',
+      name: 'Original Machine',
+      status: 'BROKEN',
+    })
+  })
+
   it('keeps a row removed by a realtime delete out of the rollback', async () => {
     const initialRows = [
       { id: '1', name: 'Original Machine', status: 'RUNNING' },
