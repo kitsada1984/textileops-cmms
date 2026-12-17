@@ -1036,11 +1036,21 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
     let mounted = true
     const initPromise = Promise.all([
       MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
-      loadTrackNeedleConfigDB().catch(() => DEFAULT_TRACK_NEEDLE_RULES),
+      loadTrackNeedleConfigDB({ withMeta: true }).catch(() => ({
+        rules: DEFAULT_TRACK_NEEDLE_RULES,
+        updatedAt: null,
+        source: 'default',
+        failed: true,
+      })),
       loadLineSettingsDB({ throwOnCloudError: true }).catch(() => null),
-    ]).then(([mcList, loadedRules, lineCfg]) => {
+    ]).then(([mcList, loadedConfig, lineCfg]) => {
       const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
-      const nextRules = Array.isArray(loadedRules) ? loadedRules : DEFAULT_TRACK_NEEDLE_RULES
+      const configFailed = Boolean(loadedConfig && !Array.isArray(loadedConfig) && loadedConfig.failed)
+      const nextRules = Array.isArray(loadedConfig)
+        ? loadedConfig
+        : Array.isArray(loadedConfig?.rules)
+          ? loadedConfig.rules
+          : DEFAULT_TRACK_NEEDLE_RULES
       const lockedKeeper = lineCfg?.needle_keepers?.[0]?.name
       const nextIssuer = lockedKeeper && String(lockedKeeper).trim() ? String(lockedKeeper).trim() : 'สโตร์เข็ม'
       if (mounted) {
@@ -1048,8 +1058,11 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
         rulesRef.current = nextRules
         setRules(nextRules)
         setIssuerName(nextIssuer)
+        if (configFailed) {
+          setErrorMsg('โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
+        }
       }
-      return { machines: mcs, rules: nextRules, issuerName: nextIssuer }
+      return { machines: mcs, rules: nextRules, issuerName: nextIssuer, configFailed }
     })
     initPromiseRef.current = initPromise
     return () => {
@@ -1090,6 +1103,10 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
     setSubmitting(true)
     try {
       const resolvedInit = initPromiseRef.current ? await initPromiseRef.current.catch(() => null) : null
+      if (resolvedInit?.configFailed) {
+        setErrorMsg('โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
+        return
+      }
       const activeSpecs = resolvedInit
         ? resolveMachineSpecsForRequest(snr, cylinder, resolvedInit.machines)
         : machineSpecs

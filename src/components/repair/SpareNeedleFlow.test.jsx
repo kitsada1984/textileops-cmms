@@ -8,6 +8,20 @@ import {
   StepPrepareSpareNeedle,
 } from './SpareNeedleFlow'
 import { NeedleSetAPI, SpareNeedleRequestAPI, NeedleHistoryAPI } from '../../api/entities'
+import { loadTrackNeedleConfigDB } from '../../utils/trackNeedleConfig'
+
+vi.mock('../../utils/trackNeedleConfig', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    loadTrackNeedleConfigDB: vi.fn(async () => ({
+      rules: actual.DEFAULT_TRACK_NEEDLE_RULES,
+      updatedAt: 'V1',
+      source: 'cloud',
+      failed: false,
+    })),
+  }
+})
 
 vi.mock('../../api/entities', async (importOriginal) => {
   const actual = await importOriginal()
@@ -332,6 +346,46 @@ describe('SpareNeedleFlow Components', () => {
       })
     )
     expect(onPrepared).toHaveBeenCalledTimes(1)
+  })
+
+  it('AO-8 regression: StepPrepareSpareNeedle fails closed when track needle config cannot be read', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    vi.mocked(loadTrackNeedleConfigDB).mockResolvedValueOnce({
+      rules: [],
+      updatedAt: null,
+      source: 'default',
+      failed: true,
+    })
+    const snr = {
+      id: 'SNR-CONFIG-FAIL-1',
+      request_no: 'SNR-CONFIG-FAIL-1',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(loadTrackNeedleConfigDB).toHaveBeenCalledWith({ withMeta: true }))
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByText(/โหลดการตั้งค่าตารางรหัสเข็มไม่สำเร็จ/)).toBeInTheDocument()
+    })
+    expect(SpareNeedleRequestAPI.update).not.toHaveBeenCalled()
+    expect(NeedleHistoryAPI.create).not.toHaveBeenCalled()
   })
 
   it('BUG-032: StepPrepareSpareNeedle sends the stored version captured when opened', async () => {
