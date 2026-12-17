@@ -1,6 +1,7 @@
 import {
   generatePartCode,
   generateNextUniquePartCode,
+  resolvePartCodeForNameChange,
   getPartStockStatus,
   getSignedStockDelta,
   findDuplicatePartInWarehouse,
@@ -67,6 +68,36 @@ describe('generatePartCode', () => {
     ]
     expect(generateNextUniquePartCode(existing, drafts, 1)).toBe('SP-004')
     expect(generateNextUniquePartCode(existing, drafts, 0)).toBe('SP-003')
+  })
+})
+
+describe('resolvePartCodeForNameChange', () => {
+  it('keeps the matched catalog part code or caller fallback', () => {
+    expect(resolvePartCodeForNameChange({
+      matchedPart: { Part_Code: 'SP-001' },
+      name: 'Bearing 6204',
+      existingParts: [{ Part_Code: 'SP-001' }],
+    })).toBe('SP-001')
+    expect(resolvePartCodeForNameChange({
+      matchedPart: { Part_Code: '' },
+      fallbackCode: 'SP-LEGACY',
+    })).toBe('SP-LEGACY')
+  })
+
+  it('generates a fresh code for an unmatched non-empty name excluding the current draft row', () => {
+    expect(resolvePartCodeForNameChange({
+      name: 'Brand New Part',
+      existingParts: [{ Part_Code: 'SP-001' }],
+      draftItems: [{ Part_Code: 'SP-002' }, { Part_Code: 'SP-009' }],
+      excludeIndex: 1,
+    })).toBe('SP-003')
+  })
+
+  it('clears the code when the name is empty or whitespace', () => {
+    expect(resolvePartCodeForNameChange({
+      name: '   ',
+      existingParts: [{ Part_Code: 'SP-001' }],
+    })).toBe('')
   })
 })
 

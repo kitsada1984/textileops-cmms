@@ -347,4 +347,68 @@ describe('Purchasing characterization', () => {
     fireEvent.click(await screen.findByTitle('รับของเข้าสต็อก (ใส่วันที่รับวันนี้อัตโนมัติ)'))
     expect(await screen.findByText('ยกเลิกใบสั่งซื้อ')).not.toBeDisabled()
   })
+
+  it('replaces a stale part code when an unmatched new name is typed and clears it when cleared (A-11 regression)', async () => {
+    render(
+      <MemoryRouter>
+        <Purchasing
+          initialLocationState={{
+            autoOpen: true,
+            partCode: 'SP-001',
+            partName: 'Bearing 6204',
+            qty: 2,
+            price: 120,
+            locationStore: 'Store',
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const nameInput = await screen.findByPlaceholderText('ชื่ออะไหล่ หรือเลือกจากดรอปดาวน์...')
+    const codeInput = screen.getByPlaceholderText('เช่น SP-001...')
+    expect(codeInput.value).toBe('SP-001')
+
+    fireEvent.change(nameInput, { target: { value: 'Brand New Custom Part' } })
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('เช่น SP-001...').value).toBe('SP-002')
+    })
+
+    const clearButton = screen.getAllByLabelText('ล้างค่า').find((btn) => btn.closest('[data-testid="searchable-dropdown"]') === nameInput.closest('[data-testid="searchable-dropdown"]'))
+    fireEvent.click(clearButton)
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('เช่น SP-001...').value).toBe('')
+    })
+  })
+
+  it('adopts the catalog Part_Code when selecting a matching part name (A-11 characterization)', async () => {
+    mockState.parts = [
+      ...mockState.parts,
+      { id: 'sp-nocode', Part_Code: '', Part_Name_EN: 'Uncoded Part', Location_Store: 'Store' },
+    ]
+    render(
+      <MemoryRouter>
+        <Purchasing
+          initialLocationState={{
+            autoOpen: true,
+            partCode: 'SP-999',
+            partName: 'Legacy Placeholder',
+            qty: 1,
+            price: 50,
+            locationStore: 'Store',
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const nameInput = await screen.findByPlaceholderText('ชื่ออะไหล่ หรือเลือกจากดรอปดาวน์...')
+    fireEvent.change(nameInput, { target: { value: 'Bearing 6204' } })
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('เช่น SP-001...').value).toBe('SP-001')
+    })
+
+    fireEvent.change(nameInput, { target: { value: 'Uncoded Part' } })
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('เช่น SP-001...').value).toBe('')
+    })
+  })
 })

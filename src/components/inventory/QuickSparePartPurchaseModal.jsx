@@ -14,6 +14,7 @@ import { PurchaseOrderAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
 import {
   buildStockTxnRecord,
   generateNextUniquePartCode,
+  resolvePartCodeForNameChange,
   getPartStockStatus,
   resolveLatestPartRecord,
   rollbackInventoryOperations,
@@ -305,7 +306,12 @@ export default function QuickSparePartPurchaseModal({
       setFormState((prev) => ({
         ...prev,
         partName: matched.Part_Name_EN || matched.Part_Name_TH || displayName,
-        partCode: matched.Part_Code || prev.partCode,
+        partCode: resolvePartCodeForNameChange({
+          matchedPart: matched,
+          name: rawStr,
+          existingParts,
+          fallbackCode: prev.partCode,
+        }),
         category: matched.Category || prev.category,
         unit: matched.Unit || prev.unit,
         locationStore: matched.Location_Store || prev.locationStore,
@@ -318,7 +324,10 @@ export default function QuickSparePartPurchaseModal({
     setFormState((prev) => ({
       ...prev,
       partName: rawName,
-      partCode: rawStr ? generateNextUniquePartCode(existingParts, []) : '',
+      partCode: resolvePartCodeForNameChange({
+        name: rawStr,
+        existingParts,
+      }),
     }))
   }
 

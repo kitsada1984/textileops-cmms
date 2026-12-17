@@ -46,6 +46,7 @@ import {
   buildStockTxnRecord,
   computeValidatedStockTransition,
   generateNextUniquePartCode,
+  resolvePartCodeForNameChange,
   getPartStockStatus,
   isMissingRowError,
   rollbackInventoryOperations,
@@ -450,10 +451,13 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const current = currentItems[index]
       const lineLoc = String(current.Location_Store || prev.Location_Store || '').trim()
       const part = name ? findMatchingSparePart(parts, name, lineLoc) : null
-      let code = part?.Part_Code || current.Part_Code
-      if (!part && !code && name) {
-        code = generateNextUniquePartCode(parts, currentItems, index)
-      }
+      const code = resolvePartCodeForNameChange({
+        matchedPart: part,
+        name,
+        existingParts: parts,
+        draftItems: currentItems,
+        excludeIndex: index,
+      })
       const nextUnitPrice = part?.Unit_Price !== undefined && part?.Unit_Price !== null ? toNumber(part.Unit_Price) : current.UnitPrice
       const nextQty = toNumber(current.Qty) || 1
       const updatedItem = {

@@ -86,6 +86,25 @@ export function generateNextUniquePartCode(existingParts = [], draftItems = [], 
   return generatePartCode([...safeParts, ...safeDrafts])
 }
 
+/**
+ * Resolve the Part_Code for a part-name edit: matched catalog parts keep their
+ * code (or the caller's fallback), unmatched non-empty names get a fresh code,
+ * and cleared names clear the code.
+ */
+export function resolvePartCodeForNameChange({
+  matchedPart = null,
+  name = '',
+  existingParts = [],
+  draftItems = [],
+  excludeIndex = -1,
+  fallbackCode = '',
+} = {}) {
+  if (matchedPart) return matchedPart.Part_Code || fallbackCode
+  const trimmed = String(name || '').trim()
+  if (!trimmed) return ''
+  return generateNextUniquePartCode(existingParts, draftItems, excludeIndex)
+}
+
 export function normalizeWarehouseName(location = '') {
   return String(location || '').trim()
 }

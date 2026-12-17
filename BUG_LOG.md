@@ -600,3 +600,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 1 (Standards §2.1 duplicated CAS dispatch → shared helper; rerun targeted 6×3, lint 0 errors, build clean, revert-check fail/pass)
 - Full suite: 420/3676 passed; lint 0 errors (2174 warnings); build clean
 - Commit: branch `fix/old-repeat-a16-cylinder-batch-cas` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-16\\]'`)
+
+### Root-cause fix A-11 — PO part name change keeps stale Part_Code (2026-12-17)
+
+- `[A-11]` อาการ: เปลี่ยนชื่ออะไหล่ใน PO เป็นชื่อใหม่ที่ไม่พบใน catalog แต่ `Part_Code` เดิมยังค้าง → `isNewCatalogPOItem` เห็นรหัสเดิมมีอยู่แล้ว ไม่สร้างอะไหล่ใหม่ และรับ stock ผูกผิดรายการ
+- Root cause + ประเภท: `handleItemPartNameChange` ใช้ `part?.Part_Code || current.Part_Code` และสร้างรหัสใหม่เฉพาะ `!code` ทำให้ stale code บล็อกการสร้างรหัส; ซ้ำกฎเดียวกับ QuickSparePartPurchaseModal ที่แก้ไปแล้วแต่ diverge กัน (shared business rule drift)
+- จุดแก้: `src/utils/inventory.js` — pure helper `resolvePartCodeForNameChange` (matched part คงรหัส/fallback ผู้เรียก; unmatched non-empty สร้างรหัสใหม่โดย exclude draft row; ว่างเคลียร์รหัส) ใช้ร่วม `Purchasing.jsx` + `QuickSparePartPurchaseModal.jsx`; `Purchasing` ไม่ส่ง fallbackCode จึงไม่ค้างรหัสเมื่อ matched part ไม่มีรหัส
+- Regression tests: `PurchasingView.test.jsx` — A-11 regression (unmatched name → SP-002, clear → '') + characterization (matched part ใช้ SP-001, matched empty-code part เคลียร์ SP-999); `inventory.test.js` — helper 3 cases
+- รอบลูป: 2 (Standards §2.1 duplicated rule → shared helper; Spec matched empty-code fallback → omit fallback in Purchasing + test; rerun targeted 88×3, lint 0 errors, build clean, revert-check fail/pass)
+- Full suite: 420/3681 passed; lint 0 errors (2174 warnings); build clean
+- Commit: branch `fix/old-repeat-a11-po-partname-code` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-11\\]'`)
