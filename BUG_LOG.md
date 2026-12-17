@@ -840,3 +840,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; รูปแบบ LOG-* เดิมคงอยู่; normalizeNeedleLog ยังใช้ canonical id เดียวกัน
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-11 — Gemini save conflict refreshes version snapshot for retry (2026-12-18)
+
+- `[R-11]` อาการ: admin 2 อุปกรณ์แก้ Gemini settings; เครื่องที่ version เก่ากดบันทึกโดน `GEMINI_CONFIG_CONFLICT` แต่ `geminiVersionRef` ยังเป็น version เก่าและ dirty flag ยังกัน reload → กดบันทึกซ้ำก็ conflict ตลอดจน reload หน้า
+- Root cause + ประเภท: CAS conflict recovery missing — failed versioned save didn't refresh version snapshot (stale form version lifecycle)
+- จุดแก้: `src/features/settings/SettingsPage.jsx` — `handleSaveGemini` catch เมื่อ `err.code === 'GEMINI_CONFIG_CONFLICT'` เรียก `refreshGeminiConfig()` แล้วอัปเดต `geminiVersionRef.current` โดยไม่ทับ draft `geminiKey/geminiModel`
+- Regression tests: `src/features/settings/SettingsPage.guards.test.jsx` — residual test (conflict → refresh version → draft คงอยู่ → save ครั้งถัดไปใช้ expectedUpdatedAt ใหม่สำเร็จ)
+- รอบลูป: 0; targeted 33 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 1/pass 23; full suite 433 files / 3961 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; non-conflict errors ยังแค่ toast; success path refresh version เดิมไม่เปลี่ยน
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

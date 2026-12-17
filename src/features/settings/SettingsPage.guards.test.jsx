@@ -602,4 +602,43 @@ describe('SettingsPage guards', () => {
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
     expect(lineModule.saveLineSettingsDB).not.toHaveBeenCalled()
   })
+
+  it('residual: Gemini save conflict refreshes the version snapshot so the draft can be retried', async () => {
+    const gemini = await import('../../utils/geminiVision')
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('gem-key')
+    const geminiInput = screen.getByPlaceholderText('AIzaSy...')
+    fireEvent.change(geminiInput, { target: { value: 'draft-gem-key' } })
+
+    gemini.refreshGeminiConfig.mockClear()
+    gemini.refreshGeminiConfig.mockResolvedValueOnce({
+      config: { apiKey: 'peer-gem-key', model: 'gemini-2.0-flash', isEnabled: true },
+      updatedAt: 'GV2',
+    })
+    gemini.saveGeminiConfigVersioned.mockRejectedValueOnce(
+      Object.assign(new Error('มีการแก้ไขการตั้งค่า Gemini พร้อมกัน กรุณาลองใหม่อีกครั้ง'), {
+        code: 'GEMINI_CONFIG_CONFLICT',
+      })
+    )
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า Gemini/i }))
+
+    await waitFor(() => {
+      expect(gemini.refreshGeminiConfig).toHaveBeenCalledTimes(1)
+      expect(mockToast.error).toHaveBeenCalled()
+    })
+    expect(geminiInput).toHaveValue('draft-gem-key')
+    expect(gemini.saveGeminiConfigVersioned).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKey: 'draft-gem-key' }),
+      { expectedUpdatedAt: 'GV1' }
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า Gemini/i }))
+    await waitFor(() => {
+      expect(gemini.saveGeminiConfigVersioned).toHaveBeenLastCalledWith(
+        expect.objectContaining({ apiKey: 'draft-gem-key' }),
+        { expectedUpdatedAt: 'GV2' }
+      )
+    })
+  })
 })

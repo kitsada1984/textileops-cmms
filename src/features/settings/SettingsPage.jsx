@@ -562,6 +562,10 @@ export default function SettingsPage() {
       dirtySectionsRef.current.gemini = false
       toast.success('บันทึกการตั้งค่า Gemini AI สำเร็จ', 'ระบบพร้อมสำหรับการค้นหาอะไหล่ด้วยภาพแบบ AI Vision (ความแม่นยำ 98%+)')
     } catch (err) {
+      if (err?.code === 'GEMINI_CONFIG_CONFLICT' && typeof geminiVision.refreshGeminiConfig === 'function') {
+        const fresh = await geminiVision.refreshGeminiConfig().catch(() => null)
+        if (fresh) geminiVersionRef.current = fresh.updatedAt ?? null
+      }
       toast.error('บันทึกไม่สำเร็จ', err.message)
     } finally {
       setGeminiSaving(false)
