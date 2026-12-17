@@ -60,6 +60,18 @@ export function pickPreviousWithCounter(rows, { matches, excludeId, getCounter =
   return candidates[0] || null
 }
 
+/** True when the operator moved to a different serial or machine. */
+export function isCounterTargetChanged(prev = {}, next = {}) {
+  const prevSerial = String(prev?.serial || '')
+  const prevMachine = String(prev?.machine || '')
+  const nextSerial = String(next?.serial || '')
+  const nextMachine = String(next?.machine || '')
+  return Boolean(
+    (prevSerial && nextSerial && prevSerial !== nextSerial) ||
+    (prevMachine && nextMachine && prevMachine !== nextMachine)
+  )
+}
+
 /**
  * Builds the counter fields saved with a record.
  * @returns {{ counter_prev: number, counter_total: number, prevRecord: object|null }}

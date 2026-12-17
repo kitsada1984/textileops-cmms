@@ -696,3 +696,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หายครบ, caller เดิมไม่เปลี่ยน contract; ไม่มี legacy data ต้องกู้ (แถวเดิมยังอยู่และแก้ได้)
 - Rollback plan: revert commit นี้ได้จบ (code + test + BUG_LOG)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix AO-2 — reset PM counter state when machine/serial target changes (2026-12-17)
+
+- `[AO-2]` อาการ: กรอก/แก้ counter ของเครื่อง/ซีเรียล A แล้วเปลี่ยนไป B ในฟอร์มเดียวกัน ค่า `counter`/`counter_latest` และ `counter_prev`/`counter_diff` เดิมค้าง → บันทึก counter/diff ผิดเครื่อง
+- Root cause + ประเภท: state ในฟอร์มไม่ได้ reset ตาม target identity เมื่อ target เปลี่ยน (stale form state); `NeedleCondition.populateFromSerial` ใช้ `prev.counter || ''` และ fallback `prev.counter_prev`, `populateFromMachine` / `CenterCheck.handleMcChange` ไม่ล้าง latest counter
+- จุดแก้: `src/utils/counterDiff.js` — pure helper `isCounterTargetChanged`; `NeedleCondition.jsx` — `populateFromSerial`/`populateFromMachine` reset counter/prev/date/diff เมื่อ serial/machine target เปลี่ยน (ใช้ prevCondition ของ target ใหม่เท่านั้น); `CenterCheck.jsx` — `handleMcChange` ล้าง `counter_latest` และคำนวณ diff จาก 0 เมื่อ mcSwitched
+- Regression tests: `src/features/pm/pmCounterSwitch.regression.test.jsx` — 4 cases (CenterCheck MC switch clears latest/recomputes diff, NeedleCondition serial switch uses new prev, serial switch with no history clears stale prev, machine switch clears counter)
+- รอบลูป: 0; targeted 79 tests ×3 ผ่าน; lint 0 errors (2367 warnings); build clean; revert-check source-only fail 4/pass 4; full suite 431 files / 3937 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หายครบ, normal same-target flow ไม่เปลี่ยน; ไม่มีขั้นข้อมูลต้องกู้ (เป็น state ในฟอร์มก่อน save)
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

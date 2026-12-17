@@ -650,12 +650,12 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       daysDiff = Math.max(0, differenceInCalendarDays(docDateObj, prevDateObj))
     }
 
-    const currentLatest = parseFloat(formData.counter_latest) || 0
-    const diff = currentLatest > 0 && prevVal > 0 ? Math.max(0, currentLatest - prevVal) : 0
-
     const prevMcNorm = normalizeCode(formData.mc)
     const nextMcNorm = normalizeCode(mcVal)
     const mcSwitched = Boolean(prevMcNorm && prevMcNorm !== nextMcNorm)
+
+    const currentLatest = mcSwitched ? 0 : (parseFloat(formData.counter_latest) || 0)
+    const diff = currentLatest > 0 && prevVal > 0 ? Math.max(0, currentLatest - prevVal) : 0
 
     // Auto lookup Serial first, then resolve latest Location using the matched Serial & Machine
     let matchedSerial = ''
@@ -683,6 +683,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       mc: mcVal,
       serial: autoSerial,
       location: autoLoc || (mcSwitched ? '' : prev.location) || '',
+      counter_latest: mcSwitched ? '' : prev.counter_latest,
       counter_prev: prevVal > 0 ? String(prevVal) : '',
       prev_doc_date: prevDate,
       days_since_last: daysDiff,

@@ -37,7 +37,7 @@ import {
   STANDARD_NEEDLE_STATUSES,
 } from '../../utils/needleConditionSync'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
-import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
+import { buildCounterFields, computeCounterDiff, isCounterTargetChanged, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
 
 import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine, parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
 import NeedleConditionActionButtons from './NeedleConditionActionButtons.jsx'
@@ -335,6 +335,13 @@ export default function NeedleCondition() {
     const machineMc = cyl?.NewMC || cyl?.Standard || mcObj?.Mc || mcObj?.Machine_MC || ''
     const location = cyl?.Location || mcObj?.Location || 'In-use'
     const resolvedType = normalizeCylinderType(cyl?.Type || mcObj?.Type)
+    const targetChanged = isCounterTargetChanged(
+      { serial: normalizeSerial(formData.serial), machine: normalizeMachine(formData.machine_mc) },
+      {
+        serial: normalizeSerial(serialOld || scannedFallbackSerial || formData.serial),
+        machine: normalizeMachine(machineMc || formData.machine_mc),
+      }
+    )
 
     if (serialOld || scannedFallbackSerial) {
       lastAutoSerialRef.current = serialOld || scannedFallbackSerial
@@ -348,10 +355,10 @@ export default function NeedleCondition() {
       type: resolvedType || prev.type || 'Single Jersey',
       doc_date: prev.doc_date || format(new Date(), 'yyyy-MM-dd'),
       inspector: prev.inspector || user?.full_name || user?.username || 'ช่างประจำกะ',
-      counter: prev.counter || '',
-      counter_prev: prevCondition ? String(normalizeCounter(prevCondition.counter)) : (prev.counter_prev || ''),
-      counter_prev_date: prevCondition?.doc_date || prev.counter_prev_date || '',
-      counter_diff: prev.counter ? computeCounterDiff(prev.counter, prevCondition?.counter) : 0,
+      counter: targetChanged ? '' : (prev.counter || ''),
+      counter_prev: prevCondition ? String(normalizeCounter(prevCondition.counter)) : (targetChanged ? '' : (prev.counter_prev || '')),
+      counter_prev_date: prevCondition?.doc_date || (targetChanged ? '' : (prev.counter_prev_date || '')),
+      counter_diff: targetChanged ? 0 : (prev.counter ? computeCounterDiff(prev.counter, prevCondition?.counter) : 0),
     }))
 
     if (cyl) {
@@ -397,6 +404,8 @@ export default function NeedleCondition() {
     })
 
     const prevAutoSerial = lastAutoSerialRef.current
+    const prevTargetSerial = normalizeSerial(formData.serial)
+    const prevTargetMachine = normalizeMachine(formData.machine_mc)
     if (serialOld) {
       lastAutoSerialRef.current = serialOld
     } else if (mcSwitched && formData.serial === prevAutoSerial) {
@@ -408,19 +417,26 @@ export default function NeedleCondition() {
         ? (serialOld || (prev.serial === prevAutoSerial ? '' : prev.serial))
         : (prev.serial || serialOld)
       const nextLocation = mcSwitched ? location : (prev.location || location)
+      const targetChanged = isCounterTargetChanged(
+        { serial: prevTargetSerial, machine: prevTargetMachine },
+        { serial: normalizeSerial(nextSerial), machine: normalizeMachine(raw) }
+      )
       return {
         ...prev,
         machine_mc: raw,
         serial: nextSerial,
         location: nextLocation,
         type: resolvedType || prev.type || 'Single Jersey',
+        counter: targetChanged ? '' : prev.counter,
         counter_prev: prevCondition
           ? String(normalizeCounter(prevCondition.counter))
-          : (mcSwitched ? '' : prev.counter_prev),
-        counter_prev_date: prevCondition?.doc_date || (mcSwitched ? '' : prev.counter_prev_date),
-        counter_diff: prev.counter
-          ? (prevCondition ? computeCounterDiff(prev.counter, prevCondition.counter) : (mcSwitched ? 0 : prev.counter_diff))
-          : (mcSwitched ? 0 : prev.counter_diff),
+          : (targetChanged ? '' : prev.counter_prev),
+        counter_prev_date: prevCondition?.doc_date || (targetChanged ? '' : prev.counter_prev_date),
+        counter_diff: targetChanged
+          ? 0
+          : (prev.counter
+            ? (prevCondition ? computeCounterDiff(prev.counter, prevCondition.counter) : prev.counter_diff)
+            : prev.counter_diff),
       }
     })
 
