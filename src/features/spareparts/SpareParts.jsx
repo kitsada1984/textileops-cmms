@@ -136,6 +136,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
     categories: allCategories,
     defaultCategories,
     categoryCounts,
+    loading: categoryLoading,
     loadError: categoryLoadError,
     addCategory,
     editCategory,
@@ -1271,7 +1272,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       <SpareEditModal modal={modal} setModal={setModal} form={form} setForm={setForm} saving={saving} uploadingImage={uploadingImage} submit={submit} handleCopyBasePartInfo={handleCopyBasePartInfo} onPickImageFile={onPickImageFile} t={t} otherWarehousesForForm={otherWarehousesForForm} setCategoryModalOpen={setCategoryModalOpen} allCategories={allCategories} />
 
 
-      <SpareCategoryModal categoryModalOpen={categoryModalOpen} setCategoryModalOpen={setCategoryModalOpen} canEdit={canEdit} canAdd={canAdd && canEdit} loadError={Boolean(categoryLoadError)} newCategoryInput={newCategoryInput} setNewCategoryInput={setNewCategoryInput} editingCategory={editingCategory} editingCategoryValue={editingCategoryValue} setEditingCategoryValue={setEditingCategoryValue} categoryActionLoading={categoryActionLoading} handleAddCategory={handleAddCategory} startEditCategory={startEditCategory} cancelEditCategory={cancelEditCategory} handleSaveEditCategory={handleSaveEditCategory} handleDeleteCategory={handleDeleteCategory} handleResetDefaults={handleResetDefaults} allCategories={allCategories} isDefaultCategory={isDefaultCategory} categoryCounts={categoryCounts} t={t} />
+      <SpareCategoryModal categoryModalOpen={categoryModalOpen} setCategoryModalOpen={setCategoryModalOpen} canEdit={canEdit} canAdd={canAdd && canEdit} loading={Boolean(categoryLoading)} loadError={Boolean(categoryLoadError)} newCategoryInput={newCategoryInput} setNewCategoryInput={setNewCategoryInput} editingCategory={editingCategory} editingCategoryValue={editingCategoryValue} setEditingCategoryValue={setEditingCategoryValue} categoryActionLoading={categoryActionLoading} handleAddCategory={handleAddCategory} startEditCategory={startEditCategory} cancelEditCategory={cancelEditCategory} handleSaveEditCategory={handleSaveEditCategory} handleDeleteCategory={handleDeleteCategory} handleResetDefaults={handleResetDefaults} allCategories={allCategories} isDefaultCategory={isDefaultCategory} categoryCounts={categoryCounts} t={t} />
 
 
       {/* ── IMAGE PREVIEW MODAL ───────────────────────────────── */}

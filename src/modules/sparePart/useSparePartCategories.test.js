@@ -122,4 +122,47 @@ describe('useSparePartCategories persistence failures', () => {
 
     expect(view.result.current.storedCategories).toEqual(STORED)
   })
+
+  it('AO-12 regression: blocks all mutations while the initial category load is pending', async () => {
+    let resolveFetch
+    fetchSparePartCategories.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve })
+    )
+    const view = renderHook(() => useSparePartCategories([]))
+    expect(view.result.current.loading).toBe(true)
+
+    let addRes, editRes, deleteRes, resetErr
+    await act(async () => {
+      addRes = await view.result.current.addCategory('ลูกปืน')
+      editRes = await view.result.current.editCategory('สายพาน', 'สายพานใหม่')
+      deleteRes = await view.result.current.deleteCategory('สายพาน')
+      try {
+        await view.result.current.resetToDefaults()
+      } catch (err) {
+        resetErr = err
+      }
+    })
+
+    expect(addRes).toMatchObject({ success: false })
+    expect(editRes).toMatchObject({ success: false })
+    expect(deleteRes).toMatchObject({ success: false })
+    expect(resetErr).toBeTruthy()
+    expect(saveSparePartCategories).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveFetch([...STORED])
+    })
+    await waitFor(() => expect(view.result.current.loading).toBe(false))
+    expect(view.result.current.storedCategories).toEqual(STORED)
+  })
+
+  it('AO-12 regression: a late initial fetch cannot drop a category after loading completes normally', async () => {
+    const view = await renderLoaded()
+
+    await act(async () => {
+      await view.result.current.addCategory('ลูกปืน')
+    })
+    expect(view.result.current.storedCategories).toContain('ลูกปืน')
+    expect(fetchSparePartCategories).toHaveBeenCalledTimes(1)
+  })
 })

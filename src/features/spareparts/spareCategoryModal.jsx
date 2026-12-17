@@ -1,9 +1,10 @@
 import Modal from '../../components/ui/Modal'
 import { Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 
-export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, canEdit = true, canAdd = true, loadError = false, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
-  const effectiveCanEdit = canEdit && !loadError
-  const effectiveCanAdd = canAdd && !loadError
+export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, canEdit = true, canAdd = true, loading = false, loadError = false, newCategoryInput, setNewCategoryInput, editingCategory, editingCategoryValue, setEditingCategoryValue, categoryActionLoading, handleAddCategory, startEditCategory, cancelEditCategory, handleSaveEditCategory, handleDeleteCategory, handleResetDefaults, allCategories, isDefaultCategory, categoryCounts, t }) {
+  const busy = Boolean(loading || categoryActionLoading)
+  const effectiveCanEdit = canEdit && !loadError && !loading
+  const effectiveCanAdd = canAdd && !loadError && !loading
   return (
       <Modal
         open={categoryModalOpen}
@@ -19,7 +20,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                disabled={categoryActionLoading}
+                disabled={busy}
                 className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 underline"
               >
                 รีเซ็ตเป็นค่าเริ่มต้น
@@ -64,11 +65,11 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                   placeholder="ระบุชื่อหมวดหมู่ เช่น ลูกปืน, สายพาน, น้ำมันหล่อลื่น..."
                   value={newCategoryInput}
                   onChange={(e) => setNewCategoryInput(e.target.value)}
-                  disabled={categoryActionLoading}
+                  disabled={busy}
                 />
                 <button
                   type="submit"
-                  disabled={categoryActionLoading || !newCategoryInput.trim()}
+                  disabled={busy || !newCategoryInput.trim()}
                   className="btn-primary text-xs px-3 py-2 flex items-center gap-1.5 flex-shrink-0"
                 >
                   {categoryActionLoading ? (
@@ -120,12 +121,12 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                           }
                         }}
                         autoFocus
-                        disabled={categoryActionLoading}
+                        disabled={busy}
                       />
                       <button
                         type="button"
                         onClick={() => handleSaveEditCategory(cat)}
-                        disabled={categoryActionLoading || !editingCategoryValue.trim()}
+                        disabled={busy || !editingCategoryValue.trim()}
                         className="btn-primary text-xs p-1.5 h-8 w-8 flex items-center justify-center flex-shrink-0"
                         title="บันทึกชื่อหมวดหมู่"
                       >
@@ -134,7 +135,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                       <button
                         type="button"
                         onClick={cancelEditCategory}
-                        disabled={categoryActionLoading}
+                        disabled={busy}
                         className="btn-outline text-xs p-1.5 h-8 w-8 flex items-center justify-center flex-shrink-0 text-slate-500 hover:text-slate-700"
                         title="ยกเลิก"
                       >
@@ -170,7 +171,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                           <button
                             type="button"
                             onClick={() => startEditCategory(cat)}
-                            disabled={categoryActionLoading}
+                            disabled={busy}
                             className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
                             title={`แก้ไขชื่อหมวดหมู่ ${cat}`}
                           >
@@ -180,7 +181,7 @@ export function SpareCategoryModal({ categoryModalOpen, setCategoryModalOpen, ca
                           <button
                             type="button"
                             onClick={() => handleDeleteCategory(cat)}
-                            disabled={categoryActionLoading}
+                            disabled={busy}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
                             title={`ลบหมวดหมู่ ${cat}`}
                           >
