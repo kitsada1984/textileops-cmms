@@ -707,3 +707,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หายครบ, normal same-target flow ไม่เปลี่ยน; ไม่มีขั้นข้อมูลต้องกู้ (เป็น state ในฟอร์มก่อน save)
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-1 — INTERRUPTION pending expiry / live-scan lock gap (2026-12-17)
+
+- `[BN-1]` อาการ: targetless interruption save สำเร็จแต่ commit lock unavailable → pending lease หมดอายุ 2 นาที ทั้งที่ log ยัง active → เครื่องอื่น claim ช่างคนเดิมได้; และ active targetless log ที่ไม่มี lock row ไม่ถูก live conflict scan
+- Root cause + ประเภท: `isLockHolderStillActive` เช็ค `expires_at` ของ INTERRUPTION ก่อนตรวจ active log; `findLiveConflicts` สแกนเฉพาะ WO/RR techs ไม่สแกน pulled techs ใน active interruption logs (lease lifecycle / live conflict gap)
+- จุดแก้: `functions/api/d1/tech-lock.js` — แยก `isActiveTargetlessInterruptionLog`; INTERRUPTION holder ใช้ active log เป็น authoritative (ไม่ตัด expired ของ pending/committed ถ้า log ยัง active); `findLiveConflicts` scan active targetless interruption logs (ข้าม log ของ context ตัวเอง)
+- Regression tests: `functions/api/d1/tech-lock.test.js` — BN-1 2 cases (pending expired lock + active log → 409; live active log without lock row → 409 และ self holder exemption → 200)
+- รอบลูป: 0; targeted 297 tests ×3 ผ่าน; lint 0 errors (2367 warnings); build clean; revert-check source-only fail 2/pass 50; full suite 431 files / 3939 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย, ป้องกัน double-book ทั้ง lock row และ log-only paths; existing expired committed lock without active log ยัง evict ได้ตาม test เดิม
+- Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

@@ -1411,6 +1411,105 @@ describe('tech-lock claim', () => {
     }
   })
 
+  it('BN-1 regression: expired pending INTERRUPTION lock still conflicts while its log is active', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-active',
+          Status: 'IN_PROGRESS',
+          Comment: JSON.stringify({
+            interruption_logs: [
+              { id: 'int-active', is_active: true, pulled_techs: ['Somchai'] },
+            ],
+          }),
+        },
+      ],
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: 'int-active',
+          holder_label: 'Interruption active',
+          lease_id: 'lease-int-expired',
+          state: 'pending',
+          expires_at: pastIso(),
+        }),
+      ],
+    })
+    const { res, body } = await post(
+      claimBody({ holderId: 'job-new', techs: ['Somchai'] }),
+      db,
+      token
+    )
+    expect(res.status).toBe(409)
+    expect(body.conflicts[0]).toEqual({
+      tech: 'Somchai',
+      holderType: 'INTERRUPTION',
+      holderId: 'int-active',
+      holderLabel: 'Interruption active',
+    })
+    expect(state.locks).toHaveLength(1)
+    expect(state.locks[0].holder_id).toBe('int-active')
+  })
+
+  it('BN-1 regression: live active targetless interruption log conflicts even without a lock row', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-live',
+          Status: 'IN_PROGRESS',
+          MC: 'MC9',
+          KI: 'KI9',
+          Comment: JSON.stringify({
+            interruption_logs: [
+              { id: 'int-live', is_active: true, pulled_techs: ['Somchai'] },
+            ],
+          }),
+        },
+      ],
+      locks: [],
+    })
+    const { res, body } = await post(
+      claimBody({ holderId: 'job-new', techs: ['Somchai'] }),
+      db,
+      token
+    )
+    expect(res.status).toBe(409)
+    expect(body.conflicts[0]).toEqual(
+      expect.objectContaining({
+        tech: 'Somchai',
+        holderType: 'INTERRUPTION',
+        holderId: 'int-live',
+      })
+    )
+    expect(state.locks).toHaveLength(0)
+
+    const own = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-live',
+          Status: 'IN_PROGRESS',
+          Comment: JSON.stringify({
+            interruption_logs: [
+              { id: 'int-live', is_active: true, pulled_techs: ['Somchai'] },
+            ],
+          }),
+        },
+      ],
+      locks: [],
+    })
+    const ownRes = await post(
+      claimBody({ holderType: 'INTERRUPTION', holderId: 'int-live', holderLabel: 'int-live', techs: ['Somchai'] }),
+      own.db,
+      token
+    )
+    expect(ownRes.res.status).toBe(200)
+    expect(ownRes.body.data.newlyClaimed).toEqual(['Somchai'])
+  })
+
   it('scans live active work orders with blank/legacy/Thai statuses and ignores inactive/deleted rows', async () => {
     const token = await tokenFor('admin')
     for (const status of ['', 'OPEN', 'UNKNOWN-LEGACY', 'กำลังทำ', 'IN_PROGRESS']) {

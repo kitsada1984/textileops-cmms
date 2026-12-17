@@ -575,14 +575,19 @@ function parseInterruptionLogsFromRow(row) {
   return []
 }
 
-function isActiveInterruptionLogForTech(log, logId, techKey) {
+function isActiveTargetlessInterruptionLog(log) {
   if (!log || typeof log !== 'object') return false
-  if (String(log.id ?? '').trim() !== logId) return false
   if (log.is_active === false || log.is_active === 0) return false
   if (log.end_time || log.EndTime) return false
   // INTERRUPTION locks only represent targetless interruptions; once the log
   // is linked to a WO/repair target, that target owns the technician locks.
   if (log.target_job_id || log.target_req_id) return false
+  return true
+}
+
+function isActiveInterruptionLogForTech(log, logId, techKey) {
+  if (!isActiveTargetlessInterruptionLog(log)) return false
+  if (String(log.id ?? '').trim() !== logId) return false
   return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
 }
 
@@ -596,14 +601,15 @@ function isInterruptionLogStillActive(ctx, logId, techKey) {
   })
 }
 
-function isLockHolderStillActive(ctx, lockRow, techKey, nowMs) {
+function isLockHolderStillActive(ctx, lockRow, techKey) {
   const holderType = String(lockRow?.holder_type || '').trim().toUpperCase()
   const holderId = String(lockRow?.holder_id ?? '').trim()
   if (!holderType || !holderId) return false
 
   if (holderType === 'INTERRUPTION') {
-    const timestamp = Date.parse(String(lockRow?.expires_at || ''))
-    if (!Number.isFinite(timestamp) || timestamp <= nowMs) return false
+    // A pending INTERRUPTION lease may expire while its source log is still
+    // active (failed commit); the active log remains authoritative until it is
+    // closed or unlinked.
     return isInterruptionLogStillActive(ctx, holderId, techKey)
   }
   if (holderType === 'WORK_ORDER') {
@@ -639,6 +645,22 @@ function findLiveConflicts(ctx, techKeys) {
     for (const key of workOrderTechKeys(row)) {
       if (!wanted.has(key) || conflicts.has(key)) continue
       conflicts.set(key, liveHolderInfo(row, 'WORK_ORDER'))
+    }
+  }
+
+  for (const row of ctx.workOrders) {
+    if (isDeletedRecord(row)) continue
+    const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
+    if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') continue
+    for (const log of parseInterruptionLogsFromRow(row)) {
+      if (!isActiveTargetlessInterruptionLog(log)) continue
+      const logId = String(log.id ?? '').trim()
+      if (!logId) continue
+      if (ctx.aliasesByType?.INTERRUPTION?.has(logId)) continue
+      for (const key of parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '')) {
+        if (!wanted.has(key) || conflicts.has(key)) continue
+        conflicts.set(key, { holderType: 'INTERRUPTION', holderId: logId, holderLabel: logId })
+      }
     }
   }
 
@@ -748,7 +770,7 @@ async function handleClaim(db, input, jr) {
       conflictsByKey.set(tech.key, lockConflictInfo(row))
       continue
     }
-    if (isLockHolderStillActive(ctx, row, tech.key, nowMs)) {
+    if (isLockHolderStillActive(ctx, row, tech.key)) {
       conflictsByKey.set(tech.key, lockConflictInfo(row))
       continue
     }
