@@ -1202,8 +1202,12 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           if (rollbackFailed) {
             throw new Error(`${logErr?.message || logErr} — คืนสถานะใบเบิกไม่สำเร็จ กรุณาตรวจสอบ`, { cause: logErr })
           }
+          throw logErr
         }
-        throw logErr
+        // Deterministic LOG-SPARE-<request>-<track> already exists: this is a
+        // retry of a partially-completed prepare, so the ledger row is already
+        // written; keep the PREPARED status and continue as idempotent success.
+        console.warn('Spare needle prepare history already exists (idempotent retry):', logErr)
       }
 
       // Send Telegram and LINE notifications to technician

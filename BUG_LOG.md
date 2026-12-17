@@ -906,3 +906,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; success path toast.info เดิมไม่เปลี่ยนเมื่อ sync สำเร็จ; release failure ยัง reload jobs และแจ้งเตือนผ่าน handler; modal ยังคง updatedReq ใน local state
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-12 — duplicate deterministic history PK on prepare retry is idempotent success (2026-12-18)
+
+- `[R-12]` อาการ: retry prepare ของใบเบิกที่ partial state มี `LOG-SPARE-<request>-<track>` อยู่แล้ว → `NeedleHistoryAPI.create` โยน duplicate/unique error; catch เดิมไม่ revert สถานะ (ถูกต้อง) แต่ยัง `throw logErr` ต่อ → UI แสดง error, ไม่เรียก `onPrepared`, สถานะใน UI ค้าง PENDING ทั้งที่ DB เป็น PREPARED แล้ว
+- Root cause + ประเภท: duplicate-PK idempotency branch still threw instead of completing the retried prepare (partial-failure recovery bug)
+- จุดแก้: `src/components/repair/SpareNeedleFlow.jsx` — เมื่อ `isDuplicatePk` ให้ log warning แล้วถือว่า ledger row ถูกเขียนแล้ว (idempotent retry) ดำเนินการต่อจนจบ prepare/onPrepared; กรณี error อื่นยัง rollback + throw เหมือนเดิม
+- Regression tests: `src/components/repair/SpareNeedleFlow.test.jsx` — residual test duplicate PK → `onPrepared` ถูกเรียกด้วย PREPARED และไม่มี error message
+- รอบลูป: 0; targeted 31 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 1/pass 23; full suite 435 files / 3993 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; non-duplicate rollback behavior เดิมไม่เปลี่ยน; existing #10 test (ไม่ revert PREPARED) ผ่านต่อ; deterministic log id ยังผูก request+track
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

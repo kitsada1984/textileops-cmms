@@ -760,6 +760,40 @@ describe('SpareNeedleFlow Components', () => {
     expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1)
   })
 
+  it('residual: duplicate history PK on retry is treated as idempotent prepare success', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.create.mockRejectedValue(new Error('UNIQUE constraint failed: needle_history_logs.id'))
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-RACE-OK', status: 'PREPARED', updated_at: 'V2' })
+    const onPrepared = vi.fn()
+    const snr = {
+      id: 'SNR-RACE-OK',
+      request_no: 'SNR-RACE-OK',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+
+    render(
+      <StepPrepareSpareNeedle
+        snr={snr}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={onPrepared}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+
+    await waitFor(() => expect(onPrepared).toHaveBeenCalledTimes(1))
+    expect(onPrepared).toHaveBeenCalledWith(expect.objectContaining({ id: 'SNR-RACE-OK', status: 'PREPARED' }))
+    expect(screen.queryByText(/เกิดข้อผิดพลาดในการบันทึกการจัดเตรียมเข็ม/)).not.toBeInTheDocument()
+  })
+
   it('A-19: StepAcknowledgeSpareNeedle hides the acknowledge action without edit permission', () => {
     const snr = {
       id: 'SNR-PERM-1',
