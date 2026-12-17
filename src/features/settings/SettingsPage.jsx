@@ -129,76 +129,72 @@ export default function SettingsPage() {
     const stale = () => seq !== reloadSeqRef.current
     const nextErrors = { ...settingsLoadErrorsRef.current }
     try {
-      if (!dirtySectionsRef.current.tg && !adminModalOpen) {
+      if (!adminModalOpen) {
         try {
           const { data, error: tgReadErr } = await db.from('appconfigs').select('value').eq('key', 'telegram_settings').maybeSingle()
           if (stale()) return
           if (tgReadErr) throw tgReadErr
           if (data?.value) {
+            // Validate even while dirty so a failed/cloud-unreadable config
+            // still blocks saving; only skip applying it over the draft.
+            const cfg = JSON.parse(data.value)
             if (!dirtySectionsRef.current.tg && !adminModalOpen) {
-              const cfg = JSON.parse(data.value)
               if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
               if (!cfg.supervisors) cfg.supervisors = []
               if (!cfg.technicians) cfg.technicians = []
               setTg(cfg)
               saveTelegramSettings(cfg)
-              nextErrors.tg = false
             }
+            nextErrors.tg = false
           } else {
-            if (!dirtySectionsRef.current.tg && !adminModalOpen) nextErrors.tg = false
+            nextErrors.tg = false
           }
         } catch {
           nextErrors.tg = true
         }
       }
-      if (!dirtySectionsRef.current.line) {
-        try {
-          await assertAppConfigReadable('line_settings')
+      try {
+        await assertAppConfigReadable('line_settings')
+        if (stale()) return
+        if (!dirtySectionsRef.current.line) {
+          const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
           if (stale()) return
-          if (!dirtySectionsRef.current.line) {
-            const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
-            if (stale()) return
-            if (!dirtySectionsRef.current.line) {
-              if (lineCfg) setLine(lineCfg)
-              nextErrors.line = false
-            }
-          }
-        } catch {
-          nextErrors.line = true
+          if (!dirtySectionsRef.current.line && lineCfg) setLine(lineCfg)
         }
+        nextErrors.line = false
+      } catch {
+        nextErrors.line = true
       }
-      if (!dirtySectionsRef.current.gemini) {
-        try {
-          await assertAppConfigReadable('gemini_settings')
+      try {
+        await assertAppConfigReadable('gemini_settings')
+        if (stale()) return
+        if (!dirtySectionsRef.current.gemini) {
+          const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
+            ? await geminiVision.refreshGeminiConfig()
+            : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
           if (stale()) return
           if (!dirtySectionsRef.current.gemini) {
-            const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
-              ? await geminiVision.refreshGeminiConfig()
-              : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
-            if (stale()) return
-            if (!dirtySectionsRef.current.gemini) {
-              const geminiCfg = geminiResult?.config ?? geminiResult
-              geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
-                ? (geminiResult.updatedAt ?? null)
-                : null
-              if (geminiCfg) {
-                setGeminiKey(geminiCfg.apiKey || '')
-                const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-                setGeminiModel(
-                  loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-                    ? DEFAULT_GEMINI_MODEL
-                    : loadedModel
-                )
-              } else {
-                setGeminiKey('')
-                setGeminiModel(DEFAULT_GEMINI_MODEL)
-              }
-              nextErrors.gemini = false
+            const geminiCfg = geminiResult?.config ?? geminiResult
+            geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
+              ? (geminiResult.updatedAt ?? null)
+              : null
+            if (geminiCfg) {
+              setGeminiKey(geminiCfg.apiKey || '')
+              const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+              setGeminiModel(
+                loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+                  ? DEFAULT_GEMINI_MODEL
+                  : loadedModel
+              )
+            } else {
+              setGeminiKey('')
+              setGeminiModel(DEFAULT_GEMINI_MODEL)
             }
           }
-        } catch {
-          nextErrors.gemini = true
         }
+        nextErrors.gemini = false
+      } catch {
+        nextErrors.gemini = true
       }
     } finally {
       if (!stale()) markSettingsLoadErrors(nextErrors)
@@ -256,44 +252,41 @@ export default function SettingsPage() {
         if (!stale()) loadErrors.tg = true
       }
 
-      // Load LINE settings from DB
+      // Load LINE settings from DB. Validate even while dirty so not reading
+      // an unreadable config never bypasses the save guard.
       try {
-        if (!dirtySectionsRef.current.line) {
-          await assertAppConfigReadable('line_settings')
-          if (stale()) return
-          const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
-          if (stale()) return
-          if (!dirtySectionsRef.current.line && lineCfg) setLine(lineCfg)
-        }
+        await assertAppConfigReadable('line_settings')
+        if (stale()) return
+        const lineCfg = await loadLineSettingsDB({ throwOnCloudError: true })
+        if (stale()) return
+        if (!dirtySectionsRef.current.line && lineCfg) setLine(lineCfg)
       } catch {
         if (!stale()) loadErrors.line = true
       }
       try {
+        await assertAppConfigReadable('gemini_settings')
+        if (stale()) return
         if (!dirtySectionsRef.current.gemini) {
-          await assertAppConfigReadable('gemini_settings')
+          const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
+            ? await geminiVision.refreshGeminiConfig()
+            : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
           if (stale()) return
           if (!dirtySectionsRef.current.gemini) {
-            const geminiResult = typeof geminiVision.refreshGeminiConfig === 'function'
-              ? await geminiVision.refreshGeminiConfig()
-              : { config: await geminiVision.getGeminiConfig(), updatedAt: null }
-            if (stale()) return
-            if (!dirtySectionsRef.current.gemini) {
-              const geminiCfg = geminiResult?.config ?? geminiResult
-              geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
-                ? (geminiResult.updatedAt ?? null)
-                : null
-              if (geminiCfg) {
-                setGeminiKey(geminiCfg.apiKey || '')
-                const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
-                setGeminiModel(
-                  loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
-                    ? DEFAULT_GEMINI_MODEL
-                    : loadedModel
-                )
-              } else {
-                setGeminiKey('')
-                setGeminiModel(DEFAULT_GEMINI_MODEL)
-              }
+            const geminiCfg = geminiResult?.config ?? geminiResult
+            geminiVersionRef.current = geminiResult && typeof geminiResult === 'object' && 'config' in geminiResult
+              ? (geminiResult.updatedAt ?? null)
+              : null
+            if (geminiCfg) {
+              setGeminiKey(geminiCfg.apiKey || '')
+              const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
+              setGeminiModel(
+                loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
+                  ? DEFAULT_GEMINI_MODEL
+                  : loadedModel
+              )
+            } else {
+              setGeminiKey('')
+              setGeminiModel(DEFAULT_GEMINI_MODEL)
             }
           }
         }

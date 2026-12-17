@@ -536,4 +536,70 @@ describe('SettingsPage guards', () => {
 
     expect(screen.getByPlaceholderText('123456789:AAF…')).toHaveValue('server-newer-token')
   })
+
+  it('AO-5 residual: dirty LINE section still validates the cloud read and blocks save on failure', async () => {
+    const lineModule = await import('../../utils/line')
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('db-tg-token')
+    const lineReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    const lineInput = await screen.findByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')
+    fireEvent.change(lineInput, { target: { value: 'draft-line-unsaved' } })
+
+    mockAppConfigResponses.line_settings = { data: null, error: { message: 'line read down' } }
+    await act(async () => { await lineReg.cb() })
+    lineModule.saveLineSettingsDB.mockClear()
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(lineModule.saveLineSettingsDB).not.toHaveBeenCalled()
+  })
+
+  it('AO-5 residual: dirty Telegram section still validates the cloud read and blocks save on failure', async () => {
+    render(<SettingsPage />)
+    const tokenInput = await screen.findByDisplayValue('db-tg-token')
+    const appCfgReg = realtimeRegistrations.find((r) => Array.isArray(r.tables) && r.tables.includes('appconfigs'))
+    fireEvent.change(tokenInput, { target: { value: 'draft-tg-unsaved' } })
+
+    mockAppConfigResponses.telegram_settings = { data: null, error: { message: 'tg read down' } }
+    await act(async () => { await appCfgReg.cb() })
+    telegramUtils.saveTelegramSettingsDB.mockClear()
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+  })
+
+  it('AO-5 residual: dirty initial LINE draft still validates the cloud read and blocks save on failure', async () => {
+    const lineModule = await import('../../utils/line')
+    let resolveInitial
+    mockMaybeSingleData = new Promise((resolve) => { resolveInitial = resolve })
+    mockAppConfigResponses.line_settings = { data: null, error: { message: 'line read down' } }
+    render(<SettingsPage />)
+    const lineInput = screen.getByPlaceholderText('คัดลอกจาก LINE Developers Console > Messaging API')
+    fireEvent.change(lineInput, { target: { value: 'draft-line-initial' } })
+
+    await act(async () => {
+      resolveInitial({
+        data: {
+          value: JSON.stringify({
+            bot_token: 'server-tg',
+            admins: [{ name: 'Admin One', chat_id: '111' }],
+            supervisors: [],
+            technicians: [],
+          }),
+        },
+        error: null,
+      })
+      await Promise.resolve()
+    })
+    await act(async () => { await Promise.resolve() })
+    lineModule.saveLineSettingsDB.mockClear()
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(lineModule.saveLineSettingsDB).not.toHaveBeenCalled()
+  })
 })

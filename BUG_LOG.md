@@ -807,3 +807,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; callers ของ Telegram notifications (repairDispatcher/SpareNeedleFlow/CreateSpareNeedleModal) มี catch อยู่แล้ว; LINE และ explicit loader option เดิมไม่เปลี่ยน; notifySystemCrash คง offline fallback best-effort เดิม
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix AO-5 residual — validate dirty settings sections on load/reload (2026-12-18)
+
+- `[AO-5 residual]` อาการ: เมื่อ section LINE/Telegram/Gemini ถูกแก้ (dirty) ก่อน initial load หรือระหว่าง reload ระบบข้ามการอ่าน/ตรวจสอบ condition ของ section นั้นทั้งหมด ทำให้ `settingsLoadErrors` ไม่ถูกตั้งแม้ cloud config อ่านไม่ได้/พัง และกดบันทึกได้โดยไม่เคย validate ค่าฝั่ง server
+- Root cause + ประเภท: dirty guard ครอบทั้งการ validate/read ไม่ได้แยก "อ่านเพื่อตรวจ error" ออกจาก "apply ค่าลง draft" (async race guard incompleteness)
+- จุดแก้: `src/features/settings/SettingsPage.jsx` — initial effect และ `reloadSettings` อ่าน/validate ทุก section แม้ dirty; apply ค่าลง state เฉพาะเมื่อไม่ dirty; อัปเดต loadErrors จากผล validation จริง
+- Regression tests: `src/features/settings/SettingsPage.guards.test.jsx` — AO-5 residual 3 cases (dirty LINE reload + dirty Telegram reload + dirty initial LINE read error ต้อง block save)
+- รอบลูป: 0; targeted 29 tests ×3 ผ่าน; lint 0 errors (2372 warnings); build clean; revert-check source-only fail 3/pass 20; full suite 433 files / 3958 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; dirty draft ยังไม่ถูกทับ; successful validation clears stale error even when dirty
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
