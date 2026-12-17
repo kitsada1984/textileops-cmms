@@ -630,3 +630,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 2 (Spec review 1: Settings snapshot + refresh + deleted-row test; Spec follow-up: partial failure allSettled + test; rerun targeted 61×3, lint 0 errors, build clean, revert-check fail/pass)
 - Full suite: 420/3690 passed; lint 0 errors (2178 warnings); build clean
 - Commit: branch `fix/old-repeat-a07-kpi-modal-versions` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-07\\]'`)
+
+### Root-cause fix A-02 — broad isMissingRowError treats transport 404 as deleted (2026-12-17)
+
+- `[A-02]` อาการ: production call sites ใช้ `isMissingRowError` แบบ broad ซึ่ง match transport 404 (`"404 Not Found"`, `"Request failed with status 404"`) → live read/deleted/update/refill paths ตีความ transient error เป็นแถวถูกลบ: skip inspection sync, abort/report deleted, fallback ไป legacy blob, stock CAS คืน 404 แทน 409, หรือ logout user
+- Root cause + ประเภท: legacy predicate `isMissingRowError` รวม `status===404` / regex `404|not found` กับ row-level missing signals; หลาย call sites ยังใช้ helper นี้แทน `isMissingRowErrorStrict` (error classification / transport vs row-missing)
+- จุดแก้: migrate production call sites ทั้งหมดไป `isMissingRowErrorStrict` — `src/utils/inventory.js` (`resolveLatestPartRecord`), `src/api/entities.js` (CenterCheck/NeedleCondition legacy fallback + stock CAS re-read), `src/contexts/AuthContext.jsx`, `src/features/pm/CenterCheck.jsx`, `src/features/pm/NeedleCondition.jsx`, `src/features/needlestock/StockTransactionModal.jsx`, `src/features/needlestock/needleSetModals.jsx`, `src/features/stock/StockMovement.jsx`, `src/features/purchasing/Purchasing.jsx`, `src/features/cylinders/Cylinders.jsx`; คง legacy `isMissingRowError` export/behavior ตาม characterization test เดิม
+- Regression tests: `entities.stockCas.test.js`, `legacyBlobMergeParity.regression.test.js` (2), `StockTransactionModal.test.jsx`, `AuthContext.strictMissing.regression.test.jsx` (new file), `inventorySiblingGuards.regression.test.jsx` (#4 extended), `PurchasingView.test.jsx`, `cylindersSiblingBatch4.regression.test.jsx`, `StockMovementView.test.jsx` (2), `pmLiveReadBatch.regression.test.jsx` (2)
+- รอบลูป: 0; revert-check fail/pass (12 regression behaviors fail on source revert); full suite 421 files / 3701 tests; lint 0 errors; build clean
+- Review note: Standards no hard violations (smells: test fixture duplication, legacy helper name); Spec PASS no findings
+- Commit: branch `fix/old-repeat-a02-strict-missing-row` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-02\\]'`)

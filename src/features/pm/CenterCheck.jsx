@@ -36,7 +36,7 @@ import { getDirectImageUrl, getImageFallbackUrls } from '../../utils/imageUrlUti
 import { shouldOverrideLastPMWithCenterCheck, resolvePMCycleDays, pickCenterCheckPMPlan } from './pmHelpers.jsx'
 import { uploadMediaBatch, convertHeicDataUrlIfNeeded } from '../../modules/media'
 import { buildCylinderInspectionSync, sortCylindersActiveFirst, findMatchingCylinderBySerial, shouldApplyCylinderInspectionSync, resolveInspectionOrderTimestamp } from '../../utils/needleConditionSync'
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { pickPreviousWithCounter } from '../../utils/counterDiff'
 import { sendPMReportLineNotification } from '../../utils/line'
 import { CENTER_CHECK_IMAGE_FOLDER } from './centerCheckParts.jsx'
@@ -858,7 +858,7 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
             } catch (liveErr) {
               // Missing live row → skip the sync; transient read failure falls
               // back to the snapshot so the feature keeps working offline.
-              if (isMissingRowError(liveErr)) liveCyl = null
+              if (isMissingRowErrorStrict(liveErr)) liveCyl = null
               else liveCyl = matchingCyl
             }
             if (liveCyl && shouldApplyCylinderInspectionSync(

@@ -386,6 +386,21 @@ describe('inspection → cylinder live-read guards', () => {
     }))
   }, 20000)
 
+  it('A-02 regression: CenterCheck falls back to snapshot cylinder when live read is a transport 404', async () => {
+    CylinderAPI.get.mockRejectedValueOnce(Object.assign(new Error('404 Not Found'), { status: 404 }))
+
+    render(<CenterCheck />)
+    fireEvent.click(await screen.findByRole('button', { name: /เช็คศูนย์ Single Jersey/ }))
+    fireEvent.change(await screen.findByPlaceholderText('เช่น MC-01, M05'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกใบบันทึกเช็คศูนย์/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.update).toHaveBeenCalledWith('cyl-1', expect.objectContaining({
+        Last_Check_Date: todayStr(),
+      }))
+    })
+  }, 20000)
+
   it('CenterCheck syncs the plan with the exact Machine_KI when two plans share Machine_MC', async () => {
     mockState.pmPlans = [
       { ...basePlan(), id: 'pm-by-mc', Machine_KI: 'SN-OTHER' },
@@ -497,6 +512,22 @@ describe('inspection → cylinder live-read guards', () => {
       expect(CylinderAPI.update).toHaveBeenCalledWith('cyl-1', expect.objectContaining({
         Last_Check_Date: todayStr(),
         Last_Check_At: expect.any(String),
+      }))
+    })
+  })
+
+  it('A-02 regression: NeedleCondition falls back to snapshot cylinder when live read is a transport 404', async () => {
+    CylinderAPI.get.mockRejectedValueOnce(Object.assign(new Error('404 Not Found'), { status: 404 }))
+
+    render(<NeedleCondition />)
+    fireEvent.click(await screen.findByTitle('กรอกบันทึกสภาพเข็มด้วยตัวเอง'))
+    await screen.findByText(/บันทึกสภาพเข็ม \(Needle Inspection\)/)
+    fireEvent.change(screen.getByPlaceholderText('เช่น MC-01'), { target: { value: 'MC-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกข้อมูลล่าสุด/ }))
+
+    await waitFor(() => {
+      expect(CylinderAPI.update).toHaveBeenCalledWith('cyl-1', expect.objectContaining({
+        Last_Check_Date: todayStr(),
       }))
     })
   })

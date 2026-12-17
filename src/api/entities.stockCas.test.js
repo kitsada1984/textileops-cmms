@@ -38,6 +38,26 @@ describe('SparePartAPI.updateStockCas', () => {
     expect(err.message).toContain('ตรวจสอบสต็อกล่าสุด')
   })
 
+  it('A-02 regression: transport 404 on live re-read stays a retryable conflict, not deleted', async () => {
+    localStorage.setItem('textileops_auth_token', 'test-token')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({ error: 'stale' }, 409)))
+    vi.spyOn(SparePartAPI, 'get').mockRejectedValue(
+      Object.assign(new Error('404 Not Found'), { status: 404 })
+    )
+
+    const err = await SparePartAPI.updateStockCas({
+      id: 'sp-1',
+      part: { id: 'sp-1', Stock_Qty: 10, Min_Qty: 2 },
+      expectedStock: 10,
+      nextStock: 7,
+      status: 'IN_STOCK',
+    }).catch((e) => e)
+
+    expect(err.status).toBe(409)
+    expect(err.stale).not.toBe(true)
+    expect(err.message).toContain('ตรวจสอบสต็อกล่าสุด')
+  })
+
   it('still reports a genuinely missing part as deleted', async () => {
     localStorage.setItem('textileops_auth_token', 'test-token')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({ error: 'stale' }, 409)))

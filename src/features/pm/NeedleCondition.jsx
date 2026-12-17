@@ -36,7 +36,7 @@ import {
   normalizeNeedleStatusForFilter,
   STANDARD_NEEDLE_STATUSES,
 } from '../../utils/needleConditionSync'
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { buildCounterFields, computeCounterDiff, normalizeCounter, pickPreviousWithCounter } from '../../utils/counterDiff'
 
 import { NEEDLE_IMAGE_FOLDER, normalizeSerial, normalizeMachine, parseNeedleImages, resolveNeedleCounterDiff } from './needleConditionParts.jsx'
@@ -711,7 +711,7 @@ export default function NeedleCondition() {
             } catch (liveErr) {
               // Missing live row → skip the sync; transient read failure falls
               // back to the snapshot so the feature keeps working offline.
-              if (isMissingRowError(liveErr)) liveCyl = null
+              if (isMissingRowErrorStrict(liveErr)) liveCyl = null
               else liveCyl = matchingCyl
             }
             if (liveCyl && shouldApplyCylinderInspectionSync(

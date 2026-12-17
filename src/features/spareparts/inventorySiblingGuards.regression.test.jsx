@@ -112,6 +112,9 @@ describe('Inventory & SpareParts OLD_SIBLING guards (#4, #5, #14, #28, #29, #30)
     expect(await resolveLatestPartRecord(snap, { get: async () => null })).toBeNull()
     expect(await resolveLatestPartRecord(snap, { get: async () => { throw { code: 'PGRST116' } } })).toBeNull()
     expect(await resolveLatestPartRecord(snap, { get: async () => { throw new TypeError('Failed to parse URL') } })).toEqual(snap)
+    expect(await resolveLatestPartRecord(snap, {
+      get: async () => { throw Object.assign(new Error('404 Not Found'), { status: 404 }) },
+    })).toEqual(snap)
   })
 
   it('#4: QuickSparePartIssueModal, ReturnModal, and StockModal abort cleanly instead of writing orphan StockTxn when SparePartAPI.get returns null', async () => {

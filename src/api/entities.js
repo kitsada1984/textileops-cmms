@@ -2,7 +2,7 @@ import { createEntityClient } from './supabaseClient'
 import { db, getActiveDbProvider } from './dbClient'
 import { getAuthToken } from './d1Client'
 import { hasTechnicianNameSeparator } from '../utils/technicianName'
-import { toNumber, buildStockTxnRecord, isMissingRowError } from '../utils/inventory'
+import { toNumber, buildStockTxnRecord, isMissingRowErrorStrict } from '../utils/inventory'
 import initialCenterChecks from '../data/initialCenterChecks.json'
 import initialNeedleSets from '../data/initialNeedleSets.json'
 import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned, deleteSystemConfig } from '../modules/systemConfig'
@@ -910,7 +910,7 @@ export const CenterCheckAPI = {
     try {
       return await rawCenterCheckClient.update(id, item)
     } catch (e) {
-      if (isMissingRowError(e)) {
+      if (isMissingRowErrorStrict(e)) {
         const legacyUpdated = await updateRowInLegacyBlob({
           key: 'center_checks',
           legacyWorkOrderId: 'SYS_CENTER_CHECKS',
@@ -1074,7 +1074,7 @@ export const NeedleConditionAPI = {
       try {
         return await rawNeedleConditionClient.update(id, payload)
       } catch (e) {
-        if (isMissingRowError(e)) {
+        if (isMissingRowErrorStrict(e)) {
           const legacyUpdated = await updateRowInLegacyBlob({
             key: 'needle_conditions',
             legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
@@ -1257,7 +1257,7 @@ async function updateSparePartStockCas(options = {}) {
     try {
       live = await SparePartAPI.get(id)
     } catch (readErr) {
-      if (!isMissingRowError(readErr)) {
+      if (!isMissingRowErrorStrict(readErr)) {
         // A transient read failure is not a deletion: keep the conflict
         // retryable and name the real problem.
         throw stockCasError('ตรวจสอบสต็อกล่าสุดไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่', {

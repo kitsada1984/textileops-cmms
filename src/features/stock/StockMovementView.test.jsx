@@ -871,6 +871,65 @@ describe('StockMovement characterization', () => {
     expect(mockState.remove).not.toHaveBeenCalled()
   })
 
+  it('A-02 regression: transport 404 on live edit read falls back to snapshot instead of claiming deleted', async () => {
+    const transport404 = Object.assign(new Error('404 Not Found'), { status: 404 })
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-edit-404',
+        TXN_ID: 'SM-20261206-002',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        MC: 'MC-01',
+        Qty_Change: 3,
+        created_date: '2026-12-06',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    StockTxnAPI.get.mockRejectedValueOnce(transport404)
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(mockToast.success).toHaveBeenCalledWith('แก้ไขรายการเคลื่อนไหวสำเร็จ', expect.any(String))
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
+  })
+
+  it('A-02 regression: transport 404 on live delete read falls back to snapshot and reverses stock', async () => {
+    const transport404 = Object.assign(new Error('404 Not Found'), { status: 404 })
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-del-404',
+        TXN_ID: 'SM-20261206-003',
+        TXN_Type: 'ISSUE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        created_date: '2026-12-06',
+      },
+    ]
+
+    render(<StockMovement />)
+    StockTxnAPI.get.mockRejectedValueOnce(transport404)
+    fireEvent.click(await screen.findByTitle('ลบรายการ'))
+
+    await waitFor(() => {
+      expect(SparePartAPI.updateStockTxnAtomicDelete).toHaveBeenCalled()
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith('ไม่พบรายการ', 'รายการนี้อาจถูกลบไปแล้ว')
+  })
+
   it('A-1: forwards the chosen historical date as txn.created_at on stock-cas path', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2, Unit: 'ชิ้น' },

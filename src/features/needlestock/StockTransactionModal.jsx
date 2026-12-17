@@ -8,7 +8,7 @@ import {
 import { useToast } from '../../components/ui/Toast'
 import { NeedleSetAPI, NeedleHistoryAPI } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
 import { formatLocalDateYMD } from '../../utils/needleLedger'
 import { extractImageUrl, getImageFallbackUrls, getDirectImageUrl } from '../../utils/imageUrlUtils'
@@ -311,7 +311,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
       try {
         fetched = await NeedleSetAPI.getById(activeSet.id || activeSet.setId)
       } catch (getErr) {
-        if (isMissingRowError(getErr)) fetched = null
+        if (isMissingRowErrorStrict(getErr)) fetched = null
       }
       if (fetched === null) {
         alert('ไม่พบชุดเข็มนี้ในระบบ (อาจถูกลบไปแล้ว)')

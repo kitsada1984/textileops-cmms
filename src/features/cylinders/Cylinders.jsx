@@ -38,7 +38,7 @@ import BatchQRModal from '../../components/CylinderQRBatch'
 import CylindersFilterCards from './CylindersFilterCards'
 import CylinderActionButtons from './CylinderActionButtons'
 import { applyFilterSort } from '../../utils/filterSort'
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 
 const INIT_FS = { sort: { key: '', dir: 'asc' }, filters: {} }
 import { uploadMedia } from '../../modules/media'
@@ -1024,11 +1024,11 @@ export default function Cylinders() {
       if (meta.inId && meta.outId && meta.swapCols) {
         const [latestIn, latestOut] = await Promise.all([
           CylinderAPI.get(meta.inId).catch((err) => {
-            if (isMissingRowError(err)) return null
+            if (isMissingRowErrorStrict(err)) return null
             throw err
           }),
           CylinderAPI.get(meta.outId).catch((err) => {
-            if (isMissingRowError(err)) return null
+            if (isMissingRowErrorStrict(err)) return null
             throw err
           }),
         ])

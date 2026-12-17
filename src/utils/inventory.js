@@ -293,7 +293,7 @@ export async function resolveLatestPartRecord(part, sparePartApi) {
       return match || null
     }
   } catch (err) {
-    if (isMissingRowError(err)) return null
+    if (isMissingRowErrorStrict(err)) return null
     // Graceful fallback to passed snapshot only on transient unavailability
   }
   return part

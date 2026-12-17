@@ -348,6 +348,34 @@ describe('Purchasing characterization', () => {
     expect(await screen.findByText('ยกเลิกใบสั่งซื้อ')).not.toBeDisabled()
   })
 
+  it('A-02 regression: transport 404 on live PO read falls back to snapshot instead of claiming deleted', async () => {
+    mockState.orders = [
+      {
+        id: 'po-transport',
+        PO_Number: 'PO-2026-TRANSPORT',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Qty: 1,
+        Status: 'ORDERED',
+        Total_Amount: 120,
+      },
+    ]
+    render(
+      <MemoryRouter>
+        <Purchasing />
+      </MemoryRouter>
+    )
+
+    PurchaseOrderAPI.get.mockRejectedValueOnce(Object.assign(new Error('404 Not Found'), { status: 404 }))
+    const delBtn = await screen.findByTitle('ลบใบสั่งซื้อ')
+    fireEvent.click(delBtn)
+
+    await waitFor(() => {
+      expect(mockState.remove).toHaveBeenCalledWith('po-transport')
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith('ไม่พบใบสั่งซื้อ', 'รายการนี้อาจถูกลบไปแล้ว')
+  })
+
   it('replaces a stale part code when an unmatched new name is typed and clears it when cleared (A-11 regression)', async () => {
     render(
       <MemoryRouter>

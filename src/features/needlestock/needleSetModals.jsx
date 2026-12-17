@@ -8,7 +8,7 @@ import { useToast } from '../../components/ui/Toast'
 import { classifyNeedleAction, needleActionLabel } from '../../utils/needleLedger'
 import { NeedleSetAPI, NeedleHistoryAPI, normalizeNeedleSet } from '../../api/entities'
 import { uploadMedia } from '../../modules/media/mediaUploader'
-import { isMissingRowError } from '../../utils/inventory'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { extractImageUrl, isGoogleDriveUrl, getFullResolutionImageUrl } from '../../utils/imageUrlUtils'
 import { formatNeedleStockFileName } from '../../utils/needleStockUtils'
 import { NEEDLE_IMAGE_FOLDER, NeedleImage } from './StockTransactionModal'
@@ -654,7 +654,7 @@ export function UpdateGradeModal({ isOpen, onClose: onCloseProp, currentSet, com
       try {
         fetched = await NeedleSetAPI.getById(currentSet.id || currentSet.setId)
       } catch (getErr) {
-        if (isMissingRowError(getErr)) fetched = null
+        if (isMissingRowErrorStrict(getErr)) fetched = null
       }
       if (fetched === null) {
         alert('ไม่พบชุดเข็มนี้ในระบบ (อาจถูกลบไปแล้ว)')

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   tables: { center_checks: [], needle_conditions: [] },
   config: {},
   configVersions: {},
+  tableUpdateErrors: {},
   blobReadError: false,
   onVersionedSave: null,
 }))
@@ -20,6 +21,9 @@ vi.mock('./dbClient', () => {
       }
     }
     if (builder.action === 'update') {
+      if (mocks.tableUpdateErrors[table]) {
+        return { data: null, error: mocks.tableUpdateErrors[table] }
+      }
       const updated = []
       mocks.tables[table] = rows.map((row) => {
         if (!matches(row)) return row
@@ -114,6 +118,7 @@ describe('legacy blob merge/update/delete parity (B-02)', () => {
     mocks.tables.needle_conditions = []
     mocks.config = {}
     mocks.configVersions = {}
+    mocks.tableUpdateErrors = {}
     mocks.blobReadError = false
     mocks.onVersionedSave = null
   })
@@ -162,6 +167,29 @@ describe('legacy blob merge/update/delete parity (B-02)', () => {
 
     expect(updated.mechanic).toBe('New Tech')
     expect(mocks.config.center_checks.find((r) => r.id === 'cc-legacy').mechanic).toBe('New Tech')
+  })
+
+  it('A-02 regression: CenterCheck update rethrows a transport 404 without touching the legacy blob', async () => {
+    mocks.tableUpdateErrors.center_checks = Object.assign(new Error('404 Not Found'), { status: 404 })
+    mocks.config.center_checks_initialized = true
+    mocks.config.center_checks = [
+      { id: 'cc-legacy', doc_no: 'CS-L', mc: 'MC-OLD', mechanic: 'Old Tech' },
+    ]
+
+    await expect(CenterCheckAPI.update('cc-legacy', { mechanic: 'New Tech' }))
+      .rejects.toThrow('404 Not Found')
+    expect(mocks.config.center_checks.find((r) => r.id === 'cc-legacy').mechanic).toBe('Old Tech')
+  })
+
+  it('A-02 regression: NeedleCondition update rethrows a transport 404 without touching the legacy blob', async () => {
+    mocks.tableUpdateErrors.needle_conditions = Object.assign(new Error('404 Not Found'), { status: 404 })
+    mocks.config.needle_conditions = [
+      { id: 'nc-legacy', mc: 'MC-OLD', status: 'ผ่าน' },
+    ]
+
+    await expect(NeedleConditionAPI.update('nc-legacy', { status: 'ไม่ผ่าน' }))
+      .rejects.toThrow('404 Not Found')
+    expect(mocks.config.needle_conditions.find((r) => r.id === 'nc-legacy').status).toBe('ผ่าน')
   })
 
   it('NeedleCondition delete removes only the target row and preserves other legacy rows', async () => {

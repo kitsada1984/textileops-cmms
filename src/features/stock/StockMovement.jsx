@@ -33,7 +33,7 @@ import {
   generateStockTxnId,
   getPartStockStatus,
   getSignedStockDelta,
-  isMissingRowError,
+  isMissingRowErrorStrict,
   rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
@@ -819,7 +819,7 @@ export default function StockMovement() {
             const live = await StockTxnAPI.get(editId)
             originalTxn = live || null
           } catch (getErr) {
-            if (isMissingRowError(getErr)) {
+            if (isMissingRowErrorStrict(getErr)) {
               originalTxn = null
             }
           }
@@ -880,7 +880,7 @@ export default function StockMovement() {
           const live = await StockTxnAPI.get(id)
           targetTxn = live || null
         } catch (getErr) {
-          if (isMissingRowError(getErr)) {
+          if (isMissingRowErrorStrict(getErr)) {
             targetTxn = null
           }
         }

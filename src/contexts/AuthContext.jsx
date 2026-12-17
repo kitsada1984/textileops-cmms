@@ -3,7 +3,7 @@ import { supabase } from '../supabase'
 import { d1, getAuthToken, setAuthToken } from '../api/d1Client'
 import { getActiveDbProvider } from '../api/dbClient'
 import { useRealtimeTables } from '../api/realtimeSync'
-import { isMissingRowError } from '../utils/inventory'
+import { isMissingRowErrorStrict } from '../utils/inventory'
 import { clearGeminiConfigCache } from '../utils/geminiVision'
 
 const AuthContext = createContext(null)
@@ -171,7 +171,7 @@ export function AuthProvider({ children }) {
       .eq('id', storedId)
       .single()
     if (sessionEpochRef.current !== startEpoch || !localStorage.getItem('app_user')) return
-    if (isMissingRowError(error)) {
+    if (isMissingRowErrorStrict(error)) {
       logout()
       return
     }

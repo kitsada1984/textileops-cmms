@@ -213,6 +213,31 @@ describe('Cylinders & Machines OLD_SIBLING Batch 4 regressions (#17, #18, #19, #
     })
   })
 
+  it('A-02 regression: handleSwap surfaces a transport 404 instead of the deleted-cylinder message', async () => {
+    CylinderAPI.get.mockRejectedValueOnce(Object.assign(new Error('404 Not Found'), { status: 404 }))
+    CylinderAPI.get.mockResolvedValueOnce(mockCylEntity.cylinders[1])
+
+    render(<Cylinders />)
+    await screen.findAllByText('SN-101')
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^สลับกระบอก$/ })[0])
+    await screen.findByText('กระบอก IN (เข้า)')
+    const swapDialog = screen.getByText('กระบอก IN (เข้า)').closest('[role="dialog"]') || document.body
+
+    fireEvent.click(within(swapDialog).getAllByText('SN-101')[0])
+    fireEvent.click(within(swapDialog).getAllByText('SN-102')[1])
+    fireEvent.click(within(swapDialog).getByRole('button', { name: /ถัดไป/ }))
+    fireEvent.click(within(swapDialog).getByRole('button', { name: /สลับกระบอก/ }))
+    fireEvent.click(within(swapDialog).getByRole('button', { name: /ยืนยันสลับกระบอก/ }))
+
+    await waitFor(() => {
+      expect(window.alert).toHaveBeenCalledWith('404 Not Found')
+    })
+    expect(window.alert).not.toHaveBeenCalledWith(
+      'ไม่พบข้อมูลกระบอกล่าสุดในระบบ (อาจถูกลบไปแล้ว) กรุณารีเฟรชและลองใหม่'
+    )
+  })
+
   it('#19: CylinderEditModal disables save while uploadingImage=true', () => {
     render(
       <CylinderEditModal

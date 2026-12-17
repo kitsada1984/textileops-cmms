@@ -395,6 +395,56 @@ describe('StockTransactionModal characterization', () => {
     }
   })
 
+  it('A-02 regression: transport 404 on live needle-set read falls back to snapshot instead of aborting as deleted', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const transport404 = Object.assign(new Error('404 Not Found'), { status: 404 })
+    const getSpy = vi.spyOn(NeedleSetAPI, 'getById').mockRejectedValue(transport404)
+    const casSpy = vi.spyOn(NeedleSetAPI, 'updateStockCas').mockResolvedValue({})
+    const historySpy = vi.spyOn(NeedleHistoryAPI, 'create').mockResolvedValue({})
+
+    try {
+      const { unmount } = renderOpen()
+      fireEvent.click(screen.getByText('รับเข้า'))
+      fireEvent.change(screen.getByPlaceholderText('กรอกจำนวน เช่น 100'), { target: { value: '5' } })
+      fireEvent.change(screen.getByPlaceholderText('ระบุชื่อช่าง'), { target: { value: 'ช่างหนึ่ง' } })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันทำรายการ/ }))
+
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      expect(alertSpy).not.toHaveBeenCalledWith(expect.stringContaining('ไม่พบชุดเข็ม'))
+      unmount()
+
+      casSpy.mockClear()
+      const gradeSet = {
+        id: 's1',
+        setId: 'SET-A-01',
+        grade: 'เกรด A',
+        conditionDetail: 'ปกติ',
+        machineId: 'MC-01',
+        quantity: 50,
+        location: 'STORE',
+      }
+      render(
+        <UpdateGradeModal
+          isOpen
+          currentSet={gradeSet}
+          comboboxStore={{}}
+          onLearnValues={() => {}}
+          onSuccess={() => {}}
+          onClose={() => {}}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: /บันทึกการเปลี่ยนแปลง/ }))
+
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      expect(alertSpy).not.toHaveBeenCalledWith(expect.stringContaining('ไม่พบชุดเข็ม'))
+    } finally {
+      alertSpy.mockRestore()
+      getSpy.mockRestore()
+      casSpy.mockRestore()
+      historySpy.mockRestore()
+    }
+  })
+
   it('keeps the live quantity when only the grade/condition of a needle set is edited', async () => {
     const gradeSet = {
       id: 's1',

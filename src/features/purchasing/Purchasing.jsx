@@ -48,7 +48,7 @@ import {
   generateNextUniquePartCode,
   resolvePartCodeForNameChange,
   getPartStockStatus,
-  isMissingRowError,
+  isMissingRowErrorStrict,
   rollbackInventoryOperations,
   toNumber,
 } from '../../utils/inventory'
@@ -1197,7 +1197,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       const live = await PurchaseOrderAPI.get(id)
       return live || null
     } catch (err) {
-      if (isMissingRowError(err)) {
+      if (isMissingRowErrorStrict(err)) {
         return null
       }
       return fallback
