@@ -640,3 +640,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0; revert-check fail/pass (12 regression behaviors fail on source revert); full suite 421 files / 3701 tests; lint 0 errors; build clean
 - Review note: Standards no hard violations (smells: test fixture duplication, legacy helper name); Spec PASS no findings
 - Commit: branch `fix/old-repeat-a02-strict-missing-row` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-02\\]'`)
+
+### Root-cause fix B-01 — KPI Settings stale versions snapshot (2026-12-17)
+
+- `[B-01]` อาการ: `WorkOrdersSettings` แช่ `versionsSnapshotRef` ตั้งแต่ mount ทำให้ save KPI ครั้งที่สองในแท็บเดิม (หรือหลัง draft reload/background refresh) ใช้ expected version เก่า → `updateCas` conflict ตลอด; ถ้า mount ก่อน `kpiVersions` โหลดเสร็จ snapshot เป็น null และเสีย CAS protection
+- Root cause + ประเภท: snapshot ref ถูก initialize ด้วย `useRef(initial)` ครั้งเดียว ไม่ refresh ตาม draft ที่ถูก reload/save; เกิดจาก commit `b04d396` (A-07) (stale optimistic-concurrency snapshot / state lifecycle)
+- จุดแก้: `src/features/workorders/WorkOrdersSettings.jsx` — sync snapshot จาก latest versions เมื่อ draft ถูก reload (ไม่ rebase จาก versions prop drift อย่างเดียวหรือ local typing ตาม A-07); adopt late-loaded versions เมื่อ snapshot ยัง null
+- Regression tests: `WorkOrdersSettings.test.jsx` — B-01 regression 2 cases (second save after reload, late-loaded versions with unchanged draft) + characterization local typing after prop drift
+- รอบลูป: 1 (Spec review: late-load adopt + local typing test; rerun Gates 8–10, revert-check fail/pass, full suite 421/3704)
+- Full suite: 421/3704 passed; lint 0 errors; build clean
+- Commit: branch `fix/review-b01-kpi-settings-versions` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[B-01\\]'`)

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Target } from 'lucide-react'
 import { normalizePositiveKpi } from './workOrderStats.js'
 
@@ -8,6 +8,29 @@ export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSe
   const versionsSnapshotRef = useRef(
     kpiVersions && typeof kpiVersions === 'object' ? { ...kpiVersions } : null
   )
+  const latestVersionsRef = useRef(kpiVersions)
+  const localDraftRef = useRef(null)
+  useEffect(() => {
+    latestVersionsRef.current = kpiVersions
+    if (
+      versionsSnapshotRef.current === null &&
+      kpiVersions &&
+      typeof kpiVersions === 'object'
+    ) {
+      versionsSnapshotRef.current = { ...kpiVersions }
+    }
+  }, [kpiVersions])
+  useEffect(() => {
+    // B-01: a draft reloaded after save/load brings fresh row versions with it.
+    // Local typing must not rebase an open draft onto a drifted versions prop.
+    if (localDraftRef.current === draftKpi) {
+      localDraftRef.current = null
+      return
+    }
+    localDraftRef.current = null
+    const latest = latestVersionsRef.current
+    versionsSnapshotRef.current = latest && typeof latest === 'object' ? { ...latest } : null
+  }, [draftKpi])
   const onSaveClick = async () => {
     if (saving) return
     setSaving(true)
@@ -18,10 +41,14 @@ export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSe
     }
   }
   const handleKpiInput = (key) => (e) => {
-    setDraftKpi({ ...draftKpi, [key]: e.target.value })
+    const next = { ...draftKpi, [key]: e.target.value }
+    localDraftRef.current = next
+    setDraftKpi(next)
   }
   const normalizeKpiBlur = (key, fallback) => (e) => {
-    setDraftKpi({ ...draftKpi, [key]: normalizePositiveKpi(e.target.value, fallback) })
+    const next = { ...draftKpi, [key]: normalizePositiveKpi(e.target.value, fallback) }
+    localDraftRef.current = next
+    setDraftKpi(next)
   }
   return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
