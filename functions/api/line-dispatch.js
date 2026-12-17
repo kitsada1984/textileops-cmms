@@ -1063,29 +1063,8 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
         const tech = record.completed_by || record.technician_name || 'ช่างเทคนิค'
         const link = `${appBaseUrl}/repair/${encodeURIComponent(serial || mc || 'unknown')}?req=${encodeURIComponent(record.id || '')}&openExternalBrowser=1`
         const msg = `\n🎉 [ซ่อมเสร็จเรียบร้อย]\nเครื่อง: ${mc}\nกระบอก: ${serial}\nวิธีแก้ไข: ${details}${parts}\nช่างผู้ซ่อม: ${tech}\n👉 ดูประวัติงานซ่อม: ${link}`
-        let notifyError = ''
-        const outcome = await session.send('notify', async () => {
-          try {
-            const params = new URLSearchParams()
-            params.append('message', msg)
-            const res = await fetch('https://notify-api.line.me/api/notify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Authorization: `Bearer ${notifyToken}`,
-              },
-              body: params.toString(),
-            })
-            return { ok: Boolean(res.ok) }
-          } catch (err) {
-            notifyError = err.message
-            return { ok: false, error: err.message }
-          }
-        })
-        if (!outcome.skipped) {
-          if (outcome.result?.ok) results.sent.supervisors++
-          else if (notifyError) results.errors.push({ target: 'notify', error: notifyError })
-        }
+        const outcome = await session.send('notify', () => sendRepairLineNotify(notifyToken, msg))
+        applyRepairLineNotifyOutcome(results, outcome)
       } else if (cfg.notify_on_new_request !== false && eventType === 'new_repair') {
         const serial = record.cylinder_serial || cylinder?.Serial_NOW || cylinder?.Serial_OLD || '-'
         const mc = record.machine_mc || cylinder?.NewMC || '-'
@@ -1095,29 +1074,8 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
         const actionStep = isEasy ? 'view' : 'approve'
         const link = `${appBaseUrl}/repair/${encodeURIComponent(serial)}?req=${encodeURIComponent(record.id || '')}&step=${actionStep}&openExternalBrowser=1`
         const msg = `\n${isEasy ? '⚡ [แจ้งซ่อมทั่วไป - เลือกช่างตรง]' : '🚨 [แจ้งซ่อมใหม่]'}\nเครื่อง: ${mc}\nกระบอก: ${serial}${techPart}\nอาการ: ${prob}\nผู้แจ้ง: ${rep}\n👉 เปิดรับงาน PWA: ${link}`
-        const outcome = await session.send('notify', async () => {
-          try {
-            const params = new URLSearchParams()
-            params.append('message', msg)
-            const res = await fetch('https://notify-api.line.me/api/notify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Authorization: `Bearer ${notifyToken}`,
-              },
-              body: params.toString(),
-            })
-            return res.ok
-              ? { ok: true }
-              : { ok: false, error: `LINE Notify HTTP ${res.status}` }
-          } catch (err) {
-            return { ok: false, error: err.message }
-          }
-        })
-        if (!outcome.skipped) {
-          if (outcome.result?.ok) results.sent.supervisors++
-          else results.errors.push({ target: 'notify', error: outcome.result?.error || 'LINE Notify failed' })
-        }
+        const outcome = await session.send('notify', () => sendRepairLineNotify(notifyToken, msg))
+        applyRepairLineNotifyOutcome(results, outcome)
       }
       const totalSent = (results.sent.supervisors || 0) + (results.sent.technician || 0)
       results.ok = totalSent > 0 && results.errors.length === 0
@@ -1142,6 +1100,33 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
  * from D1 by id: card text, recipients and links are built here, never taken from the body.
  */
 const LINE_NOTIFY_API = 'https://notify-api.line.me/api/notify'
+
+async function sendRepairLineNotify(notifyToken, text) {
+  try {
+    const params = new URLSearchParams()
+    params.append('message', text)
+    const res = await fetch(LINE_NOTIFY_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Bearer ${notifyToken}`,
+      },
+      body: params.toString(),
+    })
+    return res.ok
+      ? { ok: true }
+      : { ok: false, error: `LINE Notify HTTP ${res.status}` }
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
+}
+
+function applyRepairLineNotifyOutcome(results, outcome) {
+  if (!outcome || outcome.skipped) return
+  if (outcome.result?.ok) results.sent.supervisors++
+  else results.errors.push({ target: 'notify', error: outcome.result?.error || 'LINE Notify failed' })
+}
+
 const LEGACY_APP_HOST_RE = /textileops-cmms\.vercel\.app/i
 const SPARE_NEEDLE_EVENTS = ['spare_needle_new', 'spare_needle_prepared', 'spare_needle_received']
 const SPARE_NEEDLE_REQUIRED_STATUS = {

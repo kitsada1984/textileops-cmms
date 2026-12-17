@@ -505,3 +505,13 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 0; revert-check: source revert fail 2 regression / characterization pass, restore pass 3
 - เหตุผลที่ไม่กลับมา: ตรวจ completion artifacts (completed_at/by, meta durations, COMPLETED history) และใช้ helper เดียวทั้ง 2 path; existing active rows ที่ไม่เคย complete ยังคง interruption meta เดิม
 - Commit: branch `fix/old-repeat-a18-reopen-metrics` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-18\\]'`)
+
+### Root-cause fix A-26 — LINE Notify complete error reporting (2026-12-17)
+
+- `[A-26]` อาการ: LINE Notify complete HTTP non-2xx ถูกตีเป็น skipped/no recipient (HTTP 200) ทำให้ error/status หาย
+- Root cause + ประเภท: `complete` branch คืนเฉพาะ `{ok:Boolean(res.ok)}` ไม่มี `error`; error push อาศัยตัวแปรจาก catch เท่านั้น (error handling / branching mismatch กับ `new_repair`)
+- จุดแก้: `functions/api/line-dispatch.js` — shared `sendRepairLineNotify` + `applyRepairLineNotifyOutcome` ใช้ทั้ง `complete` และ `new_repair`
+- Regression tests: `functions/api/line-dispatch-complete-notify.regression.test.js` — 1 regression (non-2xx + claim release + retry) + 1 characterization (2xx success)
+- รอบลูป: 0; revert-check: source revert fail regression 1 / characterization pass, restore pass 2
+- เหตุผลที่ไม่กลับมา: shared helper คืน `LINE Notify HTTP ${res.status}` สำหรับ non-2xx, push error เสมอ, ไม่ set skipped เมื่อมี errors; claim ถูก release และ retry ได้
+- Commit: branch `fix/old-repeat-a26-line-notify-complete` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-26\\]'`)
