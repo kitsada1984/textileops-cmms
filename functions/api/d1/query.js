@@ -2180,6 +2180,50 @@ export async function onRequestPost(context) {
           503
         )
       }
+      if (normTable === 'spareparts') {
+        if (deletedRecsReadFailed) {
+          return jr(
+            { data: null, error: 'ไม่สามารถตรวจสอบสต็อกอะไหล่ก่อนลบได้ กรุณาลองใหม่อีกครั้ง' },
+            503
+          )
+        }
+        const nonZeroPart = deletedRecs.find((row) => Number(row?.Stock_Qty ?? 0) !== 0)
+        if (nonZeroPart) {
+          return jr(
+            {
+              data: null,
+              error: `ไม่สามารถลบอะไหล่ ${nonZeroPart.Part_Code || nonZeroPart.id || ''} ที่ยังมีสต็อกคงเหลือได้ กรุณาปรับยอดสต็อกให้เป็น 0 ก่อนลบ`,
+            },
+            409
+          )
+        }
+        for (const row of deletedRecs) {
+          const partId = String(row?.id || row?._id || '').trim()
+          if (!partId) continue
+          let linked = []
+          try {
+            const linkedRes = await db
+              .prepare('SELECT id FROM stocktransactions WHERE Part_ID = ? LIMIT 1')
+              .bind(partId)
+              .all()
+            linked = linkedRes?.results || []
+          } catch {
+            return jr(
+              { data: null, error: 'ไม่สามารถตรวจสอบประวัติการเคลื่อนไหวสต็อกก่อนลบได้ กรุณาลองใหม่อีกครั้ง' },
+              503
+            )
+          }
+          if (linked.length > 0) {
+            return jr(
+              {
+                data: null,
+                error: `ไม่สามารถลบอะไหล่ ${row?.Part_Code || partId} ที่มีประวัติการเคลื่อนไหวสต็อกได้`,
+              },
+              409
+            )
+          }
+        }
+      }
 
       const lastAdminDeleteGuard =
         normTable === 'users' && auth?.role === 'admin'

@@ -983,3 +983,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; รูปแบบ prefix `LOG-` / `LOG-OPEN-` เดิมคงอยู่; normalizeNeedleLog/void/return helpers ไม่เปลี่ยน; R-10 test เดิมผ่าน
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A4 server guard — reject sparepart delete with stock or ledger history in D1 query (2026-12-18)
+
+- `[A4 / server-side]` อาการ: UI guard ใน `SpareParts.del` กันได้เฉพาะ path หน้าจอ แต่ client/API ตรงยังส่ง `DELETE spareparts` ผ่าน `/api/d1/query` ได้ ทำให้อะไหล่ที่มี `Stock_Qty` หรือ `stocktransactions` อ้างอิงหายและเกิด orphan ledger
+- Root cause + ประเภท: destructive delete guard ไม่มีที่ server (client-only guard)
+- จุดแก้: `functions/api/d1/query.js` — ใน delete branch เมื่อ `table === 'spareparts'`: fail closed 503 ถ้าอ่านแถว/spare transactions ไม่ได้; reject 409 ถ้า `Stock_Qty !== 0` หรือมี `stocktransactions WHERE Part_ID = ?`; ปฏิเสธก่อน `DELETE`
+- Regression tests: `functions/api/d1/sparePartDeleteGuard.regression.test.js` — 4 cases (stock >0 409, zero-stock + ledger 409, zero-stock no ledger 200, pre-read failure 503; ทุก reject case ไม่ execute DELETE)
+- รอบลูป: 0; targeted 106 tests ×3 ผ่าน; lint 0 errors (2386 warnings); build clean; revert-check source-only fail 3/pass 1; full suite 436 files / 4010 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; rollback paths ที่ลบอะไหล่ใหม่ (stock 0/no txn) ยังผ่าน; admin/permission gate เดิมไม่เปลี่ยน; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
