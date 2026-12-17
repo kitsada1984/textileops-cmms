@@ -829,4 +829,15 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     // Add-new-set remains available for add-only users (backend insert allows add).
     expect(screen.getByText('เพิ่มชุดเข็มใหม่')).toBeInTheDocument()
   })
+
+  it('AO-4: read-only needlestock user cannot open update-grade from the image gallery', async () => {
+    mocks.perms = { canAdd: false, canEdit: false, canDelete: false }
+    render(<NeedleStock />)
+    await screen.findAllByText('SET-B-01')
+
+    fireEvent.click(screen.getAllByText('คลิกเพื่อดู/เพิ่มรูปภาพ')[0])
+
+    expect(await screen.findByText('ยังไม่มีรูปภาพสำหรับชุดเข็มนี้')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ถ่ายภาพ/ })).not.toBeInTheDocument()
+  })
 })

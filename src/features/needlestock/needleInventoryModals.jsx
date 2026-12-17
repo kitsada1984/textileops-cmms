@@ -168,9 +168,9 @@ export function NeedleInventoryModals({ stockModalOpen, setStockModalOpen, curre
           setActiveIndex={setActiveGalleryIndex}
           zoom={galleryZoom}
           setZoom={setGalleryZoom}
-          onOpenUpdate={() => {
+          onOpenUpdate={canEdit ? () => {
             if (currentGallerySet) openUpdate(currentGallerySet)
-          }}
+          } : undefined}
         />
       )}
 

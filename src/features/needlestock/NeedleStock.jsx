@@ -1060,6 +1060,7 @@ export default function NeedleStock() {
 
   // Open Update Grade / Inspect
   const openUpdate = (set) => {
+    if (!canEdit) return
     setCurrentUpdateSet(set)
     setUpdateModalOpen(true)
   }
