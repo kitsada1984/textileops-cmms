@@ -196,6 +196,7 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
     new Error('เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง'),
     { code: 'KPI_SETTINGS_CONFLICT' }
   )
+  let outcome = { ok: false }
   try {
     const existingRows = await KpiSettingsAPI.list()
     if (!Array.isArray(existingRows)) throw new Error('โหลดเป้าหมาย KPI ไม่สำเร็จ')
@@ -243,7 +244,9 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
       if (outcome.status === 'fulfilled') savedRows.push(outcome.value)
       else failedRows.push(outcome.reason)
     })
-    if (typeof setKpiVersions === 'function' && (failedRows.length === 0 || savedRows.length > 0)) {
+    let resultVersions
+    let hasResultVersions = false
+    if (failedRows.length === 0 || savedRows.length > 0) {
       if (hasExpectedVersions) {
         const nextVersions = { ...expectedVersions }
         let hasUnknownSavedVersion = false
@@ -251,7 +254,7 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
           nextVersions[key] = version || null
           if (!version) hasUnknownSavedVersion = true
         })
-        setKpiVersions(hasUnknownSavedVersion ? null : nextVersions)
+        resultVersions = hasUnknownSavedVersion ? null : nextVersions
       } else if (failedRows.length === 0) {
         const nextVersions = {}
         let hasAllVersions = true
@@ -259,12 +262,15 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
           nextVersions[key] = version || null
           if (!version) hasAllVersions = false
         })
-        setKpiVersions(hasAllVersions ? nextVersions : null)
+        resultVersions = hasAllVersions ? nextVersions : null
       } else {
-        setKpiVersions(null)
+        resultVersions = null
       }
+      hasResultVersions = true
+      if (typeof setKpiVersions === 'function') setKpiVersions(resultVersions)
     }
     if (failedRows.length > 0) {
+      outcome = hasResultVersions ? { ok: false, versions: resultVersions } : { ok: false }
       const conflictFailure = failedRows.find((failure) => failure?.code === 'KPI_SETTINGS_CONFLICT')
       throw conflictFailure || failedRows[0]
     }
@@ -272,6 +278,8 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
     setKpiTargets({ ...normalizedKpi })
     toast.success?.('บันทึกเป้าหมาย KPI สำเร็จ', 'อัปเดตระบบคำนวณ SLA เรียบร้อย')
     setKpiModalOpen(false)
+    outcome = hasResultVersions ? { ok: true, versions: resultVersions } : { ok: true }
+    return outcome
   } catch (err) {
     const message =
       err?.message ||
@@ -279,5 +287,6 @@ export async function saveKpiSettings({ draftKpi, expectedVersions = null, setKp
         ? 'เป้าหมาย KPI ถูกแก้ไขโดยผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง'
         : 'ไม่สามารถบันทึกเป้าหมาย KPI ได้')
     toast?.error?.('บันทึกเป้าหมาย KPI ไม่สำเร็จ', message)
+    return outcome
   }
 }

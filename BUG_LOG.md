@@ -751,3 +751,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: log ที่มี id เดิม behavior ไม่เปลี่ยน (id ยัง優先); composite ตรงกับ client ทุกกรณี; ไม่มี schema/data change
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-7 — KPI partial failure stale snapshot recovery (2026-12-17)
+
+- `[BN-7]` อาการ: save KPI 4 rows แล้วสำเร็จบางส่วน/ล้มบางส่วน → `setKpiVersions` มี version ใหม่ของ row ที่สำเร็จ แต่ snapshot ใน `WorkOrdersKpiModal`/`WorkOrdersSettings` ยังเป็นค่าเดิม → กด save ซ้ำใช้ expected version เก่าของ row ที่บันทึกแล้ว → `KPI_SETTINGS_CONFLICT` ตลอดจนปิด/เปิด modal หรือ reload
+- Root cause + ประเภท: `saveKpiSettings` อัปเดต state แต่ไม่คืน saved versions ให้ caller; component snapshot lifecycle อัปเดตเฉพาะ open/draft reload (partial failure ไม่มี draft เปลี่ยน) (stale snapshot lifecycle)
+- จุดแก้: `workOrderStats.js` — `saveKpiSettings` คืน `{ ok, versions }` (has own `versions` เฉพาะเมื่อมี saved result; คง null เมื่อ version ไม่รู้) และคง setKpiVersions เดิม; `WorkOrders.jsx` — `handleSaveKpiSettings` return result; `WorkOrdersKpiModal.jsx` + `WorkOrdersSettings.jsx` — หลัง save รับ result.versions ไปอัปเดต snapshot โดยไม่ rebase draft (failed row ยังใช้ version เดิมของตัวเอง)
+- Regression tests: `kpiPartialFailureSnapshot.regression.test.jsx` — 2 cases (modal/settings retry ใช้ versions ใหม่หลัง partial failure); `workOrderStats.kpiCas.regression.test.js` — BN-7 return versions map
+- รอบลูป: 0; targeted 38 tests ×3 ผ่าน; lint 0 errors (2369 warnings); build clean; revert-check source-only fail 3/pass 38; full suite 432 files / 3948 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing A-07/B-01/AO-10 snapshot behavior คงเดิม; failed row version ไม่ถูก rebase
+- Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

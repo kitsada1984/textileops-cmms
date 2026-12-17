@@ -1561,7 +1561,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Save KPI Settings
   const handleSaveKpiSettings = async (versionsOverride) => {
-    await saveKpiSettings({
+    return await saveKpiSettings({
       draftKpi,
       expectedVersions: versionsOverride !== undefined ? versionsOverride : kpiVersions,
       setKpiVersions, setKpiTargets, setKpiModalOpen, toast, canEdit,

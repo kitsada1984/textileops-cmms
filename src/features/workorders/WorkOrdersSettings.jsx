@@ -35,7 +35,13 @@ export function WorkOrdersSettings({ draftKpi = {}, setDraftKpi, handleSaveKpiSe
     if (saving) return
     setSaving(true)
     try {
-      await handleSaveKpiSettings?.(versionsSnapshotRef.current)
+      const result = await handleSaveKpiSettings?.(versionsSnapshotRef.current)
+      if (result && Object.prototype.hasOwnProperty.call(result, 'versions')) {
+        const versions = result.versions
+        versionsSnapshotRef.current = versions && typeof versions === 'object'
+          ? { ...versions }
+          : null
+      }
     } finally {
       setSaving(false)
     }

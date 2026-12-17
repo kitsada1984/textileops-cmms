@@ -342,4 +342,36 @@ describe('BUG-031 saveKpiSettings concurrency + failure behavior', () => {
     expect(toast.warning).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
   })
+
+  it('BN-7 regression: returns the next versions map to callers on partial failure', async () => {
+    mocks.updateCas.mockImplementation(async (id, payload) => {
+      if (id === 'k2') throw new Error('server 500')
+      return { id, ...payload, updated_at: `NEW-${id}` }
+    })
+    const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
+
+    const result = await saveKpiSettings({
+      draftKpi: { REPAIR: 2, DESIGN: 4, PM: 3, SETUP: 2 },
+      expectedVersions: {
+        kpi_target_repair: 'V1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'V3',
+        kpi_target_setup: 'V4',
+      },
+      setKpiVersions: vi.fn(),
+      setKpiTargets: vi.fn(),
+      setKpiModalOpen: vi.fn(),
+      toast,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      versions: {
+        kpi_target_repair: 'NEW-k1',
+        kpi_target_design: 'V2',
+        kpi_target_pm: 'NEW-k3',
+        kpi_target_setup: 'NEW-k4',
+      },
+    })
+  })
 })
