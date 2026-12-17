@@ -10,6 +10,24 @@ import { buildEditModalState } from './workOrderModalOpeners.js'
 import { useDeepLinkSearch } from './workOrderLifecycle.js'
 import { encodeRepairProblemDescription } from '../../modules/repair/repairNormalizer.js'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 describe('Batch B — Concurrency, Rollback, Permissions & KI Integrity Regression Guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()

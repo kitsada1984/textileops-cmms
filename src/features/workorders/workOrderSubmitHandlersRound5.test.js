@@ -1,6 +1,24 @@
 import { describe, it, expect, vi } from 'vitest'
 import { completeJob, quickStatusChange } from './workOrderSubmitHandlers'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 function toast() {
   return { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }

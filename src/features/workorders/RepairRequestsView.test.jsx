@@ -8,6 +8,29 @@ import {
   encodeRepairProblemDescription,
 } from '../../modules/repair'
 import { useAuth } from '../../contexts/AuthContext'
+import {
+  claimTechnicianLocks,
+  commitTechnicianLocks,
+  releaseTechnicianLocks,
+} from '../../api/techLockClient'
+
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
 
 // Characterization tests: lock RepairRequests stats behavior before
 // splitting presentational blocks out of the main component.
@@ -1008,6 +1031,269 @@ describe('RepairRequests characterization', () => {
     expect(payload).not.toHaveProperty('completed_by')
     const meta = JSON.parse(payload.problem_description.match(/<!--PROD:(\{.*?\})-->/)[1])
     expect(meta.interruption_logs).toEqual([{ id: 'I4', duration_hours: 0.5 }])
+  })
+})
+
+describe('A-03 direct RepairRequests technician locks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    claimTechnicianLocks.mockReset().mockResolvedValue({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })
+    commitTechnicianLocks.mockReset().mockResolvedValue({ ok: true, committed: [] })
+    releaseTechnicianLocks.mockReset().mockResolvedValue({ ok: true, released: 0 })
+    updateRepairRequest.mockReset().mockImplementation(async (id, payload) => ({
+      ok: true,
+      data: { id, ...payload },
+    }))
+    createRepairRequest.mockReset().mockImplementation(async (payload) => ({
+      ok: true,
+      data: { id: 'new-1', ...payload },
+    }))
+    window.confirm = vi.fn(() => true)
+  })
+
+  const renderAssigned = (record) => render(
+    <RepairRequests
+      passedRepairRequests={[record]}
+      passedRepairsLoading={false}
+      passedReloadRepairs={vi.fn()}
+      passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
+      passedJobs={[]}
+    />
+  )
+
+  it('quick status claims a REPAIR lock before the active update and commits after', async () => {
+    renderAssigned({
+      id: 'r-lock-quick',
+      request_no: 'REQ-LOCK-Q',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างทดสอบ',
+      machine_mc: 'MC-10',
+      updated_at: 'U1',
+    })
+
+    fireEvent.click((await screen.findAllByText('REQ-LOCK-Q'))[0])
+    const select = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+    fireEvent.change(select, { target: { value: 'IN_PROGRESS' } })
+
+    await waitFor(() => {
+      expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'r-lock-quick',
+        leaseId: 'lease-test',
+        techs: ['ช่างทดสอบ'],
+      }))
+    })
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'REPAIR',
+      holderId: 'r-lock-quick',
+      techs: ['ช่างทดสอบ'],
+    }))
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(
+      updateRepairRequest.mock.invocationCallOrder[0]
+    )
+    expect(updateRepairRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      commitTechnicianLocks.mock.invocationCallOrder[0]
+    )
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+  })
+
+  it('quick status leaving an active repair releases committed REPAIR locks after the update', async () => {
+    renderAssigned({
+      id: 'r-lock-done',
+      request_no: 'REQ-LOCK-D',
+      status: 'IN_PROGRESS',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างทดสอบ',
+      machine_mc: 'MC-11',
+      updated_at: 'U2',
+    })
+
+    fireEvent.click((await screen.findAllByText('REQ-LOCK-D'))[0])
+    const select = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+    fireEvent.change(select, { target: { value: 'COMPLETED' } })
+
+    await waitFor(() => {
+      expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'r-lock-done',
+        leaseId: null,
+      }))
+    })
+    expect(updateRepairRequest).toHaveBeenCalled()
+    expect(updateRepairRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      releaseTechnicianLocks.mock.invocationCallOrder[0]
+    )
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+  })
+
+  it('edit save claims a REPAIR lock before the active update and commits after it loads', async () => {
+    renderAssigned({
+      id: 'r-lock-submit',
+      request_no: 'REQ-LOCK-S',
+      status: 'APPROVED',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างทดสอบ',
+      cylinder_serial: 'CYL-LOCK-S',
+      machine_mc: 'MC-12',
+      updated_at: 'U3',
+    })
+
+    const editButtons = await screen.findAllByTitle('แก้ไข')
+    fireEvent.click(editButtons[0])
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'r-lock-submit',
+        leaseId: 'lease-test',
+        techs: ['ช่างทดสอบ'],
+      }))
+    })
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'REPAIR',
+      holderId: 'r-lock-submit',
+      techs: ['ช่างทดสอบ'],
+    }))
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(
+      updateRepairRequest.mock.invocationCallOrder[0]
+    )
+    expect(updateRepairRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      commitTechnicianLocks.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('create renumbers request_no: releases the old lease and claims/commits the saved row', async () => {
+    claimTechnicianLocks
+      .mockResolvedValueOnce({ ok: true, claimed: [], newlyClaimed: [], alreadyOwned: [], leaseId: 'lease-old', expiresAt: null })
+      .mockResolvedValueOnce({ ok: true, claimed: [], newlyClaimed: [], alreadyOwned: [], leaseId: 'lease-new', expiresAt: null })
+    createRepairRequest.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: 'new-renum',
+        request_no: 'REQ-NEW-R',
+        status: 'IN_PROGRESS',
+        repair_type: 'COMPLEX',
+        technician_name: 'ช่างทดสอบ',
+        updated_at: 'U1',
+      },
+      requestNoReplaced: true,
+      requestedRequestNo: 'REQ-OLD-R',
+    })
+    render(
+      <RepairRequests
+        passedRepairRequests={[]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(await screen.findByText('แจ้งซ่อมใหม่'))
+    fireEvent.change(screen.getByPlaceholderText('เลือกหรือพิมพ์ซีเรียล...'), { target: { value: 'CYL-R' } })
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.change(screen.getByLabelText('เลขที่ใบแจ้งซ่อม'), { target: { value: 'REQ-OLD-R' } })
+    fireEvent.change(screen.getByLabelText('wo_th_tech'), { target: { value: 'ช่างทดสอบ' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'new-renum',
+        leaseId: 'lease-new',
+        techs: ['ช่างทดสอบ'],
+      }))
+    })
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'REPAIR',
+      holderId: 'REQ-OLD-R',
+      leaseId: 'lease-old',
+      techs: ['ช่างทดสอบ'],
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[0][0]).toMatchObject({
+      holderType: 'REPAIR',
+      holderId: 'REQ-OLD-R',
+      techs: ['ช่างทดสอบ'],
+    })
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'REPAIR',
+      holderId: 'new-renum',
+      techs: ['ช่างทดสอบ'],
+    })
+  })
+
+  it('create commit failure rolls back the created repair and reports an error', async () => {
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    createRepairRequest.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: 'new-fail',
+        request_no: 'REQ-NEW-F',
+        status: 'IN_PROGRESS',
+        repair_type: 'COMPLEX',
+        technician_name: 'ช่างทดสอบ',
+        updated_at: 'U1',
+      },
+      requestNoReplaced: false,
+    })
+    render(
+      <RepairRequests
+        passedRepairRequests={[]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างทดสอบ', Status: 'ACTIVE' }]}
+        passedJobs={[]}
+      />
+    )
+
+    fireEvent.click(await screen.findByText('แจ้งซ่อมใหม่'))
+    fireEvent.change(screen.getByPlaceholderText('เลือกหรือพิมพ์ซีเรียล...'), { target: { value: 'CYL-F' } })
+    fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'IN_PROGRESS' } })
+    fireEvent.change(screen.getByLabelText('wo_th_tech'), { target: { value: 'ช่างทดสอบ' } })
+    fireEvent.click(screen.getByText('save'))
+
+    await waitFor(() => {
+      expect(toastSpies.error).toHaveBeenCalledWith(
+        'ยืนยันการล็อกช่างไม่สำเร็จ',
+        expect.any(String)
+      )
+    })
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(toastSpies.success).not.toHaveBeenCalled()
+  })
+
+  it('delete releases committed REPAIR locks after the cascade delete succeeds', async () => {
+    renderAssigned({
+      id: 'r-lock-del',
+      request_no: 'REQ-LOCK-X',
+      status: 'IN_PROGRESS',
+      repair_type: 'COMPLEX',
+      technician_name: 'ช่างทดสอบ',
+      updated_at: 'U4',
+    })
+
+    const deleteButtons = await screen.findAllByTitle('ลบ')
+    fireEvent.click(deleteButtons[0])
+
+    await waitFor(() => {
+      expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+        holderType: 'REPAIR',
+        holderId: 'r-lock-del',
+        leaseId: null,
+      }))
+    })
   })
 })
 

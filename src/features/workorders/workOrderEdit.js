@@ -22,6 +22,13 @@ import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPe
 import { readLiveSourceJobResult, createWorkOrderConflictError, isMissingWorkOrderRowError } from './workOrderLiveSource.js'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
+import {
+  claimWorkOrderTechLocks,
+  finalizePostSaveTechLocks,
+  reclaimSourceTechLocks,
+  releaseWorkOrderTechLocks,
+  resolveWorkOrderLockHolder,
+} from './workOrderTechLock.js'
 
 // Edit-job shaping moved out of the submit handler (grill-approved,
 // behavior-preserving restructure: same fields, same fallbacks, same order).
@@ -569,10 +576,27 @@ export async function releaseSourceRepair({
   }
   onRepairChanged?.({ type: 'update', record: mergedRecord, woSyncAction: 'none' })
 
+  let syncError = null
   if (workOrderApi && typeof syncRepairWoFn === 'function') {
-    syncRepairWoFn(mergedRecord, { workOrderApi, createIfMissing: false }).catch((e) => {
-      console.warn('[WorkOrders] Failed to sync released source repair to work order:', e)
-    })
+    try {
+      const syncResult = await Promise.resolve(
+        syncRepairWoFn(mergedRecord, { workOrderApi, createIfMissing: false })
+      )
+      if (syncResult?.action === 'failed' || syncResult?.error) {
+        const error = syncResult.error
+        syncError = error instanceof Error
+          ? error
+          : new Error(
+              error?.message ||
+                'ไม่สามารถซิงก์ใบแจ้งซ่อมที่เชื่อมอยู่ไปยังใบสั่งงานได้'
+            )
+      }
+    } catch (e) {
+      syncError = e instanceof Error ? e : new Error(String(e || 'sync failed'))
+    }
+    if (syncError) {
+      console.warn('[WorkOrders] Failed to sync released source repair to work order:', syncError)
+    }
   }
 
   // Return the version our own release save produced (so the caller can roll
@@ -581,7 +605,7 @@ export async function releaseSourceRepair({
   // restores what was actually there, not the stale modal snapshot). `null`
   // (returned above) means the release was skipped (finished live row or
   // conflict); the caller must not roll it back.
-  return { version: updatedRecord?.updated_at, liveRepair }
+  return { version: updatedRecord?.updated_at, liveRepair, syncError }
 }
 
 export function notifyAddedTechs({ payload, newlyAddedTechs, technicians, systemUsers, notifyFn, toast }) {  // Notify newly assigned technicians via LINE (Non-blocking async background)
@@ -640,12 +664,13 @@ async function resolveLinkedRepairs(job, repairRequests, repairRequestApi) {
 async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved }) {
   if (!isRepairLinkedWorkOrder(job)) {
     onJobRemoved?.({ deletedJob: job, deletedRepairIds: [], deletedRequestNos: [] })
-    return { deletedRepairIds: [], deletedRequestNos: [], failedRequestNos: [], listFailed: false }
+    return { deletedRepairIds: [], deletedRequestNos: [], deletedRepairs: [], failedRequestNos: [], listFailed: false }
   }
 
   const { matchedRepairs, listFailed } = await resolveLinkedRepairs(job, repairRequests, repairRequestApi)
   const deletedRepairIds = []
   const deletedRequestNos = []
+  const deletedRepairs = []
   const failedRequestNos = []
 
   if (repairRequestApi && typeof repairRequestApi.delete === 'function' && matchedRepairs.length > 0) {
@@ -656,7 +681,7 @@ async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestAp
         try {
           await repairRequestApi.delete(targetId)
           triggerLocalTableChange('repair_requests', { eventType: 'DELETE', old: { id: targetId } })
-          return { ok: true, id: targetId, requestNo: req.request_no || '' }
+          return { ok: true, id: targetId, requestNo: req.request_no || '', record: req }
         } catch (err) {
           console.warn('[handleDeleteJob] Linked repair request cascade delete failed:', err)
           return { ok: false, requestNo: req.request_no || String(targetId) }
@@ -667,6 +692,7 @@ async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestAp
       if (res.ok) {
         deletedRepairIds.push(res.id)
         if (res.requestNo) deletedRequestNos.push(res.requestNo)
+        if (res.record || res.id) deletedRepairs.push(res.record || { id: res.id, request_no: res.requestNo })
       } else if (res.requestNo) {
         failedRequestNos.push(res.requestNo)
       }
@@ -674,7 +700,7 @@ async function cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestAp
   }
 
   onJobRemoved?.({ deletedJob: job, deletedRepairIds, deletedRequestNos })
-  return { deletedRepairIds, deletedRequestNos, failedRequestNos, listFailed }
+  return { deletedRepairIds, deletedRequestNos, deletedRepairs, failedRequestNos, listFailed }
 }
 
 export async function confirmAndRemoveJob({
@@ -699,6 +725,11 @@ export async function confirmAndRemoveJob({
 
   try {
     await removeJob(id)
+    // BUG-081 v2: after the row is deleted, terminal-release committed locks
+    // for the WO holder aliases (only after removeJob actually succeeded).
+    await releaseWorkOrderTechLocks({
+      holder: resolveWorkOrderLockHolder(job, 'WORK_ORDER'),
+    })
 
     // Sync deletion with PM Monthly Schedule if it is a PM work order
     const jobType = String(job.JobType || job.Job_Type || job.job_type || job.jobType || '').toUpperCase()
@@ -713,6 +744,13 @@ export async function confirmAndRemoveJob({
     let cascadeResult = null
     if (repairRequestApi || onJobRemoved) {
       cascadeResult = await cascadeDeleteLinkedRepairs({ job, repairRequests, repairRequestApi, onJobRemoved })
+    }
+    if (cascadeResult?.deletedRepairs?.length > 0) {
+      for (const repair of cascadeResult.deletedRepairs) {
+        await releaseWorkOrderTechLocks({
+          holder: resolveWorkOrderLockHolder(repair, 'REPAIR'),
+        })
+      }
     }
 
     const assignedTechs = parseJobTechnicians(job)
@@ -806,6 +844,13 @@ async function releaseTransferredSources({
       tr.liveSourceJob = liveSourceJob
       succeededWoTransfers.push(tr)
 
+      // Terminal release: the source row no longer holds the pulled techs, so
+      // its committed server locks must go before the target claims them.
+      await releaseWorkOrderTechLocks({
+        holder: resolveWorkOrderLockHolder(liveSourceJob, 'WORK_ORDER'),
+        techs: pulledTechs,
+      })
+
       if (String(updatedSourceJob.JobType || '').toUpperCase() === 'PM') {
         syncPMWorkOrderToMonthlySchedule(updatedSourceJob, cylinders).catch((e) => {
           console.warn('[WorkOrders] Failed to sync released PM source work order to monthly schedule:', e)
@@ -813,14 +858,25 @@ async function releaseTransferredSources({
       }
 
       if (isRepairLinkedWorkOrder(updatedSourceJob)) {
-        syncWorkOrderToRepairRequest(updatedSourceJob, {
+        // Awaited so the linked repair request no longer holds the pulled
+        // technician before the target lock is claimed (BUG-081 v2 live scan).
+        // A failed sync must abort and roll back the released source instead of
+        // leaving the stale RR to surface as a misleading TECH_BUSY conflict.
+        const sourceSyncResult = await syncWorkOrderToRepairRequest(updatedSourceJob, {
           repairRequests,
           repairsLoaded,
           repairRequestApi,
           onRepairChanged,
-        }).catch((e) => {
-          console.warn('[WorkOrders] Failed to reverse sync released source work order to repair request:', e)
         })
+        if (sourceSyncResult?.action === 'failed' || sourceSyncResult?.error) {
+          const syncError = sourceSyncResult.error
+          throw syncError instanceof Error
+            ? syncError
+            : new Error(
+                syncError?.message ||
+                  'ไม่สามารถซิงก์งานต้นทางไปยังใบแจ้งซ่อมที่เชื่อมอยู่ได้'
+              )
+        }
       }
     })
   )
@@ -856,6 +912,17 @@ async function releaseTransferredSources({
       tr.releasedVersion = result.version
       tr.liveSourceRepair = result.liveRepair
       succeededRepairTransfers.push(tr)
+      if (result.syncError) {
+        if (typeof result.syncError === 'object') result.syncError.isRepairSourceError = true
+        throw result.syncError
+      }
+
+      // Terminal release of the source repair's committed locks for the pulled
+      // techs, before the target claims them.
+      await releaseWorkOrderTechLocks({
+        holder: resolveWorkOrderLockHolder(result.liveRepair || sourceRepair, 'REPAIR'),
+        techs: pulledTechs,
+      })
     })
   )
 }
@@ -1175,6 +1242,47 @@ function rollbackRepairLabel(repair) {
   return repair?.request_no || String(repair?.id ?? repair?._id ?? repair?.request_no ?? '')
 }
 
+// Aggregated Thai warning for sources whose rollback restore failed.
+function warnFailedTransferRollbacks(toast, failedRollbacks = []) {
+  if (!Array.isArray(failedRollbacks) || failedRollbacks.length === 0) return
+  toast.warning(
+    'คืนช่างกลับงานต้นทางไม่สำเร็จ',
+    `${failedRollbacks.join(', ')} ถูกปล่อยช่างออกแล้วแต่กู้คืนไม่สำเร็จ กรุณาตรวจสอบและกำหนดช่างใหม่`
+  )
+}
+
+// Target restore failed after LEASE_LOST: the target may still hold the moved
+// technicians, so the released sources are intentionally left without them to
+// avoid a double assignment; warn once for manual correction.
+function warnSourcesKeptReleasedAfterTargetRollbackFailure(toast) {
+  toast.warning(
+    'ไม่ได้คืนช่างกลับงานต้นทาง',
+    'ไม่สามารถคืนสถานะใบสั่งงานปลายทางได้ ช่างที่ย้ายมาอาจยังอยู่ในงานปลายทาง งานต้นทางจึงยังไม่ได้รับช่างคืน กรุณาตรวจสอบและกำหนดช่างด้วยตนเอง'
+  )
+}
+
+// Lock identities of the sources whose technician release already landed, used
+// to re-claim their server locks after a rollback (BUG-081 v2).
+function buildTransferLockSources(releasedWoTransfers = [], releasedRepairTransfers = []) {
+  const sources = []
+  for (const tr of releasedWoTransfers) {
+    if (!tr?.liveSourceJob) continue
+    sources.push({
+      holder: resolveWorkOrderLockHolder(tr.liveSourceJob, 'WORK_ORDER'),
+      techs: tr.pulledTechs || [],
+    })
+  }
+  for (const tr of releasedRepairTransfers) {
+    const source = tr?.liveSourceRepair || tr?.sourceRepair
+    if (!source) continue
+    sources.push({
+      holder: resolveWorkOrderLockHolder(source, 'REPAIR'),
+      techs: tr.pulledTechs || [],
+    })
+  }
+  return sources
+}
+
 // Restores every source whose technician release already committed. Returns the
 // labels that could not be restored so the caller can warn once (a failed
 // restore silently leaves the technician off the source). Never throws.
@@ -1301,6 +1409,33 @@ export async function saveEditJob({
   let releasedWoTransfers = []
   let releasedRepairTransfers = []
   let skippedTransfers = []
+  let targetLockHolder = null
+  let targetLockTechs = []
+  let targetLockLeaseId = null
+  // Rolls back every released transfer source and re-claims its server lock.
+  const rollbackSourcesAfterFailure = async () => {
+    if (!(transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0)) {
+      return []
+    }
+    const failedRollbacks = await rollbackReleasedTransfers({
+      releasedWoTransfers,
+      releasedRepairTransfers,
+      saveJob,
+      updateRepairFn,
+      onRepairChanged,
+      cylinders,
+      repairRequests,
+      repairsLoaded,
+      repairRequestApi,
+      syncRepairWoFn,
+      workOrderApi,
+    })
+    await reclaimSourceTechLocks({
+      sources: buildTransferLockSources(releasedWoTransfers, releasedRepairTransfers),
+      toast,
+    })
+    return failedRollbacks
+  }
   try {
     let payload = buildEditJobPayload(editJob, editTechs, user)
     const isCompleted = payload.Status === 'COMPLETED' || payload.Status === 'เสร็จสิ้น'
@@ -1391,9 +1526,15 @@ export async function saveEditJob({
     const finalIsCompleted = getWorkOrderStatusMeta(finalStatus).isCompleted
     const finalIsActive = canonicalizeTimelineStatus(finalStatus) === 'IN_PROGRESS'
     const guardTechs = finalIsActive && effectiveTechs.length > 0 ? effectiveTechs : addedTechs
+    // BUG-081 v2: the target holder is identified from the live merged row and
+    // the server lease is only taken when the FINAL merged status is active.
+    targetLockHolder = resolveWorkOrderLockHolder(liveJob || editJob, 'WORK_ORDER')
+    targetLockTechs = finalIsActive && effectiveTechs.length > 0 ? effectiveTechs : []
 
-    const finalIsCancelled = getWorkOrderStatusMeta(finalStatus).isCancelled
-    const shouldTransferBusyTechs = !finalIsCompleted && !finalIsCancelled && finalStatus !== 'WAITING_TECH'
+    // Transfer planning uses the FINAL merged status: never release sources when
+    // the live merged target is finished/paused; only an active target claims
+    // and holds the server technician locks.
+    const shouldTransferBusyTechs = finalIsActive && effectiveTechs.length > 0
     const { workOrderTransfers, repairTransfers } = shouldTransferBusyTechs
       ? planEditTechnicianTransfers({
           editJob,
@@ -1461,6 +1602,22 @@ export async function saveEditJob({
       transfersReleased = true
     }
 
+    // BUG-081 v2: sources were released (and their linked repair syncs awaited)
+    // first so the server's live scan no longer sees them; now claim the target.
+    if (targetLockTechs.length > 0) {
+      const claim = await claimWorkOrderTechLocks({
+        holder: targetLockHolder,
+        techs: targetLockTechs,
+        toast,
+      })
+      if (!claim.ok) {
+        const failedRollbacks = await rollbackSourcesAfterFailure()
+        warnFailedTransferRollbacks(toast, failedRollbacks)
+        return
+      }
+      targetLockLeaseId = claim.leaseId
+    }
+
     const newlyAddedTechs = resolveNewlyAddedTechs(editJob, editTechs)
     // The payload is a full-row spread of the modal-open snapshot, so an
     // append-only collection (interruption log or daily log) written by another
@@ -1512,11 +1669,47 @@ export async function saveEditJob({
     // WAITING_TECH flip from editing technicians is not a status edit, while a
     // deliberate dropdown change keeps the payload exactly as today.
     payload = mergeLiveStatusFields(payload, editJob, liveJob)
+    let savedTargetJob
     try {
-      await saveJob(payload, { expectedUpdatedAt: liveVersion })
+      savedTargetJob = await saveJob(payload, { expectedUpdatedAt: liveVersion })
     } catch (err) {
       if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
       throw err
+    }
+    // BUG-081 v2: commit the claimed lease (rekeyed to the persisted row); a
+    // final status that is no longer IN_PROGRESS releases the holder's
+    // committed locks only after the save landed.
+    if (targetLockLeaseId) {
+      const leaseId = targetLockLeaseId
+      targetLockLeaseId = null
+      const lockResult = await finalizePostSaveTechLocks({
+        holder: targetLockHolder,
+        techs: targetLockTechs,
+        leaseId,
+        saveJob,
+        previousRow: liveJob || editJob,
+        savedRow: savedTargetJob,
+        toast,
+        rowLabel: editJob.Job_ID || editJob['Job ID'] || editJob.WO_ID || editJob.id,
+      })
+      if (!lockResult.ok) {
+        // The target row was saved but the lease could not be confirmed: never
+        // report success, sync PM/repair or close on an unconfirmed assignment.
+        if (lockResult.leaseLost) {
+          if (lockResult.restored) {
+            const failedRollbacks = await rollbackSourcesAfterFailure()
+            warnFailedTransferRollbacks(toast, failedRollbacks)
+          } else {
+            // The target may still hold the technicians; putting them back on the
+            // sources too would double-assign them. Leave sources released and
+            // warn for manual correction.
+            warnSourcesKeptReleasedAfterTargetRollbackFailure(toast)
+          }
+        }
+        return
+      }
+    } else if (targetLockTechs.length === 0) {
+      await releaseWorkOrderTechLocks({ holder: targetLockHolder })
     }
     toast.success('แก้ไขข้อมูลใบสั่งงานสำเร็จ', editJob.Job_ID || editJob['Job ID'])
 
@@ -1556,24 +1749,21 @@ export async function saveEditJob({
     // Repair-source errors are not WO missing-row errors (BUG-078).
     const deletedRow = err?.code === 'WORK_ORDER_DELETED' ||
       (!err?.isRepairSourceError && isMissingWorkOrderRowError(err))
+    if (targetLockLeaseId) {
+      // Target save failed: roll back the lease, then restore the sources and
+      // re-claim their locks (BUG-081 v2).
+      await releaseWorkOrderTechLocks({
+        holder: targetLockHolder,
+        techs: targetLockTechs,
+        leaseId: targetLockLeaseId,
+      })
+    }
     let failedRollbacks = []
     if (transfersReleased || releasedWoTransfers.length > 0 || releasedRepairTransfers.length > 0) {
       // Roll back any already-committed source jobs/repairs if a transfer or target save failed.
       // A failed restore leaves the technician released from the source with only a
       // generic error, so collect every failure and warn once.
-      failedRollbacks = await rollbackReleasedTransfers({
-        releasedWoTransfers,
-        releasedRepairTransfers,
-        saveJob,
-        updateRepairFn,
-        onRepairChanged,
-        cylinders,
-        repairRequests,
-        repairsLoaded,
-        repairRequestApi,
-        syncRepairWoFn,
-        workOrderApi,
-      })
+      failedRollbacks = await rollbackSourcesAfterFailure()
     }
     if (deletedRow) {
       toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
@@ -1582,12 +1772,7 @@ export async function saveEditJob({
     } else {
       toast.error('ไม่สามารถแก้ไขใบสั่งงานได้', err?.message || String(err || ''))
     }
-    if (failedRollbacks.length > 0) {
-      toast.warning(
-        'คืนช่างกลับงานต้นทางไม่สำเร็จ',
-        `${failedRollbacks.join(', ')} ถูกปล่อยช่างออกแล้วแต่กู้คืนไม่สำเร็จ กรุณาตรวจสอบและกำหนดช่างใหม่`
-      )
-    }
+    warnFailedTransferRollbacks(toast, failedRollbacks)
   } finally {
     setEditSubmitting(false)
   }

@@ -1,7 +1,28 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { startJob, completeJob, quickStatusChange, resolveLinkedRepairRequestId, resolveInterruptionBusyExemptIds } from './workOrderSubmitHandlers'
 import { encodeWorkOrderForDb, generateJobId } from '../../api/entities'
 import { REOPEN_CLEAR_FIELDS } from './workOrderInterruptions'
+import { claimTechnicianLocks, commitTechnicianLocks, releaseTechnicianLocks } from '../../api/techLockClient'
+import * as repairModule from '../../modules/repair'
+import * as pmModule from '../../components/pm/PMMonthlyScheduleView'
+
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
 
 // Behavior locks: the moved handlers must act exactly as the in-component
 // versions did — same guards, same payloads, same setter/toast sequences.
@@ -1731,5 +1752,715 @@ describe('BUG-076: duplicate-ID retry reads WO_ID from decoded rows', () => {
     expect(first.Job_ID).toBe(firstId)
     expect(second.Job_ID).not.toBe(firstId)
     expect(d.toast.success).toHaveBeenCalled()
+  })
+})
+
+describe('BUG-081 v2: technician lock wiring for create and quick status', () => {
+  const resetLockMocks = () => {
+    claimTechnicianLocks.mockReset().mockImplementation(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    }))
+    commitTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, committed: [] }))
+    releaseTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, released: 0 }))
+  }
+
+  beforeEach(() => {
+    resetLockMocks()
+  })
+
+  it('start: busy claim aborts before any save with a warning', async () => {
+    claimTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      busy: true,
+      code: 'TECH_BUSY',
+      conflicts: [{ tech: 'ช่างA', holderType: 'WORK_ORDER', holderId: 'wo-9', holderLabel: 'MC-09' }],
+    })
+    const d = startDeps()
+
+    await startJob(d)
+
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(1)
+    const claimBody = claimTechnicianLocks.mock.calls[0][0]
+    expect(claimBody).toMatchObject({
+      holderType: 'WORK_ORDER',
+      holderAliases: [claimBody.holderId],
+      holderLabel: 'GK1-01 KI-1',
+      techs: ['ช่างA'],
+    })
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('ช่างA'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+  })
+
+  it('start: unavailable claim aborts before any save with a warning', async () => {
+    claimTechnicianLocks.mockResolvedValueOnce({ ok: false, unavailable: true, error: 'TECH_LOCK_TABLE_MISSING' })
+    const d = startDeps()
+
+    await startJob(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith(
+      'ตรวจสอบการจองช่างไม่สำเร็จ',
+      expect.stringContaining('TECH_LOCK_TABLE_MISSING')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('start: does not claim when the effective status is WAITING_TECH', async () => {
+    const d = startDeps({ selectedTechs: [], isWaitingTech: true, status: 'WAITING_TECH' })
+
+    await startJob(d)
+
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.saveJob).toHaveBeenCalled()
+  })
+
+  it('start: commits after the save with the rekeyed created id and aliases', async () => {
+    const d = startDeps()
+    d.saveJob = vi.fn().mockResolvedValue({ id: 'wo-created-1', WO_ID: 'JOB-FROM-PAYLOAD' })
+
+    await startJob(d)
+
+    const jobId = d.saveJob.mock.calls[0][0].Job_ID
+    expect(claimTechnicianLocks.mock.calls[0][0].holderId).toBe(jobId)
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(commitTechnicianLocks.mock.calls[0][0]).toMatchObject({
+      holderType: 'WORK_ORDER',
+      holderId: 'wo-created-1',
+      leaseId: 'lease-test',
+      techs: ['ช่างA'],
+    })
+    expect(commitTechnicianLocks.mock.calls[0][0].holderAliases).toEqual(
+      expect.arrayContaining(['wo-created-1', 'JOB-FROM-PAYLOAD', jobId])
+    )
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(d.saveJob.mock.invocationCallOrder[0])
+    expect(d.saveJob.mock.invocationCallOrder[0]).toBeLessThan(commitTechnicianLocks.mock.invocationCallOrder[0])
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: commit leaseLost rolls back the created row and never reports success', async () => {
+    commitTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      leaseLost: true,
+      error: 'LEASE_LOST',
+      conflicts: [{ tech: 'ช่างA', holderId: 'wo-9' }],
+    })
+    const removeJob = vi.fn().mockResolvedValue({})
+    const d = startDeps({ removeJob })
+    d.saveJob = vi.fn().mockResolvedValue({ id: 'wo-created-2' })
+
+    await startJob(d)
+
+    expect(removeJob).toHaveBeenCalledWith('wo-created-2')
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({ leaseId: 'lease-test' }))
+    expect(d.toast.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.stringContaining('ยกเลิกใบสั่งงาน'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+  })
+
+  it('start: commit failure without removeJob warns strongly and aborts', async () => {
+    // Unavailable twice: the one-shot retry also fails.
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    const d = startDeps()
+    d.saveJob = vi.fn().mockResolvedValue({ id: 'wo-created-3' })
+
+    await startJob(d)
+
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'ยืนยันการล็อกช่างไม่สำเร็จ',
+      expect.stringContaining('ไม่สามารถยกเลิกใบสั่งงาน')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.setCreateModalOpen).not.toHaveBeenCalled()
+  })
+
+  it('start: save failure releases the claimed lease and keeps the error handling', async () => {
+    const d = startDeps()
+    d.saveJob = vi.fn().mockRejectedValue(new Error('db down'))
+
+    await startJob(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: claimTechnicianLocks.mock.calls[0][0].holderId, leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ไม่สามารถเปิดใบสั่งงานได้', 'db down')
+  })
+
+  it('quickStatusChange: entering IN_PROGRESS claims before save and commits after', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = {
+      id: 'wo-q1', Job_ID: 'JOB-Q1', Status: 'WAITING_PARTS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+    })
+
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        holderType: 'WORK_ORDER',
+        holderId: 'wo-q1',
+        holderAliases: expect.arrayContaining(['wo-q1', 'JOB-Q1']),
+        techs: ['ช่างA'],
+      })
+    )
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(saveJob.mock.invocationCallOrder[0])
+    expect(saveJob.mock.invocationCallOrder[0]).toBeLessThan(commitTechnicianLocks.mock.invocationCallOrder[0])
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'wo-q1', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(t.success).toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: leaving IN_PROGRESS releases committed locks after the save', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockResolvedValue({})
+    const job = {
+      id: 'wo-q2', Job_ID: 'JOB-Q2', Status: 'IN_PROGRESS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'WAITING_PARTS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+    })
+
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'wo-q2', leaseId: null })
+    )
+    expect(saveJob.mock.invocationCallOrder[0]).toBeLessThan(releaseTechnicianLocks.mock.invocationCallOrder[0])
+    expect(t.success).toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: a failed save releases the claimed lease', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockRejectedValue(new Error('conflict'))
+    const job = {
+      id: 'wo-q3', Job_ID: 'JOB-Q3', Status: 'WAITING_PARTS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'IN_PROGRESS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+    })
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'wo-q3', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', 'conflict')
+  })
+
+  it('quickStatusChange: no release when the leave-IN_PROGRESS save fails', async () => {
+    const t = toast()
+    const saveJob = vi.fn().mockRejectedValue(new Error('conflict'))
+    const job = {
+      id: 'wo-q4', Job_ID: 'JOB-Q4', Status: 'IN_PROGRESS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+
+    await quickStatusChange({
+      job,
+      nextStatusCode: 'WAITING_PARTS',
+      canEdit: true,
+      openCompleteModal: vi.fn(),
+      saveJob,
+      toast: t,
+      user: { username: 'admin' },
+      cylinders: [],
+    })
+
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith('ไม่สามารถอัปเดตสถานะใบสั่งงานได้', 'conflict')
+  })
+})
+
+describe('BUG-081 v2 review fixes: create canonical status, retry re-key, post-save commit failures', () => {
+  const resetLockMocks = () => {
+    claimTechnicianLocks.mockReset().mockImplementation(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    }))
+    commitTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, committed: [] }))
+    releaseTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, released: 0 }))
+  }
+
+  const quickDeps = (job, over = {}) => ({
+    job,
+    nextStatusCode: 'IN_PROGRESS',
+    canEdit: true,
+    openCompleteModal: vi.fn(),
+    saveJob: vi.fn().mockResolvedValue({}),
+    toast: toast(),
+    user: { username: 'admin' },
+    cylinders: [],
+    ...over,
+  })
+
+  beforeEach(() => {
+    resetLockMocks()
+  })
+
+  it('start: legacy/Thai active status still claims the technician lock', async () => {
+    const d = startDeps({ status: 'กำลังทำ' })
+
+    await startJob(d)
+
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(claimTechnicianLocks.mock.calls[0][0]).toMatchObject({
+      holderType: 'WORK_ORDER',
+      holderLabel: 'GK1-01 KI-1',
+      techs: ['ช่างA'],
+    })
+    expect(d.saveJob).toHaveBeenCalled()
+    // Payload status is preserved verbatim; only the lock gate is canonicalized.
+    expect(d.saveJob.mock.calls[0][0].Status).toBe('กำลังทำ')
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: duplicate-ID retry releases the old lease and re-claims with the regenerated Job ID', async () => {
+    claimTechnicianLocks
+      .mockResolvedValueOnce({ ok: true, leaseId: 'lease-first' })
+      .mockResolvedValueOnce({ ok: true, leaseId: 'lease-second' })
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob
+      .mockRejectedValueOnce(new Error('UNIQUE constraint failed: workorders.WO_ID'))
+      .mockResolvedValueOnce({ id: 'wo-created', WO_ID: 'JOB-FROM-PAYLOAD' })
+
+    await startJob(d)
+
+    const firstJobId = d.saveJob.mock.calls[0][0].Job_ID
+    const secondJobId = d.saveJob.mock.calls[1][0].Job_ID
+    expect(secondJobId).not.toBe(firstJobId)
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[0][0].holderId).toBe(firstJobId)
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'WORK_ORDER',
+      holderId: secondJobId,
+      holderAliases: [secondJobId],
+      techs: ['ช่างA'],
+    })
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: firstJobId, leaseId: 'lease-first', techs: ['ช่างA'] })
+    )
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'wo-created', leaseId: 'lease-second', techs: ['ช่างA'] })
+    )
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: duplicate-ID retry re-claims even when the first claim returned no lease', async () => {
+    claimTechnicianLocks
+      .mockResolvedValueOnce({
+        ok: true,
+        claimed: ['ช่างA'],
+        newlyClaimed: [],
+        alreadyOwned: ['ช่างA'],
+        leaseId: null,
+        expiresAt: null,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        claimed: ['ช่างA'],
+        newlyClaimed: ['ช่างA'],
+        alreadyOwned: [],
+        leaseId: 'lease-retry',
+        expiresAt: null,
+      })
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob
+      .mockRejectedValueOnce(new Error('UNIQUE constraint failed: workorders.WO_ID'))
+      .mockResolvedValueOnce({ id: 'wo-created-null', WO_ID: 'JOB-NULL' })
+
+    await startJob(d)
+
+    const firstJobId = d.saveJob.mock.calls[0][0].Job_ID
+    const secondJobId = d.saveJob.mock.calls[1][0].Job_ID
+    expect(secondJobId).not.toBe(firstJobId)
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'WORK_ORDER',
+      holderId: secondJobId,
+      holderAliases: [secondJobId],
+      techs: ['ช่างA'],
+    })
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderId: 'wo-created-null',
+      leaseId: 'lease-retry',
+      techs: ['ช่างA'],
+    }))
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: duplicate-ID retry aborts when re-claiming the regenerated id is busy', async () => {
+    claimTechnicianLocks
+      .mockResolvedValueOnce({ ok: true, leaseId: null, newlyClaimed: [], alreadyOwned: ['ช่างA'], claimed: ['ช่างA'] })
+      .mockResolvedValueOnce({ ok: false, busy: true, conflicts: [{ tech: 'ช่างA', holderId: 'wo-other' }] })
+    const d = startDeps()
+    d.workOrderApi = { list: vi.fn().mockResolvedValue([{ Job_ID: generateJobId([]) }]) }
+    d.saveJob.mockRejectedValueOnce(new Error('UNIQUE constraint failed: workorders.WO_ID'))
+
+    await startJob(d)
+
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('ช่างA'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: commit leaseLost restores the previous live row and skips success/PM/RR', async () => {
+    commitTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      leaseLost: true,
+      conflicts: [{ tech: 'ช่างA', holderType: 'WORK_ORDER', holderId: 'wo-other', holderLabel: 'MC-02' }],
+      error: 'LEASE_LOST',
+    })
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const pmSpy = vi.spyOn(pmModule, 'syncPMWorkOrderToMonthlySchedule').mockResolvedValue(null)
+    const t = toast()
+    const job = {
+      id: 'wo-c1', Job_ID: 'JOB-C1', Status: 'WAITING_PARTS', Technicians: 'ช่างA',
+      JobType: 'PM', updated_at: 'U1',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'wo-c1', updated_at: 'SAVED-V' })
+      .mockResolvedValueOnce({ id: 'wo-c1', updated_at: 'RESTORED-V' })
+
+    try {
+      await quickStatusChange(quickDeps(job, { nextStatusCode: 'IN_PROGRESS', saveJob, toast: t }))
+    } finally {
+      rrSpy.mockRestore()
+      pmSpy.mockRestore()
+    }
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'wo-c1', Status: 'WAITING_PARTS', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'SAVED-V' })
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'wo-c1', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(t.success).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(pmSpy).not.toHaveBeenCalled()
+    expect(rrSpy).not.toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: commit leaseLost restore failure warns strongly', async () => {
+    commitTechnicianLocks.mockResolvedValueOnce({ ok: false, leaseLost: true, conflicts: [], error: 'LEASE_LOST' })
+    const t = toast()
+    const job = {
+      id: 'wo-c2', Job_ID: 'JOB-C2', Status: 'WAITING_PARTS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'wo-c2', updated_at: 'SAVED-V' })
+      .mockRejectedValueOnce(new Error('restore failed'))
+
+    await quickStatusChange(quickDeps(job, { nextStatusCode: 'IN_PROGRESS', saveJob, toast: t }))
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(t.success).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(t.error).toHaveBeenCalledWith('คืนสถานะใบสั่งงานไม่สำเร็จ', expect.stringContaining('JOB-C2'))
+  })
+
+  it('quickStatusChange: commit unavailable retries once, keeps the pending lease and skips success', async () => {
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const t = toast()
+    const job = {
+      id: 'wo-c3', Job_ID: 'JOB-C3', Status: 'WAITING_PARTS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+    const saveJob = vi.fn().mockResolvedValue({ id: 'wo-c3', updated_at: 'SAVED-V' })
+
+    try {
+      await quickStatusChange(quickDeps(job, { nextStatusCode: 'IN_PROGRESS', saveJob, toast: t }))
+    } finally {
+      rrSpy.mockRestore()
+    }
+
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(t.success).not.toHaveBeenCalled()
+    expect(t.error).toHaveBeenCalledWith(
+      'ยืนยันการล็อกช่างไม่สำเร็จ',
+      expect.stringContaining('ลองบันทึกอีกครั้ง')
+    )
+    expect(rrSpy).not.toHaveBeenCalled()
+  })
+
+  it('quickStatusChange: a commit that succeeds on retry still reports success', async () => {
+    commitTechnicianLocks
+      .mockResolvedValueOnce({ ok: false, unavailable: true, error: 'offline' })
+      .mockResolvedValueOnce({ ok: true, committed: ['ช่างA'] })
+    const t = toast()
+    const job = {
+      id: 'wo-c4', Job_ID: 'JOB-C4', Status: 'WAITING_PARTS', Technicians: 'ช่างA', updated_at: 'U1',
+    }
+    const saveJob = vi.fn().mockResolvedValue({ id: 'wo-c4', updated_at: 'SAVED-V' })
+
+    await quickStatusChange(quickDeps(job, { nextStatusCode: 'IN_PROGRESS', saveJob, toast: t }))
+
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(t.success).toHaveBeenCalled()
+    expect(t.error).not.toHaveBeenCalled()
+  })
+
+  it('start: hands off a targetless interruption lock before claiming the new work order', async () => {
+    const sourceJob = {
+      id: 'src-handoff',
+      Job_ID: 'JOB-SRC-H',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        { id: 'INT-HANDOFF', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff', interruptionLogId: 'INT-HANDOFF' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(sourceJob) },
+    })
+    d.saveJob = vi.fn().mockResolvedValue({ id: 'wo-handoff-1', Job_ID: 'JOB-NEW-H' })
+
+    await startJob(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF',
+      techs: ['ช่างA'],
+      leaseId: null,
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'WORK_ORDER',
+      techs: ['ช่างA'],
+    }))
+    expect(releaseTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(
+      claimTechnicianLocks.mock.invocationCallOrder[0]
+    )
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('start: reclaims the interruption lock when claiming the new work order is busy', async () => {
+    const sourceJob = {
+      id: 'src-handoff-busy',
+      Job_ID: 'JOB-SRC-HB',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [
+        { id: 'INT-HANDOFF-B', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    claimTechnicianLocks
+      .mockResolvedValueOnce({ ok: false, busy: true, conflicts: [{ tech: 'ช่างA' }] })
+      .mockResolvedValueOnce({ ok: true, leaseId: 'lease-int-reclaim' })
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff-busy', interruptionLogId: 'INT-HANDOFF-B' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(sourceJob) },
+    })
+
+    await startJob(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-B',
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-B',
+      techs: ['ช่างA'],
+    })
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-B',
+      leaseId: 'lease-int-reclaim',
+    }))
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('start: link rollback releases the new WO lock and reclaims the interruption lock', async () => {
+    const sourceJob = {
+      id: 'src-handoff-linkfail',
+      Job_ID: 'JOB-SRC-HL',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      Interruption_Logs: [
+        { id: 'INT-HANDOFF-L', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff-linkfail', interruptionLogId: 'INT-HANDOFF-L' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(sourceJob) },
+      removeJob: vi.fn().mockResolvedValue({}),
+    })
+    d.saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'wo-new-hl', Job_ID: 'JOB-NEW-HL' })
+      .mockRejectedValueOnce(new Error('link failed'))
+
+    await startJob(d)
+
+    expect(d.removeJob).toHaveBeenCalledWith('wo-new-hl')
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-L',
+    }))
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'WORK_ORDER',
+      holderId: 'wo-new-hl',
+      leaseId: null,
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks.mock.calls[1][0]).toMatchObject({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-L',
+    })
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-L',
+      leaseId: 'lease-test',
+    }))
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('เริ่มงานแทรกอีกครั้ง')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('start: link rollback does not reclaim the interruption lock when the source log was stopped concurrently', async () => {
+    const activeLog = {
+      id: 'INT-HANDOFF-STOPPED',
+      task_name: 'งานแทรก',
+      is_active: true,
+      pulled_techs: ['ช่างA'],
+    }
+    const sourceJob = {
+      id: 'src-handoff-stopped',
+      Job_ID: 'JOB-SRC-HS',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      Interruption_Logs: [activeLog],
+    }
+    const stoppedSource = {
+      ...sourceJob,
+      Interruption_Logs: [
+        { ...activeLog, is_active: false, end_time: '2026-12-15T02:00:00.000Z', returned_to_pool: true },
+      ],
+    }
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-handoff-stopped', interruptionLogId: 'INT-HANDOFF-STOPPED' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockResolvedValue(stoppedSource) },
+      removeJob: vi.fn().mockResolvedValue({}),
+    })
+    d.saveJob = vi.fn().mockResolvedValue({ id: 'wo-new-hs', Job_ID: 'JOB-NEW-HS' })
+
+    await startJob(d)
+
+    expect(d.removeJob).toHaveBeenCalledWith('wo-new-hs')
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: 'INT-HANDOFF-STOPPED',
+    }))
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'WORK_ORDER',
+      holderId: 'wo-new-hs',
+      leaseId: null,
+    }))
+    expect(claimTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(claimTechnicianLocks).not.toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+    }))
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(1)
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'เชื่อมโยงงานแทรกไม่สำเร็จ',
+      expect.stringContaining('เริ่มงานแทรกอีกครั้ง')
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('start: claims only for canonical IN_PROGRESS statuses (PENDING/APPROVED do not claim)', async () => {
+    for (const status of ['IN_PROGRESS', 'กำลังทำ']) {
+      resetLockMocks()
+      const d = startDeps({ status })
+
+      await startJob(d)
+
+      expect(claimTechnicianLocks, `claim for ${status}`).toHaveBeenCalledTimes(1)
+      expect(d.saveJob, `save for ${status}`).toHaveBeenCalledTimes(1)
+      expect(d.saveJob.mock.calls[0][0].Status).toBe(status)
+      expect(d.toast.success).toHaveBeenCalled()
+    }
+
+    for (const status of ['PENDING', 'APPROVED']) {
+      resetLockMocks()
+      const d = startDeps({ status })
+
+      await startJob(d)
+
+      expect(claimTechnicianLocks, `no claim for ${status}`).not.toHaveBeenCalled()
+      expect(commitTechnicianLocks, `no commit for ${status}`).not.toHaveBeenCalled()
+      expect(releaseTechnicianLocks, `no release for ${status}`).not.toHaveBeenCalled()
+      expect(d.saveJob, `save for ${status}`).toHaveBeenCalledTimes(1)
+      expect(d.saveJob.mock.calls[0][0].Status).toBe(status)
+      expect(d.toast.success).toHaveBeenCalled()
+    }
   })
 })

@@ -9,6 +9,24 @@ import {
 } from './workOrderInterruptionHandlers'
 import * as repairModule from '../../modules/repair'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 vi.mock('../../modules/repair', async (importOriginal) => {
   const mod = await importOriginal()
   return {
@@ -16,7 +34,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
     approveRepairRequest: vi.fn(mod.approveRepairRequest),
     updateRepairRequest: vi.fn(mod.updateRepairRequest),
     syncRepairWorkOrderRecord: vi.fn(mod.syncRepairWorkOrderRecord),
-    syncWorkOrderToRepairRequest: vi.fn(mod.syncWorkOrderToRepairRequest),
+    syncWorkOrderToRepairRequest: vi.fn(async () => ({ action: 'none', record: null })),
   }
 })
 
@@ -762,8 +780,8 @@ describe('workOrderInterruptionHandlers behavior', () => {
     const live = { id: 'J1', updated_at: 'U1', Interruption_Logs: JSON.stringify([{ id: 'I1', is_active: true, end_time: null, pulled_techs: ['ช่างA'], target_job_id: 'T1' }]) }
     const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const saveJob = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target released first
       .mockResolvedValueOnce({ ...live, updated_at: 'U2' })                          // source
-      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })) // target
     const workOrderApi = { get: vi.fn().mockImplementation((id) => (id === 'J1' ? live : target)) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 
@@ -810,10 +828,16 @@ describe('workOrderInterruptionHandlers behavior', () => {
 
     await deleteInterruption({ ...d, logId: 'INT-ACT' })
     expect(d.saveJob).toHaveBeenCalledTimes(2)
-    expect(d.saveJob.mock.calls[1][0]).toMatchObject({
+    // Target release runs first (same order as stop), then the source delete.
+    expect(d.saveJob.mock.calls[0][0]).toMatchObject({
       id: 'wo-t1',
       Technicians: '',
       Status: 'WAITING_TECH',
+    })
+    expect(d.saveJob.mock.calls[1][0]).toMatchObject({
+      id: 'job-1',
+      Technicians: 'ช่าง2, ช่าง1',
+      Status: 'IN_PROGRESS',
     })
   })
 
@@ -1844,8 +1868,8 @@ describe('workOrderInterruptionHandlers behavior', () => {
     }
     const target = { id: 'T1', updated_at: 'T1V', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
     const saveJob = vi.fn()
-      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })  // delete source
-      .mockRejectedValueOnce(new Error('network down'))        // target release (non-conflict)
+      .mockRejectedValueOnce(new Error('network down'))        // target release (non-conflict, first)
+      .mockResolvedValueOnce({ ...live, updated_at: 'U2' })    // delete source (skipped restore)
     const workOrderApi = { get: vi.fn().mockImplementation(async (id) => (id === 'J1' ? live : target)) }
     const d = deps({ interruptionJob: { id: 'J1', Interruption_Logs: [] }, saveJob, workOrderApi, allJobs: [target] })
 

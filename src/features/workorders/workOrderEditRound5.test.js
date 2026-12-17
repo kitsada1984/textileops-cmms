@@ -3,6 +3,24 @@ import { saveEditJob, releaseSourceRepair } from './workOrderEdit'
 import * as repairModule from '../../modules/repair'
 import * as pmModule from '../../components/pm/PMMonthlyScheduleView'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 vi.mock('../../modules/repair', async (importOriginal) => {
   const mod = await importOriginal()
   return {

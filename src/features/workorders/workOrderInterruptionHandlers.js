@@ -18,7 +18,16 @@ import {
   parseStatusHistory,
   isFinishedStatusValue,
   isOpenRepairStatus,
+  canonicalizeTimelineStatus,
 } from '../../modules/repair'
+import {
+  claimWorkOrderTechLocks,
+  commitWorkOrderTechLocks,
+  mergeLockHolderWithRecord,
+  reclaimSourceTechLocks,
+  releaseWorkOrderTechLocks,
+  resolveWorkOrderLockHolder,
+} from './workOrderTechLock.js'
 
 // Stateful interruption handlers moved verbatim out of the WorkOrders
 // component to meet the complexity gate. Every free variable of the
@@ -105,6 +114,125 @@ const inFlightInterruptionOps = new Set()
 
 function getInterruptionLockKey(job) {
   return String(job?.id || job?.Job_ID || job?.['Job ID'] || job?.WO_ID || 'unknown')
+}
+
+function parseInterruptionPulledTechs(log) {
+  return parseAssignedTechList(log?.pulled_techs || log?.technicians || [])
+}
+
+function isReturnedToPoolLog(log) {
+  const value = log?.returned_to_pool
+  if (value === true || value === 1) return true
+  return typeof value === 'string' && value.trim().toLowerCase() === 'true'
+}
+
+function resolveInterruptionLogLockHolder(log, sourceJob = null) {
+  const logId = String(log?.id ?? log?.interruptionLogId ?? '').trim()
+  const sourceHolder = resolveWorkOrderLockHolder(sourceJob, 'WORK_ORDER')
+  const sourceKey = String(
+    sourceHolder?.holderId ||
+    sourceJob?.id ||
+    sourceJob?.Job_ID ||
+    sourceJob?.['Job ID'] ||
+    sourceJob?.WO_ID ||
+    ''
+  ).trim()
+  if (logId) {
+    const holder = resolveWorkOrderLockHolder(logId, 'INTERRUPTION')
+    return holder?.holderId ? { ...holder, holderLabel: holder.holderLabel || logId } : null
+  }
+  const logKey = String(
+    log?.start_time || log?.created_at || log?.timestamp || log?.task_name || 'log'
+  ).trim()
+  const holderId = sourceKey ? `${sourceKey}:${logKey}` : logKey
+  if (!holderId) return null
+  const holder = resolveWorkOrderLockHolder(holderId, 'INTERRUPTION')
+  return holder?.holderId ? { ...holder, holderLabel: holder.holderLabel || holderId } : null
+}
+
+function resolveTargetWorkOrderLockHolder({ liveTargetJob = null, targetJob = null, targetJobId = null, targetInfo = null } = {}) {
+  const candidates = [liveTargetJob, targetJob, targetJobId || targetInfo?.targetJobId]
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const holder = resolveWorkOrderLockHolder(candidate, 'WORK_ORDER')
+    if (!holder?.holderId) continue
+    return { ...holder, holderLabel: holder.holderLabel || holder.holderId }
+  }
+  return null
+}
+
+function resolveTargetRepairLockHolder({
+  matchedReq = null,
+  snapshotReq = null,
+  repairTargetSource = null,
+  targetJob = null,
+  targetReqId = null,
+  targetInfo = null,
+} = {}) {
+  let unwrappedTarget = null
+  if (targetJob) {
+    unwrappedTarget = resolvePendingRepairTarget(targetJob) || targetJob
+  }
+  const candidates = [matchedReq, repairTargetSource, snapshotReq, unwrappedTarget]
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') continue
+    const holder = resolveWorkOrderLockHolder(candidate, 'REPAIR')
+    if (!holder?.holderId) continue
+    return { ...holder, holderLabel: holder.holderLabel || holder.holderId }
+  }
+  const fallbackId = String(
+    targetInfo?.reqId || targetReqId || targetJob?.reqId || targetJob?.id || targetJob?.request_no || ''
+  ).trim()
+  if (!fallbackId) return null
+  const holder = resolveWorkOrderLockHolder(fallbackId, 'REPAIR')
+  return holder?.holderId ? { ...holder, holderLabel: holder.holderLabel || fallbackId } : null
+}
+
+function resolveTargetLockHolderForStart({
+  isWorkOrderTarget,
+  liveTargetJob,
+  targetJob,
+  targetJobId,
+  targetReqId,
+  targetInfo,
+  matchedReq,
+  snapshotReq,
+  repairTargetSource,
+}) {
+  if (isWorkOrderTarget || targetJobId || targetInfo?.targetJobId) {
+    const woHolder = resolveTargetWorkOrderLockHolder({
+      liveTargetJob,
+      targetJob,
+      targetJobId: targetJobId || targetInfo?.targetJobId,
+      targetInfo,
+    })
+    if (woHolder) return woHolder
+  }
+  if (targetReqId || targetInfo?.reqId || targetJob?.source === 'REPAIR_REQUEST') {
+    const repairHolder = resolveTargetRepairLockHolder({
+      matchedReq,
+      snapshotReq,
+      repairTargetSource,
+      targetJob: isWorkOrderTarget ? null : targetJob,
+      targetReqId,
+      targetInfo,
+    })
+    if (repairHolder) return repairHolder
+  }
+  return null
+}
+
+function resolveReleasedTargetLockHolder({ holderType, record, fallbackId }) {
+  if (holderType === 'WORK_ORDER') {
+    return resolveTargetWorkOrderLockHolder({
+      liveTargetJob: record,
+      targetJobId: fallbackId,
+    })
+  }
+  return resolveTargetRepairLockHolder({
+    matchedReq: record,
+    targetReqId: fallbackId,
+  })
 }
 
 // Re-read the target Work Order right before merging pulled technicians so
@@ -239,6 +367,17 @@ export async function startInterruption({
   let pendingUpdatedTargetJob = null
   let savedSource = null
   let savedTarget = null
+  let targetLockHolder = null
+  let targetLockTechs = []
+  let targetLockLeaseId = null
+  let sourceLockHolder = null
+  let sourceReleaseAttempted = false
+  let sourceLinkedToRepair = false
+  let sourceRepairSynced = false
+  let updatedTargetRepairRecord = null
+  let targetRepairBaseline = null
+  let targetRepairWriteId = null
+  let targetRepairModified = false
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
@@ -330,44 +469,65 @@ export async function startInterruption({
     }
     sourceSaved = true
     setInterruptionJob(updatedJob)
-    setInterruptionTaskName('')
 
     // If a target job (Work Order) from pending machines was selected, transfer pulled techs to it
     const isWorkOrderTarget = Boolean(
       targetJob &&
       (targetJob.Job_ID !== undefined || targetJob['Job ID'] !== undefined || targetJob.WO_ID !== undefined || targetJob.wo_id !== undefined || targetJob.Status !== undefined)
     )
-    if (isWorkOrderTarget && techList.length > 0) {
-      const liveTargetJob = await readLiveTargetJob({ targetJob, workOrderApi })
-      if (liveTargetJob && !isFinishedStatusValue(liveTargetJob.Status || liveTargetJob.status)) {
-        targetBaseline = liveTargetJob
-        const existingTargetTechs = parseJobTechnicians(liveTargetJob)
-        const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
-        const nextTargetStatus = resolveAutoWaitingStatus({
-          currentStatus: liveTargetJob.Status || liveTargetJob.status || 'IN_PROGRESS',
-          technicians: mergedTargetTechs,
-        })
-        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(liveTargetJob), nextTargetStatus, {
-          nowIso,
-          techNames: mergedTargetTechs,
-        })
-        const updatedTargetJob = {
-          ...liveTargetJob,
-          Status: nextTargetStatus,
-          StatusHistory: targetHistory,
-          Technicians: mergedTargetTechs.join(', '),
-          ...(liveTargetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
-        }
-        // CAS the target against its freshly-read version so a concurrent
-        // target edit aborts (the source then rolls back) instead of clobber.
-        savedTarget = await saveJob(updatedTargetJob, { expectedUpdatedAt: liveTargetJob.updated_at })
-        targetSaved = true
-        pendingUpdatedTargetJob = updatedTargetJob
-      }
+
+    // BUG-081 v2 step 2: source committed locks for the pulled techs are
+    // released after the source row save, before the target claims them.
+    sourceLockHolder = resolveWorkOrderLockHolder(sourceJob, 'WORK_ORDER')
+    if (techList.length > 0 && sourceLockHolder?.holderId) {
+      sourceReleaseAttempted = true
+      await releaseWorkOrderTechLocks({ holder: sourceLockHolder, techs: techList })
     }
 
-    // Auto-approve or auto-assign the target repair request BEFORE triggering reverse WorkOrder syncs
+    // BUG-081 v2 step 3: if the source is linked to a repair request, await
+    // its reverse sync before the target claim so the server live scan no
+    // longer sees the linked RR as an active holder of the pulled techs.
+    sourceLinkedToRepair = Boolean(resolveLinkedRepairRequestId(updatedJob, repairRequests))
+    if (sourceLinkedToRepair) {
+      let sourceSyncResult
+      try {
+        sourceSyncResult = await syncWorkOrderToRepairRequest(updatedJob, {
+          repairRequests,
+          repairsLoaded,
+          repairRequestApi,
+          onRepairChanged,
+        })
+      } catch (syncErr) {
+        if (syncErr instanceof Error) throw syncErr
+        throw new Error(String(syncErr || 'source repair sync failed'), { cause: syncErr })
+      }
+      if (sourceSyncResult?.action === 'failed' || sourceSyncResult?.error) {
+        const syncError =
+          sourceSyncResult?.error instanceof Error
+            ? sourceSyncResult.error
+            : new Error(sourceSyncResult?.error?.message || 'source repair sync failed')
+        throw syncError
+      }
+      if (sourceSyncResult?.record) {
+        const remainingReqTechs = parseAssignedTechList(sourceSyncResult.record.technician_name || '')
+        const pulledKeys = new Set(techList.map((t) => String(t).trim().toLowerCase()))
+        if (remainingReqTechs.some((t) => pulledKeys.has(String(t).trim().toLowerCase()))) {
+          throw new Error('source linked repair still holds pulled technicians')
+        }
+      }
+      sourceRepairSynced = true
+    }
+
+    // Resolve the target rows before claiming so the holder uses the
+    // canonical persisted row id when available.
+    let liveTargetJob = null
+    if (isWorkOrderTarget && techList.length > 0) {
+      liveTargetJob = await readLiveTargetJob({ targetJob, workOrderApi })
+    }
+    // Auto-approve or auto-assign target repair context resolved up front so
+    // the lease holder id is canonical before the target write.
     const targetReqId = newEntry.target_req_id
+    let repairTargetContext = null
     if (targetReqId) {
       const targetReqKey = String(targetReqId).trim().toUpperCase()
       const snapshotReq = (Array.isArray(repairRequests) ? repairRequests : []).find(
@@ -397,6 +557,93 @@ export async function startInterruption({
         : { skipNotification: true }
       const isOpenReq = isOpenRepairStatus(currentReqStatus)
       const canAutoAssign = !user?.role || isPrivilegedStaff(user)
+      repairTargetContext = {
+        snapshotReq,
+        repairTargetSource,
+        liveReadReq,
+        liveReqMissing,
+        matchedReq,
+        currentReqStatus,
+        repairWriteOptions,
+        isOpenReq,
+        canAutoAssign,
+      }
+      targetRepairBaseline = matchedReq || repairTargetSource || snapshotReq || null
+      targetRepairWriteId = matchedReq?.id || matchedReq?._id || targetReqId
+    }
+
+    targetLockHolder = resolveTargetLockHolderForStart({
+      isWorkOrderTarget,
+      liveTargetJob,
+      targetJob,
+      targetJobId: newEntry.target_job_id,
+      targetReqId,
+      targetInfo,
+      matchedReq: repairTargetContext?.matchedReq || null,
+      snapshotReq: repairTargetContext?.snapshotReq || null,
+      repairTargetSource: repairTargetContext?.repairTargetSource || null,
+    })
+    if (!targetLockHolder && techList.length > 0) {
+      targetLockHolder = resolveInterruptionLogLockHolder(newEntry, sourceJob)
+    }
+    if (targetLockHolder?.holderId && techList.length > 0) {
+      let rekeyedHolder = targetLockHolder
+      const rekeyRecord =
+        targetLockHolder.holderType === 'WORK_ORDER'
+          ? (liveTargetJob || (isWorkOrderTarget ? targetJob : null))
+          : (repairTargetContext?.matchedReq || repairTargetContext?.repairTargetSource || null)
+      if (rekeyRecord) {
+        rekeyedHolder = mergeLockHolderWithRecord(targetLockHolder, rekeyRecord, targetLockHolder.holderType)
+      }
+      targetLockHolder = rekeyedHolder
+      targetLockTechs = techList
+      const claim = await claimWorkOrderTechLocks({
+        holder: targetLockHolder,
+        techs: targetLockTechs,
+        toast,
+      })
+      if (!claim.ok) {
+        throw Object.assign(new Error('TECH_LOCK_CLAIM_FAILED'), { code: 'TECH_LOCK_CLAIM_FAILED' })
+      }
+      targetLockLeaseId = claim.leaseId || null
+    }
+
+    if (isWorkOrderTarget && techList.length > 0) {
+      if (liveTargetJob && !isFinishedStatusValue(liveTargetJob.Status || liveTargetJob.status)) {
+        targetBaseline = liveTargetJob
+        const existingTargetTechs = parseJobTechnicians(liveTargetJob)
+        const mergedTargetTechs = restoreTechnicians(existingTargetTechs, techList)
+        const nextTargetStatus = resolveAutoWaitingStatus({
+          currentStatus: liveTargetJob.Status || liveTargetJob.status || 'IN_PROGRESS',
+          technicians: mergedTargetTechs,
+        })
+        const targetHistory = appendStatusHistoryEntry(parseStatusHistory(liveTargetJob), nextTargetStatus, {
+          nowIso,
+          techNames: mergedTargetTechs,
+        })
+        const updatedTargetJob = {
+          ...liveTargetJob,
+          Status: nextTargetStatus,
+          StatusHistory: targetHistory,
+          Technicians: mergedTargetTechs.join(', '),
+          ...(liveTargetJob.Tech !== undefined ? { Tech: mergedTargetTechs.join(', ') } : {}),
+        }
+        // CAS the target against its freshly-read version so a concurrent
+        // target edit aborts (the source then rolls back) instead of clobber.
+        savedTarget = await saveJob(updatedTargetJob, { expectedUpdatedAt: liveTargetJob.updated_at })
+        targetSaved = true
+        pendingUpdatedTargetJob = updatedTargetJob
+      }
+    }
+
+    if (targetReqId && repairTargetContext) {
+      const {
+        matchedReq,
+        currentReqStatus,
+        repairWriteOptions,
+        isOpenReq,
+        canAutoAssign,
+      } = repairTargetContext
       if (isOpenReq && canAutoAssign && techList.length > 0) {
         if (currentReqStatus === 'PENDING') {
           const assignedTech = techList.join(', ')
@@ -423,7 +670,9 @@ export async function startInterruption({
             // guard, and the approve writer does not support it.
             { skipNotification: true, expectedStatus: 'PENDING' }
           )
+          targetRepairModified = true
           const approvedRecord = res?.data || null
+          updatedTargetRepairRecord = approvedRecord
           const woSyncRes = approvedRecord
             ? await syncRepairWorkOrderRecord(approvedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
             : { action: 'none' }
@@ -458,7 +707,9 @@ export async function startInterruption({
             })
           }
           const res = await updateRepairRequest(matchedReq?.id || targetReqId, patch, repairWriteOptions)
+          targetRepairModified = true
           const updatedRecord = res?.data || (matchedReq ? { ...matchedReq, ...patch } : null)
+          updatedTargetRepairRecord = updatedRecord
           const woSyncRes = updatedRecord
             ? await syncRepairWorkOrderRecord(updatedRecord, { createIfMissing: false }).catch(() => ({ action: 'none' }))
             : { action: 'none' }
@@ -468,6 +719,42 @@ export async function startInterruption({
         }
       }
     }
+
+    // BUG-081 v2 step 5: commit the target/INTERRUPTION lease (rekeyed to the
+    // persisted row aliases) after the target write/approval succeeded.
+    if (targetLockLeaseId && targetLockHolder?.holderId) {
+      const leaseId = targetLockLeaseId
+      targetLockLeaseId = null
+      const rekeyRecord =
+        targetLockHolder.holderType === 'WORK_ORDER'
+          ? (savedTarget || liveTargetJob || (isWorkOrderTarget ? targetJob : null))
+          : (updatedTargetRepairRecord || repairTargetContext?.matchedReq || repairTargetContext?.repairTargetSource || null)
+      const commitHolder = rekeyRecord
+        ? mergeLockHolderWithRecord(targetLockHolder, rekeyRecord, targetLockHolder.holderType)
+        : (targetLockHolder.holderId ? targetLockHolder : null)
+      const holderToUse = commitHolder || targetLockHolder
+      const commit = await commitWorkOrderTechLocks({
+        holder: holderToUse,
+        techs: targetLockTechs,
+        leaseId,
+        toast,
+      })
+      if (!commit.ok) {
+        if (commit.leaseLost) {
+          await releaseWorkOrderTechLocks({ holder: holderToUse, techs: targetLockTechs, leaseId })
+          throw Object.assign(new Error(commit.error || 'TECH_LOCK_COMMIT_FAILED'), {
+            code: 'TECH_LOCK_COMMIT_FAILED',
+            leaseLost: true,
+          })
+        }
+        // Unavailable commit keeps the pending lease (2-min TTL protects the
+        // assignment) and the saved rows; warn (commit helper already toasted)
+        // and skip success/info without rolling anything back or releasing.
+        return
+      }
+    }
+
+    setInterruptionTaskName('')
 
     // Reverse sync target & source WorkOrder statuses to linked repair requests only after all target updates succeed
     if (pendingUpdatedTargetJob) {
@@ -480,14 +767,16 @@ export async function startInterruption({
         console.warn('[startInterruption] Reverse sync target job warning:', err)
       })
     }
-    syncWorkOrderToRepairRequest(updatedJob, {
-      repairRequests,
-      repairsLoaded,
-      repairRequestApi,
-      onRepairChanged,
-    }).catch((err) => {
-      console.warn('[startInterruption] Reverse sync source job warning:', err)
-    })
+    if (!sourceRepairSynced) {
+      syncWorkOrderToRepairRequest(updatedJob, {
+        repairRequests,
+        repairsLoaded,
+        repairRequestApi,
+        onRepairChanged,
+      }).catch((err) => {
+        console.warn('[startInterruption] Reverse sync source job warning:', err)
+      })
+    }
 
     // Push LINE notification directly to pulled technicians (Non-blocking)
     if (techList.length > 0) {
@@ -506,6 +795,16 @@ export async function startInterruption({
     toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
     return newEntry.id
   } catch (err) {
+    const lockClaimAbort = err?.code === 'TECH_LOCK_CLAIM_FAILED'
+    const lockCommitAbort = err?.code === 'TECH_LOCK_COMMIT_FAILED'
+    if (targetLockLeaseId && targetLockHolder?.holderId) {
+      const leaseId = targetLockLeaseId
+      await releaseWorkOrderTechLocks({
+        holder: targetLockHolder,
+        techs: targetLockTechs,
+        leaseId,
+      })
+    }
     if (targetSaved && targetBaseline) {
       try {
         // CAS the target rollback against the version our own target save
@@ -553,6 +852,57 @@ export async function startInterruption({
         }
       }
     }
+    if (targetRepairModified && targetRepairBaseline) {
+      const baseline = targetRepairBaseline
+      const repairRollbackId =
+        updatedTargetRepairRecord?.id ??
+        updatedTargetRepairRecord?.request_no ??
+        baseline.id ??
+        baseline._id ??
+        baseline.request_no ??
+        targetRepairWriteId
+      const baselineDescription = baseline.problem_description ?? baseline.raw_problem_description
+      const rollbackPayload = {
+        ...(baseline.status !== undefined ? { status: baseline.status } : {}),
+        technician_name: baseline.technician_name ?? '',
+        approval_notes: baseline.approval_notes ?? '',
+        approved_by: baseline.approved_by ?? null,
+        approved_at: baseline.approved_at ?? null,
+        ...(baselineDescription !== undefined ? { problem_description: baselineDescription } : {}),
+      }
+      try {
+        const rollbackResult = await updateRepairRequest(
+          repairRollbackId,
+          rollbackPayload,
+          { expectedUpdatedAt: updatedTargetRepairRecord?.updated_at }
+        )
+        const restoredRecord = rollbackResult?.data || { ...baseline, ...rollbackPayload }
+        if (typeof onRepairChanged === 'function') {
+          try {
+            onRepairChanged({ type: 'update', record: restoredRecord })
+          } catch (notifyErr) {
+            console.warn('[startInterruption] Repair notify after rollback failed:', notifyErr)
+          }
+        }
+        try {
+          await syncRepairWorkOrderRecord(restoredRecord, { createIfMissing: false }).catch((syncErr) => {
+            console.warn('[startInterruption] Rollback target repair WO resync failed:', syncErr)
+            return { action: 'none' }
+          })
+        } catch (syncErr) {
+          console.warn('[startInterruption] Rollback target repair WO resync failed:', syncErr)
+        }
+      } catch (repairRollbackErr) {
+        console.warn('[startInterruption] Rollback target repair request failed:', repairRollbackErr)
+        const repairLabel =
+          baseline.request_no || updatedTargetRepairRecord?.request_no || String(repairRollbackId || '')
+        const techNotice = techList.length > 0 ? techList.join(', ') : 'ช่าง'
+        toast.warning(
+          'ย้อนกลับงานเป้าหมายไม่สำเร็จ',
+          `${techNotice} อาจยังอยู่ในใบแจ้งซ่อม ${repairLabel} กรุณาตรวจสอบและนำออกด้วยตนเอง`
+        )
+      }
+    }
     if (sourceSaved) {
       // BUG-010: the UI state restore does not belong inside the rollback try.
       // When the rollback fails the active log may still be live on the server,
@@ -570,6 +920,27 @@ export async function startInterruption({
       }
       if (sourceRolledBack) {
         setInterruptionJob(sourceJob)
+        if (sourceLinkedToRepair) {
+          try {
+            const resync = await syncWorkOrderToRepairRequest(sourceJob, {
+              repairRequests,
+              repairsLoaded,
+              repairRequestApi,
+              onRepairChanged,
+            })
+            if (resync?.action === 'failed' || resync?.error) {
+              console.warn('[startInterruption] Rollback source repair resync failed:', resync?.error)
+            }
+          } catch (resyncErr) {
+            console.warn('[startInterruption] Rollback source repair resync failed:', resyncErr)
+          }
+        }
+        if (sourceReleaseAttempted && sourceLockHolder?.holderId && techList.length > 0) {
+          await reclaimSourceTechLocks({
+            sources: [{ holder: sourceLockHolder, techs: techList }],
+            toast,
+          })
+        }
       } else {
         const liveRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
         // The reader falls back to the caller's snapshot when the read fails;
@@ -591,7 +962,9 @@ export async function startInterruption({
       })
       if (handledDeleted) return
     }
-    toast.error('บันทึกงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
+    if (!lockClaimAbort && !lockCommitAbort) {
+      toast.error('บันทึกงานแทรกไม่สำเร็จ', err?.message || String(err || ''))
+    }
   } finally {
     inFlightInterruptionOps.delete(lockKey)
   }
@@ -622,6 +995,9 @@ async function releaseInterruptionTargets({
   let targetSnapshot = null
   let targetRepairSnapshot = null
   let targetRepairReleasedVersion = undefined
+  const releasedTargetLocks = []
+  let woLockReleaseAllowed = false
+  let repairLockReleaseAllowed = false
   const targetJobId = stoppedEntry?.target_job_id
   if (targetJobId && pulledList.length > 0 && typeof saveJob === 'function') {
     const snapshotTarget = (Array.isArray(allJobs) ? allJobs : []).find(
@@ -671,11 +1047,16 @@ async function releaseInterruptionTargets({
       }
     }
     if (!targetWo) {
-      if (!snapshotTarget) {
+      if (snapshotTarget) {
+        // Live read proved the snapshot target row is gone.
+        targetMissing = true
+        woLockReleaseAllowed = true
+      } else if (!snapshotTarget) {
         if (listProvedMissing) {
           // BUG-061: an authoritative list() succeeded without the target, so
           // it is provably deleted; restore the source instead of skipping.
           targetMissing = true
+          woLockReleaseAllowed = true
         } else {
           woSkipped = true
           if (reason !== 'RECORD_CONFLICT') {
@@ -684,7 +1065,11 @@ async function releaseInterruptionTargets({
           console.warn('[releaseInterruptionTargets] Target job unresolved:', targetJobId)
         }
       }
-    } else if (!isFinishedStatusValue(targetWo.Status || targetWo.status)) {
+    } else if (isFinishedStatusValue(targetWo.Status || targetWo.status)) {
+      // Finished target rows are no longer active holders; their committed
+      // locks are safe to terminal-release.
+      woLockReleaseAllowed = true
+    } else {
       const targetTechs = parseJobTechnicians(targetWo)
       const remainingTargetTechs = deductTechnicians(targetTechs, pulledList)
       if (remainingTargetTechs.length !== targetTechs.length) {
@@ -706,6 +1091,7 @@ async function releaseInterruptionTargets({
         try {
           const savedTarget = await saveJob(updatedTargetWo, { expectedUpdatedAt: targetWo.updated_at })
           released = true
+          woLockReleaseAllowed = true
           targetReleasedVersion = savedTarget?.updated_at
           targetSnapshot = targetWo
         } catch (err) {
@@ -720,8 +1106,10 @@ async function releaseInterruptionTargets({
           }
           if (targetGone) {
             targetMissing = true
+            woLockReleaseAllowed = true
           } else {
             woSkipped = true
+            woLockReleaseAllowed = false
             if (reason !== 'RECORD_CONFLICT') {
               reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : code
             }
@@ -729,15 +1117,69 @@ async function releaseInterruptionTargets({
           console.warn('[releaseInterruptionTargets] Target job release skipped:', err)
         }
         if (released) {
-          syncWorkOrderToRepairRequest(updatedTargetWo, {
-            repairRequests,
-            repairsLoaded,
-            repairRequestApi,
-            onRepairChanged,
-          }).catch((err) => {
+          // Awaited so a linked repair request no longer holds the pulled
+          // technicians before the caller claims the source locks (BUG-081 v2
+          // live scan reads repair_requests). A failed sync cannot be ignored:
+          // the linked RR would still hold the tech (especially on pool-return,
+          // which never claims the source), so restore the target row and skip
+          // the release instead of reporting success.
+          let targetSyncFailed = false
+          try {
+            const targetSyncResult = await syncWorkOrderToRepairRequest(updatedTargetWo, {
+              repairRequests,
+              repairsLoaded,
+              repairRequestApi,
+              onRepairChanged,
+            })
+            if (targetSyncResult?.action === 'failed' || targetSyncResult?.error) {
+              console.warn(
+                '[releaseInterruptionTargets] Target reverse sync warning:',
+                targetSyncResult?.error || targetSyncResult?.action
+              )
+              targetSyncFailed = true
+            }
+          } catch (err) {
             console.warn('[releaseInterruptionTargets] Target reverse sync warning:', err)
-          })
+            targetSyncFailed = true
+          }
+          if (targetSyncFailed) {
+            woSkipped = true
+            woLockReleaseAllowed = false
+            if (reason !== 'RECORD_CONFLICT') reason = reason || 'TARGET_SYNC_FAILED'
+            try {
+              const restoreVersion = targetReleasedVersion
+              await saveJob(targetWo, { expectedUpdatedAt: restoreVersion })
+              released = false
+              targetReleasedVersion = undefined
+              targetSnapshot = null
+            } catch (restoreErr) {
+              console.warn('[releaseInterruptionTargets] Restore target WO after sync failure failed:', restoreErr)
+            }
+          }
         }
+      } else {
+        // The target row no longer holds the pulled technicians (already
+        // released), so its committed locks are safe to terminal-release.
+        woLockReleaseAllowed = true
+      }
+    }
+    // BUG-081 v2: terminal release committed target locks for the pulled techs
+    // only when the row release succeeded or the target is proven already
+    // released/missing/finished. Skipped conflict/save/read failures keep the
+    // lock because the target row may still be the active holder.
+    if (woLockReleaseAllowed) {
+      const targetLockHolder = resolveReleasedTargetLockHolder({
+        holderType: 'WORK_ORDER',
+        record: targetWo || snapshotTarget,
+        fallbackId: targetJobId,
+      })
+      if (targetLockHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: targetLockHolder, techs: pulledList })
+        releasedTargetLocks.push({
+          holderType: 'WORK_ORDER',
+          holder: targetLockHolder,
+          techs: pulledList,
+        })
       }
     }
   }
@@ -829,13 +1271,19 @@ async function releaseInterruptionTargets({
         // BUG-036: a provably deleted repair target no longer holds the
         // technicians, so it must not suppress restoring them to the source.
         targetMissing = true
+        repairLockReleaseAllowed = true
       } else {
         repairSkipped = true
+        repairLockReleaseAllowed = false
       }
       if (reason !== 'RECORD_CONFLICT') {
         reason = reason || unresolvedReason
       }
       console.warn('[releaseInterruptionTargets] Target repair request unresolved:', targetReqId, unresolvedReason)
+    }
+    if (matchedReq && !isOpenRepairStatus(reqStatus)) {
+      // Finished/closed repair rows are no longer active holders.
+      repairLockReleaseAllowed = true
     }
     if (matchedReq && isOpenRepairStatus(reqStatus)) {
       const reqTechs = parseAssignedTechList(matchedReq.technician_name || '')
@@ -883,6 +1331,7 @@ async function releaseInterruptionTargets({
           // produced version so a repair-only (or dual) release can be
           // compensated when the source save fails.
           released = true
+          repairLockReleaseAllowed = true
           if (targetReleasedVersion === undefined) targetReleasedVersion = savedRepair?.updated_at
           targetRepairSnapshot = matchedReq
           targetRepairReleasedVersion = savedRepair?.updated_at ?? updatedRecord?.updated_at
@@ -934,14 +1383,39 @@ async function releaseInterruptionTargets({
           }
           if (targetGone) {
             targetMissing = true
+            repairLockReleaseAllowed = true
           } else {
             repairSkipped = true
+            repairLockReleaseAllowed = false
             if (reason !== 'RECORD_CONFLICT') {
               reason = code === 'RECORD_CONFLICT' ? 'RECORD_CONFLICT' : (reason || code)
             }
           }
           console.warn('[releaseInterruptionTargets] Target repair release skipped:', rrErr)
         }
+      } else {
+        // The repair target no longer holds the pulled technicians (already
+        // released), so its committed locks are safe to terminal-release.
+        repairLockReleaseAllowed = true
+      }
+    }
+    // BUG-081 v2: terminal release committed repair target locks for the
+    // pulled techs only when the row release succeeded or the target is proven
+    // already released/missing/finished. Skipped conflict/save/read failures
+    // keep the lock because the repair row may still be the active holder.
+    if (repairLockReleaseAllowed) {
+      const repairLockHolder = resolveReleasedTargetLockHolder({
+        holderType: 'REPAIR',
+        record: matchedReq || snapshotReq,
+        fallbackId: targetReqId,
+      })
+      if (repairLockHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: repairLockHolder, techs: pulledList })
+        releasedTargetLocks.push({
+          holderType: 'REPAIR',
+          holder: repairLockHolder,
+          techs: pulledList,
+        })
       }
     }
   }
@@ -957,6 +1431,7 @@ async function releaseInterruptionTargets({
     targetSnapshot,
     targetRepairSnapshot,
     targetRepairReleasedVersion,
+    releasedTargetLocks,
   }
 }
 
@@ -1043,6 +1518,23 @@ function isSameStoppedEntry(original, fresh, logId) {
   return false
 }
 
+// Identifies whether a fresh sync still carries the exact open log entry that
+// a caller is mutating (used by delete source-conflict compensation guards).
+function isSameOpenInterruptionLog(original, candidate) {
+  if (!original || !candidate || isStoppedInterruptionLog(candidate)) return false
+  if (original.id != null || candidate.id != null) {
+    return String(original.id ?? '') === String(candidate.id ?? '')
+  }
+  if (original.timestamp != null || candidate.timestamp != null) {
+    return String(original.timestamp ?? '') === String(candidate.timestamp ?? '')
+  }
+  const origStart = original.start_time ?? original.created_at
+  const candStart = candidate.start_time ?? candidate.created_at
+  if (origStart || candStart) return String(origStart ?? '') === String(candStart ?? '')
+  const origName = String(original.task_name ?? '')
+  return Boolean(origName) && origName === String(candidate.task_name ?? '')
+}
+
 // BUG-035: a concurrent winner may have already stopped the entry and restored
 // the pulled technicians to the source. In that case compensating the target
 // snapshot would re-add them to the target as well (double assignment).
@@ -1074,9 +1566,12 @@ async function compensateTargetRelease({
   saveJob,
 }) {
   let allCompensated = true
+  let woCompensated = false
+  let repairCompensated = false
   if (targetSnapshot && targetReleasedVersion !== undefined && typeof saveJob === 'function') {
     try {
       await saveJob(targetSnapshot, { expectedUpdatedAt: targetReleasedVersion })
+      woCompensated = true
     } catch (err) {
       console.warn('[stopInterruption] Compensation re-add of pulled techs failed:', err)
       allCompensated = false
@@ -1095,12 +1590,13 @@ async function compensateTargetRelease({
     }
     try {
       await updateRepairRequest(repairId, payload, { expectedUpdatedAt: targetRepairReleasedVersion })
+      repairCompensated = true
     } catch (err) {
       console.warn('[stopInterruption] Compensation re-add of pulled techs to repair request failed:', err)
       allCompensated = false
     }
   }
-  return allCompensated
+  return { allCompensated, woCompensated, repairCompensated }
 }
 
 // Was `const handleStopInterruption = async (logId) => {...}`.
@@ -1126,6 +1622,13 @@ export async function stopInterruption({
   let sourceJob = interruptionJob
   let sourceSaved = false
   let savedSource = null
+  let sourceLockHolder = null
+  let sourceLockTechs = []
+  let sourceLockLeaseId = null
+  let interruptionLockHolder = null
+  let reclaimInterruptionLockOnAbort = null
+  let releasedTargetLocks = []
+  let lockReclaimFailed = false
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
@@ -1192,6 +1695,7 @@ export async function stopInterruption({
       targetSnapshot: null,
       targetRepairSnapshot: null,
       targetRepairReleasedVersion: undefined,
+      releasedTargetLocks: [],
     }
 
     // Remove pulled_techs from the target Work Order / Repair Request if they were transferred there on start.
@@ -1213,6 +1717,30 @@ export async function stopInterruption({
         workOrderApi,
       })
     }
+    releasedTargetLocks = releaseResult.releasedTargetLocks || []
+
+    // BUG-081 v2: a no-target interruption holds an INTERRUPTION lock keyed by
+    // the log id; a targetless log that was later linked to a created work
+    // order can also still carry that lock. Release it after the target release
+    // and before the source restore claim/save (both pool-return and
+    // return-to-source paths). Only no-target logs are reclaimed on abort; a
+    // linked log's restored target owns the locks from that point on.
+    const isNoTargetLog = !matchedLog?.target_job_id && !matchedLog?.target_req_id
+    if (pulledList.length > 0 && (!releaseResult.skipped || isNoTargetLog)) {
+      const logLockHolder = resolveInterruptionLogLockHolder(matchedLog, sourceJob)
+      if (logLockHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: logLockHolder, techs: pulledList })
+        if (isNoTargetLog) {
+          interruptionLockHolder = logLockHolder
+          reclaimInterruptionLockOnAbort = async () => {
+            await reclaimSourceTechLocks({
+              sources: [{ holder: interruptionLockHolder, techs: pulledList }],
+              toast,
+            })
+          }
+        }
+      }
+    }
 
     const built = buildStoppedSourceJob({
       sourceJob,
@@ -1233,34 +1761,126 @@ export async function stopInterruption({
       (releaseResult.targetReleasedVersion !== undefined ||
         releaseResult.targetRepairReleasedVersion !== undefined ||
         Boolean(releaseResult.targetRepairSnapshot))
-    // BUG-003: any source-save failure after a successful target release must
-    // put the pulled technicians back on the target, or they end up on neither
-    // record. Mirrors the conflict branches' compensation and names the
-    // affected technicians when the compensation itself fails.
-    // A `TARGET_NOT_FOUND` skip proves the repair leg no longer exists, so the
-    // released WO leg can be compensated; a transient read/write skip may still
-    // hold the technicians and must not be compensated (no double assignment).
+    // BUG-003: any source-save/source-claim failure after a successful target
+    // release must put the pulled technicians back on the target, or they end
+    // up on neither record. A `TARGET_NOT_FOUND` skip proves the repair leg no
+    // longer exists, so the released WO leg can be compensated; a transient
+    // read/write skip may still hold the technicians and must not be
+    // compensated (no double assignment).
     const canCompensateFailedSourceSave =
       releasedForThisStop &&
       (!releaseResult.skipped || releaseResult.reason === 'TARGET_NOT_FOUND')
-    const compensateAfterFailedSourceSave = async () => {
-      const compensated = await compensateTargetRelease({
+    const compensateTargetAndRestoreLocks = async () => {
+      const compensation = await compensateTargetRelease({
         targetSnapshot: releaseResult.targetSnapshot,
         targetReleasedVersion: releaseResult.targetReleasedVersion,
         targetRepairSnapshot: releaseResult.targetRepairSnapshot,
         targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
         saveJob,
       })
+      const lockSources = releasedTargetLocks
+        .filter((lock) =>
+          lock.holderType === 'WORK_ORDER'
+            ? compensation.woCompensated
+            : (lock.holderType === 'REPAIR' ? compensation.repairCompensated : false)
+        )
+        .map((lock) => ({ holder: lock.holder, techs: lock.techs }))
+      if (lockSources.length > 0) {
+        const reclaimed = await reclaimSourceTechLocks({
+          sources: lockSources,
+          toast,
+          warningTitle: 'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
+        })
+        if (reclaimed?.failedTechs?.length > 0) lockReclaimFailed = true
+      }
+      return compensation.allCompensated
+    }
+    const compensateAfterFailedSourceSave = async () => {
+      const compensated = await compensateTargetAndRestoreLocks()
       if (!compensated) {
         warnCompensationFailure({ toast, pulledList })
       }
       return compensated
     }
+
+    // BUG-081 v2: return-to-source claims the source holder locks for the
+    // returned techs BEFORE the source restore save (only when the restored
+    // row will be IN_PROGRESS). A busy/unavailable claim aborts without saving
+    // the source restore; the source stays WAITING_TECH and the already
+    // released target is compensated instead of leaving techs on neither row.
+    const returnedLockTechs = parseAssignedTechList(stoppedEntry?.pulled_techs || [])
+    const willRestoreSource =
+      returnTechsToJob &&
+      !releaseResult.skipped &&
+      stoppedEntry?.pulled_techs?.length > 0
+    if (
+      willRestoreSource &&
+      returnedLockTechs.length > 0 &&
+      canonicalizeTimelineStatus(updatedJob.Status || updatedJob.status) === 'IN_PROGRESS'
+    ) {
+      sourceLockHolder = resolveWorkOrderLockHolder(sourceJob || interruptionJob, 'WORK_ORDER')
+      sourceLockTechs = returnedLockTechs
+      if (sourceLockHolder?.holderId) {
+        const claim = await claimWorkOrderTechLocks({
+          holder: sourceLockHolder,
+          techs: sourceLockTechs,
+          toast,
+        })
+        if (!claim.ok) {
+          const compensated = canCompensateFailedSourceSave
+            ? await compensateAfterFailedSourceSave()
+            : false
+          if (!compensated) await reclaimInterruptionLockOnAbort?.()
+          return
+        }
+        sourceLockLeaseId = claim.leaseId || null
+      }
+    }
+    const releaseSourceLease = async () => {
+      if (!sourceLockLeaseId) return
+      const leaseId = sourceLockLeaseId
+      sourceLockLeaseId = null
+      if (sourceLockHolder?.holderId) {
+        await releaseWorkOrderTechLocks({
+          holder: sourceLockHolder,
+          techs: sourceLockTechs,
+          leaseId,
+        })
+      }
+    }
+    const commitSourceLease = async (rowForRekey = null) => {
+      if (!sourceLockLeaseId) return { ok: true }
+      const leaseId = sourceLockLeaseId
+      sourceLockLeaseId = null
+      if (!sourceLockHolder?.holderId) return { ok: true }
+      const commitHolder = rowForRekey
+        ? mergeLockHolderWithRecord(sourceLockHolder, rowForRekey, 'WORK_ORDER')
+        : sourceLockHolder
+      const commit = await commitWorkOrderTechLocks({
+        holder: commitHolder,
+        techs: sourceLockTechs,
+        leaseId,
+        toast,
+      })
+      if (commit.ok) return { ok: true }
+      if (commit.leaseLost) {
+        await releaseWorkOrderTechLocks({
+          holder: commitHolder,
+          techs: sourceLockTechs,
+          leaseId,
+        })
+        return { ok: false, leaseLost: true }
+      }
+      // Unavailable: keep the pending lease untouched so it protects until TTL.
+      return { ok: false, unavailable: true }
+    }
+
     let sourceSaveSucceeded = false
     try {
       savedSource = await saveJob(updatedJob, { expectedUpdatedAt: sourceVersion })
       sourceSaveSucceeded = true
     } catch (err) {
+      await releaseSourceLease()
       if (err?.code !== 'RECORD_CONFLICT') {
         if (canCompensateFailedSourceSave) {
           await compensateAfterFailedSourceSave()
@@ -1289,13 +1909,7 @@ export async function stopInterruption({
             toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
           }
         } else if (releasedForThisStop) {
-          const compensated = await compensateTargetRelease({
-            targetSnapshot: releaseResult.targetSnapshot,
-            targetReleasedVersion: releaseResult.targetReleasedVersion,
-            targetRepairSnapshot: releaseResult.targetRepairSnapshot,
-            targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
-            saveJob,
-          })
+          const compensated = await compensateTargetAndRestoreLocks()
           if (!compensated) {
             warnCompensationFailure({ toast, pulledList })
           }
@@ -1346,13 +1960,7 @@ export async function stopInterruption({
           // row still resolves an active entry (legacy different-entry path).
           const freshEntryStillActive = Boolean(freshBuilt.stoppedEntry)
           if (freshEntryStillActive) {
-            const compensated = await compensateTargetRelease({
-              targetSnapshot: releaseResult.targetSnapshot,
-              targetReleasedVersion: releaseResult.targetReleasedVersion,
-              targetRepairSnapshot: releaseResult.targetRepairSnapshot,
-              targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
-              saveJob,
-            })
+            const compensated = await compensateTargetAndRestoreLocks()
             if (!compensated) {
               warnCompensationFailure({ toast, pulledList })
             }
@@ -1360,11 +1968,43 @@ export async function stopInterruption({
         }
         return toast.info('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
       }
+      // Re-check/claim the source lease again before the retried source restore
+      // save (the first claimed lease was released when the source save failed).
+      const freshReturnedTechs = parseAssignedTechList(freshBuilt.stoppedEntry?.pulled_techs || [])
+      if (
+        returnTechsToJob &&
+        !releaseResult.skipped &&
+        freshBuilt.stoppedEntry?.pulled_techs?.length > 0 &&
+        freshReturnedTechs.length > 0 &&
+        canonicalizeTimelineStatus(freshBuilt.updatedJob.Status || freshBuilt.updatedJob.status) === 'IN_PROGRESS'
+      ) {
+        sourceLockHolder = resolveWorkOrderLockHolder(
+          freshRead.job || sourceJob || interruptionJob,
+          'WORK_ORDER'
+        )
+        sourceLockTechs = freshReturnedTechs
+        if (sourceLockHolder?.holderId) {
+          const retryClaim = await claimWorkOrderTechLocks({
+            holder: sourceLockHolder,
+            techs: sourceLockTechs,
+            toast,
+          })
+          if (!retryClaim.ok) {
+            const compensated = canCompensateFailedSourceSave
+              ? await compensateAfterFailedSourceSave()
+              : false
+            if (!compensated) await reclaimInterruptionLockOnAbort?.()
+            return
+          }
+          sourceLockLeaseId = retryClaim.leaseId || null
+        }
+      }
       try {
         savedSource = await saveJob(freshBuilt.updatedJob, { expectedUpdatedAt: freshRead.liveVersion })
         sourceSaveSucceeded = true
         updatedJob = freshBuilt.updatedJob
       } catch (retryErr) {
+        await releaseSourceLease()
         if (retryErr?.code !== 'RECORD_CONFLICT') {
           // A plain failure on the retried source save still leaves the target
           // released; compensate before surfacing the error (BUG-003).
@@ -1380,18 +2020,50 @@ export async function stopInterruption({
         // released WO snapshot would double-assign them. A definitely-missing
         // repair target (`TARGET_NOT_FOUND`) is the exception.
         if (releasedForThisStop && (!releaseResult.skipped || releaseResult.reason === 'TARGET_NOT_FOUND')) {
-          const compensated = await compensateTargetRelease({
-            targetSnapshot: releaseResult.targetSnapshot,
-            targetReleasedVersion: releaseResult.targetReleasedVersion,
-            targetRepairSnapshot: releaseResult.targetRepairSnapshot,
-            targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
-            saveJob,
-          })
+          const compensated = await compensateTargetAndRestoreLocks()
           if (!compensated) {
             warnCompensationFailure({ toast, pulledList })
           }
         }
         throw createWorkOrderConflictError()
+      }
+    }
+    if (sourceSaveSucceeded) {
+      const commitResult = await commitSourceLease(updatedJob)
+      if (!commitResult.ok) {
+        if (commitResult.unavailable) {
+          // Keep the saved source state and pending lease (protects until TTL);
+          // commit helper already warned; never report success or release.
+          setInterruptionJob(updatedJob)
+          return
+        }
+        // leaseLost: restore the source row, put the pulled techs back on the
+        // compensated target legs (+ reclaim their locks), and reclaim any
+        // released interruption lock because the source log remains active.
+        sourceSaveSucceeded = false
+        let sourceRolledBack = false
+        try {
+          await saveJob(sourceJob, { expectedUpdatedAt: savedSource?.updated_at })
+          sourceRolledBack = true
+          setInterruptionJob(sourceJob)
+        } catch (rollbackErr) {
+          console.warn('[stopInterruption] Rollback source after lease loss failed:', rollbackErr)
+          const techNotice = pulledList.length > 0 ? pulledList.join(', ') : 'ช่าง'
+          toast.warning(
+            'คืนสถานะใบสั่งงานไม่สำเร็จ',
+            `ไม่สามารถคืนสถานะงานต้นทางหลังยืนยันการจองช่างไม่สำเร็จได้ (${techNotice}) ระบบไม่คืนช่างซ้ำเข้างานเป้าหมาย กรุณาตรวจสอบและแก้ไขด้วยตนเอง`
+          )
+        }
+        if (sourceRolledBack) {
+          if (canCompensateFailedSourceSave) {
+            const compensated = await compensateTargetAndRestoreLocks()
+            if (!compensated) {
+              warnCompensationFailure({ toast, pulledList })
+            }
+          }
+          await reclaimInterruptionLockOnAbort?.()
+        }
+        return
       }
     }
     sourceSaved = sourceSaveSucceeded
@@ -1416,7 +2088,7 @@ export async function stopInterruption({
     // A skipped target release did not move the pulled technicians: claiming a
     // successful stop (back to the main clock) would imply they were handled.
     // The warning above is the only outcome, so no success toast fires.
-    if (!releaseResult.skipped) {
+    if (!releaseResult.skipped && !lockReclaimFailed) {
       const techNotice = pulledList.length > 0 ? ` (ช่าง ${pulledList.join(', ')})` : ''
       const minsText = stoppedEntry?.duration_minutes !== undefined ? ` รวม ${stoppedEntry.duration_minutes} นาที` : ''
       const actionNotice = returnTechsToJob ? 'ช่างกลับมาทำงานต่อเรียบร้อย' : 'ส่งช่างคืนส่วนกลางเรียบร้อย'
@@ -1432,6 +2104,7 @@ export async function stopInterruption({
         onDeleted: () => setInterruptionJob(null),
       })
       if (handledDeleted) return
+      await reclaimInterruptionLockOnAbort?.()
     }
     if (sourceSaved) {
       // Roll the source back through the version our own save produced, so an
@@ -1640,28 +2313,38 @@ export async function deleteInterruption({
     const logToDelete = currentLogs.find((log, idx) => matchesEntry(log, idx)) || null
     if (!logToDelete) return
     const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
-    const updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
-
-    // CAS the source write against the version just read: a deletion is a
-    // deliberate one-shot action, so on a conflict abort without retrying —
-    // a blind retry would erase the concurrent winner's edit. The user
-    // re-runs the delete on the freshly reloaded row (the catch below shows
-    // the Thai conflict message).
-    try {
-      await saveJob(updatedJob, { expectedUpdatedAt: liveVersion })
-    } catch (err) {
-      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
-      throw err
-    }
-    setInterruptionJob(updatedJob)
+    const logIsOpen = !isStoppedInterruptionLog(logToDelete)
+    const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []
+    const returnTechsToJob = !isReturnedToPoolLog(logToDelete)
+    const nowIso = new Date().toISOString()
+    const restoreTechs = parseAssignedTechList(logToDelete.pulled_techs || [])
+    let releasedTargetLocks = []
     let targetReleaseSkipped = false
-    const shouldReleaseTarget = !isStoppedInterruptionLog(logToDelete)
-    if (shouldReleaseTarget) {
-      const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []
-      const releaseResult = await releaseInterruptionTargets({
+    let sourceLockHolder = null
+    let sourceLockTechs = []
+    let sourceLockLeaseId = null
+    let interruptionLockHolder = null
+    let reclaimInterruptionLockOnAbort = null
+    let releaseResult = {
+      released: false,
+      skipped: false,
+      targetMissing: false,
+      reason: null,
+      targetReleasedVersion: undefined,
+      targetSnapshot: null,
+      targetRepairSnapshot: null,
+      targetRepairReleasedVersion: undefined,
+      releasedTargetLocks: [],
+    }
+
+    // BUG-081 v2: same order as stopInterruption — release the target row and
+    // its terminal target locks FIRST, then release the interruption lock,
+    // then claim source locks before the source restore delete/save.
+    if (logIsOpen) {
+      releaseResult = await releaseInterruptionTargets({
         stoppedEntry: logToDelete,
         pulledList,
-        nowIso: new Date().toISOString(),
+        nowIso,
         allJobs,
         saveJob,
         repairRequests,
@@ -1670,6 +2353,7 @@ export async function deleteInterruption({
         onRepairChanged,
         workOrderApi,
       })
+      releasedTargetLocks = releaseResult.releasedTargetLocks || []
       if (releaseResult?.skipped) {
         targetReleaseSkipped = true
         if (releaseResult.reason === 'RECORD_CONFLICT') {
@@ -1678,10 +2362,227 @@ export async function deleteInterruption({
           toast.warning('บันทึกงานเป้าหมายไม่สำเร็จ', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่')
         }
       }
+      const isNoTargetLog = !logToDelete.target_job_id && !logToDelete.target_req_id
+      if (pulledList.length > 0 && (!releaseResult.skipped || isNoTargetLog)) {
+        const logLockHolder = resolveInterruptionLogLockHolder(logToDelete, sourceJob)
+        if (logLockHolder?.holderId) {
+          await releaseWorkOrderTechLocks({ holder: logLockHolder, techs: pulledList })
+          if (isNoTargetLog) {
+            interruptionLockHolder = logLockHolder
+            reclaimInterruptionLockOnAbort = async () => {
+              await reclaimSourceTechLocks({
+                sources: [{ holder: interruptionLockHolder, techs: pulledList }],
+                toast,
+              })
+            }
+          }
+        }
+      }
     }
+
+    // BUG-081 v2: restore the source technicians with stop semantics when the
+    // log has not been returned to the pool and the target release was not
+    // skipped (a skipped target still holds the techs).
+    let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
+    let sourceRestored = false
+    if (
+      logIsOpen &&
+      returnTechsToJob &&
+      !targetReleaseSkipped &&
+      restoreTechs.length > 0
+    ) {
+      const currentTechs = parseJobTechnicians(sourceJob)
+      const restoredTechs = restoreTechnicians(currentTechs, restoreTechs)
+      const nextStatus = resolveAutoWaitingStatus({
+        currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
+        technicians: restoredTechs,
+      })
+      const nextHistory = appendStatusHistoryEntry(parseStatusHistory(sourceJob), nextStatus, {
+        nowIso,
+        techNames: restoredTechs,
+      })
+      updatedJob = {
+        ...updatedJob,
+        Status: nextStatus,
+        StatusHistory: nextHistory,
+        Technicians: restoredTechs.join(', '),
+        ...(sourceJob.Tech !== undefined ? { Tech: restoredTechs.join(', ') } : {}),
+      }
+      sourceRestored = true
+    }
+
+    const releasedForThisDelete =
+      releaseResult.released &&
+      (releaseResult.targetReleasedVersion !== undefined ||
+        releaseResult.targetRepairReleasedVersion !== undefined ||
+        Boolean(releaseResult.targetRepairSnapshot))
+    const canCompensateFailedDelete =
+      releasedForThisDelete &&
+      (!releaseResult.skipped || releaseResult.reason === 'TARGET_NOT_FOUND')
+    const compensateDeleteTargetAndLocks = async () => {
+      const compensation = await compensateTargetRelease({
+        targetSnapshot: releaseResult.targetSnapshot,
+        targetReleasedVersion: releaseResult.targetReleasedVersion,
+        targetRepairSnapshot: releaseResult.targetRepairSnapshot,
+        targetRepairReleasedVersion: releaseResult.targetRepairReleasedVersion,
+        saveJob,
+      })
+      const lockSources = releasedTargetLocks
+        .filter((lock) =>
+          lock.holderType === 'WORK_ORDER'
+            ? compensation.woCompensated
+            : (lock.holderType === 'REPAIR' ? compensation.repairCompensated : false)
+        )
+        .map((lock) => ({ holder: lock.holder, techs: lock.techs }))
+      if (lockSources.length > 0) {
+        await reclaimSourceTechLocks({
+          sources: lockSources,
+          toast,
+          warningTitle: 'คืนช่างกลับงานเป้าหมายไม่สำเร็จ',
+        })
+      }
+      return compensation.allCompensated
+    }
+    const compensateDeleteAfterFailure = async () => {
+      if (!canCompensateFailedDelete) return false
+      const compensated = await compensateDeleteTargetAndLocks()
+      if (!compensated) {
+        warnCompensationFailure({ toast, pulledList })
+      }
+      return compensated
+    }
+
+    if (
+      sourceRestored &&
+      restoreTechs.length > 0 &&
+      canonicalizeTimelineStatus(updatedJob.Status || updatedJob.status) === 'IN_PROGRESS'
+    ) {
+      sourceLockHolder = resolveWorkOrderLockHolder(sourceJob, 'WORK_ORDER')
+      sourceLockTechs = restoreTechs
+      if (sourceLockHolder?.holderId) {
+        const claim = await claimWorkOrderTechLocks({
+          holder: sourceLockHolder,
+          techs: sourceLockTechs,
+          toast,
+        })
+        if (!claim.ok) {
+          const compensated = await compensateDeleteAfterFailure()
+          if (!compensated) await reclaimInterruptionLockOnAbort?.()
+          return
+        }
+        sourceLockLeaseId = claim.leaseId || null
+      }
+    }
+    const releaseDeleteSourceLease = async () => {
+      if (!sourceLockLeaseId) return
+      const leaseId = sourceLockLeaseId
+      sourceLockLeaseId = null
+      if (sourceLockHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: sourceLockHolder, techs: sourceLockTechs, leaseId })
+      }
+    }
+
+    // CAS the source write against the version just read: a deletion is a
+    // deliberate one-shot action, so on a conflict abort without retrying —
+    // a blind retry would erase the concurrent winner's edit. The user
+    // re-runs the delete on the freshly reloaded row (the catch below shows
+    // the Thai conflict message).
+    const evaluateDeleteCompensationSafety = async () => {
+      try {
+        const freshRead = await readLiveSourceJobResult({ job: interruptionJob, workOrderApi })
+        if (freshRead.missing || !freshRead.job) return { skip: true, reason: 'SOURCE_DELETED' }
+        const freshJob = freshRead.job
+        const freshLogs = getJobInterruptions(freshJob)
+        const sameOpenEntry = freshLogs.some((log) => isSameOpenInterruptionLog(logToDelete, log))
+        if (!sameOpenEntry) return { skip: true, reason: 'ENTRY_NO_LONGER_ACTIVE', freshRead }
+        if (freshSourceAlreadyHasPulledTechs(freshJob, pulledList)) {
+          return { skip: true, reason: 'SOURCE_ALREADY_HAS_TECHS', freshRead }
+        }
+        return { skip: false, freshRead }
+      } catch (readErr) {
+        console.warn('[deleteInterruption] Source re-read after failure failed:', readErr)
+        return { skip: false }
+      }
+    }
+    let savedDeleteSource = null
+    try {
+      savedDeleteSource = await saveJob(updatedJob, { expectedUpdatedAt: liveVersion })
+    } catch (err) {
+      await releaseDeleteSourceLease()
+      if (canCompensateFailedDelete) {
+        const safety = await evaluateDeleteCompensationSafety()
+        if (safety.skip) {
+          if (safety.reason === 'SOURCE_DELETED') {
+            // The source row is gone while the target release already landed:
+            // put the pulled technicians back on the target (row + lock) so
+            // they are not stranded on neither record.
+            await compensateDeleteAfterFailure()
+            toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+            setInterruptionJob(null)
+            return
+          }
+          if (safety.reason === 'ENTRY_NO_LONGER_ACTIVE') {
+            toast.info('งานแทรกนี้ถูกหยุดหรือถูกลบไปแล้ว', 'ไม่ต้องบันทึกซ้ำ')
+            return
+          }
+          // SOURCE_ALREADY_HAS_TECHS: another writer already restored the
+          // source; skip target compensation to avoid double assignment, but
+          // the active log still needs its interruption lock back (no-target).
+          await reclaimInterruptionLockOnAbort?.()
+          toast.warning(
+            'ไม่คืนช่างกลับงานเป้าหมาย',
+            'งานต้นทางมีช่างที่ถูกดึงไปอยู่แล้ว ระบบจึงไม่คืนช่างซ้ำ กรุณาตรวจสอบด้วยตนเอง'
+          )
+          return
+        }
+      }
+      await compensateDeleteAfterFailure()
+      await reclaimInterruptionLockOnAbort?.()
+      if (err?.code === 'RECORD_CONFLICT') throw createWorkOrderConflictError()
+      throw err
+    }
+    if (sourceLockLeaseId && sourceLockHolder?.holderId) {
+      const leaseId = sourceLockLeaseId
+      sourceLockLeaseId = null
+      const commitHolder = mergeLockHolderWithRecord(sourceLockHolder, updatedJob, 'WORK_ORDER')
+      const commit = await commitWorkOrderTechLocks({
+        holder: commitHolder,
+        techs: sourceLockTechs,
+        leaseId,
+        toast,
+      })
+      if (!commit.ok) {
+        if (commit.leaseLost) {
+          await releaseWorkOrderTechLocks({ holder: commitHolder, techs: sourceLockTechs, leaseId })
+          let sourceRolledBack = false
+          try {
+            await saveJob(sourceJob, { expectedUpdatedAt: savedDeleteSource?.updated_at })
+            sourceRolledBack = true
+            setInterruptionJob(sourceJob)
+          } catch (rollbackErr) {
+            console.warn('[deleteInterruption] Rollback source after lease loss failed:', rollbackErr)
+            const techNotice = pulledList.length > 0 ? pulledList.join(', ') : 'ช่าง'
+            toast.warning(
+              'คืนสถานะใบสั่งงานไม่สำเร็จ',
+              `ไม่สามารถคืนสถานะงานต้นทางหลังยืนยันการจองช่างไม่สำเร็จได้ (${techNotice}) ระบบไม่คืนช่างซ้ำเข้างานเป้าหมาย กรุณาตรวจสอบและแก้ไขด้วยตนเอง`
+            )
+          }
+          if (sourceRolledBack) {
+            await compensateDeleteAfterFailure()
+            await reclaimInterruptionLockOnAbort?.()
+          }
+          return
+        }
+        // Unavailable: keep the saved state and pending lease (protects until
+        // TTL); commit helper already warned; no success, rollback or release.
+        setInterruptionJob(updatedJob)
+        return
+      }
+    }
+    setInterruptionJob(updatedJob)
     // When the target release was skipped (or did not run because the log was
     // already stopped), do not claim the technicians were returned in the toast.
-    const techNotice = shouldReleaseTarget && !targetReleaseSkipped && logToDelete?.pulled_techs?.length
+    const techNotice = logIsOpen && !targetReleaseSkipped && logToDelete?.pulled_techs?.length
       ? ` (คืนช่าง ${logToDelete.pulled_techs.join(', ')} สู่ส่วนกลาง)`
       : ''
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)

@@ -24,6 +24,15 @@ import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { RepairRequestAPI, CylinderAPI, WorkOrderAPI, TechnicianAPI, REPAIR_STATUS } from '../../api/entities'
 import { buildTechnicianAvailabilityMap, parseTechNames } from './workOrderTechAvailability.js'
+import {
+  claimWorkOrderTechLocks,
+  commitWorkOrderTechLocks,
+  finalizePostSaveTechLocks,
+  mergeLockHolderWithRecord,
+  releaseWorkOrderTechLocks,
+  resolveRepairRequestLockContext,
+  resolveWorkOrderLockHolder,
+} from './workOrderTechLock.js'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import SearchInput from '../../components/ui/SearchInput'
 import GoogleSheetSyncButton from '../../components/ui/GoogleSheetSyncButton'
@@ -462,6 +471,9 @@ export default function RepairRequests({
     setPendingKiConfirm(false)
     submitLockRef.current = true
     setSaving(true)
+    let techLockHolder = null
+    let techLockTechs = []
+    let techLockLeaseId = null
     try {
       // New records get a running monthly number automatically (the field
       // placeholder promises this); an explicit value typed by the user wins.
@@ -597,28 +609,146 @@ export default function RepairRequests({
       })
       let savedRecord = null
       const editTargetId = payload.id || form._id || form.id
+      const lockSource = isEdit
+        ? {
+            ...(existing || {}),
+            ...payload,
+            id: existing?.id ?? form.id ?? editTargetId,
+            _id: existing?._id ?? form._id,
+            request_no: payload.request_no || existing?.request_no || form.request_no,
+          }
+        : {
+            request_no: payload.request_no || requestNo,
+            technician_name: payload.technician_name,
+            repair_type: payload.repair_type,
+            approved_by: payload.approved_by,
+          }
+      const lockContext = resolveRepairRequestLockContext(lockSource, {
+        status: payload.status,
+        repairType: payload.repair_type,
+      })
+      if (lockContext) {
+        const claim = await claimWorkOrderTechLocks({
+          holder: lockContext.holder,
+          techs: lockContext.techs,
+          toast,
+        })
+        if (!claim.ok) return
+        techLockHolder = lockContext.holder
+        techLockTechs = lockContext.techs
+        techLockLeaseId = claim.leaseId
+      }
+      let requestNoReplaced = false
+      let requestedRequestNo = ''
       if (isEdit && editTargetId) {
         const res = snapshotVersion
           ? await updateRepairRequest(editTargetId, payload, { expectedUpdatedAt: snapshotVersion })
           : await updateRepairRequest(editTargetId, payload)
         savedRecord = res.data
-        await load()
-        if (isApprovingFromPending && savedRecord?.technician_name) {
-          dispatchTechnicianAssignedNotification(savedRecord).catch((err) => {
-            console.warn('[RepairRequests] Technician notify warning:', err)
-          })
-        }
       } else {
         const matchingCyl = cylMap[serialForSave] || cylinders.find((c) => c.Serial_NOW === serialForSave || c.Serial_OLD === serialForSave)
         const res = await createRepairRequest(payload, { cylinder: matchingCyl })
         savedRecord = res.data
-        if (res.requestNoReplaced) {
-          toast.info(
-            'ระบบเปลี่ยนเลขที่ใบแจ้งซ่อม',
-            `เลขที่ ${res.requestedRequestNo} ถูกใช้แล้ว จึงออกเลขใหม่ ${savedRecord?.request_no || ''} ให้อัตโนมัติ`
+        requestNoReplaced = Boolean(res.requestNoReplaced)
+        requestedRequestNo = res.requestedRequestNo || payload.request_no || form.request_no || ''
+      }
+      const persistedRepair = {
+        ...(isEdit ? existing : {}),
+        ...payload,
+        ...(savedRecord || {}),
+        id: savedRecord?.id ?? savedRecord?._id ?? (isEdit ? editTargetId : undefined),
+        _id: savedRecord?._id ?? (isEdit ? existing?._id : undefined),
+        request_no:
+          savedRecord?.request_no || payload.request_no || (isEdit ? existing?.request_no : requestNo),
+      }
+      const persistedHolder = resolveWorkOrderLockHolder(persistedRepair, 'REPAIR')
+      const rollbackCreatedRepair = async (failureTitle) => {
+        const createdId = savedRecord?.id ?? savedRecord?._id
+        if (!createdId || typeof remove !== 'function') {
+          toast.error(
+            failureTitle,
+            `ไม่สามารถลบใบแจ้งซ่อม ${persistedRepair.request_no || createdId || ''} ได้ กรุณาลบด้วยตนเองแล้วลองใหม่`
+          )
+          return
+        }
+        try {
+          await remove(createdId)
+          toast.error(
+            failureTitle,
+            `ยกเลิกใบแจ้งซ่อม ${persistedRepair.request_no || createdId} แล้ว กรุณาลองใหม่อีกครั้ง`
+          )
+        } catch (rollbackErr) {
+          console.warn('[RepairRequests] Rollback created repair after lock failure failed:', rollbackErr)
+          toast.error(
+            failureTitle,
+            `ไม่สามารถลบใบแจ้งซ่อม ${persistedRepair.request_no || createdId} ได้ กรุณาลบด้วยตนเองแล้วลองใหม่`
           )
         }
-        await load()
+      }
+      if (techLockLeaseId) {
+        let leaseId = techLockLeaseId
+        techLockLeaseId = null
+        let effectiveLockHolder = techLockHolder
+        if (!isEdit && requestNoReplaced) {
+          // D1 renumbered request_no: the claim lives under the old duplicate
+          // holder and cannot commit against the saved row. Release that exact
+          // lease and re-claim the persisted row identity first.
+          await releaseWorkOrderTechLocks({ holder: techLockHolder, techs: techLockTechs, leaseId })
+          const rekeyedHolder = persistedHolder
+          const reclaim = await claimWorkOrderTechLocks({
+            holder: rekeyedHolder,
+            techs: techLockTechs,
+            toast,
+          })
+          if (!reclaim.ok) {
+            await rollbackCreatedRepair('ยืนยันการล็อกช่างไม่สำเร็จ')
+            return
+          }
+          effectiveLockHolder = rekeyedHolder
+          leaseId = reclaim.leaseId
+        }
+        const commitHolder = mergeLockHolderWithRecord(effectiveLockHolder, persistedRepair, 'REPAIR')
+        if (isEdit && editTargetId) {
+          const lockResult = await finalizePostSaveTechLocks({
+            holder: commitHolder,
+            techs: techLockTechs,
+            leaseId,
+            saveJob: (row, opts = {}) => updateRepairRequest(editTargetId, row, opts),
+            previousRow: existing || lockSource,
+            savedRow: savedRecord,
+            toast,
+            rowLabel: persistedRepair.request_no || savedRecord?.request_no || editTargetId,
+          })
+          if (!lockResult.ok) return
+        } else {
+          const commit = await commitWorkOrderTechLocks({
+            holder: commitHolder,
+            techs: techLockTechs,
+            leaseId,
+          })
+          if (!commit.ok) {
+            if (commit.leaseLost) {
+              await releaseWorkOrderTechLocks({ holder: commitHolder, techs: techLockTechs, leaseId })
+            }
+            await rollbackCreatedRepair('ยืนยันการล็อกช่างไม่สำเร็จ')
+            return
+          }
+        }
+      } else if (persistedHolder?.holderId) {
+        // Paused/terminal/EASY/no-tech saves must not leave committed locks.
+        await releaseWorkOrderTechLocks({ holder: persistedHolder })
+      }
+      if (requestNoReplaced) {
+        toast.info(
+          'ระบบเปลี่ยนเลขที่ใบแจ้งซ่อม',
+          `เลขที่ ${requestedRequestNo} ถูกใช้แล้ว จึงออกเลขใหม่ ${savedRecord?.request_no || ''} ให้อัตโนมัติ`
+        )
+      }
+      await load()
+      if (isEdit && isApprovingFromPending && savedRecord?.technician_name) {
+        dispatchTechnicianAssignedNotification(savedRecord).catch((err) => {
+          console.warn('[RepairRequests] Technician notify warning:', err)
+        })
       }
 
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, form)
@@ -629,6 +759,14 @@ export default function RepairRequests({
         setModal(false)
       }
     } catch (e) {
+      if (techLockLeaseId) {
+        await releaseWorkOrderTechLocks({
+          holder: techLockHolder,
+          techs: techLockTechs,
+          leaseId: techLockLeaseId,
+        })
+        techLockLeaseId = null
+      }
       if (e?.code === 'RECORD_CONFLICT') {
         toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
         try {
@@ -658,6 +796,10 @@ export default function RepairRequests({
         workOrderApi: WorkOrderAPI,
         repairRequestApi: { ...RepairRequestAPI, delete: remove },
       })
+      const deleteHolder = resolveWorkOrderLockHolder(target || { id }, 'REPAIR')
+      if (deleteHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: deleteHolder })
+      }
       if (typeof onRepairChanged === 'function') {
         onRepairChanged({ type: 'delete', ...result })
       } else {
@@ -698,6 +840,9 @@ export default function RepairRequests({
     }
     statusLockRef.current = true
     setStatusSaving(true)
+    let techLockHolder = null
+    let techLockTechs = []
+    let techLockLeaseId = null
     try {
       const wasCompleted = rec.status === 'COMPLETED'
       const isPendingDecision = ['PENDING', 'REJECTED', 'CANCELLED'].includes(rec.status) && effectiveStatus !== rec.status
@@ -790,11 +935,45 @@ export default function RepairRequests({
         problem_cause: rec.problem_cause,
         status_history: nextHist,
       })
+      const lockContext = resolveRepairRequestLockContext(rec, {
+        status: effectiveStatus,
+        repairType: rec.repair_type,
+      })
+      if (lockContext) {
+        const claim = await claimWorkOrderTechLocks({
+          holder: lockContext.holder,
+          techs: lockContext.techs,
+          toast,
+        })
+        if (!claim.ok) return
+        techLockHolder = lockContext.holder
+        techLockTechs = lockContext.techs
+        techLockLeaseId = claim.leaseId
+      }
       const { data: saved } = await updateRepairRequest(id, updateData, {
         expectedStatus: rec.status,
         ...(rec.updated_at ? { expectedUpdatedAt: rec.updated_at } : {}),
       })
       const savedRecord = normalizeRepairRecord({ ...rec, ...updateData, ...(saved || {}) })
+      const persistedHolder = resolveWorkOrderLockHolder(savedRecord, 'REPAIR')
+      if (techLockLeaseId) {
+        const leaseId = techLockLeaseId
+        techLockLeaseId = null
+        const commitHolder = mergeLockHolderWithRecord(techLockHolder, savedRecord, 'REPAIR')
+        const lockResult = await finalizePostSaveTechLocks({
+          holder: commitHolder,
+          techs: techLockTechs,
+          leaseId,
+          saveJob: (row, opts = {}) => updateRepairRequest(id, row, opts),
+          previousRow: rec,
+          savedRow: saved,
+          toast,
+          rowLabel: rec.request_no || id,
+        })
+        if (!lockResult.ok) return
+      } else if (persistedHolder?.holderId) {
+        await releaseWorkOrderTechLocks({ holder: persistedHolder })
+      }
       if (
         rec.status === 'PENDING' &&
         ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH'].includes(effectiveStatus) &&
@@ -810,6 +989,14 @@ export default function RepairRequests({
       onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
       toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[effectiveStatus] || effectiveStatus)
     } catch (e) {
+      if (techLockLeaseId) {
+        await releaseWorkOrderTechLocks({
+          holder: techLockHolder,
+          techs: techLockTechs,
+          leaseId: techLockLeaseId,
+        })
+        techLockLeaseId = null
+      }
       if (e?.code === 'RECORD_CONFLICT') {
         toast.error('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'กรุณาโหลดข้อมูลล่าสุดแล้วลองอีกครั้ง')
         try {

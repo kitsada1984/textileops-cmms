@@ -10,6 +10,13 @@ import { readLiveSourceJobResult, createWorkOrderConflictError, handleDeletedWor
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
 import { resolveLinkedRepairRequestId } from './workOrderSubmitHandlers.js'
+import {
+  claimWorkOrderTechLocks,
+  finalizePostSaveTechLocks,
+  mergeLockHolderWithRecord,
+  releaseWorkOrderTechLocks,
+  resolveWorkOrderLockHolder,
+} from './workOrderTechLock.js'
 
 const inFlightDailyLogSaves = new Set()
 const inFlightDailyLogDeletes = new Set()
@@ -248,6 +255,10 @@ export async function saveDailyLog({
   if (lockKey && inFlightDailyLogSaves.has(lockKey)) return
   if (lockKey) inFlightDailyLogSaves.add(lockKey)
   let liveJob = snapshotJob
+  // BUG-081 v2: server-side technician lease for the effective final status.
+  let techLockHolder = null
+  let techLockTechs = []
+  let techLockLeaseId = null
   setDailyLogSubmitting(true)
   try {
     // Build and save from the live row so a log appended from another device
@@ -332,9 +343,28 @@ export async function saveDailyLog({
         }
       }
 
+      // BUG-081 v2: claim before the save when the effective status is active;
+      // a save that leaves IN_PROGRESS releases committed locks after success.
+      techLockHolder = resolveWorkOrderLockHolder(liveJob, 'WORK_ORDER')
+      techLockTechs = nextMeta.value === 'IN_PROGRESS' ? effectiveTechs : []
+      if (techLockTechs.length > 0) {
+        const claim = await claimWorkOrderTechLocks({ holder: techLockHolder, techs: techLockTechs, toast })
+        if (!claim.ok) return
+        techLockLeaseId = claim.leaseId
+      }
+
+      let savedLogJob
       try {
-        await saveJob(payload, { expectedUpdatedAt: liveVersion })
+        savedLogJob = await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
+        if (techLockLeaseId) {
+          await releaseWorkOrderTechLocks({
+            holder: techLockHolder,
+            techs: techLockTechs,
+            leaseId: techLockLeaseId,
+          })
+          techLockLeaseId = null
+        }
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
           const handledDeleted = await handleDeletedWorkOrderWriteError({
@@ -372,6 +402,25 @@ export async function saveDailyLog({
         continue
       }
 
+      if (techLockLeaseId) {
+        const leaseId = techLockLeaseId
+        techLockLeaseId = null
+        const lockResult = await finalizePostSaveTechLocks({
+          holder: techLockHolder,
+          techs: techLockTechs,
+          leaseId,
+          saveJob,
+          previousRow: liveJob,
+          savedRow: savedLogJob,
+          toast,
+          rowLabel: liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID || liveJob.id,
+        })
+        // Never report success/sync/close when the lease could not be confirmed.
+        if (!lockResult.ok) return
+      } else if (techLockTechs.length === 0) {
+        await releaseWorkOrderTechLocks({ holder: techLockHolder })
+      }
+
       toast.success(
         'บันทึกความคืบหน้ารายวันสำเร็จ',
         `${liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID} • สถานะ: ${nextMeta.label}`
@@ -399,6 +448,14 @@ export async function saveDailyLog({
       break
     }
   } catch (err) {
+    if (techLockLeaseId) {
+      await releaseWorkOrderTechLocks({
+        holder: techLockHolder,
+        techs: techLockTechs,
+        leaseId: techLockLeaseId,
+      })
+      techLockLeaseId = null
+    }
     const handledDeleted = await handleDeletedWorkOrderWriteError({
       err,
       job: liveJob || snapshotJob,
@@ -495,6 +552,36 @@ export async function confirmCancelJob({
       // the winner; abort and let the user re-run on the fresh row. The outer
       // catch surfaces the Thai conflict message.
       throw createWorkOrderConflictError()
+    }
+
+    // BUG-081 v2: CANCELLED is terminal — release the WO holder's committed
+    // locks (id/WO_ID/Job_ID aliases) and its linked repair holder after save.
+    let cancelledLockHolder = null
+    for (const record of [currentJob, payload, snapshotJob, dailyLogJob]) {
+      if (!record) continue
+      const nextHolder = resolveWorkOrderLockHolder(record, 'WORK_ORDER')
+      if (!nextHolder?.holderId) continue
+      cancelledLockHolder = cancelledLockHolder
+        ? mergeLockHolderWithRecord(cancelledLockHolder, record, 'WORK_ORDER')
+        : nextHolder
+    }
+    if (cancelledLockHolder?.holderId) {
+      await releaseWorkOrderTechLocks({ holder: cancelledLockHolder })
+    }
+    const linkedRepairId = resolveLinkedRepairRequestId(currentJob, repairRequests)
+    if (linkedRepairId) {
+      const linkedKey = String(linkedRepairId).trim().toUpperCase()
+      const linkedRepairRow = (Array.isArray(repairRequests) ? repairRequests : []).find(
+        (r) =>
+          r &&
+          (String(r.id ?? '').trim().toUpperCase() === linkedKey ||
+            String(r._id ?? '').trim().toUpperCase() === linkedKey ||
+            String(r.request_no ?? '').trim().toUpperCase() === linkedKey)
+      )
+      const repairHolder = linkedRepairRow
+        ? resolveWorkOrderLockHolder(linkedRepairRow, 'REPAIR')
+        : resolveWorkOrderLockHolder(String(linkedRepairId), 'REPAIR')
+      await releaseWorkOrderTechLocks({ holder: repairHolder })
     }
 
     toast.success(
@@ -651,7 +738,8 @@ export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
   saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders = [],
   setDailyLogStatus = null, setDailyLogTechs = null,
-  repairRequests = [], repairsLoaded = null, repairRequestApi = null, onRepairChanged = null,
+  repairRequests = [], repairsLoaded = null, repairsError = null, technicians = [],
+  repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
 }) {
   if (!dailyLogJob || !canDelete) return
@@ -661,6 +749,10 @@ export async function deleteDailyLog({
   const lockKey = String(snapshotJob.id || snapshotJob.Job_ID || snapshotJob.WO_ID || 'job')
   if (inFlightDailyLogDeletes.has(lockKey)) return
   inFlightDailyLogDeletes.add(lockKey)
+  // BUG-081 v2: server-side technician lease for the effective final status.
+  let techLockHolder = null
+  let techLockTechs = []
+  let techLockLeaseId = null
   try {
     // Delete against the live row so a log appended by another device while
     // this list was stale is kept, and only the requested entry is removed.
@@ -686,9 +778,47 @@ export async function deleteDailyLog({
         toast.info('ไม่พบรายการบันทึกประจำวัน', 'รายการนี้อาจถูกลบไปแล้ว')
         return
       }
+      const finalStatus = getWorkOrderStatusMeta(payload.Status || liveJob.Status).value
+      const finalTechs = parseAssignedTechList(payload.Technicians || payload.Tech || '')
+      techLockHolder = resolveWorkOrderLockHolder(liveJob, 'WORK_ORDER')
+      techLockTechs = finalStatus === 'IN_PROGRESS' ? finalTechs : []
+      if (techLockTechs.length > 0) {
+        // BUG-081 v2 / BUG-072: deleting a log can restore IN_PROGRESS with
+        // technicians, so guard them and claim the server lease before saving.
+        const liveJobId = liveJob?.id || liveJob?.WO_ID || liveJob?.wo_id || liveJob?.Job_ID || liveJob?.['Job ID'] || null
+        const availability = buildTechnicianAvailabilityMap({
+          technicians,
+          allJobs,
+          repairRequests,
+          currentJobId: liveJobId,
+          currentRepairId: resolveLinkedRepairRequestId(liveJob, repairRequests),
+        })
+        const availabilityWarning = resolveTechnicianAvailabilityWarning({
+          techNames: techLockTechs,
+          availability,
+          repairsLoaded,
+          repairsError,
+        })
+        if (availabilityWarning) {
+          toast.warning(availabilityWarning.title, availabilityWarning.message)
+          return
+        }
+        const claim = await claimWorkOrderTechLocks({ holder: techLockHolder, techs: techLockTechs, toast })
+        if (!claim.ok) return
+        techLockLeaseId = claim.leaseId
+      }
+      let savedDeleteJob
       try {
-        await saveJob(payload, { expectedUpdatedAt: liveVersion })
+        savedDeleteJob = await saveJob(payload, { expectedUpdatedAt: liveVersion })
       } catch (err) {
+        if (techLockLeaseId) {
+          await releaseWorkOrderTechLocks({
+            holder: techLockHolder,
+            techs: techLockTechs,
+            leaseId: techLockLeaseId,
+          })
+          techLockLeaseId = null
+        }
         if (err?.code !== 'RECORD_CONFLICT') throw err
         if (attempt > 0) {
           const handledDeleted = await handleDeletedWorkOrderWriteError({
@@ -725,6 +855,24 @@ export async function deleteDailyLog({
         }
         continue
       }
+      if (techLockLeaseId) {
+        const leaseId = techLockLeaseId
+        techLockLeaseId = null
+        const lockResult = await finalizePostSaveTechLocks({
+          holder: techLockHolder,
+          techs: techLockTechs,
+          leaseId,
+          saveJob,
+          previousRow: liveJob,
+          savedRow: savedDeleteJob,
+          toast,
+          rowLabel: liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID || liveJob.id,
+        })
+        // Never report success/sync/update the modal when the lease could not be confirmed.
+        if (!lockResult.ok) return
+      } else if (techLockTechs.length === 0) {
+        await releaseWorkOrderTechLocks({ holder: techLockHolder })
+      }
       setDailyLogJob(payload)
       // BUG-073: the open modal must follow the restored row so the next save
       // does not re-apply the pre-delete status/technician snapshot.
@@ -753,6 +901,13 @@ export async function deleteDailyLog({
       break
     }
   } catch (err) {
+    if (techLockLeaseId) {
+      await releaseWorkOrderTechLocks({
+        holder: techLockHolder,
+        techs: techLockTechs,
+        leaseId: techLockLeaseId,
+      })
+    }
     const handledDeleted = await handleDeletedWorkOrderWriteError({
       err,
       job: liveJob || snapshotJob,

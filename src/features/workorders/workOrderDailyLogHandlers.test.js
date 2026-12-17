@@ -1,4 +1,26 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
+import { claimTechnicianLocks, commitTechnicianLocks, releaseTechnicianLocks } from '../../api/techLockClient'
+import * as repairModule from '../../modules/repair'
+import * as pmModule from '../../components/pm/PMMonthlyScheduleView'
 
 // The reverse sync writes through `updateRepairRequest` (the canonical writer);
 // record those patches so the daily-log tests can observe the forwarded status.
@@ -1787,5 +1809,559 @@ describe('BUG-075: deleted work order during daily-log save/delete and cancel', 
     expect(d.toast.error).not.toHaveBeenCalled()
     expect(setDailyLogModalOpen).toHaveBeenCalledWith(false)
     expect(setDailyLogJob).toHaveBeenCalledWith(null)
+  })
+})
+
+// BUG-081 v2: daily-log save/delete must run the same server lease protocol as
+// create/edit/quick-status.
+describe('BUG-081 v2: technician lock wiring for daily-log save and delete', () => {
+  const resetLockMocks = () => {
+    claimTechnicianLocks.mockReset().mockImplementation(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    }))
+    commitTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, committed: [] }))
+    releaseTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, released: 0 }))
+  }
+
+  const saveDeps = (over = {}) => deps({
+    dailyLogDetails: 'อัปเดตความคืบหน้า',
+    dailyLogDate: '2026-12-15',
+    dailyLogHours: '',
+    setDailyLogSubmitting: vi.fn(),
+    setDailyLogModalOpen: vi.fn(),
+    setDailyLogJob: vi.fn(),
+    cylinders: [],
+    repairsLoaded: true,
+    repairRequests: [],
+    ...over,
+  })
+
+  beforeEach(() => {
+    resetLockMocks()
+  })
+
+  it('save: claims the effective IN_PROGRESS job before saving and commits after', async () => {
+    const active = { id: 'job-lock-1', Job_ID: 'JOB-LOCK-1', Status: 'WAITING_PARTS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+    })
+
+    await saveDailyLog(d)
+
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        holderType: 'WORK_ORDER',
+        holderId: 'job-lock-1',
+        holderAliases: expect.arrayContaining(['job-lock-1', 'JOB-LOCK-1']),
+        techs: ['ช่างA'],
+      })
+    )
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(d.saveJob.mock.invocationCallOrder[0])
+    expect(d.saveJob.mock.invocationCallOrder[0]).toBeLessThan(commitTechnicianLocks.mock.invocationCallOrder[0])
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-1', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('save: a busy claim aborts before the save', async () => {
+    claimTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      busy: true,
+      conflicts: [{ tech: 'ช่างA', holderId: 'wo-other', holderLabel: 'MC-77' }],
+    })
+    const active = { id: 'job-lock-2', Job_ID: 'JOB-LOCK-2', Status: 'WAITING_PARTS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('ช่างA'))
+    expect(d.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('save: a failed save releases the claimed lease', async () => {
+    const active = { id: 'job-lock-3', Job_ID: 'JOB-LOCK-3', Status: 'WAITING_PARTS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      saveJob: vi.fn().mockRejectedValue(new Error('db down')),
+    })
+
+    await saveDailyLog(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-3', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('บันทึกความคืบหน้าไม่สำเร็จ', 'db down')
+  })
+
+  it('save: leaving IN_PROGRESS releases committed locks after a successful save', async () => {
+    const active = { id: 'job-lock-4', Job_ID: 'JOB-LOCK-4', Status: 'IN_PROGRESS', Technicians: 'ช่างA' }
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'WAITING_PARTS',
+      dailyLogTechs: ['ช่างA'],
+    })
+
+    await saveDailyLog(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-4', leaseId: null })
+    )
+    expect(d.saveJob.mock.invocationCallOrder[0]).toBeLessThan(releaseTechnicianLocks.mock.invocationCallOrder[0])
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
+  it('delete: restoring IN_PROGRESS blocks a technician busy on another job', async () => {
+    const reopenLog = {
+      id: 'DL-REOPEN-BUSY',
+      date: '2026-12-15',
+      timestamp: '2026-12-15T02:00:00.000Z',
+      status: 'WAITING_PARTS',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างA'],
+      techs: ['ช่างA'],
+      details: 'พักรออะไหล่',
+    }
+    const job = {
+      id: 'job-lock-5',
+      Job_ID: 'JOB-LOCK-5',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      DailyLogs: JSON.stringify([reopenLog]),
+    }
+    const busyJob = {
+      id: 'job-other-5',
+      Job_ID: 'JOB-OTHER-5',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างA',
+      MC: 'MC-88',
+    }
+    const d = deps({
+      canDelete: true,
+      logId: reopenLog.id,
+      dailyLogJob: job,
+      allJobs: [job, busyJob],
+      repairsLoaded: true,
+      repairRequests: [],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('MC-88'))
+  })
+
+  it('delete: restoring IN_PROGRESS with a server-claimed technician is blocked', async () => {
+    claimTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      busy: true,
+      conflicts: [{ tech: 'ช่างA', holderId: 'wo-other', holderLabel: 'MC-99' }],
+    })
+    const reopenLog = {
+      id: 'DL-REOPEN-CLAIMED',
+      date: '2026-12-15',
+      timestamp: '2026-12-15T02:00:00.000Z',
+      status: 'WAITING_PARTS',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างA'],
+      techs: ['ช่างA'],
+      details: 'พักรออะไหล่',
+    }
+    const job = {
+      id: 'job-lock-6',
+      Job_ID: 'JOB-LOCK-6',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      DailyLogs: JSON.stringify([reopenLog]),
+    }
+    const d = deps({
+      canDelete: true,
+      logId: reopenLog.id,
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-6', techs: ['ช่างA'] })
+    )
+    expect(d.saveJob).not.toHaveBeenCalled()
+    expect(d.toast.warning).toHaveBeenCalledWith('ช่างไม่ว่าง', expect.stringContaining('ช่างA'))
+  })
+
+  it('delete: restoring IN_PROGRESS with free technicians claims and commits', async () => {
+    const reopenLog = {
+      id: 'DL-REOPEN-FREE',
+      date: '2026-12-15',
+      timestamp: '2026-12-15T02:00:00.000Z',
+      status: 'WAITING_PARTS',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างA'],
+      techs: ['ช่างA'],
+      details: 'พักรออะไหล่',
+    }
+    const job = {
+      id: 'job-lock-7',
+      Job_ID: 'JOB-LOCK-7',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      DailyLogs: JSON.stringify([reopenLog]),
+    }
+    const d = deps({
+      canDelete: true,
+      logId: reopenLog.id,
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].Status).toBe('IN_PROGRESS')
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-7', techs: ['ช่างA'] })
+    )
+    expect(claimTechnicianLocks.mock.invocationCallOrder[0]).toBeLessThan(d.saveJob.mock.invocationCallOrder[0])
+    expect(d.saveJob.mock.invocationCallOrder[0]).toBeLessThan(commitTechnicianLocks.mock.invocationCallOrder[0])
+    expect(commitTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-7', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+  })
+
+  it('delete: a failed save releases the claimed lease', async () => {
+    const reopenLog = {
+      id: 'DL-REOPEN-FAIL',
+      date: '2026-12-15',
+      timestamp: '2026-12-15T02:00:00.000Z',
+      status: 'WAITING_PARTS',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างA'],
+      techs: ['ช่างA'],
+      details: 'พักรออะไหล่',
+    }
+    const job = {
+      id: 'job-lock-8',
+      Job_ID: 'JOB-LOCK-8',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      DailyLogs: JSON.stringify([reopenLog]),
+    }
+    const d = deps({
+      canDelete: true,
+      logId: reopenLog.id,
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      saveJob: vi.fn().mockRejectedValue(new Error('db down')),
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-8', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ลบรายการไม่สำเร็จ', 'db down')
+  })
+
+  it('delete: restoring COMPLETED releases committed locks after a successful save', async () => {
+    const completedJob = {
+      id: 'job-lock-9',
+      Job_ID: 'JOB-LOCK-9',
+      Status: 'COMPLETED',
+      Technicians: 'ช่างเอ',
+      StartDate: '2026-12-01',
+      StartTime: '08:00:00',
+      StartTimestamp: '2026-12-01T01:00:00.000Z',
+      DateEnd: '2026-12-02T10:00:00.000Z',
+      EndTime: '17:00:00',
+      WorkingHoursDecimal: 12,
+      Duration: 12,
+      CompletedBy: 'ช่างเอ',
+    }
+    const reopen = saveDeps({
+      dailyLogJob: completedJob,
+      allJobs: [completedJob],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างเอ'],
+    })
+    await saveDailyLog(reopen)
+    const logs = JSON.parse(reopen.saveJob.mock.calls[0][0].DailyLogs)
+    resetLockMocks()
+
+    const completedNow = reopen.saveJob.mock.calls[0][0]
+    const del = deps({
+      canDelete: true,
+      logId: logs[0].id,
+      dailyLogJob: completedNow,
+      allJobs: [completedNow],
+      repairsLoaded: true,
+      repairRequests: [],
+      setDailyLogJob: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(del)
+
+    expect(del.saveJob).toHaveBeenCalledTimes(1)
+    expect(del.saveJob.mock.calls[0][0].Status).toBe('COMPLETED')
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
+    expect(commitTechnicianLocks).not.toHaveBeenCalled()
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-lock-9', leaseId: null })
+    )
+    expect(del.saveJob.mock.invocationCallOrder[0]).toBeLessThan(releaseTechnicianLocks.mock.invocationCallOrder[0])
+  })
+})
+
+describe('BUG-081 v2 review fixes: daily-log post-save commit failures', () => {
+  beforeEach(() => {
+    claimTechnicianLocks.mockReset().mockImplementation(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    }))
+    commitTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, committed: [] }))
+    releaseTechnicianLocks.mockReset().mockImplementation(async () => ({ ok: true, released: 0 }))
+  })
+
+  const saveDeps = (over = {}) => deps({
+    dailyLogDetails: 'อัปเดตความคืบหน้า',
+    dailyLogDate: '2026-12-15',
+    dailyLogHours: '',
+    setDailyLogSubmitting: vi.fn(),
+    setDailyLogModalOpen: vi.fn(),
+    setDailyLogJob: vi.fn(),
+    cylinders: [],
+    repairsLoaded: true,
+    repairRequests: [],
+    ...over,
+  })
+
+  const reopenLog = (id) => ({
+    id,
+    date: '2026-12-15',
+    timestamp: '2026-12-15T02:00:00.000Z',
+    status: 'WAITING_PARTS',
+    previousStatus: 'IN_PROGRESS',
+    previousTechs: ['ช่างA'],
+    techs: ['ช่างA'],
+    details: 'พักรออะไหล่',
+  })
+
+  it('save: commit leaseLost restores the previous live row and skips success/PM/RR/close', async () => {
+    commitTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      leaseLost: true,
+      conflicts: [{ tech: 'ช่างA', holderId: 'wo-other', holderLabel: 'MC-77' }],
+      error: 'LEASE_LOST',
+    })
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const pmSpy = vi.spyOn(pmModule, 'syncPMWorkOrderToMonthlySchedule').mockResolvedValue(null)
+    const active = {
+      id: 'job-c1', Job_ID: 'JOB-C1', Status: 'WAITING_PARTS', Technicians: 'ช่างA', JobType: 'PM',
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'job-c1', updated_at: 'SAVED-V' })
+      .mockResolvedValueOnce({ id: 'job-c1', updated_at: 'RESTORED-V' })
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      saveJob,
+    })
+
+    try {
+      await saveDailyLog(d)
+    } finally {
+      rrSpy.mockRestore()
+      pmSpy.mockRestore()
+    }
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'job-c1', Status: 'WAITING_PARTS', Technicians: 'ช่างA' })
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'SAVED-V' })
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-c1', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(d.setDailyLogModalOpen).not.toHaveBeenCalled()
+    expect(d.setDailyLogJob).not.toHaveBeenCalled()
+    expect(pmSpy).not.toHaveBeenCalled()
+    expect(rrSpy).not.toHaveBeenCalled()
+  })
+
+  it('save: commit unavailable retries once, keeps the pending lease and skips success/close', async () => {
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const active = {
+      id: 'job-c2', Job_ID: 'JOB-C2', Status: 'WAITING_PARTS', Technicians: 'ช่างA',
+    }
+    const saveJob = vi.fn().mockResolvedValue({ id: 'job-c2', updated_at: 'SAVED-V' })
+    const d = saveDeps({
+      dailyLogJob: active,
+      allJobs: [active],
+      dailyLogStatus: 'IN_PROGRESS',
+      dailyLogTechs: ['ช่างA'],
+      saveJob,
+    })
+
+    try {
+      await saveDailyLog(d)
+    } finally {
+      rrSpy.mockRestore()
+    }
+
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'ยืนยันการล็อกช่างไม่สำเร็จ',
+      expect.stringContaining('ลองบันทึกอีกครั้ง')
+    )
+    expect(d.setDailyLogModalOpen).not.toHaveBeenCalled()
+    expect(d.setDailyLogJob).not.toHaveBeenCalled()
+    expect(rrSpy).not.toHaveBeenCalled()
+  })
+
+  it('delete: commit leaseLost restores the previous live row and skips success/PM/RR/modal sync', async () => {
+    commitTechnicianLocks.mockResolvedValueOnce({
+      ok: false,
+      leaseLost: true,
+      conflicts: [],
+      error: 'LEASE_LOST',
+    })
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const pmSpy = vi.spyOn(pmModule, 'syncPMWorkOrderToMonthlySchedule').mockResolvedValue(null)
+    const log = reopenLog('DL-REOPEN-C1')
+    const job = {
+      id: 'job-c3',
+      Job_ID: 'JOB-C3',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      JobType: 'PM',
+      DailyLogs: JSON.stringify([log]),
+    }
+    const saveJob = vi.fn()
+      .mockResolvedValueOnce({ id: 'job-c3', updated_at: 'SAVED-V' })
+      .mockResolvedValueOnce({ id: 'job-c3', updated_at: 'RESTORED-V' })
+    const d = deps({
+      canDelete: true,
+      logId: log.id,
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      saveJob,
+      setDailyLogJob: vi.fn(),
+      setDailyLogStatus: vi.fn(),
+      setDailyLogTechs: vi.fn(),
+      cylinders: [],
+    })
+
+    try {
+      await deleteDailyLog(d)
+    } finally {
+      rrSpy.mockRestore()
+      pmSpy.mockRestore()
+    }
+
+    expect(saveJob).toHaveBeenCalledTimes(2)
+    expect(saveJob.mock.calls[1][0]).toMatchObject({ id: 'job-c3', Status: 'WAITING_PARTS' })
+    expect(JSON.parse(saveJob.mock.calls[1][0].DailyLogs)).toHaveLength(1)
+    expect(saveJob.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'SAVED-V' })
+    expect(releaseTechnicianLocks).toHaveBeenCalledWith(
+      expect.objectContaining({ holderId: 'job-c3', leaseId: 'lease-test', techs: ['ช่างA'] })
+    )
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(d.setDailyLogJob).not.toHaveBeenCalled()
+    expect(d.setDailyLogStatus).not.toHaveBeenCalled()
+    expect(d.setDailyLogTechs).not.toHaveBeenCalled()
+    expect(pmSpy).not.toHaveBeenCalled()
+    expect(rrSpy).not.toHaveBeenCalled()
+  })
+
+  it('delete: commit unavailable retries once, keeps the pending lease and skips success', async () => {
+    commitTechnicianLocks.mockResolvedValue({ ok: false, unavailable: true, error: 'offline' })
+    const log = reopenLog('DL-REOPEN-C2')
+    const job = {
+      id: 'job-c4',
+      Job_ID: 'JOB-C4',
+      Status: 'WAITING_PARTS',
+      Technicians: 'ช่างA',
+      DailyLogs: JSON.stringify([log]),
+    }
+    const saveJob = vi.fn().mockResolvedValue({ id: 'job-c4', updated_at: 'SAVED-V' })
+    const d = deps({
+      canDelete: true,
+      logId: log.id,
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      saveJob,
+      setDailyLogJob: vi.fn(),
+      setDailyLogStatus: vi.fn(),
+      setDailyLogTechs: vi.fn(),
+      cylinders: [],
+    })
+
+    await deleteDailyLog(d)
+
+    expect(commitTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(saveJob).toHaveBeenCalledTimes(1)
+    expect(releaseTechnicianLocks).not.toHaveBeenCalled()
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.error).toHaveBeenCalledWith(
+      'ยืนยันการล็อกช่างไม่สำเร็จ',
+      expect.stringContaining('ลองบันทึกอีกครั้ง')
+    )
+    expect(d.setDailyLogJob).not.toHaveBeenCalled()
   })
 })

@@ -650,3 +650,25 @@ gaps). Decision: **defer BUG-081** and ship the other 27 Round-5 fixes first.
 - รอบลูป: 1 (Spec review: late-load adopt + local typing test; rerun Gates 8–10, revert-check fail/pass, full suite 421/3704)
 - Full suite: 421/3704 passed; lint 0 errors; build clean
 - Commit: branch `fix/review-b01-kpi-settings-versions` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[B-01\\]'`)
+
+### Task 12 — BUG-081 tech-lock v2 redesign (2026-12-15)
+
+Branch `fix/tech-lock-v2` (from master `5dc13fe`): lease/token protocol with pending TTL,
+commit rekey, committed-only terminal release, verified alias resolution (id/WO_ID/Job_ID,
+RR id/request_no, linked WO↔RR), canonical status live scan (blank/legacy/Thai), INTERRUPTION
+holder for targetless interruptions, client rollback/commit-failure handling and terminal
+wiring. Design: `docs/superpowers/plans/2026-12-15-tech-lock-v2.md`.
+Commits: `de77b0b`/`588247b` (server), `56287c6`/`23c584a`/`676d3ca` (client), `adc54d6`/`0be474a`/`c8f88f5`/`295d56b`
+(interruption/terminal). Full gate 3431 tests / 375 files, lint 0 errors, build clean.
+Status: pending Round 7 re-hunt and production migration `0014_technician_locks.sql` before deploy.
+
+### Root-cause fix A-03 — server-side technician lock (BUG-081) (2026-12-17)
+
+- `[A-03]` อาการ: availability guard ฝั่ง client ตรวจ snapshot ที่อ่านมาก่อนหน้าแบบไม่ atomic ทำให้สองอุปกรณ์จองช่างคนเดียวกันพร้อมกันได้; direct repair flows/terminal transitions ไม่มี server lock lifecycle ครบ; migration `0014_technician_locks.sql` ยังไม่เคย deploy
+- Root cause + ประเภท: ไม่มี server-side exclusive technician lease/constraint และไม่มี lease/token lifecycle กลาง (pending → committed → release) ครอบคลุม workorder, repair และ interruption writes (cross-device concurrency / missing server-enforced invariant)
+- จุดแก้: รวม `fix/tech-lock-v2` เข้า branch ปัจจุบันและแก้ integration/security gaps — `functions/api/d1/tech-lock.js` (claim/commit/release lease protocol, pending TTL 2m, committed-only terminal release, canonical holder resolution จาก verified row aliases, live scan WO/RR + active targetless interruption log validation, permission restriction สำหรับ INTERRUPTION, same-holder pending lease reuse, compare-and-delete stale rows), `migrations/0014_technician_locks.sql` (additive), `src/api/techLockClient.js` + `src/features/workorders/workOrderTechLock.js` (shared claim/commit/finalize/reclaim/release + `resolveRepairRequestLockContext`), wiring ใน `workOrderSubmitHandlers.js`/`workOrderEdit.js`/`workOrderDailyLogHandlers.js`/`workOrderInterruptionHandlers.js`/`WorkOrders.jsx` และ direct repair flows ใน `RepairRequests.jsx`; `docs/superpowers/plans/2026-12-15-tech-lock-v2.md` อัปเดต contract (holderAliases untrusted, committed self idempotent rekey, stale interruption log cleanup). Bug-hunt fix rounds: target compensation เมื่อ source claim fail, await target RR sync, source RR/WO sync failure propagation, startJob create-from-interruption lock handoff/reclaim, linked/terminal interruption lock cleanup, duplicate-ID retry re-claim + pending lease reuse
+- Regression tests: `functions/api/d1/tech-lock.test.js` (50), `src/api/techLockClient.test.js` (17), `src/features/workorders/workOrderTechLock12c.test.js` (52), `workOrderEdit.test.js`, `workOrderSubmitHandlers.test.js`, `workOrderInterruptionHandlers.test.js`, `workOrderDailyLogHandlers.test.js`, `RepairRequestsView.test.jsx` (6 A-03 direct-lock cases รวม create renumber/rollback), `migrationsSchema.test.js` (0014 schema/order); existing write-handler tests เพิ่ม module mock/timing adjustments โดยไม่ลด assertion
+- รอบลูป: 2 bug-hunt recheck rounds + 1 Step-12 review fix round (Spec: direct repair locks, RepairRequests renumber release/re-claim + create commit-failure rollback, target WO RR sync failure restore, targetless interruption truth, doc clarifications; edit-transfer condition คงตาม regression test เดิม; Standards duplication mirrors across Cloudflare Functions/client accepted เป็น boundary/residual)
+- Full suite: 424 files / 3881 tests passed; lint 0 errors (2315 warnings); build clean; revert-check source-only FAIL=1/PASS=0 sha256 `720f6906291e0d8c2a2bae108e7fbd334bc17075349cdda14411f69b1b78daaa`
+- Migration/deploy plan: apply `migrations/0014_technician_locks.sql` (additive `CREATE TABLE IF NOT EXISTS technician_locks` + indexes) ก่อน deploy; ถ้าไม่ apply endpoint คืน 503 `TECH_LOCK_TABLE_MISSING` และ client fail-closed; rollback = revert code commit ได้โดยไม่ต้อง drop table (table additive/ignored by prior code)
+- Commit: branch `fix/review-a03-tech-server-lock` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-03\\]'`)

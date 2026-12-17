@@ -9,6 +9,24 @@ import { WorkOrdersEditModal } from './WorkOrdersEditModal.jsx'
 import { WorkOrdersDailyLogModal } from './WorkOrdersDailyLogModal.jsx'
 import { WorkOrdersInterruptionModal } from './WorkOrdersInterruptionModal.jsx'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 function createToastSpy() {
   return {
     success: vi.fn(),
@@ -275,6 +293,7 @@ describe('WorkOrders Bug-Hunt Regression Suite (17 confirmed bugs)', () => {
 
     const p1 = startJob(deps)
     const p2 = startJob(deps)
+    await waitFor(() => expect(saveJob).toHaveBeenCalled())
     resolveSave()
     await Promise.all([p1, p2])
 

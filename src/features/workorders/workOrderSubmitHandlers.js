@@ -15,9 +15,18 @@ import { shouldRejectEndBeforeStart, WORK_ORDER_END_START_TOLERANCE_MS } from '.
 import { generateJobId } from '../../api/entities'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
 import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, isWorkOrderLinkedToRepair } from '../../modules/repair'
+import { canonicalizeTimelineStatus } from '../../modules/repair/statusHistory'
 import { notifyLineWorkOrderAssigned } from '../../utils/line'
 import { canUserCompleteJob, getCompletionPermissionNotice } from './workOrderPermissions.js'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
+import {
+  claimWorkOrderTechLocks,
+  commitWorkOrderTechLocks,
+  finalizePostSaveTechLocks,
+  reclaimSourceTechLocks,
+  releaseWorkOrderTechLocks,
+  resolveWorkOrderLockHolder,
+} from './workOrderTechLock.js'
 
 // Stateful submit handlers moved verbatim out of the WorkOrders component.
 // Every free variable of the original closure is an explicit deps field;
@@ -126,6 +135,38 @@ async function linkInterruptionTargetJob({
   }
 }
 
+// Resolves the targetless INTERRUPTION lock that must hand off to a new work
+// order created from the interruption modal. The log's pulled technicians come
+// from the current source snapshot when available, falling back to the
+// technicians selected in the create modal for failure reclaim.
+function resolvePendingInterruptionLockContext({
+  pendingInterruptionLink,
+  allJobs = [],
+  fallbackTechs = [],
+} = {}) {
+  const logId = String(pendingInterruptionLink?.interruptionLogId || '').trim()
+  if (!logId) return null
+  const sourceRef = pendingInterruptionLink?.pulledFromJobId
+  const sourceJob = (Array.isArray(allJobs) ? allJobs : []).find(
+    (job) =>
+      job &&
+      [job.id, job._id, job.Job_ID, job.WO_ID, job['Job ID']].some(
+        (value) => value !== undefined && value !== null && String(value) === String(sourceRef)
+      )
+  ) || null
+  const sourceLog = getJobInterruptions(sourceJob).find(
+    (entry) => entry && String(entry.id ?? '') === logId
+  ) || null
+  const pulledTechs = parseAssignedTechList(
+    sourceLog?.pulled_techs || sourceLog?.technicians || ''
+  )
+  return {
+    holder: resolveWorkOrderLockHolder(logId, 'INTERRUPTION'),
+    techs: pulledTechs.length > 0 ? pulledTechs : parseAssignedTechList(fallbackTechs),
+    sourceJob,
+  }
+}
+
 const inFlightStartJobs = new Set()
 
 // Was `const handleStartJob = async (e) => {...}`.
@@ -191,6 +232,48 @@ async function startJobUnlocked({
   }
 
   setSubmittingStart(true)
+  // BUG-081 v2: server-side technician lease. The create claims the generated
+  // Job ID before saving and commits against the persisted row afterwards.
+  let techLockHolder = null
+  let techLockTechs = []
+  let techLockLeaseId = null
+  let createdWorkOrderLockHolder = null
+  let pendingInterruptionLock = null
+  let pendingInterruptionLockReleased = false
+  const reclaimPendingInterruptionLock = async () => {
+    if (!pendingInterruptionLockReleased) return
+    pendingInterruptionLockReleased = false
+    const lockContext = pendingInterruptionLock
+    pendingInterruptionLock = null
+    if (!lockContext?.holder?.holderId || lockContext.techs.length === 0) return
+    const logId = String(pendingInterruptionLink?.interruptionLogId || '').trim()
+    const sourceRef = pendingInterruptionLink?.pulledFromJobId
+    let liveJob = lockContext.sourceJob || null
+    if (typeof workOrderApi?.get === 'function' && sourceRef) {
+      try {
+        liveJob = (await workOrderApi.get(sourceRef)) || null
+      } catch (err) {
+        console.warn('[startJob] Interruption source read before lock reclaim failed:', err)
+        return
+      }
+    }
+    if (!liveJob) return
+    const sourceLog = getJobInterruptions(liveJob).find(
+      (entry) => entry && String(entry.id ?? '') === logId
+    ) || null
+    if (
+      !sourceLog ||
+      isStoppedInterruptionLog(sourceLog) ||
+      sourceLog.target_job_id ||
+      sourceLog.target_req_id
+    ) {
+      return
+    }
+    await reclaimSourceTechLocks({
+      sources: [{ holder: lockContext.holder, techs: lockContext.techs }],
+      toast,
+    })
+  }
   try {
     const now = new Date()
     const startDate = format(now, 'yyyy-MM-dd')
@@ -205,6 +288,45 @@ async function startJobUnlocked({
       technicians: assignedTechs,
       wasExplicitWaiting: waitingTech && assignedTechs.length === 0,
     })
+    // The server lease is authoritative across devices; claim the generated
+    // Job ID before any row/PM/LINE write so a busy technician aborts the create.
+    // Canonicalize the status so legacy/Thai active values (`กำลังทำ`) still lock
+    // while PENDING/APPROVED do not (server parity).
+    if (canonicalizeTimelineStatus(effectiveStatus) === 'IN_PROGRESS' && assignedTechs.length > 0) {
+      if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
+        // Creating a work order from a targetless interruption moves the pulled
+        // technicians from the INTERRUPTION holder to the new WORK_ORDER holder.
+        // Release the log's committed lock before claiming the new row; on any
+        // abort/rollback the interruption lock is reclaimed best-effort.
+        const lockContext = resolvePendingInterruptionLockContext({
+          pendingInterruptionLink,
+          allJobs,
+          fallbackTechs: assignedTechs,
+        })
+        if (lockContext?.holder?.holderId) {
+          const releaseResult = await releaseWorkOrderTechLocks({
+            holder: lockContext.holder,
+            techs: lockContext.techs.length > 0 ? lockContext.techs : null,
+          })
+          if (!releaseResult?.skipped) {
+            pendingInterruptionLock = lockContext
+            pendingInterruptionLockReleased = true
+          }
+        }
+      }
+      const holder = resolveWorkOrderLockHolder(jobId, 'WORK_ORDER')
+      techLockHolder = {
+        ...holder,
+        holderLabel: `${mc.trim()} ${ki.trim()}`.trim() || null,
+      }
+      techLockTechs = assignedTechs
+      const claim = await claimWorkOrderTechLocks({ holder: techLockHolder, techs: techLockTechs, toast })
+      if (!claim.ok) {
+        await reclaimPendingInterruptionLock()
+        return
+      }
+      techLockLeaseId = claim.leaseId
+    }
     const statusHistory = appendStatusHistoryEntry([], effectiveStatus, {
       nowIso: startTimestamp,
       techNames: assignedTechs,
@@ -265,15 +387,103 @@ async function startJobUnlocked({
       const freshJobs = await workOrderApi.list()
       jobId = generateJobId(Array.isArray(freshJobs) ? freshJobs : [])
       payload = { ...payload, Job_ID: jobId, WO_ID: jobId }
+      if (techLockTechs.length > 0) {
+        // The claimed Job ID was never persisted (the create collided), so any
+        // lease must be re-keyed to the regenerated id before retrying the
+        // save. Re-claim even when the first claim returned no lease (an
+        // already-owned pending lock for the same generated Job ID) so a
+        // concurrent creator can never save without a lease for the new id.
+        if (techLockLeaseId) {
+          await releaseWorkOrderTechLocks({
+            holder: techLockHolder,
+            techs: techLockTechs,
+            leaseId: techLockLeaseId,
+          })
+          techLockLeaseId = null
+        }
+        const rekeyedHolder = {
+          ...(techLockHolder || resolveWorkOrderLockHolder(jobId, 'WORK_ORDER')),
+          holderId: jobId,
+          holderAliases: [jobId],
+        }
+        const reclaim = await claimWorkOrderTechLocks({
+          holder: rekeyedHolder,
+          techs: techLockTechs,
+          toast,
+        })
+        if (!reclaim.ok) {
+          await reclaimPendingInterruptionLock()
+          return
+        }
+        techLockHolder = rekeyedHolder
+        techLockLeaseId = reclaim.leaseId
+      }
       try {
         createdJob = await saveJob(payload)
       } catch (retryErr) {
         if (isDuplicateWorkOrderIdError(retryErr)) {
+          if (techLockLeaseId) {
+            await releaseWorkOrderTechLocks({
+              holder: techLockHolder,
+              techs: techLockTechs,
+              leaseId: techLockLeaseId,
+            })
+            techLockLeaseId = null
+          }
+          await reclaimPendingInterruptionLock()
           toast.error('เปิดใบสั่งงานไม่สำเร็จ', 'รหัสงาน (Job ID) ซ้ำกับผู้ใช้อื่น กรุณาลองใหม่อีกครั้ง')
           return
         }
         throw retryErr
       }
+    }
+    if (techLockLeaseId) {
+      // Re-key the lease to the persisted row (create only had the Job ID).
+      const createdId = createdJob?.id ?? createdJob?._id
+      const commitHolder = {
+        ...techLockHolder,
+        holderId: String(createdId ?? createdJob?.WO_ID ?? jobId),
+        holderAliases: [createdJob?.id, createdJob?._id, createdJob?.WO_ID, jobId]
+          .filter((value) => value !== undefined && value !== null && String(value).trim() !== '')
+          .map((value) => String(value).trim()),
+      }
+      const commit = await commitWorkOrderTechLocks({
+        holder: commitHolder,
+        techs: techLockTechs,
+        leaseId: techLockLeaseId,
+      })
+      if (!commit.ok) {
+        // The row was saved but the lease could not be confirmed: never leave
+        // an unlocked IN_PROGRESS row (or a fake success) behind.
+        await releaseWorkOrderTechLocks({
+          holder: techLockHolder,
+          techs: techLockTechs,
+          leaseId: techLockLeaseId,
+        })
+        techLockLeaseId = null
+        if (createdId && typeof removeJob === 'function') {
+          try {
+            await removeJob(createdId)
+          } catch (rollbackErr) {
+            console.warn('[startJob] Rollback after a failed technician lock commit failed:', rollbackErr)
+            toast.error(
+              'ยืนยันการล็อกช่างไม่สำเร็จ',
+              `ไม่สามารถยกเลิกใบสั่งงาน ${jobId} ได้ กรุณาลบใบสั่งงานนี้ด้วยตนเองแล้วเริ่มงานใหม่`
+            )
+            return
+          }
+          await reclaimPendingInterruptionLock()
+          toast.error('ยืนยันการล็อกช่างไม่สำเร็จ', `ยกเลิกใบสั่งงาน ${jobId} แล้ว กรุณาเริ่มงานใหม่อีกครั้ง`)
+          return
+        }
+        toast.error(
+          'ยืนยันการล็อกช่างไม่สำเร็จ',
+          `ไม่สามารถยกเลิกใบสั่งงาน ${jobId} ได้ กรุณาลบใบสั่งงานนี้ด้วยตนเองแล้วเริ่มงานใหม่`
+        )
+        return
+      }
+      createdWorkOrderLockHolder = commitHolder
+      techLockLeaseId = null
     }
     if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
       const linkResult = await linkInterruptionTargetJob({
@@ -307,6 +517,10 @@ async function startJobUnlocked({
           )
           return
         }
+        if (createdWorkOrderLockHolder?.holderId) {
+          await releaseWorkOrderTechLocks({ holder: createdWorkOrderLockHolder })
+        }
+        await reclaimPendingInterruptionLock()
         toast.error(
           'เชื่อมโยงงานแทรกไม่สำเร็จ',
           `ยกเลิกใบสั่งงาน ${jobId} แล้ว กรุณาเริ่มงานแทรกอีกครั้ง${linkError ? ` (${linkError})` : ''}`
@@ -319,6 +533,8 @@ async function startJobUnlocked({
           'สร้างใบสั่งงานแล้ว แต่ไม่ได้เชื่อมโยงกับงานแทรก (รายการต้นทางอาจถูกลบไปแล้ว)'
         )
       }
+      pendingInterruptionLock = null
+      pendingInterruptionLockReleased = false
       setPendingInterruptionLink?.(null)
     }
     toast.success('เปิดใบสั่งงานสำเร็จ', `${jobId} (${mc} - ${ki})`)
@@ -365,6 +581,14 @@ async function startJobUnlocked({
     setStatus('IN_PROGRESS')
     setCreateModalOpen(false)
   } catch (err) {
+    if (techLockLeaseId) {
+      await releaseWorkOrderTechLocks({
+        holder: techLockHolder,
+        techs: techLockTechs,
+        leaseId: techLockLeaseId,
+      })
+    }
+    await reclaimPendingInterruptionLock()
     toast.error('ไม่สามารถเปิดใบสั่งงานได้', err?.message || String(err || ''))
   } finally {
     setSubmittingStart(false)
@@ -509,6 +733,11 @@ async function completeJobUnlocked({
     }
 
     await saveJob(payload, { expectedUpdatedAt: latestCompJob.updated_at })
+    // BUG-081 v2: COMPLETED is terminal — release committed locks for the WO
+    // holder (id/WO_ID/Job_ID aliases) only after the save has landed.
+    await releaseWorkOrderTechLocks({
+      holder: resolveWorkOrderLockHolder({ ...latestCompJob, ...payload }, 'WORK_ORDER'),
+    })
     toast.success('บันทึกจบงานสำเร็จ', `${compJob.Job_ID || compJob['Job ID']} (${daysText})`)
 
     // Auto-sync PM work order completion to Monthly PM Schedule (non-blocking async)
@@ -661,6 +890,9 @@ async function quickStatusChangeUnlocked({
     return
   }
 
+  const techLockHolder = resolveWorkOrderLockHolder(liveJob, 'WORK_ORDER')
+  let techLockTechs = []
+  let techLockLeaseId = null
   try {
     const existingTechs = parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '')
     // BUG-015: every transition into IN_PROGRESS needs a responsible technician
@@ -701,7 +933,36 @@ async function quickStatusChangeUnlocked({
       StatusHistory: nextHistory,
       UpdatedBy: user?.username || user?.full_name || 'ผู้แก้ไข',
     }
-    await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+    // BUG-081 v2: entering IN_PROGRESS claims the server lease before the save
+    // so a technician busy on another device aborts here.
+    techLockTechs = nextMeta.value === 'IN_PROGRESS' ? existingTechs : []
+    if (techLockTechs.length > 0) {
+      const claim = await claimWorkOrderTechLocks({ holder: techLockHolder, techs: techLockTechs, toast })
+      if (!claim.ok) return
+      techLockLeaseId = claim.leaseId
+    }
+    const savedJob = await saveJob(payload, { expectedUpdatedAt: liveJob.updated_at })
+    // BUG-081 v2: a transition into IN_PROGRESS commits the claimed lease; a
+    // transition leaving IN_PROGRESS (waiting statuses) frees the holder's
+    // committed locks once the save has landed.
+    if (techLockLeaseId) {
+      const leaseId = techLockLeaseId
+      techLockLeaseId = null
+      const lockResult = await finalizePostSaveTechLocks({
+        holder: techLockHolder,
+        techs: techLockTechs,
+        leaseId,
+        saveJob,
+        previousRow: liveJob,
+        savedRow: savedJob,
+        toast,
+        rowLabel: liveJob.Job_ID || liveJob['Job ID'] || liveJob.WO_ID || liveJob.id,
+      })
+      // Never report success, sync PM/repair or close on an unconfirmed lease.
+      if (!lockResult.ok) return
+    } else if (techLockTechs.length === 0) {
+      await releaseWorkOrderTechLocks({ holder: techLockHolder })
+    }
     toast.success(`อัปเดตสถานะเป็น "${nextMeta.label}" สำเร็จ`, liveJob.Job_ID || liveJob['Job ID'])
 
     // Auto-sync status change to Monthly PM Schedule
@@ -721,6 +982,13 @@ async function quickStatusChangeUnlocked({
       console.warn('[WorkOrders] Failed to reverse sync quick status change to repair request:', e)
     })
   } catch (err) {
+    if (techLockLeaseId) {
+      await releaseWorkOrderTechLocks({
+        holder: techLockHolder,
+        techs: techLockTechs,
+        leaseId: techLockLeaseId,
+      })
+    }
     const handledDeleted = await handleDeletedWorkOrderWriteError({
       err,
       job: liveJob,

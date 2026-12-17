@@ -9,6 +9,24 @@ import { WorkOrderCard } from './WorkOrderCard.jsx'
 import WorkOrdersReportModal from '../../components/workorder/WorkOrdersReportModal.jsx'
 import { saveEditJob } from './workOrderEdit.js'
 
+// Default tech-lock client: no-op/ok for tests that do not exercise locks.
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    claimTechnicianLocks: vi.fn(async () => ({
+      ok: true,
+      claimed: [],
+      newlyClaimed: [],
+      alreadyOwned: [],
+      leaseId: 'lease-test',
+      expiresAt: null,
+    })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true, committed: [] })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 0 })),
+  }
+})
+
 vi.mock('../../components/ui/PdfPreviewModal', () => ({
   default: ({ open, title }) => (open ? <div data-testid="pdf-preview">{title}</div> : null),
 }))

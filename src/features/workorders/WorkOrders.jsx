@@ -1478,7 +1478,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     await deleteDailyLog({
       dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders,
       setDailyLogStatus, setDailyLogTechs,
-      repairRequests, repairsLoaded, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
+      repairRequests, repairsLoaded, repairsError, technicians, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,
     })
   }
