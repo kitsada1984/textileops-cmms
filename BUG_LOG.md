@@ -729,3 +729,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; live read return stoppedSource ยัง skip reclaim ตาม test เดิม; caller/helper อื่นไม่กระทบ
 - Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-4 — lease-less INTERRUPTION release + source WO lock takeover (2026-12-17)
+
+- `[BN-4]` อาการ: non-viewer ที่มีสิทธิ์ edit ส่ง `release` แบบไม่มี `leaseId` พร้อม `holderType:'INTERRUPTION'`/`holderId` (logId จาก WO Comment) แล้วลบ committed lock ของ active interruption log ได้; เมื่อรวมกับ BN-1 live scan ต้องคง flow stop/return-to-source ที่ claim source WO ระหว่าง log ยัง active
+- Root cause + ประเภท: `handleRelease` branch ไม่มี `leaseId` ลบ committed row ตาม holder โดยไม่ตรวจว่า log ยัง active (authorization/trust boundary + lease-less delete)
+- จุดแก้: `functions/api/d1/tech-lock.js` — ปฏิเสธ lease-less INTERRUPTION release ด้วย 409 `LEASE_REQUIRED` เมื่อ active log ยังอยู่ (อนุญาตเมื่อ log ปิดแล้ว); `handleClaim` ให้ source WORK_ORDER ที่owns active interruption log takeover lock ของ log ได้ระหว่าง stop/return-to-source; `findLiveConflicts` exempt active log ของ source row ที่กำลัง claim
+- Regression tests: `functions/api/d1/tech-lock.test.js` — BN-4 3 cases (lease-less active rejected + with lease allowed, stopped log cleanup allowed, source WO takeover + no-lock live scan exemption)
+- รอบลูป: 0; targeted 336 tests ×3 ผ่าน; lint 0 errors (2368 warnings); build clean; revert-check source-only fail 2/pass 53; full suite 431 files / 3944 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: release lease-less unsafe path ปิด; stop/delete return-to-source ยังทำงานผ่าน takeover; existing WORK_ORDER/REPAIR lease-less release behavior ไม่เปลี่ยน
+- Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

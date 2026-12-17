@@ -2293,6 +2293,151 @@ describe('tech-lock release', () => {
     expect(state.locks.map((row) => row.tech_key)).toEqual(['other'])
   })
 
+  it('BN-4 regression: lease-less INTERRUPTION release is rejected while the log is active', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-release',
+          Status: 'IN_PROGRESS',
+          Comment: JSON.stringify({
+            interruption_logs: [
+              { id: 'int-locked', is_active: true, pulled_techs: ['Somchai'] },
+            ],
+          }),
+        },
+      ],
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: 'int-locked',
+          holder_label: 'int-locked',
+          lease_id: 'lease-int',
+          state: 'committed',
+          expires_at: futureIso(),
+        }),
+      ],
+    })
+    const denied = await post(
+      { action: 'release', holderType: 'INTERRUPTION', holderId: 'int-locked' },
+      db,
+      token
+    )
+    expect(denied.res.status).toBe(409)
+    expect(denied.body.error).toBe('LEASE_REQUIRED')
+    expect(state.locks).toHaveLength(1)
+    expect(state.locks[0].holder_id).toBe('int-locked')
+
+    const withLease = await post(
+      {
+        action: 'release',
+        holderType: 'INTERRUPTION',
+        holderId: 'int-locked',
+        leaseId: 'lease-int',
+      },
+      db,
+      token
+    )
+    expect(withLease.res.status).toBe(200)
+    expect(withLease.body.data.released).toBe(1)
+    expect(state.locks).toHaveLength(0)
+  })
+
+  it('BN-4 regression: lease-less INTERRUPTION release is allowed once the log is stopped', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-stopped',
+          Status: 'IN_PROGRESS',
+          Comment: JSON.stringify({
+            interruption_logs: [
+              {
+                id: 'int-stopped',
+                is_active: false,
+                end_time: '2026-12-15T02:00:00.000Z',
+                pulled_techs: ['Somchai'],
+              },
+            ],
+          }),
+        },
+      ],
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: 'int-stopped',
+          lease_id: 'lease-int-stopped',
+          state: 'committed',
+          expires_at: futureIso(),
+        }),
+      ],
+    })
+    const res = await post(
+      { action: 'release', holderType: 'INTERRUPTION', holderId: 'int-stopped' },
+      db,
+      token
+    )
+    expect(res.res.status).toBe(200)
+    expect(res.body.data.released).toBe(1)
+    expect(state.locks).toHaveLength(0)
+  })
+
+  it('BN-4 regression: source WORK_ORDER can take over its own active interruption lock while stopping', async () => {
+    const token = await tokenFor('admin')
+    const sourceRow = {
+      id: 'wo-src-takeover',
+      Status: 'WAITING_TECH',
+      Comment: JSON.stringify({
+        interruption_logs: [
+          { id: 'int-takeover', is_active: true, pulled_techs: ['Somchai'] },
+        ],
+      }),
+    }
+    const { db, state } = makeDb({
+      workorders: [sourceRow],
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: 'int-takeover',
+          lease_id: 'lease-int-takeover',
+          state: 'committed',
+          expires_at: futureIso(),
+        }),
+      ],
+    })
+    const { res, body } = await post(
+      claimBody({ holderType: 'WORK_ORDER', holderId: 'wo-src-takeover', techs: ['Somchai'] }),
+      db,
+      token
+    )
+    expect(res.status).toBe(200)
+    expect(body.data.newlyClaimed).toEqual(['Somchai'])
+    expect(state.locks).toHaveLength(1)
+    expect(state.locks[0]).toEqual(
+      expect.objectContaining({
+        holder_type: 'WORK_ORDER',
+        holder_id: 'wo-src-takeover',
+        state: 'pending',
+        lease_id: body.data.leaseId,
+      })
+    )
+
+    const noLockDb = makeDb({ workorders: [sourceRow], locks: [] })
+    const noLockRes = await post(
+      claimBody({ holderType: 'WORK_ORDER', holderId: 'wo-src-takeover', techs: ['Somchai'] }),
+      noLockDb.db,
+      token
+    )
+    expect(noLockRes.res.status).toBe(200)
+    expect(noLockRes.body.data.newlyClaimed).toEqual(['Somchai'])
+  })
+
   it('lease-less release ignores unverified holderAliases and leaves victim locks intact', async () => {
     const token = await tokenFor('admin')
     const victim = lockRow({

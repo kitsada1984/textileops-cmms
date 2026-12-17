@@ -585,19 +585,39 @@ function isActiveTargetlessInterruptionLog(log) {
   return true
 }
 
-function isActiveInterruptionLogForTech(log, logId, techKey) {
-  if (!isActiveTargetlessInterruptionLog(log)) return false
-  if (String(log.id ?? '').trim() !== logId) return false
-  return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
-}
-
-function isInterruptionLogStillActive(ctx, logId, techKey) {
+function hasActiveInterruptionLog(ctx, logId, techKey = null) {
   return ctx.workOrders.some((row) => {
     if (isDeletedRecord(row)) return false
     const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
-    const logs = parseInterruptionLogsFromRow(row)
-    return logs.some((log) => isActiveInterruptionLogForTech(log, logId, techKey))
+    return parseInterruptionLogsFromRow(row).some((log) => {
+      if (!isActiveTargetlessInterruptionLog(log)) return false
+      if (String(log.id ?? '').trim() !== logId) return false
+      if (techKey === null) return true
+      return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
+    })
+  })
+}
+
+function isInterruptionLogStillActive(ctx, logId, techKey) {
+  return hasActiveInterruptionLog(ctx, logId, techKey)
+}
+
+// A source WORK_ORDER stopping its own targetless interruption takes over the
+// log's INTERRUPTION lock for the returned technicians (the lease-less release
+// is intentionally rejected while the log is still active).
+function isActiveInterruptionLogOnContextWorkOrder(ctx, logId, techKey) {
+  if (ctx.holderType !== 'WORK_ORDER' || !logId) return false
+  return ctx.workOrders.some((row) => {
+    if (!rowMatchesContext(ctx, 'WORK_ORDER', row)) return false
+    if (isDeletedRecord(row)) return false
+    const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
+    if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
+    return parseInterruptionLogsFromRow(row).some((log) => {
+      if (!isActiveTargetlessInterruptionLog(log)) return false
+      if (String(log.id ?? '').trim() !== logId) return false
+      return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
+    })
   })
 }
 
@@ -650,6 +670,7 @@ function findLiveConflicts(ctx, techKeys) {
 
   for (const row of ctx.workOrders) {
     if (isDeletedRecord(row)) continue
+    if (rowMatchesContext(ctx, 'WORK_ORDER', row)) continue
     const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') continue
     for (const log of parseInterruptionLogsFromRow(row)) {
@@ -766,7 +787,19 @@ async function handleClaim(db, input, jr) {
     }
 
     const state = String(row.state ?? 'pending').trim().toLowerCase()
-    if (state === 'pending' && !lockExpired(row, nowMs)) {
+    const expired = lockExpired(row, nowMs)
+    const isInterruptionRow = String(row.holder_type || '').trim().toUpperCase() === 'INTERRUPTION'
+    const interruptionLogId = String(row.holder_id ?? '').trim()
+    if (
+      (state === 'committed' || expired) &&
+      isInterruptionRow &&
+      isActiveInterruptionLogOnContextWorkOrder(ctx, interruptionLogId, tech.key)
+    ) {
+      staleDeletes.push({ techKey: tech.key, leaseId: row.lease_id })
+      toClaim.push(tech)
+      continue
+    }
+    if (state === 'pending' && !expired) {
       conflictsByKey.set(tech.key, lockConflictInfo(row))
       continue
     }
@@ -1006,6 +1039,15 @@ async function handleCommit(db, input, jr) {
 async function handleRelease(db, input, jr) {
   const ctx = await resolveHolderContext(db, input)
   const { techs, leaseId } = input
+  // An active targetless interruption log's committed lock is only releasable
+  // by its lease holder; lease-less cleanup is allowed only after the log is
+  // closed/deleted so any editor cannot unlock an active interruption.
+  if (!leaseId && ctx.holderType === 'INTERRUPTION') {
+    const holderId = String(ctx.canonicalId || input.holderId || '').trim()
+    if (holderId && hasActiveInterruptionLog(ctx, holderId)) {
+      return jr({ data: null, error: 'LEASE_REQUIRED' }, 409)
+    }
+  }
   const techKeys = techs === null ? null : techs.map((tech) => tech.key)
 
   let techClause = ''
