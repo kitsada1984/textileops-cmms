@@ -685,3 +685,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Data plan: none (no schema/local data repair; existing local unsaved values remain untouched on failure)
 - Rollback plan: revert this commit; no schema/data migration
 - Commit: branch `fix/review-a01-kpi-save-fail-closed` (2026-12-17; hash ดู `git log --all --oneline --grep='\\[A-01\\]'`)
+
+### Root-cause fix AO-1 — CenterCheck/NeedleCondition updateCas legacy-blob fallback (2026-12-17)
+
+- `[AO-1]` อาการ: แถว legacy ใน appconfigs blob ที่มี `updated_at` (หรือ deployment ที่ table ยังไม่มี) แก้ไขไม่ได้ เพราะ UI เรียก `updateCas` ซึ่ง inherit จาก raw client ไม่มี legacy fallback → `RECORD_CONFLICT`/missing-table error
+- Root cause + ประเภท: `CenterCheckAPI`/`NeedleConditionAPI` spread `createEntityClient` แล้วได้ raw `updateCas` โดยไม่มี override; legacy fallback (`updateRowInLegacyBlob`) มีเฉพาะ `update()` (sibling-path omission / optimistic concurrency)
+- จุดแก้: `src/api/entities.js` — เพิ่ม `updateCasWithLegacyBlobFallback` ใช้ร่วมสอง API; probe row existence ก่อน fallback (ไม่ fallback เมื่อ table row มีจริง/เป็น conflict จริง), ตรวจ version ของ legacy/local row ก่อนเขียน, stamp `updated_at` ใหม่, rethrow auth/transport/schema errors ที่ไม่ใช่ missing table; `updateRowInLegacyBlob` รองรับ optional `expectedUpdatedAt` + conflict factory (callers เดิมไม่ส่ง = behavior เดิม)
+- Regression tests: `src/api/legacyUpdateCas.regression.test.js` — 6 cases (CenterCheck/NeedleCondition legacy row updateCas สำเร็จ, stale legacy version reject, table row conflict ไม่เขียนทับ blob copy, missing table fallback, auth error rethrow)
+- รอบลูป: 0; targeted 96 tests ×3 ผ่าน; lint 0 errors (2358 warnings); build clean; revert-check source-only fail 3/pass 6; full suite 430 files / 3933 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หายครบ, caller เดิมไม่เปลี่ยน contract; ไม่มี legacy data ต้องกู้ (แถวเดิมยังอยู่และแก้ได้)
+- Rollback plan: revert commit นี้ได้จบ (code + test + BUG_LOG)
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

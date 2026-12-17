@@ -753,6 +753,8 @@ async function updateRowInLegacyBlob({
   id,
   item,
   keysOf,
+  expectedUpdatedAt = null,
+  conflictErrorFactory = null,
 }) {
   const targetId = String(id ?? '').trim()
   if (!targetId) return null
@@ -760,12 +762,25 @@ async function updateRowInLegacyBlob({
     const snapshot = await readLegacyBlobSnapshot({ key, legacyWorkOrderId, localCacheKey })
     if (!Array.isArray(snapshot.rows)) return null
     let mergedRecord = null
+    let versionConflict = false
     const updated = snapshot.rows.map((row) => {
-      if (mergedRecord) return row
+      if (mergedRecord || versionConflict) return row
       if (!keysOf(row).includes(targetId)) return row
+      if (expectedUpdatedAt !== null && expectedUpdatedAt !== undefined) {
+        const currentVersion = row.updated_at ?? row.Updated_At ?? null
+        if (String(currentVersion ?? '') !== String(expectedUpdatedAt)) {
+          versionConflict = true
+          return row
+        }
+      }
       mergedRecord = { ...row, ...item, id: row.id || row._id || targetId }
       return mergedRecord
     })
+    if (versionConflict) {
+      throw conflictErrorFactory
+        ? conflictErrorFactory()
+        : new Error(`ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก (${targetId}) กรุณาลองใหม่อีกครั้ง`)
+    }
     if (!mergedRecord) return null
     try {
       await writeLegacyBlobRows({
@@ -783,9 +798,88 @@ async function updateRowInLegacyBlob({
   return null
 }
 
+function buildRecordConflictError(id, options = {}) {
+  const conflictErr = new Error(
+    options?.conflictMessage || `ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นระหว่างบันทึก (${id}) กรุณาลองใหม่อีกครั้ง`
+  )
+  conflictErr.code = options?.conflictCode || 'RECORD_CONFLICT'
+  return conflictErr
+}
+
+async function updateCasWithLegacyBlobFallback({
+  rawClient,
+  api,
+  legacy,
+  id,
+  item,
+  options = {},
+}) {
+  const { expectedUpdatedAt = null } = options
+  try {
+    return await rawClient.updateCas(id, item, options)
+  } catch (err) {
+    if (isAuthOrPermError(err)) throw err
+    const conflictCode = options?.conflictCode || 'RECORD_CONFLICT'
+    const tableMissing = isMissingTableOnlyError(err)
+    const rowConflict = err?.code === conflictCode
+    if (!tableMissing && !rowConflict) throw err
+    if (rowConflict) {
+      let tableRow = null
+      try {
+        tableRow = await rawClient.get(id)
+      } catch (probeErr) {
+        if (!isMissingRowErrorStrict(probeErr) && !isMissingTableOnlyError(probeErr)) {
+          throw probeErr
+        }
+      }
+      if (tableRow) throw err
+    }
+    const conflictError = () => buildRecordConflictError(id, options)
+    const legacyUpdated = await updateRowInLegacyBlob({
+      ...legacy,
+      id,
+      item: { ...item, updated_at: new Date().toISOString() },
+      expectedUpdatedAt,
+      conflictErrorFactory: conflictError,
+    })
+    if (legacyUpdated) return legacyUpdated
+    if (!tableMissing) throw err
+    let localRow = null
+    try {
+      localRow = await rawClient.get(id)
+    } catch (localErr) {
+      if (!isMissingRowErrorStrict(localErr) && !isMissingTableOnlyError(localErr)) {
+        throw localErr
+      }
+    }
+    if (localRow) {
+      const localVersion = localRow.updated_at ?? localRow.Updated_At ?? null
+      if (expectedUpdatedAt !== null && String(localVersion ?? '') !== String(expectedUpdatedAt)) {
+        throw conflictError()
+      }
+    } else if (expectedUpdatedAt !== null) {
+      throw conflictError()
+    }
+    return await api.update(id, item)
+  }
+}
+
 const rawCenterCheckClient = createEntityClient('center_checks', { stampUpdatedAtOnCreate: true })
 export const CenterCheckAPI = {
   ...rawCenterCheckClient,
+  updateCas: async (id, item, options = {}) => updateCasWithLegacyBlobFallback({
+    rawClient: rawCenterCheckClient,
+    api: CenterCheckAPI,
+    legacy: {
+      key: 'center_checks',
+      legacyWorkOrderId: 'SYS_CENTER_CHECKS',
+      localCacheKey: 'txops_tbl_center_checks',
+      keysOf: centerCheckIdentityKeys,
+    },
+    id,
+    item,
+    options,
+  }),
   list: async () => {
     // Primary: dedicated center_checks table (migrated from legacy appconfigs blob)
     let tableOk = false
@@ -1000,6 +1094,19 @@ const needleConditionBlob = () =>
 export const NeedleConditionAPI = {
   ...rawNeedleConditionClient,
   realtimeTables: ['needle_conditions', 'appconfigs'],
+  updateCas: async (id, item, options = {}) => updateCasWithLegacyBlobFallback({
+    rawClient: rawNeedleConditionClient,
+    api: NeedleConditionAPI,
+    legacy: {
+      key: 'needle_conditions',
+      legacyWorkOrderId: 'SYS_NEEDLE_CONDITIONS',
+      localCacheKey: 'txops_tbl_needle_conditions',
+      keysOf: needleConditionIdentityKeys,
+    },
+    id,
+    item,
+    options,
+  }),
   list: async () => {
     // Primary: dedicated needle_conditions table
     try {
