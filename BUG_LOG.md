@@ -740,3 +740,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: release lease-less unsafe path ปิด; stop/delete return-to-source ยังทำงานผ่าน takeover; existing WORK_ORDER/REPAIR lease-less release behavior ไม่เปลี่ยน
 - Rollback plan: revert commit นี้ได้จบ (ไม่แตะ schema/ข้อมูล)
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)
+
+### Root-cause fix BN-3 — legacy id-less interruption log lock identity (2026-12-17)
+
+- `[BN-3]` อาการ: legacy/import interruption log ที่ไม่มี `id` ถูก client ผูก lock ด้วย composite holderId (`sourceKey:start_time`) แต่ server match เฉพาะ `log.id` → lock ถูก evict ทันที / live scan ไม่เห็น ทำให้ claim ช่างซ้ำได้
+- Root cause + ประเภท: identity contract drift ระหว่าง client `resolveInterruptionLogLockHolder` กับ server `hasActiveInterruptionLog`/`findLiveConflicts` (legacy compatibility)
+- จุดแก้: `functions/api/d1/tech-lock.js` — `interruptionLogHolderId` / `interruptionLogMatchesHolderId` ใช้ composite `${sourceKey}:${start_time|created_at|timestamp|task_name|'log'}` ตาม client (priority source id/_id/WO_ID/Job_ID/'Job ID'), ใช้ร่วม active-log match, source takeover, live scan และ lease-less release guard
+- Regression tests: `functions/api/d1/tech-lock.test.js` — BN-3 regression (legacy id-less log + composite lock row → 409; live id-less log ไม่มี lock row → 409)
+- รอบลูป: 0; targeted 337 tests ×3 ผ่าน; lint 0 errors (2368 warnings); build clean; revert-check source-only fail 1/pass 55; full suite 431 files / 3945 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: log ที่มี id เดิม behavior ไม่เปลี่ยน (id ยัง優先); composite ตรงกับ client ทุกกรณี; ไม่มี schema/data change
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-17; hash ดู `git log --oneline -1`)

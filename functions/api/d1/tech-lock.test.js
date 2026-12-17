@@ -1510,6 +1510,67 @@ describe('tech-lock claim', () => {
     expect(ownRes.body.data.newlyClaimed).toEqual(['Somchai'])
   })
 
+  it('BN-3 regression: legacy id-less interruption log matches the client composite holder id', async () => {
+    const token = await tokenFor('admin')
+    const legacyLog = {
+      is_active: true,
+      pulled_techs: ['Somchai'],
+      start_time: '2026-12-15T08:00:00.000Z',
+    }
+    const workorders = [
+      {
+        id: 'wo-legacy-int',
+        Status: 'IN_PROGRESS',
+        Comment: JSON.stringify({ interruption_logs: [legacyLog] }),
+      },
+    ]
+    const holderId = 'wo-legacy-int:2026-12-15T08:00:00.000Z'
+    const withLock = makeDb({
+      workorders,
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: holderId,
+          holder_label: holderId,
+          lease_id: 'lease-legacy',
+          state: 'committed',
+          expires_at: futureIso(),
+        }),
+      ],
+    })
+    const lockedClaim = await post(
+      claimBody({ holderId: 'job-new', techs: ['Somchai'] }),
+      withLock.db,
+      token
+    )
+    expect(lockedClaim.res.status).toBe(409)
+    expect(lockedClaim.body.conflicts[0]).toEqual(
+      expect.objectContaining({
+        tech: 'Somchai',
+        holderType: 'INTERRUPTION',
+        holderId,
+      })
+    )
+    expect(withLock.state.locks[0].holder_id).toBe(holderId)
+
+    const noLock = makeDb({ workorders, locks: [] })
+    const liveClaim = await post(
+      claimBody({ holderId: 'job-new', techs: ['Somchai'] }),
+      noLock.db,
+      token
+    )
+    expect(liveClaim.res.status).toBe(409)
+    expect(liveClaim.body.conflicts[0]).toEqual(
+      expect.objectContaining({
+        tech: 'Somchai',
+        holderType: 'INTERRUPTION',
+        holderId,
+      })
+    )
+  })
+
   it('scans live active work orders with blank/legacy/Thai statuses and ignores inactive/deleted rows', async () => {
     const token = await tokenFor('admin')
     for (const status of ['', 'OPEN', 'UNKNOWN-LEGACY', 'กำลังทำ', 'IN_PROGRESS']) {

@@ -585,6 +585,26 @@ function isActiveTargetlessInterruptionLog(log) {
   return true
 }
 
+function interruptionLogHolderId(row, log) {
+  const logId = String(log?.id ?? log?.interruptionLogId ?? '').trim()
+  if (logId) return logId
+  const sourceKey = String(
+    row?.id ?? row?._id ?? row?.WO_ID ?? row?.Job_ID ?? row?.['Job ID'] ?? ''
+  ).trim()
+  const logKey = String(
+    log?.start_time || log?.created_at || log?.timestamp || log?.task_name || 'log'
+  ).trim()
+  return sourceKey ? `${sourceKey}:${logKey}` : logKey
+}
+
+function interruptionLogMatchesHolderId(row, log, holderId) {
+  const wanted = String(holderId ?? '').trim()
+  if (!wanted) return false
+  const logId = String(log?.id ?? log?.interruptionLogId ?? '').trim()
+  if (logId && logId === wanted) return true
+  return interruptionLogHolderId(row, log) === wanted
+}
+
 function hasActiveInterruptionLog(ctx, logId, techKey = null) {
   return ctx.workOrders.some((row) => {
     if (isDeletedRecord(row)) return false
@@ -592,7 +612,7 @@ function hasActiveInterruptionLog(ctx, logId, techKey = null) {
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
     return parseInterruptionLogsFromRow(row).some((log) => {
       if (!isActiveTargetlessInterruptionLog(log)) return false
-      if (String(log.id ?? '').trim() !== logId) return false
+      if (!interruptionLogMatchesHolderId(row, log, logId)) return false
       if (techKey === null) return true
       return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
     })
@@ -615,7 +635,7 @@ function isActiveInterruptionLogOnContextWorkOrder(ctx, logId, techKey) {
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
     return parseInterruptionLogsFromRow(row).some((log) => {
       if (!isActiveTargetlessInterruptionLog(log)) return false
-      if (String(log.id ?? '').trim() !== logId) return false
+      if (!interruptionLogMatchesHolderId(row, log, logId)) return false
       return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
     })
   })
@@ -675,12 +695,12 @@ function findLiveConflicts(ctx, techKeys) {
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') continue
     for (const log of parseInterruptionLogsFromRow(row)) {
       if (!isActiveTargetlessInterruptionLog(log)) continue
-      const logId = String(log.id ?? '').trim()
-      if (!logId) continue
-      if (ctx.aliasesByType?.INTERRUPTION?.has(logId)) continue
+      const holderId = interruptionLogHolderId(row, log)
+      if (!holderId) continue
+      if (ctx.aliasesByType?.INTERRUPTION?.has(holderId)) continue
       for (const key of parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '')) {
         if (!wanted.has(key) || conflicts.has(key)) continue
-        conflicts.set(key, { holderType: 'INTERRUPTION', holderId: logId, holderLabel: logId })
+        conflicts.set(key, { holderType: 'INTERRUPTION', holderId, holderLabel: holderId })
       }
     }
   }
