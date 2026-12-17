@@ -179,4 +179,18 @@ describe('SpareNeedleRequestAPI optimistic claim', () => {
     ).resolves.toEqual(expect.objectContaining({ id: 'req-1', request_no: 'SNR-1' }))
     expect(mocks.saveSystemConfig).toHaveBeenCalledTimes(1)
   })
+
+  it('rejects a version-read-failed prepare flag before touching the database', async () => {
+    await expect(
+      SpareNeedleRequestAPI.update('req-1', {
+        status: 'PREPARED',
+        expectedStatus: 'PENDING',
+        __versionReadFailed: true,
+      })
+    ).rejects.toThrow(/โหลดเวอร์ชันใบเบิกไม่สำเร็จ/)
+
+    expect(mocks.updatePayload).toBeNull()
+    expect(mocks.eqCalls).toHaveLength(0)
+    expect(mocks.saveSystemConfig).not.toHaveBeenCalled()
+  })
 })

@@ -939,3 +939,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; callback ยังบังคับ cookie ทุกครั้ง; state HMAC ต้องถูกต้องและหมดอายุตาม token; bot QR flow เดิมไม่เปลี่ยน; ไม่มี schema/data change
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix R-0 — fail closed when prepare live-version read fails (2026-12-18)
+
+- `[R-0 / AO-7 residual]` อาการ: `StepPrepareSpareNeedle` อ่าน live version (`getById withMeta`) ล้มเหลวหรือไม่ได้ meta → เดิม proceeds เรียก `SpareNeedleRequestAPI.update` โดยไม่มี `expectedUpdatedAt` (fail-open) ทำให้ concurrent edit ในสถานะ PENDING อาจถูกเขียนทับ
+- Root cause + ประเภท: live-read failure collapse to null and still perform unguarded write (fail-open)
+- จุดแก้: `src/components/repair/SpareNeedleFlow.jsx` — track `prepareVersionFailedRef` เมื่อ `getById` reject หรือ response ไม่มี `storedUpdatedAt`; ส่ง `__versionReadFailed: true` ไปกับ payload; `src/api/entities.js` — `SpareNeedleRequestAPI.update` strip flag นี้และ reject ทันที (`โหลดเวอร์ชันใบเบิกไม่สำเร็จ`) ก่อนแตะ DB; legacy row ที่ `storedUpdatedAt: null` (มี meta property) ยังคง path เดิมตาม characterization BUG-032
+- Regression tests: `src/api/entities.spareRequestClaim.test.js` — flag ถูก reject ก่อน DB query (ไม่มี eq/save); `src/components/repair/SpareNeedleFlow.test.jsx` — live read failure ส่ง `__versionReadFailed` และไม่มี fabricated expectedUpdatedAt
+- รอบลูป: 0; targeted 39 tests ×3 ผ่าน; lint 0 errors (2379 warnings); build clean; revert-check source-only fail 2 (API + component); full suite 435 files / 4000 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; existing AO-7 tests (update ถูกเรียก, ไม่มี expectedUpdatedAt) ผ่านต่อ; legacy versionless row path ไม่改變; API strip flag ไม่หลุดลง DB
+- Rollback plan: revert commit นี้ได้จบ
+- Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)

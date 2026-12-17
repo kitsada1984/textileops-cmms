@@ -997,11 +997,13 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
   const rulesRef = useRef(rules)
   const prepareSubmitRef = useRef(false)
   const prepareVersionRef = useRef(Promise.resolve(null))
+  const prepareVersionFailedRef = useRef(false)
   useEffect(() => {
     rulesRef.current = rules
   }, [rules])
 
   useEffect(() => {
+    prepareVersionFailedRef.current = false
     if (!snr?.id) {
       prepareVersionRef.current = Promise.resolve(null)
       return
@@ -1015,9 +1017,13 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
             return live.storedUpdatedAt ?? null
           }
+          prepareVersionFailedRef.current = true
           return null
         })
-        .catch(() => null)
+        .catch(() => {
+          prepareVersionFailedRef.current = true
+          return null
+        })
     } else {
       versionPromise = Promise.resolve(snr?.updated_at || null)
     }
@@ -1134,6 +1140,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
         status: 'PREPARED',
         expectedStatus: snr?.status || 'PENDING',
         ...(expectedVersion ? { expectedUpdatedAt: expectedVersion } : {}),
+        ...(prepareVersionFailedRef.current ? { __versionReadFailed: true } : {}),
         issued_items: itemsToRecord,
         issuer_name: activeIssuer,
         issuer_comment: '',

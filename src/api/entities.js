@@ -3501,8 +3501,12 @@ export const SpareNeedleRequestAPI = {
       __expectedStatus,
       expectedUpdatedAt,
       __expectedUpdatedAt,
+      __versionReadFailed,
       ...rest
     } = item || {}
+    if (__versionReadFailed) {
+      throw new Error('โหลดเวอร์ชันใบเบิกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
+    }
     const targetExpectedStatus = expectedStatus ?? __expectedStatus
     const targetExpectedUpdatedAt = expectedUpdatedAt ?? __expectedUpdatedAt ?? null
     const updatedFields = {
