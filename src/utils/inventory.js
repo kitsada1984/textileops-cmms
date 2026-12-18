@@ -358,6 +358,39 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
   if (entry.kind === 'createPart') {
     if (typeof sparePartApi?.delete !== 'function') return { ok: true }
     const recordedQty = toNumber(entry.stockQty)
+    const detachReceiveTxn = async () => {
+      if (!entry.releaseTxnId) return { ok: true }
+      if (typeof stockTxnApi?.update !== 'function') {
+        return { ok: false, reason: 'cannot-detach-receive-txn' }
+      }
+      if (typeof stockTxnApi?.get === 'function') {
+        let liveTxn = null
+        try {
+          liveTxn = await stockTxnApi.get(entry.releaseTxnId)
+        } catch (err) {
+          if (isMissingRowErrorStrict(err)) liveTxn = null
+          else throw err
+        }
+        if (!liveTxn || !liveTxn.Part_ID) return { ok: true }
+        if (String(liveTxn.Part_ID) !== String(entry.id)) {
+          return { ok: false, reason: 'receive-txn-relinked' }
+        }
+      }
+      try {
+        await stockTxnApi.update(entry.releaseTxnId, { Part_ID: null })
+      } catch (err) {
+        if (!isMissingRowErrorStrict(err)) throw err
+      }
+      return { ok: true }
+    }
+    const relinkReceiveTxn = async () => {
+      if (!entry.releaseTxnId || typeof stockTxnApi?.update !== 'function') return
+      try {
+        await stockTxnApi.update(entry.releaseTxnId, { Part_ID: entry.id })
+      } catch (err) {
+        if (!isMissingRowErrorStrict(err)) throw err
+      }
+    }
     if (recordedQty > 0) {
       if (typeof sparePartApi?.get !== 'function') {
         return { ok: false, reason: 'cannot-read-live-row' }
@@ -369,7 +402,10 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
         if (isMissingRowErrorStrict(err)) live = null
         else throw err
       }
-      if (!live) return { ok: true }
+      if (!live) {
+        const detached = await detachReceiveTxn()
+        return detached.ok ? { ok: true } : detached
+      }
       const liveQty = toNumber(live.Stock_Qty)
       if (liveQty !== recordedQty) {
         return { ok: false, reason: 'live-row-changed' }
@@ -398,6 +434,24 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
         }
         return false
       }
+      const restoreStock = () =>
+        writeStock({
+          part: { ...live, Stock_Qty: 0 },
+          expectedStock: 0,
+          nextStock: liveQty,
+          status: restoreStatus,
+        })
+      const restoreStockOrCombine = async (prefix, cause) => {
+        try {
+          await restoreStock()
+        } catch (restoreErr) {
+          const combined = new Error(
+            `${prefix}: ${cause?.message || cause}; restore stock failed: ${restoreErr?.message || restoreErr}`
+          )
+          combined.cause = cause
+          throw combined
+        }
+      }
       const zeroed = await writeStock({
         part: live,
         expectedStock: liveQty,
@@ -405,16 +459,23 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
         status: getPartStockStatus(0, live.Min_Qty),
       })
       if (!zeroed) return { ok: false, reason: 'cannot-zero-created-part-stock' }
+      let detached
+      try {
+        detached = await detachReceiveTxn()
+      } catch (detachErr) {
+        await restoreStockOrCombine('detach receive marker failed', detachErr)
+        throw detachErr
+      }
+      if (!detached.ok) {
+        const detachErr = new Error(`cannot detach receive marker: ${detached.reason}`)
+        await restoreStockOrCombine('detach receive marker failed', detachErr)
+        return detached
+      }
       try {
         await sparePartApi.delete(entry.id)
       } catch (deleteErr) {
         try {
-          await writeStock({
-            part: { ...live, Stock_Qty: 0 },
-            expectedStock: 0,
-            nextStock: liveQty,
-            status: restoreStatus,
-          })
+          await restoreStock()
         } catch (restoreErr) {
           // The delete may have committed before its response was lost; a
           // missing row during restore means the rollback goal was achieved.
@@ -425,11 +486,35 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
           combined.cause = deleteErr
           throw combined
         }
+        try {
+          await relinkReceiveTxn()
+        } catch (relinkErr) {
+          const combined = new Error(
+            `delete created part failed: ${deleteErr?.message || deleteErr}; restore receive marker failed: ${relinkErr?.message || relinkErr}`
+          )
+          combined.cause = deleteErr
+          throw combined
+        }
         throw deleteErr
       }
       return { ok: true }
     }
-    await sparePartApi.delete(entry.id)
+    const detached = await detachReceiveTxn()
+    if (!detached.ok) return detached
+    try {
+      await sparePartApi.delete(entry.id)
+    } catch (deleteErr) {
+      try {
+        await relinkReceiveTxn()
+      } catch (relinkErr) {
+        const combined = new Error(
+          `delete created part failed: ${deleteErr?.message || deleteErr}; restore receive marker failed: ${relinkErr?.message || relinkErr}`
+        )
+        combined.cause = deleteErr
+        throw combined
+      }
+      throw deleteErr
+    }
   }
   return { ok: true }
 }

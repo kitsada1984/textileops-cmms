@@ -822,6 +822,14 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       date: new Date(),
     })
 
+    const attachReceiveMarkerToCreatePartOp = (partId, txnId) => {
+      if (!Array.isArray(operations) || !partId || !txnId) return
+      const createPartOp = operations.find(
+        (op) => op?.kind === 'createPart' && String(op.id) === String(partId)
+      )
+      if (createPartOp) createPartOp.releaseTxnId = txnId
+    }
+
     const writePartStock = async () => {
       const existingId = existing?.id || existing?._id
       let savedPart
@@ -876,11 +884,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
     // Recovering a txn created by a previous crashed attempt: only stock is missing.
     if (existingReceiveTxn) {
+      const markerTxnId = existingReceiveTxn?.id || existingReceiveTxn?._id || null
+      const existingPartId = existing?.id || existing?._id || null
+      // Parts pre-created by ensureMissingSparePartsForPO (stock 0) already have
+      // a createPart rollback op; attach before writePartStock so a stock-write
+      // failure cannot skip marker cleanup.
+      attachReceiveMarkerToCreatePartOp(existingPartId, markerTxnId)
       const savedPart = await writePartStock()
-      const repairedTxn = await backfillReceiveTxnPartId(
-        existingReceiveTxn,
-        savedPart?.id || savedPart?._id
-      )
+      const savedPartId = savedPart?.id || savedPart?._id || existingPartId
+      const repairedTxn = await backfillReceiveTxnPartId(existingReceiveTxn, savedPartId)
+      attachReceiveMarkerToCreatePartOp(savedPartId, markerTxnId)
       return { savedPart, txn: repairedTxn }
     }
 
@@ -895,6 +908,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (pendingTxnId && Array.isArray(options?.pendingTxnIds)) {
       options.pendingTxnIds.push(pendingTxnId)
     }
+    const existingPartId = existing?.id || existing?._id || null
+    // Same pre-created-part case as the recovery branch above.
+    attachReceiveMarkerToCreatePartOp(existingPartId, pendingTxnId)
     let savedPart
     try {
       savedPart = await writePartStock()
@@ -906,10 +922,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       }
       throw writeErr
     }
-    const repairedTxn = await backfillReceiveTxnPartId(
-      pendingTxn,
-      savedPart?.id || savedPart?._id
-    )
+    const savedPartId = savedPart?.id || savedPart?._id || existingPartId
+    const repairedTxn = await backfillReceiveTxnPartId(pendingTxn, savedPartId)
+    attachReceiveMarkerToCreatePartOp(savedPartId, pendingTxnId)
     return { savedPart, txn: repairedTxn }
   }
 

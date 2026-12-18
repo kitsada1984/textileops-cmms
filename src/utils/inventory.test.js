@@ -509,6 +509,174 @@ describe('B-1 regression: rollback of a newly created spare part with opening st
   })
 })
 
+describe('B-1 sibling: detach receive marker before deleting created spare part', () => {
+  it('zeroes stock, reads the live marker, then detaches it before deleting the part', async () => {
+    const calls = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async ({ expectedStock, nextStock }) => {
+        calls.push(`cas:${expectedStock}->${nextStock}`)
+      },
+      delete: async (id) => {
+        calls.push(`delete:${id}`)
+      },
+    }
+    const stockTxnApi = {
+      get: async (id) => {
+        calls.push(`getTxn:${id}`)
+        return { id, Part_ID: 'sp-new' }
+      },
+      update: async (id, patch) => {
+        calls.push(`detach:${id}:${patch.Part_ID}`)
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5, releaseTxnId: 'txn-1' }],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual(['cas:5->0', 'getTxn:txn-1', 'detach:txn-1:null', 'delete:sp-new'])
+  })
+
+  it('detaches the marker before deleting a zero-stock created part', async () => {
+    const calls = []
+    const sparePartApi = {
+      delete: async (id) => {
+        calls.push(`delete:${id}`)
+      },
+    }
+    const stockTxnApi = {
+      get: async (id) => ({ id, Part_ID: 'sp-new' }),
+      update: async (id, patch) => {
+        calls.push(`detach:${id}:${patch.Part_ID}`)
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 0, releaseTxnId: 'txn-1' }],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual(['detach:txn-1:null', 'delete:sp-new'])
+  })
+
+  it('treats an already-missing receive marker as detached and continues cleanup', async () => {
+    const calls = []
+    const result = await rollbackInventoryOperations({
+      sparePartApi: {
+        delete: async (id) => {
+          calls.push(`delete:${id}`)
+        },
+      },
+      stockTxnApi: {
+        update: async () => {
+          throw Object.assign(new Error('ไม่พบข้อมูล txn-1 ในระบบ (อาจถูกลบไปแล้ว)'), { code: 'PGRST116' })
+        },
+      },
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 0, releaseTxnId: 'txn-1' }],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual(['delete:sp-new'])
+  })
+
+  it('restores stock and relinks the marker when delete fails after detach', async () => {
+    const calls = []
+    const result = await rollbackInventoryOperations({
+      sparePartApi: {
+        get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0 }),
+        updateStockCas: async ({ expectedStock, nextStock }) => {
+          calls.push(`cas:${expectedStock}->${nextStock}`)
+        },
+        delete: async (id) => {
+          calls.push(`delete:${id}`)
+          throw new Error('delete failed')
+        },
+      },
+      stockTxnApi: {
+        get: async (id) => ({ id, Part_ID: 'sp-new' }),
+        update: async (id, patch) => {
+          calls.push(`updateTxn:${id}:${patch.Part_ID}`)
+        },
+      },
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5, releaseTxnId: 'txn-1' }],
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.failures[0].error.message).toBe('delete failed')
+    expect(calls).toEqual([
+      'cas:5->0',
+      'updateTxn:txn-1:null',
+      'delete:sp-new',
+      'cas:0->5',
+      'updateTxn:txn-1:sp-new',
+    ])
+  })
+
+  it('refuses to detach a marker that now points at a different part and restores stock', async () => {
+    const calls = []
+    const result = await rollbackInventoryOperations({
+      sparePartApi: {
+        get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0 }),
+        updateStockCas: async ({ expectedStock, nextStock }) => {
+          calls.push(`cas:${expectedStock}->${nextStock}`)
+        },
+        delete: async () => {
+          calls.push('delete')
+        },
+      },
+      stockTxnApi: {
+        get: async (id) => ({ id, Part_ID: 'sp-other' }),
+        update: async () => {
+          calls.push('detach')
+        },
+      },
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5, releaseTxnId: 'txn-1' }],
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.failures[0]).toMatchObject({ reason: 'receive-txn-relinked' })
+    expect(calls).toEqual(['cas:5->0', 'cas:0->5'])
+  })
+
+  it('restores stock when the receive marker cannot be detached or live stock changed', async () => {
+    const calls = []
+    const detachFail = await rollbackInventoryOperations({
+      sparePartApi: {
+        get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0 }),
+        updateStockCas: async ({ expectedStock, nextStock }) => {
+          calls.push(`cas:${expectedStock}->${nextStock}`)
+        },
+        delete: async () => { calls.push('delete') },
+      },
+      stockTxnApi: { update: async () => { throw new Error('detach failed') } },
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5, releaseTxnId: 'txn-1' }],
+    })
+    expect(detachFail.ok).toBe(false)
+    expect(detachFail.failures[0].error.message).toBe('detach failed')
+    expect(calls).toEqual(['cas:5->0', 'cas:0->5'])
+
+    calls.length = 0
+    const changed = await rollbackInventoryOperations({
+      sparePartApi: {
+        get: async (id) => ({ id, Stock_Qty: 7, Min_Qty: 0 }),
+        updateStockCas: async () => { calls.push('cas') },
+        delete: async () => { calls.push('delete') },
+      },
+      stockTxnApi: { update: async () => { calls.push('detach') } },
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5, releaseTxnId: 'txn-1' }],
+    })
+    expect(changed.ok).toBe(false)
+    expect(changed.failures[0]).toMatchObject({ reason: 'live-row-changed' })
+    expect(calls).toEqual([])
+  })
+})
+
 describe('BUG-080: strict row-level missing predicate', () => {
   it('matches PGRST116, row-not-found text, and exact legacy 404 Not Found', () => {
     expect(isMissingRowErrorStrict(Object.assign(new Error('x'), { code: 'PGRST116' }))).toBe(true)
