@@ -585,6 +585,19 @@ function isActiveTargetlessInterruptionLog(log) {
   return true
 }
 
+// An active log outranks a terminal source status (a completion/cancel path may
+// have written the status without closing the log). Bound that authority by the
+// same 7-day TTL as a committed interruption lease so a truly orphaned legacy
+// log cannot block a technician forever. An active source keeps the old
+// indefinite authority; an undated terminal log stays stale as before.
+function isInterruptionLogWithinLeaseTtl(log, { nowMs = Date.now(), sourceIsTerminal = false } = {}) {
+  if (!sourceIsTerminal) return true
+  const raw = log?.start_time || log?.created_at || log?.timestamp
+  const startedAt = Date.parse(String(raw ?? ''))
+  if (!Number.isFinite(startedAt)) return false
+  return nowMs - startedAt <= INTERRUPTION_LOCK_TTL_MS
+}
+
 function interruptionLogHolderId(row, log) {
   const logId = String(log?.id ?? log?.interruptionLogId ?? '').trim()
   if (logId) return logId
@@ -609,9 +622,10 @@ function hasActiveInterruptionLog(ctx, logId, techKey = null) {
   return ctx.workOrders.some((row) => {
     if (isDeletedRecord(row)) return false
     const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
-    if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
+    const sourceIsTerminal = status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED'
     return parseInterruptionLogsFromRow(row).some((log) => {
       if (!isActiveTargetlessInterruptionLog(log)) return false
+      if (!isInterruptionLogWithinLeaseTtl(log, { sourceIsTerminal })) return false
       if (!interruptionLogMatchesHolderId(row, log, logId)) return false
       if (techKey === null) return true
       return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
@@ -635,6 +649,7 @@ function isActiveInterruptionLogOnContextWorkOrder(ctx, logId, techKey) {
     if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') return false
     return parseInterruptionLogsFromRow(row).some((log) => {
       if (!isActiveTargetlessInterruptionLog(log)) return false
+      if (!isInterruptionLogWithinLeaseTtl(log)) return false
       if (!interruptionLogMatchesHolderId(row, log, logId)) return false
       return parseTechnicianKeys(log.pulled_techs ?? log.technicians ?? '').includes(techKey)
     })
@@ -692,9 +707,10 @@ function findLiveConflicts(ctx, techKeys) {
     if (isDeletedRecord(row)) continue
     if (rowMatchesContext(ctx, 'WORK_ORDER', row)) continue
     const status = canonicalizeTimelineStatus(row?.Status || row?.status || '')
-    if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED') continue
+    const sourceIsTerminal = status === 'COMPLETED' || status === 'CANCELLED' || status === 'REJECTED'
     for (const log of parseInterruptionLogsFromRow(row)) {
       if (!isActiveTargetlessInterruptionLog(log)) continue
+      if (!isInterruptionLogWithinLeaseTtl(log, { sourceIsTerminal })) continue
       const holderId = interruptionLogHolderId(row, log)
       if (!holderId) continue
       if (ctx.aliasesByType?.INTERRUPTION?.has(holderId)) continue

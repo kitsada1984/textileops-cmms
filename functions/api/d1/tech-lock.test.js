@@ -1324,7 +1324,7 @@ describe('tech-lock claim', () => {
     )
   })
 
-  it('evicts a committed INTERRUPTION lock once its log is closed or its source work order is terminal/deleted', async () => {
+  it('evicts a committed INTERRUPTION lock once its log is closed, its terminal-source log is stale, or its source work order is deleted', async () => {
     const token = await tokenFor('admin')
     const closedFixtures = [
       {
@@ -1346,7 +1346,12 @@ describe('tech-lock claim', () => {
             id: 'wo-int-terminal',
             Status: 'COMPLETED',
             Comment: JSON.stringify({
-              interruption_logs: [{ id: 'int-closed', is_active: true, pulled_techs: ['Somchai'] }],
+              interruption_logs: [{
+                id: 'int-closed',
+                is_active: true,
+                pulled_techs: ['Somchai'],
+                start_time: '2020-01-01T00:00:00.000Z',
+              }],
             }),
           },
         ],
@@ -1508,6 +1513,52 @@ describe('tech-lock claim', () => {
     )
     expect(ownRes.res.status).toBe(200)
     expect(ownRes.body.data.newlyClaimed).toEqual(['Somchai'])
+  })
+
+  it('A4 residual: a fresh active log still conflicts after its source row turns terminal', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [
+        {
+          id: 'wo-int-terminal-fresh',
+          Status: 'COMPLETED',
+          Comment: JSON.stringify({
+            interruption_logs: [{
+              id: 'int-terminal-fresh',
+              is_active: true,
+              pulled_techs: ['Somchai'],
+              start_time: new Date().toISOString(),
+            }],
+          }),
+        },
+      ],
+      locks: [
+        lockRow({
+          tech_key: 'somchai',
+          tech_name: 'Somchai',
+          holder_type: 'INTERRUPTION',
+          holder_id: 'int-terminal-fresh',
+          holder_label: 'Interruption terminal fresh',
+          lease_id: 'lease-int-terminal-fresh',
+          state: 'pending',
+          expires_at: pastIso(),
+        }),
+      ],
+    })
+    const { res, body } = await post(
+      claimBody({ holderId: 'job-new', techs: ['Somchai'] }),
+      db,
+      token
+    )
+
+    expect(res.status).toBe(409)
+    expect(body.conflicts[0]).toMatchObject({
+      tech: 'Somchai',
+      holderType: 'INTERRUPTION',
+      holderId: 'int-terminal-fresh',
+    })
+    expect(state.locks).toHaveLength(1)
+    expect(state.locks[0].holder_id).toBe('int-terminal-fresh')
   })
 
   it('BN-3 regression: legacy id-less interruption log matches the client composite holder id', async () => {
