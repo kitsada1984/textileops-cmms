@@ -15,7 +15,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
-import { parseStrictFiniteNumber } from './stock-cas.js'
+import { hasMenuDeletePermission, parseStrictFiniteNumber } from './stock-cas.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -30,18 +30,6 @@ export async function onRequestOptions(context) {
 
 function newId() {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`
-}
-
-// Deleting a ledger row must require the same `delete` action the UI and the
-// generic query gate enforce; add/edit alone must not authorize a delete.
-function hasMenuDeletePermission(auth, menuKeys = []) {
-  if (!auth) return false
-  if (auth.role === 'admin') return true
-  const permissions = auth?.permissions && typeof auth.permissions === 'object' ? auth.permissions : {}
-  return menuKeys.some((menu) => {
-    const actions = permissions[menu]
-    return Array.isArray(actions) && actions.includes('delete')
-  })
 }
 
 async function logRealtimeEvent(db, table, action, record) {

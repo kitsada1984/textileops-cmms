@@ -237,7 +237,7 @@ describe('Stock safety & ledger helpers', () => {
     expect(txn.created_date).toBe('2026-11-25T03:00:00.000Z')
   })
 
-  it('rolls back inventory mutations in reverse LIFO order and tolerates individual cleanup errors', async () => {
+  it('rolls back stock/parts before deleting ledger rows and tolerates individual cleanup errors', async () => {
     const callOrder = []
     const sparePartApi = {
       get: async (id) => ({ id, Stock_Qty: 12, Min_Qty: 2 }),
@@ -268,7 +268,7 @@ describe('Stock safety & ledger helpers', () => {
       ],
     })
 
-    expect(callOrder).toEqual(['deleteTxn:txn-1', 'casPart:sp-1:12->8', 'deletePart:sp-new'])
+    expect(callOrder).toEqual(['casPart:sp-1:12->8', 'deleteTxn:txn-1', 'deletePart:sp-new'])
 
     callOrder.length = 0
     await rollbackSparePartMutation({
@@ -278,7 +278,43 @@ describe('Stock safety & ledger helpers', () => {
       appliedQty: 9,
       createdTxnId: 'txn-2',
     })
-    expect(callOrder).toEqual(['deleteTxn:txn-2', 'casPart:sp-2:12->7'])
+    expect(callOrder).toEqual(['casPart:sp-2:12->7', 'deleteTxn:txn-2'])
+  })
+
+  it('deletes each ledger row between stock restores for multi-row receives', async () => {
+    const callOrder = []
+    let stock = 10
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: stock, Min_Qty: 0 }),
+      updateStockCas: async ({ expectedStock, nextStock }) => {
+        callOrder.push(`casPart:${expectedStock}->${nextStock}`)
+        stock = nextStock
+      },
+    }
+    const stockTxnApi = {
+      delete: async (id) => {
+        callOrder.push(`deleteTxn:${id}`)
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi,
+      operations: [
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 5 }, appliedQty: 7 },
+        { kind: 'createTxn', id: 'txn-1' },
+        { kind: 'updatePart', id: 'sp-1', previousPart: { id: 'sp-1', Stock_Qty: 7 }, appliedQty: 10 },
+        { kind: 'createTxn', id: 'txn-2' },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(callOrder).toEqual([
+      'casPart:10->7',
+      'deleteTxn:txn-2',
+      'casPart:7->5',
+      'deleteTxn:txn-1',
+    ])
   })
 
   it('applies the inverse delta to the live stock instead of erasing a concurrent movement', async () => {

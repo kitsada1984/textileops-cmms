@@ -351,6 +351,10 @@ const SPAREPART_VERSION_READ_FAILED_ERROR =
 const WORKORDER_READ_FAILED_ERROR =
   'ไม่สามารถตรวจสอบข้อมูลใบสั่งงานได้ชั่วคราว กรุณาลองใหม่'
 const EMPTY_REGISTRY_WRITE = Object.freeze({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
+const STOCK_TXN_GENERIC_UPDATE_ERROR =
+  'ไม่อนุญาต: แก้ไขรายการเคลื่อนไหวสต็อกผ่าน generic API ไม่ได้ กรุณาใช้ endpoint สต็อกแบบ atomic'
+const STOCK_TXN_GENERIC_DELETE_ERROR =
+  'ไม่อนุญาต: ลบรายการเคลื่อนไหวสต็อกผ่าน generic API ไม่ได้ กรุณาใช้ endpoint สต็อกแบบ atomic'
 
 const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|login_bind|magic|exchange)_/i
 const LINE_SECURITY_FIELDS = new Set([
@@ -2026,6 +2030,13 @@ export async function onRequestPost(context) {
       if (!Array.isArray(filters) || filters.length === 0) {
         return jr({ data: null, error: 'Update requires at least one filter' }, 400)
       }
+      // A3: the stock ledger is only writable through the atomic stock
+      // endpoints. Generic updates would let a stale client rewrite
+      // Qty_Before/Qty_After (or any other ledger field) without touching the
+      // sparepart balance. Part_ID marker moves use /api/d1/stock-txn-marker.
+      if (normTable === 'stocktransactions') {
+        return jr({ data: null, error: STOCK_TXN_GENERIC_UPDATE_ERROR }, 409)
+      }
       const updateData = { ...data }
       delete updateData._id
       // A password change must revoke every existing session. The client cannot
@@ -2164,6 +2175,12 @@ export async function onRequestPost(context) {
       if (!Array.isArray(filters) || filters.length === 0) {
         return jr({ data: null, error: 'Delete requires at least one filter' }, 400)
       }
+      // A3: deleting a ledger row must prove the stock move was already undone
+      // (or never applied). The marker endpoint re-checks live stock in the
+      // same DELETE statement; the generic API cannot.
+      if (normTable === 'stocktransactions') {
+        return jr({ data: null, error: STOCK_TXN_GENERIC_DELETE_ERROR }, 409)
+      }
 
       let deletedRecs = []
       let deletedRecsReadFailed = false
@@ -2252,6 +2269,11 @@ export async function onRequestPost(context) {
 
     // E) UPSERT — supports single record or array
     if (normAction === 'upsert') {
+      // A3: ON CONFLICT DO UPDATE is another write path into the ledger and
+      // must not bypass the update guard above.
+      if (normTable === 'stocktransactions') {
+        return jr({ data: null, error: STOCK_TXN_GENERIC_UPDATE_ERROR }, 409)
+      }
       const conflictCol = assertIdent(onConflict || 'id', 'conflict column')
       const records = Array.isArray(data) ? data : [data]
       const savedRows = []

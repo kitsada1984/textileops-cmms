@@ -667,7 +667,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     const txnId = txn.id || txn._id
     if (!txnId || typeof StockTxnAPI?.update !== 'function') return txn
     try {
-      await StockTxnAPI.update(txnId, { ...txn, Part_ID: partId })
+      await StockTxnAPI.update(txnId, { Part_ID: partId })
       return { ...txn, Part_ID: partId }
     } catch {
       return txn

@@ -377,7 +377,7 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
         }
       }
       try {
-        await stockTxnApi.update(entry.releaseTxnId, { Part_ID: null })
+        await stockTxnApi.update(entry.releaseTxnId, { Part_ID: null, expectedPartId: entry.id })
       } catch (err) {
         if (!isMissingRowErrorStrict(err)) throw err
       }
@@ -530,15 +530,47 @@ export async function rollbackInventoryOperations({
 } = {}) {
   const reversed = [...(Array.isArray(operations) ? operations : [])].reverse()
   const failures = []
-  for (const entry of reversed) {
+  let pendingTxns = []
+
+  const compensate = async (entry) => {
     try {
       const result = await compensateSingleOperation({ sparePartApi, stockTxnApi, entry })
-      if (result && result.ok === false) failures.push({ entry, reason: result.reason })
+      if (result && result.ok === false) {
+        failures.push({ entry, reason: result.reason })
+        return false
+      }
+      return true
     } catch (error) {
       // Best-effort cleanup; the caller must not claim a restore it did not get.
       failures.push({ entry, error })
+      return false
     }
   }
+
+  // A3: delete each ledger row only after its stock step was restored. Holding
+  // the txn until the next compensation also keeps multi-row receives safe:
+  // txn2 must be removed while stock is still at txn2.Qty_Before, before txn1
+  // restores the older balance.
+  const flushPendingTxns = async () => {
+    while (pendingTxns.length > 0) {
+      await compensate(pendingTxns.shift())
+    }
+  }
+
+  for (const entry of reversed) {
+    if (entry?.kind === 'createTxn') {
+      pendingTxns.push(entry)
+      continue
+    }
+    const restored = await compensate(entry)
+    if (restored) {
+      await flushPendingTxns()
+    } else {
+      // A failed stock restore must not be followed by deleting its ledger row.
+      pendingTxns = []
+    }
+  }
+  if (failures.length === 0) await flushPendingTxns()
   return { ok: failures.length === 0, failures }
 }
 

@@ -1153,3 +1153,18 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 79 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source/remove new endpoints fail 4 ไฟล์ (2 assertion + 2 import); restored 10/10 pass; full suite 444 files / 4071 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน `telegram.js` + `geminiVision.js` + tests + BUG_LOG; ลบ `telegram-notify.js` + `gemini-proxy.js`; DB secret ไม่เปลี่ยน)
 - Commit: branch `fix/a2-server-notification-secrets` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A3 — generic D1 mutations rewrite/delete stock ledger (2026-12-18)
+
+- `[A3]` อาการ: client ที่มีสิทธิ์เขียนสามารถยิง `/api/d1/query` เพื่อ update/delete/upsert แถว `stocktransactions` ตรง ๆ ได้ (แก้ Qty/Type หรือลบ ledger) โดยไม่แตะ `spareparts.Stock_Qty` และไม่ผ่าน CAS/atomic endpoint → ยอดสต็อกกับประวัติการเคลื่อนไหวขัดกัน
+- Root cause + ประเภท: generic query ไม่มี table-level guard สำหรับ ledger; ทางแก้ที่ reject delete ตรง ๆ ชนกับ rollback ภายในที่ลบ txn ก่อนคืนสต็อก (LIFO เดิม)
+- จุดแก้:
+  - `functions/api/d1/query.js` — reject generic `stocktransactions` update/delete/upsert ด้วย 409 ชี้ไป atomic endpoint (insert ยังใช้สร้าง ledger ตามปกติ)
+  - `functions/api/d1/stock-txn-marker.js` — endpoint เฉพาะ: link/detach `Part_ID` (link เฉพาะ marker ที่ยังว่างหรือผูกกับ part เดิม; detach ต้องตรง `expectedPartId` และสต็อกต้องถูกคืนแล้ว/ไม่มี part) — delete ต้องมีสิทธิ์ `delete` และทำได้เฉพาะ Qty_Change = 0 / orphan / part หาย / live stock = Qty_Before โดยตรวจใน DELETE statement เดียวกัน
+  - `src/api/entities.js` — `StockTxnAPI.update` ส่งเฉพาะ payload marker (`Part_ID`/`expectedPartId`) ไป endpoint ใหม่; `StockTxnAPI.delete` ใช้ endpoint ใหม่บน D1 (Supabase dev คงเดิม); บังคับสิทธิ์ stock/spareparts/purchasing
+  - `src/utils/inventory.js` — rollback คืน stock/ลบ part ก่อนลบ ledger row (two-phase) และส่ง `expectedPartId` ตอน detach
+  - `src/features/purchasing/Purchasing.jsx` — backfill receive marker ส่งเฉพาะ `{ Part_ID }` ไม่เขียนทับทั้งแถว
+- Regression tests: `functions/api/d1/stockTxnMarker.regression.test.js` (8 cases: link, detach mismatch/match, refuse detach while applied, delete permission add-only, reject applied delete, delete compensated/orphan, missing-row 404 for strict client, viewer 403), `functions/api/d1/stockTxnGenericGuard.regression.test.js` (4 cases: update/delete/upsert 409 + other-table update still 200), `src/utils/inventory.test.js` (rollback restores each stock step before deleting its ledger row, incl. multi-row receive), existing purchasing rollback tests
+- รอบลูป: 0; targeted 323 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 5 tests ใน 3 ไฟล์ + import 1 ไฟล์; restored 62/62 pass; full suite 446 files / 4084 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน query.js + entities.js + inventory.js + Purchasing.jsx + inventory.test.js + BUG_LOG; ลบ stock-txn-marker.js + 2 regression tests; DB schema ไม่เปลี่ยน) — แต่ต้องคง guard เดิมไว้หากมี hotfix อื่นอ้างอิง
+- Commit: branch `fix/a3-stock-txn-marker-endpoint` (2026-12-18; hash ดู `git log --oneline -1`)

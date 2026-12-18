@@ -62,6 +62,31 @@ export function hasMenuWritePermission(auth, menuKeys = []) {
   })
 }
 
+// Deleting a ledger row must require the same `delete` action the UI and the
+// generic query gate enforce; add/edit alone must not authorize a delete.
+export function hasMenuDeletePermission(auth, menuKeys = []) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  const permissions = auth?.permissions && typeof auth.permissions === 'object' ? auth.permissions : {}
+  const keys = Array.isArray(menuKeys) ? menuKeys : [menuKeys]
+  return keys.some((menu) => {
+    const actions = permissions[menu]
+    return Array.isArray(actions) && actions.includes('delete')
+  })
+}
+
+// Updates (e.g. linking a recovery marker) keep the generic `edit` rule.
+export function hasMenuEditPermission(auth, menuKeys = []) {
+  if (!auth) return false
+  if (auth.role === 'admin') return true
+  const permissions = auth?.permissions && typeof auth.permissions === 'object' ? auth.permissions : {}
+  const keys = Array.isArray(menuKeys) ? menuKeys : [menuKeys]
+  return keys.some((menu) => {
+    const actions = permissions[menu]
+    return Array.isArray(actions) && actions.includes('edit')
+  })
+}
+
 function parseStockTxn(input) {
   if (input === undefined || input === null) return { value: null }
   if (typeof input !== 'object' || Array.isArray(input)) {

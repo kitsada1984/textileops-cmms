@@ -1619,6 +1619,41 @@ async function updateStockTxnAtomicDelete(options = {}) {
   return body
 }
 
+async function postStockTxnMarker(options = {}) {
+  // The marker endpoint owns Part_ID link/detach and safe marker deletes; the
+  // generic query API rejects those writes on D1.
+  if (getActiveDbProvider() !== 'd1') {
+    const err = new Error('Stock transaction marker operations require D1')
+    err.code = 'ATOMIC_UNSUPPORTED'
+    throw err
+  }
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch('/api/d1/stock-txn-marker', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options),
+  })
+  let body = null
+  try { body = await res.json() } catch {}
+  if (!res.ok || body?.error) {
+    const err = new Error(body?.error || `Stock marker operation failed (${res.status})`)
+    err.status = res.status
+    if (body?.code) err.code = body.code
+    throw err
+  }
+  return body
+}
+
+const STOCK_TXN_MARKER_FIELDS = new Set(['Part_ID', 'expectedPartId'])
+function isStockTxnMarkerPayload(item) {
+  if (!item || typeof item !== 'object') return false
+  const keys = Object.keys(item)
+  if (!keys.includes('Part_ID') || item.Part_ID === undefined) return false
+  return keys.every((key) => STOCK_TXN_MARKER_FIELDS.has(key))
+}
+
 export const SparePartAPI = {
   ...createEntityClient('spareparts'),
   updateStockCas: updateSparePartStockCas,
@@ -1675,7 +1710,21 @@ function stripD1UnsupportedStockTxnFields(item) {
 export const StockTxnAPI = {
   ...stockTxnClient,
   create: (item) => stockTxnClient.create(stripD1UnsupportedStockTxnFields(item)),
-  update: (id, item) => stockTxnClient.update(id, stripD1UnsupportedStockTxnFields(item)),
+  update: (id, item) => {
+    const clean = stripD1UnsupportedStockTxnFields(item)
+    if (getActiveDbProvider() === 'd1' && isStockTxnMarkerPayload(clean)) {
+      const payload = { id, partId: clean.Part_ID }
+      if (Object.prototype.hasOwnProperty.call(clean, 'expectedPartId')) {
+        payload.expectedPartId = clean.expectedPartId
+      }
+      return postStockTxnMarker(payload).then((res) => res.data)
+    }
+    return stockTxnClient.update(id, clean)
+  },
+  delete: (id) => {
+    if (getActiveDbProvider() !== 'd1') return stockTxnClient.delete(id)
+    return postStockTxnMarker({ id }).then((res) => res.data)
+  },
 }
 export const AppConfigAPI       = createEntityClient('appconfigs')
 export const UserAPI            = createEntityClient('users')
