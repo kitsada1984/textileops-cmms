@@ -4,7 +4,7 @@ import { createAuthToken } from '../_auth.js'
 
 const ENV = { AUTH_SECRET: 'spare-delete-guard-test-secret' }
 
-function makeDb({ spareRows = [], txnRows = [], spareReadThrows = false, txnReadThrows = false } = {}) {
+function makeDb({ spareRows = [], txnRows = [], spareReadThrows = false, txnReadThrows = false, deleteChanges = 1 } = {}) {
   const statements = []
   const db = {
     prepare: (sql) => {
@@ -32,7 +32,7 @@ function makeDb({ spareRows = [], txnRows = [], spareReadThrows = false, txnRead
           }
           return { results: [] }
         },
-        run: async () => ({ meta: { changes: 1 } }),
+        run: async () => ({ meta: { changes: deleteChanges } }),
       }
       return respond
     },
@@ -91,6 +91,22 @@ describe('A4 server guard: spare part delete', () => {
 
     expect(res.status).toBe(200)
     expect(statements.some((s) => s.sql.startsWith('DELETE FROM "spareparts"'))).toBe(true)
+  })
+
+  it('rejects when stock/ledger changes between the pre-read and the DELETE', async () => {
+    const { db, statements } = makeDb({
+      spareRows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 0 }],
+      deleteChanges: 0,
+    })
+    const res = await postSpareDelete(db)
+
+    expect(res.status).toBe(409)
+    const json = await res.json()
+    expect(json.error).toContain('ระหว่างตรวจสอบ')
+    const deleteStatement = statements.find((s) => s.sql.startsWith('DELETE FROM "spareparts"'))
+    expect(deleteStatement.sql).toContain('"Stock_Qty" = 0')
+    expect(deleteStatement.sql).toContain('NOT EXISTS')
+    expect(deleteStatement.sql).toContain('stocktransactions.Part_ID = spareparts.id')
   })
 
   it('fails closed when the sparepart or ledger pre-read fails', async () => {

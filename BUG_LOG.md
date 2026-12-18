@@ -1220,3 +1220,13 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 130 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 6 tests; restored 56/56 pass; full suite 446 files / 4098 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน stock-cas.js + entities.js + StockMovement.jsx + 2 tests + BUG_LOG; unique index เดิมไม่เปลี่ยน)
 - Commit: branch `fix/high2-stock-idempotency` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-3 — sparepart delete check-then-act race (2026-12-18)
+
+- `[FH-3 / medium]` อาการ: server อ่าน stock/ledger ว่าปลอดภัยแล้วค่อย DELETE ด้วย filter เดิม; ถ้า PO receive/stock-cas commit stock หรือ ledger ใน window นี้ part จะถูกลบพร้อม stock/ledger กำพร้า
+- Root cause + ประเภท: TOCTOU ระหว่าง pre-read guard กับ DELETE (ไม่มี atomic predicate)
+- จุดแก้: `functions/api/d1/query.js` — spareparts DELETE เพิ่ม `AND "Stock_Qty" = 0 AND NOT EXISTS (SELECT 1 FROM stocktransactions WHERE Part_ID = spareparts.id)` ใน statement เดียว; ถ้า `changes=0` คืน 409 แทนสำเร็จ
+- Regression tests: `functions/api/d1/sparePartDeleteGuard.regression.test.js` — race (deleteChanges 0) → 409 + SQL guard present; existing sequential guards ยังผ่าน
+- รอบลูป: 0; targeted 95 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 5/5 pass; full suite 446 files / 4099 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน query.js + test + BUG_LOG; no schema change)
+- Commit: branch `fix/medium3-sparepart-delete-atomic` (2026-12-18; hash ดู `git log --oneline -1`)

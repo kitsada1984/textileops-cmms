@@ -2248,7 +2248,12 @@ export async function onRequestPost(context) {
           : ''
       const atomicLastAdminDeleteGuard =
         lastAdminDeleteGuard && deletedRecs.some((r) => r.role === 'admin' && r.status !== 'inactive')
-      const effectiveDeleteWhere = lastAdminDeleteGuard ? `${whereSql}${lastAdminDeleteGuard}` : whereSql
+      // TOCTOU guard: re-check stock and ledger ownership inside the DELETE, not
+      // just in the pre-read. A concurrent PO receive can commit after the read.
+      const sparepartDeleteGuard = normTable === 'spareparts'
+        ? ' AND "Stock_Qty" = 0 AND NOT EXISTS (SELECT 1 FROM stocktransactions WHERE stocktransactions.Part_ID = spareparts.id)'
+        : ''
+      const effectiveDeleteWhere = `${whereSql}${lastAdminDeleteGuard}${sparepartDeleteGuard}`
       const deleteSql = `DELETE FROM "${table}"${effectiveDeleteWhere}`
       const deleteBindParams = lastAdminDeleteGuard && whereSql
         ? [...whereParams, ...whereParams]
@@ -2256,6 +2261,20 @@ export async function onRequestPost(context) {
       const delRes = await db.prepare(deleteSql).bind(...deleteBindParams).run()
       if (atomicLastAdminDeleteGuard && delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0) {
         return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
+      }
+      if (
+        normTable === 'spareparts'
+        && delRes?.meta
+        && typeof delRes.meta.changes === 'number'
+        && delRes.meta.changes === 0
+      ) {
+        return jr(
+          {
+            data: null,
+            error: 'ไม่สามารถลบอะไหล่ได้: สต็อกหรือประวัติการเคลื่อนไหวถูกแก้ไขระหว่างตรวจสอบ กรุณาลองใหม่',
+          },
+          409
+        )
       }
 
       for (const r of deletedRecs) {
