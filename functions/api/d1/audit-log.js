@@ -10,6 +10,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
+import { sanitizeRowForRole } from './query.js'
 
 const MAX_MODULE_LENGTH = 100
 const MAX_ACTION_LENGTH = 100
@@ -19,6 +20,23 @@ const FIELD_LIMITS = {
   OldValue: 10000,
   NewValue: 10000,
   Comment: 2000,
+}
+const ALLOWED_APPEND_ENTRIES = {
+  PM: {
+    CHECK_PLAN: ['CenterCheck'],
+    BACKFILL_PM_LAST_DATE: ['Last_PM_Date'],
+    CREATE: ['CREATE_PLAN'],
+    UPDATE: ['UPDATE_PLAN', 'LOG_PM', 'EDIT_PLAN'],
+    DELETE: ['MERGE_DUPLICATE'],
+  },
+  PM_NEEDLE: {
+    CREATE: ['NeedleCondition'],
+    UPDATE: ['NeedleCondition'],
+  },
+  CYLINDERS: {
+    UPDATE: ['MachineChange', 'CylinderUpdate'],
+    SWAP: ['SwapCylinder'],
+  },
 }
 
 function newId() {
@@ -75,9 +93,32 @@ export async function onRequestPost(context) {
     fields[key] = String(raw).slice(0, limit)
   }
 
+  const moduleEntries = Object.prototype.hasOwnProperty.call(ALLOWED_APPEND_ENTRIES, moduleName)
+    ? ALLOWED_APPEND_ENTRIES[moduleName]
+    : null
+  const allowedFields = moduleEntries && Object.prototype.hasOwnProperty.call(moduleEntries, actionType)
+    ? moduleEntries[actionType]
+    : null
+  if (!allowedFields || !fields.FieldName || !allowedFields.includes(fields.FieldName)) {
+    return jr({ data: null, error: 'Module, ActionType, or FieldName is not allowed for audit append' }, 400)
+  }
+
   const actor = String(auth.username || auth.uid || 'system')
   const id = newId()
   const recordId = fields.RecordID || ''
+  const createdAt = new Date().toISOString()
+  const insertedRow = {
+    id,
+    Module: moduleName,
+    ActionType: actionType,
+    RecordID: recordId,
+    FieldName: fields.FieldName,
+    OldValue: fields.OldValue,
+    NewValue: fields.NewValue,
+    User: actor,
+    Comment: fields.Comment,
+    created_at: createdAt,
+  }
   try {
     await db.prepare(
       "INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))"
@@ -96,19 +137,14 @@ export async function onRequestPost(context) {
     return jr({ data: null, error: err?.message || 'บันทึก audit log ไม่สำเร็จ' }, 500)
   }
 
-  return jr({
-    data: {
-      id,
-      Module: moduleName,
-      ActionType: actionType,
-      RecordID: recordId,
-      FieldName: fields.FieldName,
-      OldValue: fields.OldValue,
-      NewValue: fields.NewValue,
-      User: actor,
-      Comment: fields.Comment,
-      created_at: new Date().toISOString(),
-    },
-    error: null,
-  }, 200)
+  try {
+    const safeRow = sanitizeRowForRole('auditlogs', insertedRow, 'viewer') ?? { id }
+    await db.prepare(
+      "INSERT INTO _d1_change_log (table_name, action, record_id, data, created_at) VALUES (?, ?, ?, ?, datetime('now'))"
+    ).bind('auditlogs', 'INSERT', String(id), JSON.stringify(safeRow)).run()
+  } catch (changeErr) {
+    console.warn('Audit log realtime change log warning:', changeErr?.message)
+  }
+
+  return jr({ data: insertedRow, error: null }, 200)
 }

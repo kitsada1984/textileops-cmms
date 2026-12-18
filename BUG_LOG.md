@@ -1059,3 +1059,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; clean Telegram load ยัง setTg + saveTelegramSettings(cfg) ตามเดิม; reload/save/test/admin permission guards เดิมไม่เปลี่ยน; existing tests ไม่ถูกแก้; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `SettingsPage.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/a2-settings-initial-dirty-telegram-validation` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix B-2 — audit append endpoint accepts arbitrary non-viewer entries and emits no realtime event (2026-12-18)
+
+- `[B-2]` อาการ: `POST /api/d1/audit-log` เปิดให้ active non-viewer ทุกคน append audit entry ได้โดยไม่มี allowlist ของ `Module`/`ActionType`/`FieldName` → ปลอม action type/field ใดก็ได้ (เช่น `WORKORDER/DELETE`) และหลัง insert ไม่ได้เขียน `_d1_change_log` ทำให้หน้า Logs/PMLog ไม่ได้รับ realtime update
+- Root cause + ประเภท: dedicated append endpoint sanitize แค่ความยาว/ชนิด field + derive actor แต่ไม่จำกัด entry shape และไม่ broadcast realtime event ตาม convention ของ D1 query route
+- จุดแก้: `functions/api/d1/audit-log.js` — เพิ่ม `ALLOWED_APPEND_ENTRIES` allowlist เฉพาะ client detail entries จริง (PM: CHECK_PLAN/CenterCheck, BACKFILL_PM_LAST_DATE/Last_PM_Date, CREATE/CREATE_PLAN, UPDATE/UPDATE_PLAN|LOG_PM|EDIT_PLAN, DELETE/MERGE_DUPLICATE; PM_NEEDLE: CREATE|UPDATE/NeedleCondition; CYLINDERS: UPDATE/MachineChange|CylinderUpdate, SWAP/SwapCylinder) ตรวจ own-property ก่อน insert (ไม่ผ่าน → 400, ไม่มี write); หลัง insert สำเร็จเขียน `_d1_change_log` (`auditlogs`, `INSERT`, id, JSON ของ `sanitizeRowForRole('auditlogs', row, 'viewer')`) แบบ best-effort (fail → console.warn แต่ audit append ยัง 200)
+- Regression tests: `functions/api/d1/auditLogAppend.regression.test.js` — เพิ่ม 5 cases (reject arbitrary Module/ActionType; reject forged ActionType/FieldName combo; allow documented client shapes ครบ 12 แบบ; change log INSERT event sanitized; change-log fail ไม่ทำให้ append fail) รวมไฟล์ 9 cases
+- รอบลูป: 0; targeted 14 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 4/pass 10; restored 14/14 pass; full suite 438 files / 4043 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; actor derive จาก token, length/type sanitize เดิม, viewer 403, generic `/api/d1/query` auditlogs admin-only เดิมไม่เปลี่ยน; client call sites ทั้งหมดตรง allowlist; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `audit-log.js` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/b2-audit-append-allowlist-realtime` (2026-12-18; hash ดู `git log --oneline -1`)
