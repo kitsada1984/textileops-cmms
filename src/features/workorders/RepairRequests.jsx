@@ -50,6 +50,7 @@ import {
   deleteRepairRequestCascade,
   isWorkOrderLinkedToRepair,
   syncRepairWorkOrderRecord,
+  isRepairWorkOrderSyncFailure,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
   buildRepairProblemDescriptionMeta,
@@ -443,14 +444,28 @@ export default function RepairRequests({
     }
 
     try {
-      return await syncRepairWorkOrderRecord(savedRecord, {
+      const result = await syncRepairWorkOrderRecord(savedRecord, {
         fallback,
         workOrderApi: WorkOrderAPI,
       })
+      // A failed live-WO read resolves as `{action:'none', error}` instead of
+      // throwing; normalize it so callers cannot mistake it for a clean no-op.
+      if (isRepairWorkOrderSyncFailure(result)) {
+        return { ...result, action: 'failed' }
+      }
+      return result
     } catch (woSyncErr) {
       console.warn('Work order auto-sync from RepairRequests warning:', woSyncErr)
-      return { action: 'none', workOrder: null }
+      return { action: 'failed', workOrder: null, error: woSyncErr }
     }
+  }
+
+  const warnRepairWoIfFailed = (woSyncRes) => {
+    if (!isRepairWorkOrderSyncFailure(woSyncRes)) return
+    toast.warning(
+      'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+      woSyncRes.error?.message || 'บันทึกใบแจ้งซ่อมแล้ว แต่ใบสั่งงานที่เชื่อมโยงอาจยังไม่อัปเดต กรุณาตรวจสอบ'
+    )
   }
 
   const submit = async ({ bypassKiConfirm = false } = {}) => {
@@ -763,7 +778,14 @@ export default function RepairRequests({
       }
 
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, form)
-      onRepairChanged?.({ type: isEdit ? 'update' : 'create', record: savedRecord, woSyncAction: woSyncRes?.action })
+      warnRepairWoIfFailed(woSyncRes)
+      onRepairChanged?.({
+        type: isEdit ? 'update' : 'create',
+        record: savedRecord,
+        woSyncAction: woSyncRes?.action,
+        ...(isRepairWorkOrderSyncFailure(woSyncRes) ? { woSyncWarningHandled: true } : {}),
+        ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+      })
 
       toast.success(isEdit ? 'แก้ไขข้อมูลสำเร็จ' : 'เพิ่มข้อมูลสำเร็จ', `${savedRecord?.request_no || form.request_no || serialForSave}`)
       if (mySession === modalSessionRef.current) {
@@ -995,9 +1017,16 @@ export default function RepairRequests({
         })
       }
       const woSyncRes = await syncCompletedRepair(savedRecord, wasCompleted, rec)
+      warnRepairWoIfFailed(woSyncRes)
       setDetailRec((prev) => (prev && (prev._id || prev.id) === id ? savedRecord : prev))
       await load()
-      onRepairChanged?.({ type: 'update', record: savedRecord, woSyncAction: woSyncRes?.action })
+      onRepairChanged?.({
+        type: 'update',
+        record: savedRecord,
+        woSyncAction: woSyncRes?.action,
+        ...(isRepairWorkOrderSyncFailure(woSyncRes) ? { woSyncWarningHandled: true } : {}),
+        ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+      })
       toast.success('อัปเดตสถานะสำเร็จ', STATUS_TH[effectiveStatus] || effectiveStatus)
     } catch (e) {
       if (techLockLeaseId) {

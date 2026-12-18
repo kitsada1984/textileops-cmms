@@ -739,6 +739,15 @@ async function findExistingSyncedWorkOrder(workOrderApi, reqNo, reqId) {
 }
 
 /**
+ * One predicate for every repair <-> work-order sync caller. A transient live
+ * read is normalized by the sync helper as `{action:'none', error}`, so callers
+ * must treat both the failed action and an attached error as a failure.
+ */
+export function isRepairWorkOrderSyncFailure(result) {
+  return Boolean(result?.action === 'failed' || result?.error)
+}
+
+/**
  * Live-read error codes that mean "this sync cannot proceed right now".
  * `SYNC_WO_MISSING` = the synced row is gone (never resurrect it);
  * `SYNC_WO_READ_FAILED` = a transient read failure (5xx/offline). Both are

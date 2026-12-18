@@ -1,10 +1,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import React from 'react'
 import { StepApprove } from './RepairPage'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, TechnicianAPI, RepairRequestAPI } from '../../api/entities'
-import { approveRepairRequest, updateRepairRequest } from '../../modules/repair'
+import { approveRepairRequest, updateRepairRequest, syncWorkOrderToRepairRequest } from '../../modules/repair'
 import { notifyLineInterruptionAssigned } from '../../utils/line'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 
@@ -49,6 +49,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
       data: { id, status: 'APPROVED', ...payload },
     })),
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
+    syncWorkOrderToRepairRequest: vi.fn(async () => ({ action: 'none', record: null })),
   }
 })
 
@@ -85,6 +86,17 @@ const busyRepairSource = {
 describe('StepApprove One-Stop Interruption Flow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    // A1 tests queue one-off work-order responses; restore the file defaults so
+    // one test's reproduction data cannot leak into the next caller.
+    WorkOrderAPI.list.mockReset().mockResolvedValue([{ ...listJob }])
+    WorkOrderAPI.get.mockReset().mockResolvedValue({ ...listJob, updated_at: 'L1' })
+    RepairRequestAPI.list.mockReset().mockResolvedValue([])
+    RepairRequestAPI.get.mockReset().mockResolvedValue(null)
+    updateRepairRequest.mockReset().mockImplementation(async (id, payload) => ({ ok: true, data: { id, ...payload } }))
+    syncWorkOrderToRepairRequest.mockReset().mockResolvedValue({ action: 'none', record: null })
   })
 
   it('renders free tech in dropdown and busy tech in dedicated interruption card with machine', async () => {
@@ -173,6 +185,70 @@ describe('StepApprove One-Stop Interruption Flow', () => {
       // 4. Callback invoked
       expect(onUpdated).toHaveBeenCalled()
     })
+  })
+
+  it('A1: aborts one-stop interruption when the linked repair sync fails', async () => {
+    WorkOrderAPI.list.mockResolvedValueOnce([])
+    RepairRequestAPI.list.mockResolvedValueOnce([{ ...busyRepairSource }])
+    RepairRequestAPI.get.mockResolvedValueOnce({
+      ...busyRepairSource,
+      updated_at: 'R1',
+    })
+    updateRepairRequest.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        ...busyRepairSource,
+        status: 'WAITING_TECH',
+        technician_name: '',
+        updated_at: 'R2',
+      },
+    })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    WorkOrderAPI.list.mockResolvedValueOnce([
+      {
+        id: 'wo-linked-a1',
+        WO_ID: 'WO-RR202611-0010',
+        JobType: 'REPAIR',
+        updated_at: 'W1',
+        Comment: JSON.stringify({ request_no: busyRepairSource.request_no, req_id: busyRepairSource.id }),
+      },
+    ])
+    WorkOrderAPI.get.mockRejectedValueOnce(new Error('live WO read down'))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ซิงค์ใบสั่งงานที่เชื่อมโยงกับใบแจ้งซ่อมต้นทางไม่สำเร็จ/)
+      ).toBeInTheDocument()
+    })
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+  })
+
+  it('A1: aborts one-stop interruption when the busy-WO linked repair sync fails', async () => {
+    syncWorkOrderToRepairRequest.mockResolvedValueOnce({
+      action: 'failed',
+      error: new Error('linked repair sync down'),
+    })
+    const onUpdated = vi.fn()
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText(/เลือกแทรกงาน/))
+    fireEvent.click(await screen.findByText(/⚡ อนุมัติและแทรกงานทันที \(หยุดเวลาเครื่องเดิม\)/))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ซิงค์ใบแจ้งซ่อมที่เชื่อมโยงกับงานต้นทางไม่สำเร็จ/)
+      ).toBeInTheDocument()
+    })
+    expect(approveRepairRequest).not.toHaveBeenCalled()
+    expect(onUpdated).not.toHaveBeenCalled()
+    // The release is rolled back and reverse-synced back to the linked repair.
+    expect(WorkOrderAPI.updateCas).toHaveBeenCalled()
+    expect(syncWorkOrderToRepairRequest).toHaveBeenCalledTimes(2)
   })
 
   it('aborts the interruption when the live source was completed by another device', async () => {

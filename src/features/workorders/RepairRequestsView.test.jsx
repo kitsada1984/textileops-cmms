@@ -6,6 +6,7 @@ import {
   createRepairRequest,
   dispatchTechnicianAssignedNotification,
   encodeRepairProblemDescription,
+  syncRepairWorkOrderRecord,
 } from '../../modules/repair'
 import { useAuth } from '../../contexts/AuthContext'
 import {
@@ -87,6 +88,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
     createRepairRequest: vi.fn(async (payload) => ({ ok: true, data: { id: 'new-1', ...payload } })),
     dispatchTechnicianAssignedNotification: vi.fn(async () => {}),
+    syncRepairWorkOrderRecord: vi.fn(async () => ({ action: 'none', workOrder: null })),
   }
 })
 
@@ -126,6 +128,83 @@ describe('RepairRequests characterization', () => {
           problem_description: expect.stringContaining('status_history'),
         }),
         { expectedStatus: 'PENDING' },
+      )
+    })
+  })
+
+  it('A1: warns and forwards the error when quick-status linked-WO sync fails', async () => {
+    syncRepairWorkOrderRecord.mockResolvedValueOnce({
+      action: 'failed',
+      workOrder: null,
+      error: new Error('linked WO down'),
+    })
+    const onRepairChanged = vi.fn()
+    render(<RepairRequests onRepairChanged={onRepairChanged} />)
+    await screen.findAllByText('รอแก้ไข')
+
+    fireEvent.click(screen.getAllByText('REQ-001')[0])
+    const quickSelect = await screen.findByTitle('เปลี่ยนสถานะใบแจ้งซ่อมด่วน')
+    fireEvent.change(quickSelect, { target: { value: 'WAITING_TECH' } })
+
+    await waitFor(() => {
+      expect(toastSpies.warning).toHaveBeenCalledWith(
+        'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+        expect.stringContaining('linked WO down')
+      )
+      expect(onRepairChanged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'update',
+          woSyncAction: 'failed',
+          woSyncWarningHandled: true,
+          error: expect.any(Error),
+        })
+      )
+    })
+  })
+
+  it('A1: warns and forwards the error when edit-modal linked-WO sync fails', async () => {
+    syncRepairWorkOrderRecord.mockResolvedValueOnce({
+      action: 'failed',
+      workOrder: null,
+      error: new Error('edit linked WO down'),
+    })
+    const onRepairChanged = vi.fn()
+    render(
+      <RepairRequests
+        onRepairChanged={onRepairChanged}
+        passedRepairRequests={[
+          {
+            id: 'r-edit-a1',
+            request_no: 'REQ-EDIT-A1',
+            status: 'IN_PROGRESS',
+            repair_type: 'COMPLEX',
+            cylinder_serial: 'CYL-A1',
+            machine_mc: 'MC-05',
+            technician_name: 'ช่างว่าง',
+            created_at: '2026-06-01T10:00:00Z',
+          },
+        ]}
+        passedRepairsLoading={false}
+        passedReloadRepairs={vi.fn()}
+        passedTechnicians={[{ Name: 'ช่างว่าง', Status: 'ACTIVE' }]}
+      />
+    )
+
+    fireEvent.click((await screen.findAllByTitle('แก้ไข'))[0])
+    fireEvent.click(await screen.findByText('save'))
+
+    await waitFor(() => {
+      expect(toastSpies.warning).toHaveBeenCalledWith(
+        'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+        expect.stringContaining('edit linked WO down')
+      )
+      expect(onRepairChanged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'update',
+          woSyncAction: 'failed',
+          woSyncWarningHandled: true,
+          error: expect.any(Error),
+        })
       )
     })
   })

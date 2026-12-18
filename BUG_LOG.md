@@ -1121,3 +1121,20 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only (no confirmed findings) + Code Review 2 แกน: target symptom หาย; `bot_qr` flow คงเดิม (อยู่นอก scope full Desktop QR OAuth ที่เลือก); phone confirmation page แสดงรหัสตรวจสอบให้ผู้ใช้เทียบกับหน้าจอคอมพิวเตอร์; attacker-initiated QR phishing ยังอาศัยการตรวจรหัส/ปฏิเสธของผู้ใช้; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `callback.js` + `login.js` + `qrSession.js` + `query.js` + `line-webhook.js` + `Login.jsx` + tests + BUG_LOG; ลบไฟล์ใหม่ `confirm.js` + `_lineStore.js`; DB schema ไม่เปลี่ยน; QR ที่ค้างก่อน deploy จะหมดอายุเองภายใน 10 นาที)
 - Commit: branch `fix/a1-security-desktop-qr-confirm` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A1 — linked-WO sync failures remain silent/missing in primary repair paths (2026-12-18)
+
+- `[A1]` อาการ: ปิดงานซ่อมผ่าน `StepComplete.submit`, เปลี่ยนสถานะด่วนจาก `RepairRequests`, หรือ approve งานแทรกด้วย busy WO/repair แล้ว linked WorkOrder/Repair sync ล้มเหลว — ระบบยังรายงานสำเร็จหรือกลืน error ทำให้ linked record stale; กรณี StepApprove อาจเหลือช่างทั้งงานเดิมและงานใหม่
+- Root cause + ประเภท: linked-WO sync result ถูก swallow/ไม่เรียกใน sibling call sites (`catch { console.warn }`, `{action:'none'}`, `.catch(() => {})`, missing reverse sync) — incomplete sibling-path fix (D) + regression test coverage gap (C)
+- จุดแก้:
+  - `src/features/repairflow/repairSteps.jsx` — manual `StepComplete.submit` sync catch แสดง error banner `ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ` แต่ยังคง `onUpdated` หลัง repair save สำเร็จ
+  - `src/features/workorders/RepairRequests.jsx` — `syncCompletedRepair` normalize `{action:'none', error}` เป็น failed และคืน error; callers (edit submit + quick status) แสดง `toast.warning` และส่ง `error` ใน `onRepairChanged`
+  - `src/features/repairflow/RepairPage.jsx` — StepApprove busy-WO reverse sync await/throw on failed (outer rollback คืน source WO + reverse sync กลับ), busy-repair branch sync linked WO หลัง release และ throw/rollback เมื่อ failed (rollback reverse sync linked WO กลับด้วย), rollback reverse sync failure ถูกเพิ่มใน `rollbackFailures`
+  - `src/modules/repair/repairLifecycle.js` + `index.js` — shared `isRepairWorkOrderSyncFailure(result)` ใช้ร่วมทุก caller (failed action หรือ attached error)
+- Call-site matrix: `StepComplete.submit` (repairSteps), `RepairRequests.submit`/`quickRepairStatus` (RepairRequests), `StepApprove` busyWorkOrder/busyRepair (RepairPage); tests ครอบทุก caller
+- Regression tests: `src/features/repairflow/stepComplete.test.jsx` (manual completion sync failure → toast/error + repair completed), `src/features/workorders/RepairRequestsView.test.jsx` (quick status + edit submit failed → warning + forwarded `woSyncWarningHandled` error), `src/features/repairflow/stepApproveInterruption.test.jsx` (busy-repair + busy-WO linked sync failure → abort + rollback, approve not called), `src/modules/repair/repairLifecycle.test.js` (shared failure predicate)
+- ประวัติ/เกิดซ้ำ: class นี้เคยแก้ `9286db8` (interruption flows), `be97296` (StepComplete auto-accept), BUG_LOG A5/R-4/AO-16 แต่ไม่ครอบ submit/quick/busy paths — **D (แก้ไม่ครบทุกจุด) + C (test ไม่ครอบทุก caller)**; process gap: ไม่มี call-site matrix/pattern sweep
+- วิธีกันซ้ำ: บังคับ call-site matrix ต่อ shared sync helper; test warning/error path ต่อ caller; grep `.catch(() => {})` และ `action:'none'` ใน review/CI
+- รอบลูป: 0; targeted 153 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 5 A1 assertions (pass 77/82); restored 82/82 pass; full suite 440 files / 4061 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน `repairSteps.jsx` + `RepairRequests.jsx` + `RepairPage.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/a1-linked-wo-sync-failures` (2026-12-18; hash ดู `git log --oneline -1`)

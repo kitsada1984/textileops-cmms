@@ -9,6 +9,8 @@ import {
   completeRepairRequest,
   updateRepairRequest,
   syncWorkOrderToRepairRequest,
+  syncRepairWorkOrderRecord,
+  isRepairWorkOrderSyncFailure,
   normalizeRepairRecord,
   encodeRepairProblemDescription,
   buildRepairProblemDescriptionMeta,
@@ -515,11 +517,17 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             prevBusyJob: liveBusyJob,
             releasedVersion: savedBusyJob?.updated_at,
           }
-          await syncWorkOrderToRepairRequest(updatedBusyJob, {
+          const busyRepairSync = await syncWorkOrderToRepairRequest(updatedBusyJob, {
             repairRequests: allRepairsList,
             repairsLoaded: true,
             repairRequestApi: RepairRequestAPI,
-          }).catch(() => {})
+          })
+          if (isRepairWorkOrderSyncFailure(busyRepairSync)) {
+            throw new Error(
+              'ซิงค์ใบแจ้งซ่อมที่เชื่อมโยงกับงานต้นทางไม่สำเร็จ: ' +
+              (busyRepairSync.error?.message || 'กรุณาตรวจสอบข้อมูลต้นทาง')
+            )
+          }
 
           try {
             const lineRes = await notifyLineInterruptionAssigned({
@@ -615,6 +623,21 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             liveRepair: liveBusyRepair,
             releasedVersion: releaseRes?.data?.updated_at ?? null,
           }
+          const releasedBusyRepair = releaseRes?.data || {
+            ...liveBusyRepair,
+            status: nextBusyRepairStatus,
+            technician_name: busyRemainingTechs.join(', '),
+          }
+          const busyRepairWo = await syncRepairWorkOrderRecord(releasedBusyRepair, {
+            workOrderApi: WorkOrderAPI,
+            createIfMissing: false,
+          })
+          if (isRepairWorkOrderSyncFailure(busyRepairWo)) {
+            throw new Error(
+              'ซิงค์ใบสั่งงานที่เชื่อมโยงกับใบแจ้งซ่อมต้นทางไม่สำเร็จ: ' +
+              (busyRepairWo.error?.message || 'กรุณาตรวจสอบข้อมูลต้นทาง')
+            )
+          }
         }
 
         const { data } = await approveRepairRequest(
@@ -659,11 +682,19 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           } else if (typeof WorkOrderAPI.save === 'function') {
             await WorkOrderAPI.save(prevBusyJob)
           }
-          await syncWorkOrderToRepairRequest(prevBusyJob, {
-            repairRequests: allRepairsList,
-            repairsLoaded: true,
-            repairRequestApi: RepairRequestAPI,
-          }).catch(() => {})
+          try {
+            const rollbackSync = await syncWorkOrderToRepairRequest(prevBusyJob, {
+              repairRequests: allRepairsList,
+              repairsLoaded: true,
+              repairRequestApi: RepairRequestAPI,
+            })
+            if (isRepairWorkOrderSyncFailure(rollbackSync)) {
+              throw rollbackSync.error || new Error('ซิงค์คืนสถานะใบแจ้งซ่อมที่เชื่อมโยงไม่สำเร็จ')
+            }
+          } catch (syncErr) {
+            console.warn('[StepApprove] Rollback linked repair sync warning:', syncErr)
+            rollbackFailures.push('คืนสถานะใบแจ้งซ่อมที่เชื่อมโยงกับงานต้นทางไม่สำเร็จ')
+          }
         } catch (rbErr) {
           console.warn('[StepApprove] Rollback interrupted work order failed:', rbErr)
           rollbackFailures.push('คืนสถานะใบสั่งงานต้นทางไม่สำเร็จ กรุณาตรวจสอบข้อมูลต้นทาง')
@@ -683,6 +714,15 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
             },
             releasedVersion ? { expectedUpdatedAt: releasedVersion } : {}
           )
+          // The release was mirrored to the linked WO before approval; undo
+          // that mirror as part of the same rollback when approval later fails.
+          const restoredWo = await syncRepairWorkOrderRecord(liveRepair, {
+            workOrderApi: WorkOrderAPI,
+            createIfMissing: false,
+          })
+          if (isRepairWorkOrderSyncFailure(restoredWo)) {
+            throw restoredWo.error || new Error('คืนสถานะใบสั่งงานที่เชื่อมโยงไม่สำเร็จ')
+          }
         } catch (rbErr) {
           console.warn('[StepApprove] Rollback detached repair failed:', rbErr)
           rollbackFailures.push('คืนสถานะใบแจ้งซ่อมต้นทางไม่สำเร็จ กรุณาตรวจสอบข้อมูลต้นทาง')

@@ -13,6 +13,7 @@ import {
   isWorkOrderLinkedToRepair,
   mapRepairStatusToWorkOrderStatus,
   syncRepairWorkOrderRecord,
+  isRepairWorkOrderSyncFailure,
   mapWorkOrderStatusToRepairStatus,
   syncWorkOrderToRepairRequest,
   sanitizeRepairRequestPayload,
@@ -42,6 +43,13 @@ vi.mock('../../utils/line', () => ({
 }))
 
 describe('Repair Normalizer', () => {
+  it('A1: identifies both failed actions and attached sync errors as failures', () => {
+    expect(isRepairWorkOrderSyncFailure({ action: 'failed' })).toBe(true)
+    expect(isRepairWorkOrderSyncFailure({ action: 'none', error: new Error('read failed') })).toBe(true)
+    expect(isRepairWorkOrderSyncFailure({ action: 'none' })).toBe(false)
+    expect(isRepairWorkOrderSyncFailure(null)).toBe(false)
+  })
+
   it('normalizes standard row with basic fields', () => {
     const raw = {
       id: 101,

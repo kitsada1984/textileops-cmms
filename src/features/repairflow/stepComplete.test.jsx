@@ -159,6 +159,48 @@ describe('StepComplete characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
+  it('A1: surfaces linked-WO sync failure on manual completion and still completes the repair', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onUpdated = vi.fn()
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-a1',
+          request_no: 'RR-A1',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+        }}
+        onUpdated={onUpdated}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    try {
+      await waitFor(() => expect(workOrderApiMocks.list).toHaveBeenCalled())
+      workOrderApiMocks.list.mockRejectedValue(new Error('WO list down'))
+      fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), {
+        target: { value: 'ซ่อมเสร็จแล้ว' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+      await waitFor(() => {
+        expect(completeRepairRequest).toHaveBeenCalledWith(
+          'r-a1',
+          expect.objectContaining({ status: 'COMPLETED' }),
+          { expectedStatus: 'IN_PROGRESS' }
+        )
+      })
+      await waitFor(() => {
+        expect(screen.getByText(/ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ/)).toBeInTheDocument()
+      })
+      expect(onUpdated).toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
   it('blocks unauthorized user with lock notice and disables confirmation button', async () => {
     const unauthTech = { role: 'technician', full_name: 'ช่างวิชัย' }
     const assignedReq = { ...base, status: 'APPROVED', technician_name: 'ช่างสมชาย' }

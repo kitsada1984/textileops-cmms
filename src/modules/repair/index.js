@@ -39,6 +39,7 @@ export {
   isWorkOrderLinkedToRepair,
   mapRepairStatusToWorkOrderStatus,
   syncRepairWorkOrderRecord,
+  isRepairWorkOrderSyncFailure,
   mapWorkOrderStatusToRepairStatus,
   syncWorkOrderToRepairRequest,
   WO_TO_REPAIR_STATUS_MAP,

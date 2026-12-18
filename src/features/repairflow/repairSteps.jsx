@@ -15,6 +15,7 @@ import {
   updateRepairRequest,
   isWorkOrderLinkedToRepair,
   syncRepairWorkOrderRecord,
+  isRepairWorkOrderSyncFailure,
   writeSyncedWorkOrder,
   encodeRepairProblemDescription,
   buildRepairProblemDescriptionMeta,
@@ -891,6 +892,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 
 /* ── Step 3: Complete (บันทึกผลงานช่าง & ปิดงาน) ──────────────────────────── */
 export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange, currentUser = null }) {
+  const toast = useToast()
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const activeUser = currentUser || auth?.user || null
   const canComplete = currentUser
@@ -913,6 +915,14 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
   // still needs a test run stays pending as WAITING_DYE_TEST instead of
   // vanishing into COMPLETED.
   const [closingStatus, setClosingStatus] = useState('COMPLETED')
+
+  const reportLinkedWoSyncFailure = (errLike) => {
+    const detail = errLike?.message || 'กรุณาตรวจสอบใบสั่งงานที่เชื่อมโยง'
+    setError(`ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${detail}`)
+    // The completion step may be replaced by the done screen immediately after
+    // onUpdated; a toast keeps the warning visible after that transition.
+    toast.warning('ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ', detail)
+  }
 
   // 📦 Hybrid Spare Part Selector State
   const [catalogParts, setCatalogParts] = useState([])
@@ -1051,11 +1061,8 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           console.warn('[StepComplete] Auto-accept sync warning:', syncErr)
           woSyncRes = { action: 'failed', error: syncErr }
         }
-        if (!cancelled && woSyncRes?.action === 'failed') {
-          setError(
-            'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ' +
-            (woSyncRes.error?.message || 'กรุณาตรวจสอบใบสั่งงานที่เชื่อมโยง')
-          )
+        if (!cancelled && isRepairWorkOrderSyncFailure(woSyncRes)) {
+          reportLinkedWoSyncFailure(woSyncRes.error)
         }
         if (!cancelled && typeof onRequestChange === 'function') {
           onRequestChange(nextRecord)
@@ -1310,6 +1317,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         }
       } catch (woErr) {
         console.warn('Work order auto-sync warning (will continue):', woErr)
+        reportLinkedWoSyncFailure(woErr)
       }
 
       // 5. Parts used are recorded as a note only (parts_used). Stock is
