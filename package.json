@@ -1,7 +1,7 @@
 {
   "name": "textileops",
   "private": true,
-  "version": "1.3.474",
+  "version": "1.3.475",
   "type": "module",
   "scripts": {
     "dev": "vite",

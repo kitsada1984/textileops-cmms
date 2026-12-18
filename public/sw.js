@@ -1,4 +1,4 @@
-const CACHE_NAME = 'textileops-v1.3.474'
+const CACHE_NAME = 'textileops-v1.3.475'
 const STATIC_ASSETS = [
   '/',
   '/index.html',
