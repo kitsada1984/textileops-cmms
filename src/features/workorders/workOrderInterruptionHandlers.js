@@ -46,6 +46,10 @@ export function restoreTechnicians(currentTechs = [], returnedTechs = []) {
   return Array.from(new Set([...current, ...returned]))
 }
 
+export function shouldWarnLinkedRepairSyncFailure(event) {
+  return Boolean(event?.woSyncAction === 'failed' && !event?.woSyncWarningHandled)
+}
+
 async function syncRepairTargetWorkOrderRecord(record, label) {
   try {
     return await syncRepairWorkOrderRecord(record, { createIfMissing: false })
@@ -388,6 +392,16 @@ export async function startInterruption({
   let targetRepairWriteId = null
   let targetRepairModified = false
   let linkedWoRepairSyncFailed = false
+  const emitTargetRepairSyncChanged = (record, woSyncRes) => {
+    if (!record || typeof onRepairChanged !== 'function') return
+    onRepairChanged({
+      type: 'update',
+      record,
+      woSyncAction: woSyncRes?.action || 'none',
+      ...(woSyncRes?.action === 'failed' ? { woSyncWarningHandled: true } : {}),
+      ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
+    })
+  }
   try {
     // `liveVersion` is undefined unless a live row was actually read, so a
     // missing API or failed read keeps today's absolute-save behavior.
@@ -409,6 +423,11 @@ export async function startInterruption({
     const originalTechs = parseJobTechnicians(sourceJob)
     const remainingTechs = deductTechnicians(originalTechs, techList)
     const effectiveNoTech = remainingTechs.length === 0 || Boolean(noTechRemaining)
+    const startNotice = `${name}${techList.length > 0 ? ` [ย้ายช่าง: ${techList.join(', ')}]` : ''}${effectiveNoTech ? ' (ไม่มีช่างอยู่ - หยุดเวลาชั่วคราว)' : ''}`
+    const warnLinkedRepairSyncFailed = () => toast.warning(
+      'เริ่มจับเวลางานแทรกแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+      startNotice
+    )
 
     const newEntry = {
       id: targetInfo?.interruptionLogId || `INT-${Date.now()}`,
@@ -687,14 +706,7 @@ export async function startInterruption({
             ? await syncRepairTargetWorkOrderRecord(approvedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
           if (woSyncRes?.action === 'failed') linkedWoRepairSyncFailed = true
-          if (approvedRecord && typeof onRepairChanged === 'function') {
-            onRepairChanged({
-              type: 'update',
-              record: approvedRecord,
-              woSyncAction: woSyncRes?.action || 'none',
-              ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
-            })
-          }
+          emitTargetRepairSyncChanged(approvedRecord, woSyncRes)
         } else {
           const nowIso = new Date().toISOString()
           const existingReqTechs = parseAssignedTechList(matchedReq?.technician_name || targetJob?.technicians || '')
@@ -730,14 +742,7 @@ export async function startInterruption({
             ? await syncRepairTargetWorkOrderRecord(updatedRecord, '[startInterruption] Repair target WO sync failed:')
             : { action: 'none' }
           if (woSyncRes?.action === 'failed') linkedWoRepairSyncFailed = true
-          if (updatedRecord && typeof onRepairChanged === 'function') {
-            onRepairChanged({
-              type: 'update',
-              record: updatedRecord,
-              woSyncAction: woSyncRes?.action || 'none',
-              ...(woSyncRes?.error ? { error: woSyncRes.error } : {}),
-            })
-          }
+          emitTargetRepairSyncChanged(updatedRecord, woSyncRes)
         }
       }
     }
@@ -772,6 +777,7 @@ export async function startInterruption({
         // Unavailable commit keeps the pending lease (2-min TTL protects the
         // assignment) and the saved rows; warn (commit helper already toasted)
         // and skip success/info without rolling anything back or releasing.
+        if (linkedWoRepairSyncFailed) warnLinkedRepairSyncFailed()
         return
       }
     }
@@ -812,15 +818,10 @@ export async function startInterruption({
       })
     }
 
-    const techNotice = techList.length > 0 ? ` [ย้ายช่าง: ${techList.join(', ')}]` : ''
-    const noTechNotice = effectiveNoTech ? ' (ไม่มีช่างอยู่ - หยุดเวลาชั่วคราว)' : ''
     if (linkedWoRepairSyncFailed) {
-      toast.warning(
-        'เริ่มจับเวลางานแทรกแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
-        `${name}${techNotice}${noTechNotice}`
-      )
+      warnLinkedRepairSyncFailed()
     } else {
-      toast.info('เริ่มจับเวลางานแทรก', `${name}${techNotice}${noTechNotice}`)
+      toast.info('เริ่มจับเวลางานแทรก', startNotice)
     }
     return newEntry.id
   } catch (err) {

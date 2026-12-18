@@ -1092,3 +1092,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; AO-12 residual normal wait behavior คงเดิม; loadError blocking เดิม; non-waiting mutations เดิม; timer cleanup ครบ; rename `loaded` → `settled` ตาม Standards; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `useSparePartCategories.js` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/c1-category-load-timeout` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix C-2 — duplicate linked-WO sync warning toasts in interruption start (2026-12-18)
+
+- `[C-2]` อาการ: เมื่อ linked WO sync ของ repair target ล้มเหลวใน `startInterruption` handler แสดง `toast.warning` เองอยู่แล้ว และส่ง `onRepairChanged({ woSyncAction:'failed', error })` ให้ `WorkOrders.handleRepairChanged` ซึ่งก็ `toast.warning` อีกครั้ง → ผู้ใช้เห็น warning ซ้อน 2 อันสำหรับ failure เดียวกัน
+- Root cause + ประเภท: warning toast ownership ซ้ำซ้อนระหว่าง interruption handler กับ WorkOrders event handler โดยไม่มี marker ว่า producer แจ้งเตือนไปแล้ว
+- จุดแก้: `src/features/workorders/workOrderInterruptionHandlers.js` — export pure helper `shouldWarnLinkedRepairSyncFailure(event)`; `startInterruption` ใช้ `emitTargetRepairSyncChanged` สร้าง event เดียวและใส่ `woSyncWarningHandled: true` เมื่อ `woSyncAction === 'failed'` (ทั้ง approved/updated repair branches); helper warning กลาง `warnLinkedRepairSyncFailed` ใช้ทั้ง early-return กรณี lock commit unavailable และ final toast; `src/features/workorders/WorkOrders.jsx` — `handleRepairChanged` ใช้ `shouldWarnLinkedRepairSyncFailure(event)` จึงข้าม warning ที่ producer แจ้งแล้ว แต่ยังเตือนสำหรับ manual-approve modal/release path ที่ไม่ได้แจ้งเอง
+- Regression tests: `src/features/workorders/workOrderInterruptionHandlers.test.js` — 2 cases (failed sync event มี `woSyncWarningHandled` + helper false/true ตาม producer, handler toast เดียว; lock commit unavailable early return ยังแสดง linked-sync warning)
+- รอบลูป: 1 (Step-10 bug-hunt พบ early-return lock commit unavailable ไม่มี warning เพราะ flag ถูก suppress → เพิ่ม warning ก่อน return + test); targeted 172 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 2/pass 170; restored 172/172 pass; full suite 438 files / 4048 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; manual approve modal/release path ยังได้ warning 1 ครั้ง; success/info toast เดิมไม่เปลี่ยน; helper/event builder ลด duplicated branch ตาม Standards; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `workOrderInterruptionHandlers.js` + `WorkOrders.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/c2-duplicate-sync-warning-toasts` (2026-12-18; hash ดู `git log --oneline -1`)

@@ -6,8 +6,10 @@ import {
   deleteInterruption,
   deductTechnicians,
   restoreTechnicians,
+  shouldWarnLinkedRepairSyncFailure,
 } from './workOrderInterruptionHandlers'
 import * as repairModule from '../../modules/repair'
+import { commitTechnicianLocks } from '../../api/techLockClient'
 
 // Default tech-lock client: no-op/ok for tests that do not exercise locks.
 vi.mock('../../api/techLockClient', async (importOriginal) => {
@@ -1152,6 +1154,113 @@ describe('workOrderInterruptionHandlers behavior', () => {
       expect(d.toast.warning).toHaveBeenCalledWith(
         expect.stringContaining('ซิงค์ใบสั่งงาน'),
         expect.stringContaining('ช่วยงานเครื่อง RR202612-0099')
+      )
+      expect(d.toast.info).not.toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('C-2: failed linked-WO sync marks the event as warning-handled so WorkOrders does not duplicate the toast', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-sync-c2', status: 'APPROVED', technician_name: 'ช่างเดิม, ช่าง1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset()
+      .mockRejectedValueOnce(new Error('linked WO down'))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onRepairChanged = vi.fn()
+    const liveRow = {
+      id: 'rr-sync-c2',
+      request_no: 'RR202612-C2',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      updated_at: 'R1',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-C2',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [liveRow],
+      repairRequestApi: { get: vi.fn().mockResolvedValue(liveRow) },
+      targetInfo: { reqId: 'rr-sync-c2', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-sync-c2',
+        reqId: 'rr-sync-c2',
+        request_no: 'RR202612-C2',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+      onRepairChanged,
+    })
+
+    try {
+      await startInterruption(d)
+
+      const event = onRepairChanged.mock.calls.at(-1)[0]
+      expect(event).toMatchObject({
+        type: 'update',
+        woSyncAction: 'failed',
+        woSyncWarningHandled: true,
+      })
+      expect(shouldWarnLinkedRepairSyncFailure(event)).toBe(false)
+      expect(shouldWarnLinkedRepairSyncFailure({ woSyncAction: 'failed', error: new Error('x') })).toBe(true)
+      expect(d.toast.warning).toHaveBeenCalledTimes(1)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('C-2: still warns about failed linked-WO sync when lock commit is unavailable and handler returns early', async () => {
+    vi.mocked(repairModule.approveRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(repairModule.updateRepairRequest).mockResolvedValueOnce({
+      ok: true,
+      data: { id: 'rr-sync-c2-lock', status: 'APPROVED', technician_name: 'ช่างเดิม, ช่าง1' },
+    })
+    vi.mocked(repairModule.syncRepairWorkOrderRecord).mockReset()
+      .mockRejectedValueOnce(new Error('linked WO down'))
+    vi.mocked(commitTechnicianLocks)
+      .mockResolvedValueOnce({ ok: false, unavailable: true })
+      .mockResolvedValueOnce({ ok: false, unavailable: true })
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onRepairChanged = vi.fn()
+    const liveRow = {
+      id: 'rr-sync-c2-lock',
+      request_no: 'RR202612-C2L',
+      status: 'APPROVED',
+      technician_name: 'ช่างเดิม',
+      updated_at: 'R1',
+    }
+    const d = deps({
+      interruptionTaskName: 'ช่วยงานเครื่อง RR202612-C2L',
+      setInterruptionTaskName: vi.fn(),
+      selectedTechs: ['ช่าง1'],
+      repairRequests: [liveRow],
+      repairRequestApi: { get: vi.fn().mockResolvedValue(liveRow) },
+      targetInfo: { reqId: 'rr-sync-c2-lock', mc: 'MC-22' },
+      targetJob: {
+        source: 'REPAIR_REQUEST',
+        id: 'rr-sync-c2-lock',
+        reqId: 'rr-sync-c2-lock',
+        request_no: 'RR202612-C2L',
+        status: 'APPROVED',
+        mc: 'MC-22',
+        technicians: 'ช่างเดิม',
+      },
+      onRepairChanged,
+    })
+
+    try {
+      await startInterruption(d)
+
+      expect(d.toast.warning).toHaveBeenCalledWith(
+        'เริ่มจับเวลางานแทรกแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
+        expect.stringContaining('RR202612-C2L')
       )
       expect(d.toast.info).not.toHaveBeenCalled()
     } finally {

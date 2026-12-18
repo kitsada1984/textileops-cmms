@@ -17,7 +17,7 @@ export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStat
 import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, getJobYear } from './workOrderFilters.js'
 import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings, areKpiTargetsEqual } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
-import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext } from './workOrderInterruptionHandlers.js'
+import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext, shouldWarnLinkedRepairSyncFailure } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
@@ -1273,7 +1273,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
         return [rec, ...list]
       })
     }
-    if (event.woSyncAction === 'failed') {
+    if (shouldWarnLinkedRepairSyncFailure(event)) {
       toast?.warning?.(
         'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ',
         event.error?.message || 'บันทึกงานแทรกแล้ว แต่ใบสั่งงานที่เชื่อมโยงอาจยังไม่อัปเดต กรุณาตรวจสอบ'
