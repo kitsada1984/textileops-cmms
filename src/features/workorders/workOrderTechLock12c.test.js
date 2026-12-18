@@ -1664,6 +1664,43 @@ describe('Task 12c review fixes — commit failures, target lock retention, lock
     expect(d.setInterruptionTaskName).not.toHaveBeenCalled()
   })
 
+  it('targetless INTERRUPTION commit unavailable releases the pending lease after the log is saved', async () => {
+    claim.mockResolvedValue(claimOk('interruption-lease'))
+    commit.mockResolvedValue({ ok: false, unavailable: true, error: 'down' })
+    const d = startDeps({
+      targetJob: null,
+      targetInfo: null,
+      allJobs: [makeSource()],
+      saveJob: vi.fn().mockResolvedValue({ updated_at: 'S1' }),
+    })
+
+    await startInterruption(d)
+
+    const logId = d.saveJob.mock.calls[0][0].Interruption_Logs[0].id
+    expect(commit).toHaveBeenCalledTimes(2)
+    const interruptionReleaseIndex = release.mock.calls.findIndex(
+      ([args]) => args?.holderType === 'INTERRUPTION'
+    )
+    expect(interruptionReleaseIndex).toBeGreaterThanOrEqual(0)
+    expect(release.mock.calls.filter(([args]) => args?.holderType === 'INTERRUPTION')).toHaveLength(1)
+    expect(release.mock.invocationCallOrder[interruptionReleaseIndex])
+      .toBeGreaterThan(d.saveJob.mock.invocationCallOrder[0])
+    expect(d.saveJob).toHaveBeenCalledTimes(1)
+    expect(d.saveJob.mock.calls[0][0].Interruption_Logs[0]).toMatchObject({
+      id: logId,
+      is_active: true,
+    })
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'INTERRUPTION',
+      holderId: logId,
+      techs: ['ช่างA'],
+      leaseId: 'interruption-lease',
+    }))
+    expect(d.toast.error).toHaveBeenCalledWith('ยืนยันการล็อกช่างไม่สำเร็จ', expect.any(String))
+    expect(d.toast.success).not.toHaveBeenCalled()
+    expect(d.toast.info).not.toHaveBeenCalled()
+  })
+
   it('stop source commit leaseLost rolls back source and compensates target row + locks', async () => {
     claim
       .mockResolvedValueOnce(claimOk('source-lease'))

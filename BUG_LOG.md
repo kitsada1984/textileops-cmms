@@ -1168,3 +1168,15 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 323 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 5 tests ใน 3 ไฟล์ + import 1 ไฟล์; restored 62/62 pass; full suite 446 files / 4084 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน query.js + entities.js + inventory.js + Purchasing.jsx + inventory.test.js + BUG_LOG; ลบ stock-txn-marker.js + 2 regression tests; DB schema ไม่เปลี่ยน) — แต่ต้องคง guard เดิมไว้หากมี hotfix อื่นอ้างอิง
 - Commit: branch `fix/a3-stock-txn-marker-endpoint` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A4 — targetless INTERRUPTION commit-unavailable leaves a stale pending lease (2026-12-18)
+
+- `[A4]` อาการ: เริ่มงานแทรกแบบไม่มี target แล้ว source log ถูกบันทึกสำเร็จ แต่ `commitWorkOrderTechLocks` unavailable → client เก็บ pending lease ไว้ให้หมดอายุเอง; แม้ server จะถือ active log เป็น authoritative (แก้แล้วใน `b7f024e`) แต่ client contract ยังทิ้ง pending row ค้างและพึ่ง TTL/cleanup ของเครื่องอื่น
+- Root cause + ประเภท: client ใช้กฎ "keep pending until TTL" กับ holder ที่มี active log ซึ่งเป็นแหล่งยืนยันตัวตนที่แรงกว่า; ไม่มี release เมื่อ commit unavailable เฉพาะ INTERRUPTION
+- จุดแก้:
+  - `src/features/workorders/workOrderInterruptionHandlers.js` — เมื่อ commit unavailable และ holder เป็น `INTERRUPTION` ให้ release pending lease ด้วย `leaseId` ทันทีหลัง log ถูกบันทึก; ยังคง saved rows + warning เดิม (ไม่ rollback งานแทรก) และถ้า release ก็ล้มเหลว server ยังกันซ้ำจาก active log
+  - server protection เดิม `functions/api/d1/tech-lock.js` (`b7f024e`): expired pending INTERRUPTION lock ยัง conflict ขณะ log active + `findLiveConflicts` scan targetless logs
+- Regression tests: `src/features/workorders/workOrderTechLock12c.test.js` (targetless INTERRUPTION commit unavailable → release called once, after the log save, with log id/leaseId; saved active log kept; existing WORK_ORDER unavailable path ยังคง keep pending), server prerequisite tests `functions/api/d1/tech-lock.test.js` (BN-1 cases from `b7f024e`, not changed here)
+- รอบลูป: 0; targeted 304 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 1 test; restored 53/53 pass; full suite 446 files / 4085 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน `workOrderInterruptionHandlers.js` + `workOrderTechLock12c.test.js` + BUG_LOG; server `b7f024e` ไม่เปลี่ยน)
+- Commit: branch `fix/a4-interruption-pending-lease` (2026-12-18; hash ดู `git log --oneline -1`)

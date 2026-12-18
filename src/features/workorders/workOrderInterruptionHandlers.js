@@ -774,9 +774,16 @@ export async function startInterruption({
             leaseLost: true,
           })
         }
-        // Unavailable commit keeps the pending lease (2-min TTL protects the
-        // assignment) and the saved rows; warn (commit helper already toasted)
-        // and skip success/info without rolling anything back or releasing.
+        // A4: only a truly targetless INTERRUPTION is protected by its active
+        // log (the server rejects logs carrying target ids). Drop that lease so
+        // it cannot linger as a stale row; if this cleanup also fails, the
+        // server still resolves conflicts from the live interruption log.
+        const targetlessInterruption = !newEntry?.target_job_id && !newEntry?.target_req_id
+        if (commit.unavailable && holderToUse?.holderType === 'INTERRUPTION' && targetlessInterruption) {
+          await releaseWorkOrderTechLocks({ holder: holderToUse, techs: targetLockTechs, leaseId })
+        }
+        // Unavailable commit keeps the saved rows; warn (commit helper already
+        // toasted) and skip success/info without rolling the interruption back.
         if (linkedWoRepairSyncFailed) warnLinkedRepairSyncFailed()
         return
       }
