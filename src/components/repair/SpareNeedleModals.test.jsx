@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import CreateSpareNeedleModal from './CreateSpareNeedleModal'
 import EditSpareNeedleModal from './EditSpareNeedleModal'
 import { SpareNeedleRequestAPI, NeedleSetAPI, NeedleHistoryAPI } from '../../api/entities'
@@ -271,6 +271,64 @@ describe('EditSpareNeedleModal', () => {
     const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
     expect(payload).not.toHaveProperty('expectedUpdatedAt')
     expect(payload).not.toHaveProperty('__versionReadFailed')
+  })
+
+  it('B-3: stale version read failure from a previous request does not contaminate the current draft', async () => {
+    const reqA = {
+      id: 'SNR-RACE-A',
+      request_no: 'SNR-RACE-A',
+      machine_mc: 'DG-341M',
+      gauge: '28G',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      status: 'PENDING',
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { dial: { t1: 50 } },
+      request_comment: 'old-a',
+    }
+    const reqB = {
+      ...reqA,
+      id: 'SNR-RACE-B',
+      request_no: 'SNR-RACE-B',
+      request_comment: 'old-b',
+    }
+    let rejectStaleRead
+    SpareNeedleRequestAPI.getById
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectStaleRead = reject }))
+      .mockResolvedValueOnce({ record: reqB, storedUpdatedAt: null })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...reqB, request_comment: 'new-b' })
+
+    const { rerender } = render(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={reqA}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-RACE-A', { withMeta: true }))
+
+    rerender(
+      <EditSpareNeedleModal
+        isOpen={true}
+        req={reqB}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-RACE-B', { withMeta: true }))
+    await act(async () => { await Promise.resolve() })
+
+    await act(async () => {
+      rejectStaleRead(new Error('stale request read failed'))
+      await Promise.resolve()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/i }))
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls[0][1]
+    expect(payload).not.toHaveProperty('__versionReadFailed')
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
   })
 
   it('A-5: surfaces a server status conflict instead of reporting a successful stale edit', async () => {

@@ -57,36 +57,26 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
 
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
-  const versionPromiseRef = useRef(Promise.resolve(null))
-  const versionFailedRef = useRef(false)
+  const versionPromiseRef = useRef(Promise.resolve({ version: null, failed: false }))
 
   useEffect(() => {
     if (!isOpen || !req) return
-    let cancelled = false
 
-    versionFailedRef.current = false
     let versionPromise
     if (typeof SpareNeedleRequestAPI?.getById === 'function') {
       versionPromise = Promise.resolve()
         .then(() => SpareNeedleRequestAPI.getById(req.id, { withMeta: true }))
         .then((live) => {
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
-            return live.storedUpdatedAt ?? null
+            return { version: live.storedUpdatedAt ?? null, failed: false }
           }
-          versionFailedRef.current = true
-          return null
+          return { version: null, failed: true }
         })
-        .catch(() => {
-          versionFailedRef.current = true
-          return null
-        })
+        .catch(() => ({ version: null, failed: true }))
     } else {
-      versionPromise = Promise.resolve(req.updated_at || null)
+      versionPromise = Promise.resolve({ version: req.updated_at || null, failed: false })
     }
     versionPromiseRef.current = versionPromise
-    versionPromise.then((version) => {
-      if (!cancelled) versionPromiseRef.current = Promise.resolve(version)
-    })
 
     setMachineMc(req.machine_mc || '')
     setGauge(req.gauge || '28G')
@@ -124,8 +114,6 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       const active = (tList || []).filter(isActiveTechnician)
       setTechnicians(active)
     }).catch(() => {})
-
-    return () => { cancelled = true }
   }, [isOpen, req])
 
   const isPending = req?.status === 'PENDING'
@@ -218,9 +206,9 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
         request_comment: comment.trim(),
       }
       if (req.status) updatedFields.expectedStatus = req.status
-      const expectedVersion = await versionPromiseRef.current
+      const { version: expectedVersion, failed: versionReadFailed } = await versionPromiseRef.current
       if (expectedVersion) updatedFields.expectedUpdatedAt = expectedVersion
-      else if (versionFailedRef.current) updatedFields.__versionReadFailed = true
+      else if (versionReadFailed) updatedFields.__versionReadFailed = true
 
       if (isPending) {
         updatedFields.tracks_requested = {

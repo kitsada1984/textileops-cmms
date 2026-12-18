@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import React from 'react'
 import {
   ActionChoiceModal,
@@ -511,6 +511,66 @@ describe('SpareNeedleFlow Components', () => {
     await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
     const payload = SpareNeedleRequestAPI.update.mock.calls.at(-1)[1]
     expect(payload).toEqual(expect.objectContaining({ status: 'PREPARED', expectedStatus: 'PENDING', __versionReadFailed: true }))
+    expect(payload).not.toHaveProperty('expectedUpdatedAt')
+  })
+
+  it('B-3: stale prepare version read failure from a previous request does not contaminate the current payload', async () => {
+    SpareNeedleRequestAPI.update.mockClear()
+    NeedleHistoryAPI.create.mockClear()
+    NeedleHistoryAPI.create.mockResolvedValue({})
+    let rejectStaleRead
+    SpareNeedleRequestAPI.getById
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectStaleRead = reject }))
+      .mockResolvedValueOnce({ record: { id: 'SNR-PREP-RACE-B', status: 'PENDING' }, storedUpdatedAt: null })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ id: 'SNR-PREP-RACE-B', status: 'PREPARED' })
+    const snrA = {
+      id: 'SNR-PREP-RACE-A',
+      request_no: 'SNR-PREP-RACE-A',
+      machine_mc: 'DG-341M',
+      gauge: '18G',
+      status: 'PENDING',
+      technician_name: 'ช่างหนึ่ง',
+      shift: 'กะเช้า',
+      created_at: new Date().toISOString(),
+      updated_at: 'fabricated-normalize-timestamp',
+      tracks_requested: { cylinder: { t1: 50 } },
+    }
+    const snrB = {
+      ...snrA,
+      id: 'SNR-PREP-RACE-B',
+      request_no: 'SNR-PREP-RACE-B',
+    }
+
+    const { rerender } = render(
+      <StepPrepareSpareNeedle
+        snr={snrA}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-PREP-RACE-A', { withMeta: true }))
+
+    rerender(
+      <StepPrepareSpareNeedle
+        snr={snrB}
+        cylinder={{ Machine: 'DG-341M', Gauge: '18G', Type: 'D.Jac.', Manufacturer: 'Mayer' }}
+        onPrepared={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    await waitFor(() => expect(SpareNeedleRequestAPI.getById).toHaveBeenCalledWith('SNR-PREP-RACE-B', { withMeta: true }))
+    await act(async () => { await Promise.resolve() })
+
+    await act(async () => {
+      rejectStaleRead(new Error('stale prepare read failed'))
+      await Promise.resolve()
+    })
+
+    fireEvent.click(await screen.findByTestId('one-click-confirm-prepare-btn'))
+    await waitFor(() => expect(SpareNeedleRequestAPI.update).toHaveBeenCalledTimes(1))
+    const payload = SpareNeedleRequestAPI.update.mock.calls.at(-1)[1]
+    expect(payload).not.toHaveProperty('__versionReadFailed')
     expect(payload).not.toHaveProperty('expectedUpdatedAt')
   })
 

@@ -1070,3 +1070,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; actor derive จาก token, length/type sanitize เดิม, viewer 403, generic `/api/d1/query` auditlogs admin-only เดิมไม่เปลี่ยน; client call sites ทั้งหมดตรง allowlist; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `audit-log.js` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/b2-audit-append-allowlist-realtime` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix B-3 — stale version-read failure atomic contamination in spare-needle edit/prepare (2026-12-18)
+
+- `[B-3]` อาการ: `EditSpareNeedleModal` เก็บสถานะอ่าน version ล้มเหลวใน `versionFailedRef` ที่ promise เก่าเขียนทับได้; ถ้า request/modal เปลี่ยนแล้ว promise เดิม reject ภายหลัง จะทำให้ submit ของ request ปัจจุบันได้ `__versionReadFailed: true` ผิด ๆ และถูก API reject (fail-closed ปลอม) — sibling `StepPrepareSpareNeedle` (`prepareVersionFailedRef`) มี race เดียวกัน
+- Root cause + ประเภท: async read outcome ถูกแยกเป็น mutable ref ร่วมกัน แทนการผูกผลลัพธ์ไว้กับ promise ของ effect ปัจจุบัน (async shared-state race)
+- จุดแก้: `src/components/repair/EditSpareNeedleModal.jsx` — version read promise resolve เป็น `{ version, failed }` ในตัวเอง; ลบ `versionFailedRef`/`.then` ref rewrite; submit await promise ปัจจุบันแล้วใช้ `failed` จากผลลัพธ์; `src/components/repair/SpareNeedleFlow.jsx` — ใช้ pattern เดียวกันกับ `prepareVersionRef` ลบ `prepareVersionFailedRef`
+- Regression tests: `src/components/repair/SpareNeedleModals.test.jsx` — 1 case stale rejected read จาก request A ไม่ทำให้ draft ของ request B (legacy `storedUpdatedAt:null`) ส่ง `__versionReadFailed`/`expectedUpdatedAt`; `src/components/repair/SpareNeedleFlow.test.jsx` — 1 case sibling prepare race เดียวกัน
+- รอบลูป: 0; targeted 49 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 2/pass 47; restored 49/49 pass; full suite 438 files / 4045 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; A-7 stored version capture, A-12/R-0 fail-closed, legacy storedUpdatedAt:null, no-getById fallback เดิมครบ; `SpareNeedleRequestAPI.update` strip/reject `__versionReadFailed` ก่อนแตะ DB ตามเดิม; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `EditSpareNeedleModal.jsx` + `SpareNeedleFlow.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/b3-version-failed-race` (2026-12-18; hash ดู `git log --oneline -1`)

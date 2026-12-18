@@ -996,44 +996,31 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
   const initPromiseRef = useRef(null)
   const rulesRef = useRef(rules)
   const prepareSubmitRef = useRef(false)
-  const prepareVersionRef = useRef(Promise.resolve(null))
-  const prepareVersionFailedRef = useRef(false)
+  const prepareVersionRef = useRef(Promise.resolve({ version: null, failed: false }))
   useEffect(() => {
     rulesRef.current = rules
   }, [rules])
 
   useEffect(() => {
-    prepareVersionFailedRef.current = false
     if (!snr?.id) {
-      prepareVersionRef.current = Promise.resolve(null)
+      prepareVersionRef.current = Promise.resolve({ version: null, failed: false })
       return
     }
-    let cancelled = false
     let versionPromise
     if (typeof SpareNeedleRequestAPI?.getById === 'function') {
       versionPromise = Promise.resolve()
         .then(() => SpareNeedleRequestAPI.getById(snr.id, { withMeta: true }))
         .then((live) => {
           if (live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')) {
-            return live.storedUpdatedAt ?? null
+            return { version: live.storedUpdatedAt ?? null, failed: false }
           }
-          prepareVersionFailedRef.current = true
-          return null
+          return { version: null, failed: true }
         })
-        .catch(() => {
-          prepareVersionFailedRef.current = true
-          return null
-        })
+        .catch(() => ({ version: null, failed: true }))
     } else {
-      versionPromise = Promise.resolve(snr?.updated_at || null)
+      versionPromise = Promise.resolve({ version: snr?.updated_at || null, failed: false })
     }
     prepareVersionRef.current = versionPromise
-    versionPromise.then((version) => {
-      if (!cancelled) prepareVersionRef.current = Promise.resolve(version)
-    })
-    return () => {
-      cancelled = true
-    }
   }, [snr?.id, snr?.updated_at])
 
   useEffect(() => {
@@ -1135,12 +1122,12 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             : []
 
       // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus + stored version read at open)
-      const expectedVersion = await prepareVersionRef.current
+      const { version: expectedVersion, failed: prepareVersionFailed } = await prepareVersionRef.current
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
         expectedStatus: snr?.status || 'PENDING',
         ...(expectedVersion ? { expectedUpdatedAt: expectedVersion } : {}),
-        ...(prepareVersionFailedRef.current ? { __versionReadFailed: true } : {}),
+        ...(prepareVersionFailed ? { __versionReadFailed: true } : {}),
         issued_items: itemsToRecord,
         issuer_name: activeIssuer,
         issuer_comment: '',
