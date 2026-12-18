@@ -3,7 +3,7 @@
 
 import { corsHeaders, jsonResponse, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
-import { QR_SESSION_TTL_MS, isSessionTimestampExpired, qrSessionKey } from './qrSession.js'
+import { QR_SESSION_TTL_MS, INACTIVE_LINE_USER_MESSAGE, isSessionTimestampExpired, qrSessionKey } from './qrSession.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -84,6 +84,15 @@ async function resolveSessionUser(db, sessionUser) {
   return activeUser || sessionUser
 }
 
+async function consumeQrSession(db, sessionKey) {
+  if (db && typeof db.prepare === 'function') {
+    const delRes = await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(sessionKey).run()
+    return !(delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0)
+  }
+  await deleteConfigValue(db, sessionKey)
+  return true
+}
+
 async function handleCheckSession(db, checkSession, request, env) {
   const sessionKey = qrSessionKey(checkSession)
   const sessionData = await getConfigValue(db, sessionKey)
@@ -93,6 +102,17 @@ async function handleCheckSession(db, checkSession, request, env) {
   if (isSessionTimestampExpired(sessionData.created_at, QR_SESSION_TTL_MS)) {
     await deleteConfigValue(db, sessionKey)
     return jsonResponse({ ok: false, status: 'expired' }, 410, request)
+  }
+  if (sessionData.status === 'inactive') {
+    const consumed = await consumeQrSession(db, sessionKey)
+    if (!consumed) {
+      return jsonResponse({ ok: false, status: 'expired' }, 404, request)
+    }
+    return jsonResponse(
+      { ok: false, status: 'inactive', error: sessionData.error || INACTIVE_LINE_USER_MESSAGE },
+      403,
+      request
+    )
   }
   if (sessionData.status !== 'authenticated' || !sessionData.user) {
     return jsonResponse({ ok: true, status: 'pending' }, 200, request)
@@ -106,18 +126,14 @@ async function handleCheckSession(db, checkSession, request, env) {
   }
 
   // Consume once authenticated so the bearer token is never re-fetchable for 10 minutes
-  if (db && typeof db.prepare === 'function') {
-    const delRes = await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(sessionKey).run()
-    if (delRes?.meta && typeof delRes.meta.changes === 'number' && delRes.meta.changes === 0) {
-      return jsonResponse({ ok: false, status: 'expired' }, 404, request)
-    }
-  } else {
-    await deleteConfigValue(db, sessionKey)
+  const consumed = await consumeQrSession(db, sessionKey)
+  if (!consumed) {
+    return jsonResponse({ ok: false, status: 'expired' }, 404, request)
   }
 
   if (finalUser?.status === 'inactive') {
     return jsonResponse(
-      { ok: false, status: 'inactive', error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' },
+      { ok: false, status: 'inactive', error: INACTIVE_LINE_USER_MESSAGE },
       403,
       request,
     )

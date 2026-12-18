@@ -1027,3 +1027,24 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; OAuth state HMAC + nonce cookie binding/CSRF, single-use poll consume, fresh token mint/live user resolution, bot QR, magic link คงเดิม; พบ residual security/UX findings แยกและรายงานรออนุมัติ (QR-login session fixation class เดิม + inactive user desktop polling ยัง pending) ไม่รวมใน diff; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `login.js` + `callback.js` + `qrSession.js` + `Login.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/a1-line-oauth-qr-polling` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A-1 residual — inactive user OAuth QR rejected session reports 403 to desktop polling (2026-12-18)
+
+- `[A-1 residual / inactive]` อาการ: ผู้ใช้ `status='inactive'` สแกน OAuth QR → callback redirect `line_error` ไปมือถือแต่ไม่ mark `line_login_session_<CODE>` → desktop ยัง poll ได้ `pending` ทุก 2 วินาทีจนครบ 10 นาทีแล้วขึ้น “QR Code หมดอายุ” (misleading) แทนที่จะได้ 403 inactive
+- Root cause + ประเภท: early return ฝั่ง inactive ใน callback ออกก่อนขั้น bind/sync QR session ทำให้ pending session ไม่มีสถานะ rejected ให้ `handleCheckSession` consume
+- จุดแก้: `functions/api/auth/line/qrSession.js` — เพิ่ม `buildInactiveQrSession` + `INACTIVE_LINE_USER_MESSAGE` ใช้ pending/expiry guard เดิม (`resolvePendingSessionCode`) และไม่เก็บ user/token; `functions/api/auth/line/callback.js` — `rejectInactiveQrSession` อัปเดต pending session เป็น `status:'inactive'` + `error` ก่อน redirect มือถือ (sync fail ส่ง `line_error` ให้ผู้ใช้ทันที ไม่กลืนเงียบ); `functions/api/auth/line/login.js` — `handleCheckSession` consume session `inactive` แบบ single-use ผ่าน shared `consumeQrSession` แล้วตอบ 403 `{ok:false,status:'inactive',error}` (replay ได้ 404; authenticated branch ใช้ consume helper เดียวกัน)
+- Regression tests: `functions/api/auth/line/oauthQrPolling.regression.test.js` — เพิ่ม 3 cases (inactive callback → session status inactive/no user → desktop poll 403 + error → session ถูกลบ → replay 404; guard ไม่เขียนทับ missing/expired/authenticated session; reject sync fail → line_error + ไม่มี exchange orphan) รวมไฟล์ 7 cases
+- รอบลูป: 1 (Code Review แก้ duplication consume/message/status และเพิ่ม guard/error-path tests); targeted 24 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 3/pass 21; restored 24/24 pass; full suite 438 files / 4034 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; expired/missing/non-pending sessions ไม่ถูกเขียนทับ; phone redirect `line_error` เดิมยังอยู่; authenticated inactive mid-flight branch เดิมไม่เปลี่ยน; security residual ข้อ QR-login session fixation บันทึกเป็น pending approval ชัดเจนใน BUG_LOG; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `qrSession.js` + `callback.js` + `login.js` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/a1-inactive-qr-polling` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Pending approval — A-1 security residual: QR-login session fixation / poll credential exposure (2026-12-18)
+
+- สถานะ: **รออนุมัติ / ยังไม่แก้ (NOT FIXED)** — แยกออกจากงานแก้ A-1 polling เพราะต้องตัดสินใจเชิง product/UX และแก้สถาปัตยกรรม QR login
+- Finding (High): `sessionCode` ถูกฝังใน signed OAuth state (base64url JSON ไม่ได้ encrypt) ที่อยู่ใน handoff URL/QR และเป็น credential เดียวกับ `check_session=CODE`; ไม่มี phone-side confirmation/device binding ก่อน bind บัญชีผู้สแกนเข้ากับ pending session ของ desktop
+- Trigger 1 (session fixation): attacker สร้าง QR/handoff URL ของตัวเอง (`session_code=AB12CD`) แล้วส่งให้เหยื่อสแกน/authorize LINE → callback bind บัญชีเหยื่อเข้ากับ session `AB12CD` → attacker poll `check_session=AB12CD` รับ bearer token ใหม่ของเหยื่อ
+- Trigger 2 (QR decode): ผู้ที่ถ่ายภาพ/เห็น QR decode `resume_state` ออกมาเห็น `sessionCode` แล้วแข่ง poll หลังเหยื่อ authorize เพื่อรับ token ก่อน desktop
+- Impact: ผู้โจมตีได้ bearer token ของบัญชีเหยื่อ (สิทธิ์ตาม user นั้น); เป็น session fixation/login-CSRF class เดียวกับ bot QR flow เดิม
+- แนวทางแก้ที่ต้องอนุมัติ: แยก poll secret ออกจาก QR/state (server-side opaque mapping หรือ encrypt state), เพิ่มขั้นตอนยืนยันการ Login บนมือถือ/แสดงอุปกรณ์ปลายทาง, พิจารณาลด TTL/หมุนรหัส/ไม่ bind direct mobile OAuth, และเพิ่ม regression/security tests ตามแนวทางที่เลือก
+- งานที่ทำแล้วใน A-1 ที่ช่วยลดผลกระทบบางส่วน: ไม่เก็บ raw bearer token ลง QR session, mobile direct ใช้ `bind_session=0`, session ถูก consume ครั้งเดียว และต้องมี valid signed state + nonce cookie ก่อน callback

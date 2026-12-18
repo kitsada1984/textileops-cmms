@@ -3,7 +3,7 @@
 // Exchanges code for profile, upserts user in D1, issues session token, and redirects back
 
 import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
-import { buildAuthenticatedQrSession, qrSessionKey } from './qrSession.js'
+import { buildAuthenticatedQrSession, buildInactiveQrSession, INACTIVE_LINE_USER_MESSAGE, qrSessionKey } from './qrSession.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -34,7 +34,7 @@ async function saveConfigValue(db, key, value) {
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
 
-async function bindQrLoginSession(db, stateData, { user }) {
+async function updateQrLoginSession(db, stateData, buildSessionUpdate) {
   const sessionCode = String(stateData?.sessionCode || '').trim().toUpperCase()
   if (!sessionCode) return
   const sessionKey = qrSessionKey(sessionCode)
@@ -49,9 +49,21 @@ async function bindQrLoginSession(db, stateData, { user }) {
       }
     }
   }
-  const updatedSession = buildAuthenticatedQrSession(existingSession, { code: sessionCode, user })
+  const updatedSession = buildSessionUpdate(existingSession, sessionCode)
   if (!updatedSession) return
   await saveConfigValue(db, sessionKey, updatedSession)
+}
+
+async function bindQrLoginSession(db, stateData, { user }) {
+  await updateQrLoginSession(db, stateData, (existingSession, sessionCode) =>
+    buildAuthenticatedQrSession(existingSession, { code: sessionCode, user })
+  )
+}
+
+async function rejectInactiveQrSession(db, stateData, { error }) {
+  await updateQrLoginSession(db, stateData, (existingSession, sessionCode) =>
+    buildInactiveQrSession(existingSession, { code: sessionCode, error })
+  )
 }
 
 function readCookieValue(request, name) {
@@ -227,8 +239,19 @@ export async function onRequestGet(context) {
 
     if (existing) {
       if (existing.status === 'inactive') {
+        try {
+          await rejectInactiveQrSession(db, stateData, { error: INACTIVE_LINE_USER_MESSAGE })
+        } catch (rejectSyncErr) {
+          console.warn('LINE OAuth QR rejection sync failed:', rejectSyncErr?.message)
+          const errorUrl = new URL('/', urlObj.origin)
+          errorUrl.searchParams.set(
+            'line_error',
+            'ไม่สามารถบันทึกสถานะบัญชีที่ถูกระงับได้ กรุณาลองใหม่อีกครั้ง'
+          )
+          return Response.redirect(errorUrl.toString(), 302)
+        }
         const redirectUrl = new URL('/', urlObj.origin)
-        redirectUrl.searchParams.set('line_error', 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+        redirectUrl.searchParams.set('line_error', INACTIVE_LINE_USER_MESSAGE)
         return Response.redirect(redirectUrl.toString(), 302)
       }
 

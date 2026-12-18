@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onRequestGet as loginGet } from './login.js'
 import { onRequestGet as callbackGet } from './callback.js'
 import { createAuthToken, verifyAuthToken } from '../../_auth.js'
+import { buildInactiveQrSession } from './qrSession.js'
 
 const ENV = { AUTH_SECRET: 'a1-line-oauth-qr-polling-secret' }
 
@@ -282,6 +283,108 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(res.status).toBe(302)
     const location = new URL(res.headers.get('Location'))
     expect(location.searchParams.get('line_error')).toBeTruthy()
+    expect(location.searchParams.get('line_auth')).toBeNull()
+    expect(JSON.parse(store.get(sessionKey)).status).toBe('pending')
+    expect([...store.keys()].some((k) => k.startsWith('line_exchange_'))).toBe(false)
+  })
+
+  it('marks an inactive-user OAuth QR session rejected so desktop polling gets 403 immediately', async () => {
+    const store = new Map()
+    seedOauthSettings(store)
+    const db = makeDb(store, [{ ...seedUser(), status: 'inactive' }])
+
+    const startRes = await loginGet({
+      request: new Request('https://x.test/api/auth/line/login?format=json'),
+      env: { ...ENV, DB: db },
+    })
+    const start = await startRes.json()
+    const stateData = await verifyAuthToken(ENV, start.state)
+    const sessionKey = `line_login_session_${start.session_code}`
+    expect(JSON.parse(store.get(sessionKey)).status).toBe('pending')
+
+    stubLineProfileFetch()
+    const callbackRes = await callbackGet({
+      request: new Request(
+        `https://x.test/api/auth/line/callback?code=CODE1&state=${encodeURIComponent(start.state)}`,
+        { headers: { Cookie: `line_oauth_state=${encodeURIComponent(stateData.nonce)}` } }
+      ),
+      env: { ...ENV, DB: db },
+    })
+    expect(callbackRes.status).toBe(302)
+    expect(new URL(callbackRes.headers.get('Location')).searchParams.get('line_error')).toContain(
+      'ระงับการใช้งาน'
+    )
+
+    const rejected = JSON.parse(store.get(sessionKey))
+    expect(rejected.status).toBe('inactive')
+    expect(rejected.error).toContain('ระงับการใช้งาน')
+    expect(rejected).not.toHaveProperty('user')
+
+    const pollRes = await loginGet({
+      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      env: { ...ENV, DB: db },
+    })
+    expect(pollRes.status).toBe(403)
+    const poll = await pollRes.json()
+    expect(poll.ok).toBe(false)
+    expect(poll.status).toBe('inactive')
+    expect(poll.error).toContain('ระงับการใช้งาน')
+    expect(store.has(sessionKey)).toBe(false)
+
+    const replayRes = await loginGet({
+      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      env: { ...ENV, DB: db },
+    })
+    expect(replayRes.status).toBe(404)
+  })
+
+  it('does not overwrite missing, expired, or authenticated sessions when rejecting', () => {
+    const now = Date.now()
+    expect(buildInactiveQrSession(null, { code: 'ABC123', now })).toBeNull()
+    expect(
+      buildInactiveQrSession(
+        { status: 'pending', created_at: now - 11 * 60 * 1000 },
+        { code: 'ABC123', now }
+      )
+    ).toBeNull()
+    expect(
+      buildInactiveQrSession(
+        { status: 'authenticated', user: { id: 'u1' }, created_at: now },
+        { code: 'ABC123', now }
+      )
+    ).toBeNull()
+  })
+
+  it('returns a clear LINE error when rejecting an inactive session cannot be saved', async () => {
+    const store = new Map()
+    seedOauthSettings(store)
+    const sessionCode = 'FAIL02'
+    const sessionKey = `line_login_session_${sessionCode}`
+    store.set(
+      sessionKey,
+      JSON.stringify({ code: sessionCode, status: 'pending', returnTo: '/', created_at: Date.now() })
+    )
+    const db = makeDb(store, [{ ...seedUser(), status: 'inactive' }], {
+      failOnKeyPrefix: 'line_login_session_',
+    })
+    const state = await createAuthToken(ENV, {
+      purpose: 'line_login_state',
+      nonce: 'nonce-inactive-fail',
+      returnTo: '/',
+      sessionCode,
+    })
+    stubLineProfileFetch()
+
+    const res = await callbackGet({
+      request: new Request(
+        `https://x.test/api/auth/line/callback?code=CODE1&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: 'line_oauth_state=nonce-inactive-fail' } }
+      ),
+      env: { ...ENV, DB: db },
+    })
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('Location'))
+    expect(location.searchParams.get('line_error')).toContain('ไม่สามารถบันทึกสถานะ')
     expect(location.searchParams.get('line_auth')).toBeNull()
     expect(JSON.parse(store.get(sessionKey)).status).toBe('pending')
     expect([...store.keys()].some((k) => k.startsWith('line_exchange_'))).toBe(false)
