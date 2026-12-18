@@ -1191,3 +1191,17 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 305 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 1 test; restored 57/57 pass; full suite 446 files / 4086 tests passed
 - Rollback plan: revert commits ของ A4 ตามลำดับ (server follow-up ก่อน แล้ว `2015f25`) — คืน `workOrderInterruptionHandlers.js` + `tech-lock.js` + tests + BUG_LOG; `b7f024e` ไม่เปลี่ยน
 - Commits: branch `fix/a4-interruption-pending-lease` — `2015f25` (client) + server follow-up (hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-1 — terminal repair→WO sync leaves an active interruption log (2026-12-18)
+
+- `[FH-1 / A4 follow-up]` อาการ: WO ที่ผูก repair มี targetless interruption log ที่ยัง active อยู่; เมื่อปิด/ยกเลิก repair ผ่าน `syncRepairWorkOrderRecord` หรือ StepComplete direct sync → WO ถูกเขียนเป็น COMPLETED/CANCELLED แต่ log ยัง `is_active:true`; A4 terminal-source guard (`dadecaa`) ถือ log นั้นเป็น authoritative 7 วัน → ช่างที่ถูก pull ถูก claim จากงานอื่นไม่ได้จนกว่าจะแก้ WO/reopen
+- Root cause + ประเภท: terminal transition copy `interruption_logs` แบบ verbatim; A4 guard เปิดใช้ terminal-source log authority แต่ไม่มี caller ปิด log ก่อนเขียน (D. แก้ไม่ครบทุกจุด + E. การเปลี่ยน A4 ทำให้เงื่อนไขเปลี่ยน)
+- จุดแก้:
+  - `src/modules/repair/repairLifecycle.js` — `buildSyncedWoPayload` เรียก `closeActiveInterruptionsAt(liveInterruptions, endIso)` เมื่อ `isClosed` ก่อนใส่ `interruption_logs`
+  - `src/features/repairflow/repairSteps.jsx` — direct WO sync block ปิด `mergedInterruptions` ด้วย `closeActiveInterruptionsAt(..., nowIso)` เมื่อ `isClosedStatus` (กัน live log ที่ถูกเพิ่มหลัง mount)
+  - non-terminal sync คง log active เดิม (characterization test)
+- Call-site matrix: `syncRepairWorkOrderRecord` (RepairRequests submit/quick, RepairPage, repairSteps, workOrderInterruptionHandlers, workOrderEdit) ผ่าน `buildSyncedWoPayload`; StepComplete direct sync แยกได้แก้แล้ว; completeJob/cancel/daily-log/edit ปิด log อยู่แล้ว
+- Regression tests: `src/modules/repair/repairLifecycle.test.js` (terminal sync closes explicit + legacy active logs; non-ISO end never becomes end_time; non-terminal preserves active), `src/features/repairflow/stepComplete.test.jsx` (live log appended after mount → closed)
+- รอบลูป: 0; targeted 506 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 3 tests; restored 96/96 pass; full suite 446 files / 4092 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน repairLifecycle.js + repairSteps.jsx + tests + BUG_LOG; ไม่มี schema change)
+- Commit: branch `fix/high1-terminal-sync-interruption` (2026-12-18; hash ดู `git log --oneline -1`)

@@ -1043,6 +1043,160 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(api.update).not.toHaveBeenCalled()
     })
 
+    it('A4 follow-up: closes active interruption logs when the linked repair is terminal', async () => {
+      const existingWo = {
+        id: 'wo-active-int',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          interruption_logs: [{
+            id: 'INT-ACTIVE',
+            is_active: true,
+            pulled_techs: ['ช่างสมชาย'],
+            start_time: '2026-11-18T01:00:00.000Z',
+          }, {
+            // Legacy active shape: no is_active/end_time fields.
+            id: 'INT-LEGACY-ACTIVE',
+            pulled_techs: ['ช่างสมชาย'],
+          }],
+        }),
+      }
+      const liveWo = { ...existingWo, updated_at: 'U2' }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue(liveWo),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        completed_at: '2026-11-18T05:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      const meta = JSON.parse(api.updateCas.mock.calls[0][1].Comment)
+      expect(meta.interruption_logs).toHaveLength(2)
+      expect(meta.interruption_logs[0]).toMatchObject({
+        id: 'INT-ACTIVE',
+        is_active: false,
+        end_time: '2026-11-18T05:00:00.000Z',
+        duration_minutes: 240,
+      })
+      expect(meta.interruption_logs[1]).toMatchObject({
+        id: 'INT-LEGACY-ACTIVE',
+        is_active: false,
+        end_time: '2026-11-18T05:00:00.000Z',
+      })
+    })
+
+    it('A4 follow-up: a legacy non-ISO end value never becomes the closed-log end_time', async () => {
+      const existingWo = {
+        id: 'wo-legacy-end',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        EndTimestamp: '18/11/2569 14:30',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          interruption_logs: [{
+            id: 'INT-LEGACY-END',
+            is_active: true,
+            pulled_techs: ['ช่างสมชาย'],
+            start_time: '2026-11-18T01:00:00.000Z',
+          }],
+        }),
+      }
+      const liveWo = { ...existingWo, updated_at: 'U2' }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue(liveWo),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        technician_name: 'ช่างสมชาย',
+        status: 'COMPLETED',
+        approved_at: '2026-11-18T01:00:00.000Z',
+        net_working_hours: 4,
+        repair_details: 'เปลี่ยนเข็มเรียบร้อย',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      const meta = JSON.parse(api.updateCas.mock.calls[0][1].Comment)
+      expect(meta.interruption_logs[0]).toMatchObject({
+        id: 'INT-LEGACY-END',
+        is_active: false,
+      })
+      expect(meta.interruption_logs[0].end_time).not.toBe('18/11/2569 14:30')
+      expect(Number.isNaN(Date.parse(meta.interruption_logs[0].end_time))).toBe(false)
+      expect(Number.isFinite(meta.interruption_logs[0].duration_minutes)).toBe(true)
+    })
+
+    it('A4 follow-up: non-terminal sync preserves active interruption logs', async () => {
+      const activeLog = {
+        id: 'INT-ACTIVE',
+        is_active: true,
+        pulled_techs: ['ช่างสมชาย'],
+        start_time: '2026-11-18T01:00:00.000Z',
+      }
+      const existingWo = {
+        id: 'wo-active-int-2',
+        WO_ID: 'WO-RR202611-0009',
+        Status: 'IN_PROGRESS',
+        updated_at: 'U1',
+        Comment: JSON.stringify({
+          synced_from_repair: true,
+          request_no: 'RR202611-0009',
+          req_id: 501,
+          interruption_logs: [activeLog],
+        }),
+      }
+      const liveWo = { ...existingWo, updated_at: 'U2' }
+      const api = {
+        list: vi.fn().mockResolvedValue([existingWo]),
+        get: vi.fn().mockResolvedValue(liveWo),
+        updateCas: vi.fn(async (id, patch) => ({ ...patch, updated_at: 'U3' })),
+        update: vi.fn(),
+        create: vi.fn(),
+      }
+      const record = {
+        id: 501,
+        request_no: 'RR202611-0009',
+        machine_mc: 'DA-301M',
+        technician_name: 'ช่างสมชาย',
+        status: 'IN_PROGRESS',
+        approved_at: '2026-11-18T01:00:00.000Z',
+      }
+
+      const res = await syncRepairWorkOrderRecord(record, { workOrderApi: api })
+
+      expect(res.action).toBe('updated')
+      const meta = JSON.parse(api.updateCas.mock.calls[0][1].Comment)
+      expect(meta.interruption_logs).toEqual([activeLog])
+    })
+
     it('keeps decoded DailyLogs JSON strings and live interruption logs on a legacy WO', async () => {
       const existingWo = {
         id: 'wo-legacy',
@@ -1057,7 +1211,11 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
         ...existingWo,
         updated_at: 'U2',
         DailyLogs: JSON.stringify([{ id: 'D-LEGACY' }]),
-        Interruption_Logs: [{ id: 'I-LEGACY' }],
+        Interruption_Logs: [{
+          id: 'I-LEGACY',
+          is_active: false,
+          end_time: '2026-11-18T05:00:00.000Z',
+        }],
       }
       const api = {
         list: vi.fn().mockResolvedValue([existingWo]),
@@ -1083,7 +1241,11 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(res.action).toBe('updated')
       const meta = JSON.parse(api.updateCas.mock.calls[0][1].Comment)
       expect(meta.daily_logs).toEqual([{ id: 'D-LEGACY' }])
-      expect(meta.interruption_logs).toEqual([{ id: 'I-LEGACY' }])
+      expect(meta.interruption_logs).toEqual([{
+        id: 'I-LEGACY',
+        is_active: false,
+        end_time: '2026-11-18T05:00:00.000Z',
+      }])
     })
 
     it('syncRepairWorkOrderRecord retries once from a fresh live row on a sync conflict', async () => {

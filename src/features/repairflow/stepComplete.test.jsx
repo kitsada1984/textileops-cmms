@@ -136,6 +136,63 @@ describe('StepComplete characterization', () => {
     expect(onUpdated).toHaveBeenCalled()
   })
 
+  it('A4 follow-up: terminal StepComplete closes a live active interruption log before syncing the WO', async () => {
+    const activeLog = {
+      id: 'INT-LIVE',
+      is_active: true,
+      pulled_techs: ['ช่างสมชาย'],
+      start_time: '2026-11-18T01:00:00.000Z',
+    }
+    const liveWo = {
+      id: 'wo-step',
+      WO_ID: 'WO-RR-STEP',
+      Status: 'IN_PROGRESS',
+      updated_at: 'U1',
+      Comment: JSON.stringify({
+        synced_from_repair: true,
+        request_no: 'RR-STEP',
+        req_id: 'r-step',
+        interruption_logs: [activeLog],
+      }),
+    }
+
+    render(
+      <StepComplete
+        request={{
+          ...base,
+          id: 'r-step',
+          request_no: 'RR-STEP',
+          status: 'IN_PROGRESS',
+          technician_name: 'ช่างสมชาย',
+        }}
+        onUpdated={() => {}}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    await waitFor(() => expect(workOrderApiMocks.list).toHaveBeenCalled())
+    // Simulate a log appended by another device after this form's initial
+    // hydrated snapshot: the submit path must still close it.
+    workOrderApiMocks.list.mockResolvedValue([liveWo])
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), {
+      target: { value: 'ซ่อมเสร็จแล้ว' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => expect(workOrderApiMocks.updateCas).toHaveBeenCalled())
+    const interruptionPatch = workOrderApiMocks.updateCas.mock.calls
+      .map(([, patch]) => patch)
+      .find((patch) => String(patch?.Comment || '').includes('INT-LIVE'))
+    expect(interruptionPatch).toBeTruthy()
+    const meta = JSON.parse(interruptionPatch.Comment)
+    expect(meta.interruption_logs).toHaveLength(1)
+    expect(meta.interruption_logs[0]).toMatchObject({
+      id: 'INT-LIVE',
+      is_active: false,
+      end_time: expect.any(String),
+    })
+  })
+
   it('records used parts as a note without deducting stock', async () => {
     const onUpdated = vi.fn()
     render(<StepComplete request={{ ...base, status: 'APPROVED', id: 'r1', request_no: 'RR-1' }} onUpdated={onUpdated} />)
@@ -465,7 +522,11 @@ describe('StepComplete characterization', () => {
       ...listRow,
       updated_at: 'U2',
       DailyLogs: JSON.stringify([{ id: 'D-LEGACY' }]),
-      Interruption_Logs: [{ id: 'I-LEGACY' }],
+      Interruption_Logs: [{
+        id: 'I-LEGACY',
+        is_active: false,
+        end_time: '2026-11-18T05:00:00.000Z',
+      }],
     }
     WorkOrderAPI.list.mockResolvedValue([listRow])
     WorkOrderAPI.get.mockResolvedValue(liveRow)
@@ -497,7 +558,11 @@ describe('StepComplete characterization', () => {
     const patch = WorkOrderAPI.updateCas.mock.calls[0][1]
     const meta = JSON.parse(patch.Comment)
     expect(meta.daily_logs).toEqual([{ id: 'D-LEGACY' }])
-    expect(meta.interruption_logs).toEqual([{ id: 'I-LEGACY' }])
+    expect(meta.interruption_logs).toEqual([{
+      id: 'I-LEGACY',
+      is_active: false,
+      end_time: '2026-11-18T05:00:00.000Z',
+    }])
     expect(onUpdated).toHaveBeenCalled()
   })
 

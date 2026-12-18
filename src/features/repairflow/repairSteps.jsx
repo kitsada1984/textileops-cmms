@@ -1274,6 +1274,12 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
             ? existingCommentMeta.interruption_logs
             : parseLogsArray(liveWo?.Interruption_Logs ?? liveWo?.interruption_logs)
           const mergedInterruptions = mergeInterruptionLogs(closedInterruptions, liveInterruptions)
+          // A4: a terminal sync must close a live active log, not just the logs
+          // loaded into this form; otherwise the terminal WO keeps protecting the
+          // pulled technicians for the 7-day interruption lease TTL.
+          const syncedInterruptions = isClosedStatus
+            ? closeActiveInterruptionsAt(mergedInterruptions, nowIso)
+            : mergedInterruptions
           return buildRepairWorkOrderPayload({
             woId: liveWo?.WO_ID || matchedWo?.WO_ID || woId,
             record: {
@@ -1301,7 +1307,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
                 lost_duration_hours: lostHours,
                 net_working_hours: netHours,
               } : {}),
-              interruption_logs: mergedInterruptions,
+              interruption_logs: syncedInterruptions,
               status_history: nextHist,
             },
           })

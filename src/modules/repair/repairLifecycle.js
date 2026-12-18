@@ -13,6 +13,7 @@ import { triggerLocalTableChange } from '../../api/realtimeSync'
 import { normalizeRepairRecord, encodeRepairProblemDescription, buildRepairProblemDescriptionMeta } from './repairNormalizer'
 import { buildRepairWorkOrderPayload, durationHoursBetween, parseLogsArray, writeSyncedWorkOrder } from './repairWorkOrderSync'
 import { parseStatusHistory, appendStatusHistoryEntry } from './statusHistory'
+import { closeActiveInterruptionsAt } from '../../features/workorders/workOrderInterruptions'
 import { isMissingRowErrorStrict } from '../../utils/inventory'
 import {
   dispatchNewRepairNotification,
@@ -684,6 +685,19 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const liveInterruptions = Array.isArray(existingMeta?.interruption_logs)
     ? existingMeta.interruption_logs
     : parseLogsArray(existingWo?.Interruption_Logs ?? existingWo?.interruption_logs)
+  // A4: a terminal sync must not leave an active targetless log on the WO.
+  // The server treats a fresh active log on a terminal source as authoritative
+  // for the interruption lease TTL, which would block the pulled technicians
+  // for up to 7 days. Close them at the repair's end instant, exactly as the
+  // completion/cancel/edit paths do. Legacy/non-ISO end values must not be
+  // written into end_time (duration would silently become 0).
+  const parsedInterruptionEnd = Date.parse(String(endIso ?? ''))
+  const interruptionEndIso = Number.isFinite(parsedInterruptionEnd)
+    ? endIso
+    : new Date().toISOString()
+  const syncedInterruptions = isClosed
+    ? closeActiveInterruptionsAt(liveInterruptions, interruptionEndIso)
+    : liveInterruptions
   const clonedExistingMeta = existingMeta && typeof existingMeta === 'object' ? { ...existingMeta } : {}
   if (!isClosed) {
     delete clonedExistingMeta.net_working_hours
@@ -714,7 +728,7 @@ function buildSyncedWoPayload(savedRecord, existingWo, woId, targetStatus, fallb
   const extraComment = {
     ...clonedExistingMeta,
     ...(Array.isArray(liveDailyLogs) && liveDailyLogs.length > 0 ? { daily_logs: liveDailyLogs } : {}),
-    ...(Array.isArray(liveInterruptions) && liveInterruptions.length > 0 ? { interruption_logs: liveInterruptions } : {}),
+    ...(Array.isArray(syncedInterruptions) && syncedInterruptions.length > 0 ? { interruption_logs: syncedInterruptions } : {}),
     ...(mergedHistory.length > 0 ? { status_history: mergedHistory } : {}),
     ...(fallback?.extraComment && typeof fallback.extraComment === 'object' ? fallback.extraComment : {}),
   }
