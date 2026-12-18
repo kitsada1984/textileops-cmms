@@ -36,6 +36,11 @@ async function requireAuth(context) {
   if (!auth || auth._inactive) {
     return { error: jsonResponse({ ok: false, error: 'Unauthorized: missing, invalid, or inactive token' }, 401, request) }
   }
+  // AI usage spends the organization's Gemini quota, so read-only accounts
+  // (viewer) must not use the server key as a general-purpose LLM relay.
+  if (auth.role === 'viewer') {
+    return { error: jsonResponse({ ok: false, error: 'Forbidden: view-only account' }, 403, request) }
+  }
   return { db, auth }
 }
 

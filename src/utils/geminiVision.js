@@ -262,10 +262,14 @@ export async function saveGeminiConfig({ apiKey, model = DEFAULT_GEMINI_MODEL, i
  * row since load instead of overwriting the newer key/model.
  */
 export async function saveGeminiConfigVersioned(input = {}, options = {}) {
+  // A redacted non-admin editor has no key to send back. It may still save the
+  // model while keeping the server-managed key enabled; the server restores the
+  // stored secret when apiKey is empty. Do not derive isEnabled from apiKey here
+  // or a routine model edit silently disables AI for every non-admin.
   const config = {
     apiKey: String(input.apiKey || '').trim(),
     model: String(input.model || DEFAULT_GEMINI_MODEL).trim(),
-    isEnabled: Boolean(input.isEnabled && input.apiKey),
+    isEnabled: Boolean(input.isEnabled),
     updatedAt: new Date().toISOString(),
   }
   const previousMemory = inMemoryConfig

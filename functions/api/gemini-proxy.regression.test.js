@@ -4,11 +4,15 @@ import { onRequestPost as geminiPost } from './gemini-proxy.js'
 
 const ENV = { AUTH_SECRET: 'a2-gemini-proxy-secret' }
 
-function makeDb(settings = {
-  apiKey: 'server-gemini-secret',
-  model: 'gemini-3.1-flash-lite',
-  isEnabled: true,
-}) {
+function makeDb({
+  role = 'technician',
+  permissions = { workorders: ['view', 'edit'] },
+  settings = {
+    apiKey: 'server-gemini-secret',
+    model: 'gemini-3.1-flash-lite',
+    isEnabled: true,
+  },
+} = {}) {
   return {
     prepare: (sql) => ({
       bind: () => ({
@@ -18,9 +22,9 @@ function makeDb(settings = {
               id: 'u-tech',
               username: 'tech1',
               full_name: 'Tech One',
-              role: 'technician',
+              role,
               status: 'active',
-              permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+              permissions: JSON.stringify(permissions),
               token_version: 0,
               tokens_revoked_before: 0,
             }
@@ -38,11 +42,11 @@ function makeDb(settings = {
   }
 }
 
-async function authHeader() {
+async function authHeader(role = 'technician') {
   const token = await createAuthToken(ENV, {
-    uid: 'u-tech',
-    username: 'tech1',
-    role: 'technician',
+    uid: role === 'viewer' ? 'u-view' : 'u-tech',
+    username: role,
+    role,
     ver: 0,
   })
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
@@ -97,11 +101,35 @@ describe('A2: server-side Gemini proxy for redacted non-admin clients', () => {
       }),
       env: {
         ...ENV,
-        DB: makeDb({ apiKey: 'server-gemini-secret', isEnabled: false }),
+        DB: makeDb({ settings: { apiKey: 'server-gemini-secret', isEnabled: false } }),
       },
     })
 
     expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a viewer before reading settings or calling Gemini', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await geminiPost({
+      request: new Request('https://x.test/api/gemini-proxy', {
+        method: 'POST',
+        headers: await authHeader('viewer'),
+        body: JSON.stringify({
+          action: 'generateContent',
+          model: 'gemini-3.1-flash-lite',
+          body: { contents: [{ parts: [{ text: 'ping' }] }] },
+        }),
+      }),
+      env: {
+        ...ENV,
+        DB: makeDb({ role: 'viewer', permissions: { dashboard: ['view'] } }),
+      },
+    })
+
+    expect(res.status).toBe(403)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

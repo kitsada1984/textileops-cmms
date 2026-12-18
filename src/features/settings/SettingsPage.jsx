@@ -99,6 +99,7 @@ export default function SettingsPage() {
   const [geminiSaving, setGeminiSaving] = useState(false)
   const [showGeminiKey, setShowGeminiKey] = useState(false)
   const [geminiStatus, setGeminiStatus] = useState(null)
+  const [geminiServerManaged, setGeminiServerManaged] = useState(false)
   const [settingsLoadErrors, setSettingsLoadErrors] = useState({ tg: false, line: false, gemini: false })
   const settingsLoadErrorsRef = useRef({ tg: false, line: false, gemini: false })
   const reloadSeqRef = useRef(0)
@@ -188,6 +189,9 @@ export default function SettingsPage() {
               : null
             if (geminiCfg) {
               setGeminiKey(geminiCfg.apiKey || '')
+              setGeminiServerManaged(Boolean(
+                !String(geminiCfg.apiKey || '').trim() && geminiCfg.isEnabled === true
+              ))
               const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
               setGeminiModel(
                 loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
@@ -196,6 +200,7 @@ export default function SettingsPage() {
               )
             } else {
               setGeminiKey('')
+              setGeminiServerManaged(false)
               setGeminiModel(DEFAULT_GEMINI_MODEL)
             }
           }
@@ -287,6 +292,9 @@ export default function SettingsPage() {
               : null
             if (geminiCfg) {
               setGeminiKey(geminiCfg.apiKey || '')
+              setGeminiServerManaged(Boolean(
+                !String(geminiCfg.apiKey || '').trim() && geminiCfg.isEnabled === true
+              ))
               const loadedModel = geminiCfg.model || DEFAULT_GEMINI_MODEL
               setGeminiModel(
                 loadedModel.startsWith('gemini-1.5') || loadedModel === 'gemini-2.5-flash'
@@ -295,6 +303,7 @@ export default function SettingsPage() {
               )
             } else {
               setGeminiKey('')
+              setGeminiServerManaged(false)
               setGeminiModel(DEFAULT_GEMINI_MODEL)
             }
           }
@@ -552,10 +561,13 @@ export default function SettingsPage() {
     if (blockSaveWhenSettingsLoadFailed('gemini')) return
     setGeminiSaving(true)
     try {
+      const trimmedKey = geminiKey.trim()
       const payload = {
-        apiKey: geminiKey,
+        apiKey: trimmedKey,
         model: geminiModel,
-        isEnabled: Boolean(geminiKey.trim()),
+        // A server-managed key stays enabled when a non-admin saves the model;
+        // an explicit new key enables it, and an admin clearing the key disables.
+        isEnabled: trimmedKey ? true : geminiServerManaged,
       }
       if (typeof geminiVision.saveGeminiConfigVersioned === 'function') {
         await geminiVision.saveGeminiConfigVersioned(payload, {
@@ -564,7 +576,15 @@ export default function SettingsPage() {
         const fresh = typeof geminiVision.refreshGeminiConfig === 'function'
           ? await geminiVision.refreshGeminiConfig().catch(() => null)
           : null
-        if (fresh) geminiVersionRef.current = fresh.updatedAt ?? null
+        if (fresh) {
+          geminiVersionRef.current = fresh.updatedAt ?? null
+          const freshCfg = fresh.config
+          if (freshCfg) {
+            setGeminiServerManaged(Boolean(
+              !String(freshCfg.apiKey || '').trim() && freshCfg.isEnabled === true
+            ))
+          }
+        }
       } else {
         await geminiVision.saveGeminiConfig(payload)
       }

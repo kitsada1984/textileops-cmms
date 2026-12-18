@@ -311,6 +311,30 @@ describe('SettingsPage guards', () => {
     })
   })
 
+  it('A2 follow-up: a non-admin model save keeps the server-managed Gemini config enabled', async () => {
+    const gemini = await import('../../utils/geminiVision')
+    mockUser = { id: 'u2', username: 'editor', role: 'editor' }
+    gemini.refreshGeminiConfig.mockResolvedValue({
+      config: { model: 'gemini-2.0-flash', isEnabled: true },
+      updatedAt: 'GV1',
+    })
+    render(<SettingsPage />)
+    await waitFor(() => expect(gemini.refreshGeminiConfig).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า Gemini/i }))
+    await waitFor(() => {
+      expect(gemini.saveGeminiConfigVersioned).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKey: '', model: 'gemini-2.0-flash', isEnabled: true }),
+        { expectedUpdatedAt: 'GV1' }
+      )
+    })
+
+    gemini.refreshGeminiConfig.mockResolvedValue({
+      config: { apiKey: 'gem-key', model: 'gemini-2.0-flash', isEnabled: true },
+      updatedAt: 'GV1',
+    })
+  })
+
   it('B-6: a LINE read failure does not block saving the Telegram section', async () => {
     mockAppConfigResponses.line_settings = { data: null, error: { message: 'line down' } }
     render(<SettingsPage />)

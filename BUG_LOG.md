@@ -1154,6 +1154,16 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Rollback plan: revert commit นี้ได้จบ (คืน `telegram.js` + `geminiVision.js` + tests + BUG_LOG; ลบ `telegram-notify.js` + `gemini-proxy.js`; DB secret ไม่เปลี่ยน)
 - Commit: branch `fix/a2-server-notification-secrets` (2026-12-18; hash ดู `git log --oneline -1`)
 
+#### A2 follow-up — Gemini quota gate + server-managed Settings save (2026-12-18)
+
+- `[A2-follow-up]` ปิดช่องที่พบจาก hidden-bug sweep:
+  - `/api/gemini-proxy` เดิมอนุญาตทุก role ที่ login (รวม `viewer`) ใช้ Gemini key/quota ขององค์กร → ตอนนี้ reject `viewer` 403 ก่อนอ่าน settings หรือเรียก Gemini
+  - non-admin settings editor โหลด `gemini_settings` แบบ redacted (key ว่าง) แล้วกดบันทึกเพื่อแก้ model → เดิมส่ง `isEnabled:false` ทำให้ AI ของ non-admin ดับทั้งระบบ; ตอนนี้ `SettingsPage` จำ `geminiServerManaged` และคง `isEnabled:true` เมื่อ key ว่าง, `saveGeminiConfigVersioned` ไม่ derive enabled จาก apiKey อีกต่อไป (server restore key ให้)
+- Regression tests: `functions/api/gemini-proxy.regression.test.js` (viewer 403), `src/features/settings/SettingsPage.guards.test.jsx` (non-admin model save → apiKey '', isEnabled true), existing conflict-refresh test
+- รอบลูป: 0; targeted 70 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 3 tests; restored 32/32 pass; full suite 446 files / 4088 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน `gemini-proxy.js` + `geminiVision.js` + `SettingsPage.jsx` + tests + BUG_LOG; ไม่แตะ server secret)
+- Commit: branch `fix/a2-gemini-followups` (2026-12-18; hash ดู `git log --oneline -1`)
+
 ### Root-cause fix A3 — generic D1 mutations rewrite/delete stock ledger (2026-12-18)
 
 - `[A3]` อาการ: client ที่มีสิทธิ์เขียนสามารถยิง `/api/d1/query` เพื่อ update/delete/upsert แถว `stocktransactions` ตรง ๆ ได้ (แก้ Qty/Type หรือลบ ledger) โดยไม่แตะ `spareparts.Stock_Qty` และไม่ผ่าน CAS/atomic endpoint → ยอดสต็อกกับประวัติการเคลื่อนไหวขัดกัน
