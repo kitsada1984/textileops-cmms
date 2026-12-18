@@ -1048,3 +1048,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Impact: ผู้โจมตีได้ bearer token ของบัญชีเหยื่อ (สิทธิ์ตาม user นั้น); เป็น session fixation/login-CSRF class เดียวกับ bot QR flow เดิม
 - แนวทางแก้ที่ต้องอนุมัติ: แยก poll secret ออกจาก QR/state (server-side opaque mapping หรือ encrypt state), เพิ่มขั้นตอนยืนยันการ Login บนมือถือ/แสดงอุปกรณ์ปลายทาง, พิจารณาลด TTL/หมุนรหัส/ไม่ bind direct mobile OAuth, และเพิ่ม regression/security tests ตามแนวทางที่เลือก
 - งานที่ทำแล้วใน A-1 ที่ช่วยลดผลกระทบบางส่วน: ไม่เก็บ raw bearer token ลง QR session, mobile direct ใช้ `bind_session=0`, session ถูก consume ครั้งเดียว และต้องมี valid signed state + nonce cookie ก่อน callback
+
+### Root-cause fix A-2 — dirty initial Telegram draft skips malformed/unreadable config validation (2026-12-18)
+
+- `[A-2]` อาการ: `SettingsPage` อ่าน `telegram_settings` ครั้งแรกแบบ async; ถ้าผู้ใช้แก้ Telegram ก่อน read resolve (`dirtySectionsRef.tg = true`) และค่า cloud เป็น malformed JSON → เดิม `JSON.parse` อยู่ใน dirty guard จึงถูกข้าม → `settingsLoadErrors.tg` เป็น false → กดบันทึกได้และเขียนทับค่า cloud ที่อ่านไม่ได้; รวมถึง JSON ที่ parse ผ่านแต่ไม่ใช่ object (`null`/array/primitive) ก็หลุด validation ตอน dirty
+- Root cause + ประเภท: validation ถูกผูกอยู่หลัง dirty guard แทนที่จะ validate ก่อนแล้วค่อย skip การ apply draft (validation-order gap)
+- จุดแก้: `src/features/settings/SettingsPage.jsx` — เพิ่ม pure helper `parseTelegramSettingsValue` (parse JSON + บังคับ plain object ไม่รับ null/array/primitive) ใช้ทั้ง initial mount effect และ `reloadSettings` โดย validate ก่อน dirty guard และ apply เฉพาะตอน clean; malformed/unreadable ถูก catch เข้า `loadErrors.tg` และ block save/test/admin ตาม guard เดิม; draft ผู้ใช้ไม่ถูกทับ
+- Regression tests: `src/features/settings/SettingsPage.guards.test.jsx` — 4 cases (dirty initial + malformed JSON block save & preserve draft; dirty initial + non-object JSON `null` / `[]` / `123` block save & preserve draft)
+- รอบลูป: 1 (Step-10 bug-hunt พบ non-object JSON หลุด validation เพิ่ม helper shape check + tests); targeted 41 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 4/pass 37; restored 41/41 pass; full suite 438 files / 4038 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; clean Telegram load ยัง setTg + saveTelegramSettings(cfg) ตามเดิม; reload/save/test/admin permission guards เดิมไม่เปลี่ยน; existing tests ไม่ถูกแก้; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `SettingsPage.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/a2-settings-initial-dirty-telegram-validation` (2026-12-18; hash ดู `git log --oneline -1`)

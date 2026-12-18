@@ -603,6 +603,61 @@ describe('SettingsPage guards', () => {
     expect(lineModule.saveLineSettingsDB).not.toHaveBeenCalled()
   })
 
+  it('A-2 (v1.3.472): dirty initial Telegram draft still validates malformed JSON and blocks save', async () => {
+    let resolveInitial
+    mockMaybeSingleData = new Promise((resolve) => { resolveInitial = resolve })
+    render(<SettingsPage />)
+    const tokenInput = screen.getByPlaceholderText('123456789:AAF…')
+    fireEvent.change(tokenInput, { target: { value: 'draft-tg-initial' } })
+
+    await act(async () => {
+      resolveInitial({
+        data: { value: '{malformed-json' },
+        error: null,
+      })
+      await Promise.resolve()
+    })
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { await Promise.resolve() })
+
+    telegramUtils.saveTelegramSettingsDB.mockClear()
+    mockToast.error.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+    expect(tokenInput).toHaveValue('draft-tg-initial')
+  })
+
+  it.each(['null', '[]', '123'])(
+    'A-2 (v1.3.472): dirty initial Telegram draft rejects non-object JSON %s and blocks save',
+    async (payload) => {
+      let resolveInitial
+      mockMaybeSingleData = new Promise((resolve) => { resolveInitial = resolve })
+      render(<SettingsPage />)
+      const tokenInput = screen.getByPlaceholderText('123456789:AAF…')
+      fireEvent.change(tokenInput, { target: { value: 'draft-tg-nonobject' } })
+
+      await act(async () => {
+        resolveInitial({
+          data: { value: payload },
+          error: null,
+        })
+        await Promise.resolve()
+      })
+      await act(async () => { await Promise.resolve() })
+      await act(async () => { await Promise.resolve() })
+
+      telegramUtils.saveTelegramSettingsDB.mockClear()
+      mockToast.error.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+      await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+      expect(telegramUtils.saveTelegramSettingsDB).not.toHaveBeenCalled()
+      expect(tokenInput).toHaveValue('draft-tg-nonobject')
+    }
+  )
+
   it('residual: Gemini save conflict refreshes the version snapshot so the draft can be retried', async () => {
     const gemini = await import('../../utils/geminiVision')
     render(<SettingsPage />)

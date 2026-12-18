@@ -38,6 +38,14 @@ async function assertAppConfigReadable(key) {
   }
 }
 
+function parseTelegramSettingsValue(raw) {
+  const cfg = JSON.parse(raw)
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+    throw new Error('Invalid telegram_settings payload')
+  }
+  return cfg
+}
+
 export default function SettingsPage() {
   const { t } = useT()
   const { user, refreshUser } = useAuth()
@@ -137,7 +145,7 @@ export default function SettingsPage() {
           if (data?.value) {
             // Validate even while dirty so a failed/cloud-unreadable config
             // still blocks saving; only skip applying it over the draft.
-            const cfg = JSON.parse(data.value)
+            const cfg = parseTelegramSettingsValue(data.value)
             if (!dirtySectionsRef.current.tg && !adminModalOpen) {
               if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
               if (!cfg.supervisors) cfg.supervisors = []
@@ -228,9 +236,10 @@ export default function SettingsPage() {
         if (tgReadErr) {
           loadErrors.tg = true
         } else if (data?.value) {
-          // DB has data — load it
+          // Validate even while dirty so malformed/unreadable config still
+          // blocks saving; only skip applying it over the draft.
+          const cfg = parseTelegramSettingsValue(data.value)
           if (!dirtySectionsRef.current.tg) {
-            const cfg = JSON.parse(data.value)
             if (!cfg.admins) cfg.admins = cfg.supervisors?.length ? cfg.supervisors : [{ name: 'กฤษดา (Admin)', chat_id: '6981653027' }]
             if (!cfg.supervisors) cfg.supervisors = []
             if (!cfg.technicians) cfg.technicians = []
