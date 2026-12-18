@@ -31,6 +31,7 @@ const STOCK_CAS_METADATA_FIELDS = new Set([
 // receiving adjusts existing spare-part stock through this CAS endpoint.
 const STOCK_WRITE_MENUS = ['spareparts', 'stock', 'purchasing']
 const STOCK_TXN_ALLOWED_FIELDS = new Set([
+  'TXN_ID',
   'TXN_Type',
   'Reference',
   'Reference_Type',
@@ -38,6 +39,7 @@ const STOCK_TXN_ALLOWED_FIELDS = new Set([
   'Performed_By',
   'created_at',
 ])
+const MAX_TXN_ID_LENGTH = 120
 const MAX_TXN_TYPE_LENGTH = 50
 const MAX_TXN_TEXT_LENGTH = 500
 const MAX_TXN_REFERENCE_TYPE_LENGTH = 50
@@ -118,6 +120,13 @@ function parseStockTxn(input) {
 
   if (txn.Reference_Type.length > MAX_TXN_REFERENCE_TYPE_LENGTH) {
     return { error: 'txn.Reference_Type is too long' }
+  }
+  if (txn.TXN_ID !== undefined) {
+    const id = String(txn.TXN_ID || '').trim()
+    if (!id || id.length > MAX_TXN_ID_LENGTH) {
+      return { error: 'txn.TXN_ID is invalid' }
+    }
+    txn.TXN_ID = id
   }
   for (const key of ['Reference', 'Note', 'Performed_By', 'created_at']) {
     if (typeof txn[key] === 'string' && txn[key].length > MAX_TXN_TEXT_LENGTH) {
@@ -260,6 +269,27 @@ export async function onRequestPost(context) {
   // a client-supplied Performed_By value.
   if (txn) txn.Performed_By = actor
 
+  const findReplayTxn = async () => {
+    if (!txn?.TXN_ID) return { txn: null }
+    try {
+      const replayTxn = await db
+        .prepare('SELECT * FROM stocktransactions WHERE TXN_ID = ?')
+        .bind(txn.TXN_ID)
+        .first()
+      if (!replayTxn) return { txn: null }
+      if (
+        String(replayTxn.Part_ID || '') !== String(id)
+        || String(replayTxn.TXN_Type || '') !== String(txn.TXN_Type || '')
+      ) {
+        return { mismatch: true, txn: replayTxn }
+      }
+      const current = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(id).first()
+      return { txn: replayTxn, current }
+    } catch {
+      return { error: true }
+    }
+  }
+
   try {
     let existingPart = null
     try {
@@ -272,6 +302,24 @@ export async function onRequestPost(context) {
     }
     if (!existingPart) {
       return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
+    }
+    // Idempotent replay: a lost response must not let the operator apply the
+    // same manual movement twice. The client reuses TXN_ID across retries; the
+    // UNIQUE business-key index is the race backstop below.
+    if (txn?.TXN_ID) {
+      const replay = await findReplayTxn()
+      if (replay.error) {
+        return jr({ data: null, error: 'ไม่สามารถตรวจสอบรายการเคลื่อนไหวซ้ำได้ กรุณาลองใหม่' }, 503)
+      }
+      if (replay.mismatch) {
+        return jr({ data: null, error: 'TXN_ID ถูกใช้กับรายการเคลื่อนไหวอื่นแล้ว' }, 409)
+      }
+      if (replay.txn) {
+        if (!replay.current) {
+          return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
+        }
+        return jr({ data: replay.current, replayed: true, error: null }, 200)
+      }
     }
     const useCasVersion = Object.prototype.hasOwnProperty.call(existingPart, 'Cas_Version')
     const casToken = useCasVersion ? `${now}_${newRowId()}` : ''
@@ -357,7 +405,7 @@ export async function onRequestPost(context) {
           )
           .bind(
             txnRowId,
-            generateStockTxnId(txnCreatedAt),
+            txn.TXN_ID || generateStockTxnId(txnCreatedAt),
             txn.TXN_Type,
             expectedStock,
             stockQty - expectedStock,
@@ -407,6 +455,29 @@ export async function onRequestPost(context) {
       409
     )
   } catch (err) {
+    // A concurrent retry with the same TXN_ID can lose the unique-index race:
+    // the D1 batch is atomic, so the stock update rolled back. Return the
+    // already-committed row instead of a 500 so the client treats it as a
+    // replay rather than prompting another attempt. Only the TXN_ID business
+    // key qualifies; other constraint failures must stay errors.
+    if (
+      txn?.TXN_ID
+      && /UNIQUE constraint failed: stocktransactions\.TXN_ID/i.test(String(err?.message || err))
+    ) {
+      const replay = await findReplayTxn()
+      if (replay.error) {
+        return jr({ data: null, error: 'ไม่สามารถตรวจสอบรายการเคลื่อนไหวซ้ำได้ กรุณาลองใหม่' }, 503)
+      }
+      if (replay.mismatch) {
+        return jr({ data: null, error: 'TXN_ID ถูกใช้กับรายการเคลื่อนไหวอื่นแล้ว' }, 409)
+      }
+      if (replay.txn && replay.current) {
+        return jr({ data: replay.current, replayed: true, error: null }, 200)
+      }
+      if (replay.txn && !replay.current) {
+        return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
+      }
+    }
     return jr({ data: null, error: err?.message || 'Atomic stock update failed' }, 500)
   }
 }

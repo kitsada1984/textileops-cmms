@@ -60,7 +60,12 @@ export function generateStockTxnId(date = new Date()) {
   const mi = pad(date.getMinutes())
   const ss = pad(date.getSeconds())
   const ms = pad(date.getMilliseconds(), 3)
-  return `SM-${yyyy}${mm}${dd}-${hh}${mi}${ss}${ms}`
+  // A millisecond timestamp alone collides when two operators submit the same
+  // part/type in the same ms. That collision is now an idempotent replay key,
+  // so it would silently drop the second movement. Add entropy to the business
+  // key; the DB unique index remains the final safety net.
+  const entropy = Math.random().toString(36).slice(2, 6).toUpperCase()
+  return `SM-${yyyy}${mm}${dd}-${hh}${mi}${ss}${ms}-${entropy}`
 }
 
 // Build the next running spare-part code, e.g. SP-001 → SP-002 → ... → SP-013.

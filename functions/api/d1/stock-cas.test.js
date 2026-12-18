@@ -4,13 +4,13 @@ import { createAuthToken } from '../_auth.js'
 
 const AUTH_SECRET = 'stock-cas-test-secret'
 
-function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {} } = {}) {
+function makeDb({ rows = [], txns = [], role = 'admin', status = 'active', permissions = {} } = {}) {
   const state = {
     rows: rows.map((r) => ({ ...r })),
     prepared: [],
     batchCalls: [],
     auditLogs: [],
-    txns: [],
+    txns: txns.map((r) => ({ ...r })),
   }
   const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
 
@@ -135,6 +135,10 @@ function makeDb({ rows = [], role = 'admin', status = 'active', permissions = {}
         }
         if (sql.startsWith('SELECT * FROM spareparts WHERE id')) {
           const row = selectRow(args[0])
+          return row ? { ...row } : null
+        }
+        if (sql.startsWith('SELECT * FROM stocktransactions WHERE TXN_ID')) {
+          const row = state.txns.find((t) => String(t.TXN_ID) === String(args[0]))
           return row ? { ...row } : null
         }
         return null
@@ -342,6 +346,87 @@ describe('stock-cas endpoint', () => {
       })
     )
     expect(state.txns[0].TXN_ID).toMatch(/^SM-\d{8}-/)
+  })
+
+  it('replays a committed movement when the same client TXN_ID is retried', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bulb', Stock_Qty: 7, Status: 'LOW_STOCK' }],
+      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_After: 7 }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res, body } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 7,
+      status: 'LOW_STOCK',
+      txn: { TXN_ID: 'SM-IDEMPOTENT-1', TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(body.replayed).toBe(true)
+    expect(body.data).toEqual(expect.objectContaining({ id: 'sp-1', Stock_Qty: 7 }))
+    expect(state.txns).toHaveLength(1)
+    expect(state.batchCalls).toHaveLength(0)
+  })
+
+  it('rejects a replayed TXN_ID that belongs to another part or type', async () => {
+    const { db } = makeDb({
+      rows: [{ id: 'sp-1', Stock_Qty: 7, Status: 'LOW_STOCK' }],
+      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-2', TXN_Type: 'ISSUE', Part_ID: 'sp-other' }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 7,
+      status: 'LOW_STOCK',
+      txn: { TXN_ID: 'SM-IDEMPOTENT-2', TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(409)
+  })
+
+  it('treats a TXN_ID unique-index race as replay only for the same part/type', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 7, Status: 'LOW_STOCK' }],
+    })
+    state.beforeBatch = () => {
+      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1' })
+      throw new Error('UNIQUE constraint failed: stocktransactions.TXN_ID')
+    }
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res, body } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 7,
+      status: 'LOW_STOCK',
+      txn: { TXN_ID: 'SM-RACE-1', TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(200)
+    expect(body.replayed).toBe(true)
+    expect(body.data).toEqual(expect.objectContaining({ id: 'sp-1', Stock_Qty: 7 }))
+    expect(state.txns).toHaveLength(1)
+  })
+
+  it('does not report a different constraint failure as a replay', async () => {
+    const { db, state } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 7, Status: 'LOW_STOCK' }],
+    })
+    state.beforeBatch = () => {
+      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1' })
+      throw new Error('NOT NULL constraint failed: auditlogs.id')
+    }
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 7,
+      status: 'LOW_STOCK',
+      txn: { TXN_ID: 'SM-RACE-2', TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(500)
   })
 
   it('ignores a client-supplied Performed_By and uses the authenticated user', async () => {

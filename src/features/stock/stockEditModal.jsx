@@ -33,7 +33,7 @@ export function StockEditModal({ modal, setModal, form, setForm, saving, submit,
           </div>
         }
       >
-        <div className="space-y-5 text-xs">
+        <fieldset disabled={saving} className="space-y-5 text-xs border-0 p-0 m-0 min-w-0">
           {/* Section 1: Transaction Type & Part Picker */}
           <div className="space-y-2">
             <div className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between text-xs pb-1 border-b border-slate-200 dark:border-slate-800">
@@ -194,7 +194,7 @@ export function StockEditModal({ modal, setModal, form, setForm, saving, submit,
               </div>
             </div>
           </div>
-        </div>
+        </fieldset>
       </Modal>
   )
 }

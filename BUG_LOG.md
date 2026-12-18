@@ -1205,3 +1205,18 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 506 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 3 tests; restored 96/96 pass; full suite 446 files / 4092 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน repairLifecycle.js + repairSteps.jsx + tests + BUG_LOG; ไม่มี schema change)
 - Commit: branch `fix/high1-terminal-sync-interruption` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-2 — manual stock movement replay double-applies stock/ledger (2026-12-18)
+
+- `[FH-2 / high]` อาการ: manual ISSUE/RECEIVE/ADJUST commit stock+ledger สำเร็จ แต่ response หาย; client throw ไม่มี compensation; ผู้ใช้ retry แล้ว CAS อ่าน live stock ใหม่และ `recompute` ใช้ delta เดิมซ้ำ → stock ถูกปรับสองครั้ง + ledger 2 row
+- Root cause + ประเภท: ไม่มี idempotency key ฝั่ง manual movement; `stock-cas` สร้าง `TXN_ID` ใหม่ทุก request และไม่ตรวจรายการที่ commit แล้ว
+- จุดแก้:
+  - `functions/api/d1/stock-cas.js` — รับ `txn.TXN_ID` (validate/allowlist), ตรวจ existing TXN_ID ก่อน CAS → คืน `{replayed:true, data: livePart}` โดยไม่แตะ stock/ledger; ใช้ TXN_ID ที่ client ส่งใน INSERT; unique-index race ตกไป replay path
+  - `src/api/entities.js` — ส่งต่อ `replayed` จาก stock-cas
+  - `src/features/stock/StockMovement.jsx` — สร้าง stable TXN_ID ต่อหนึ่ง logical submit (ref), reuse เมื่อ retry, clear เมื่อ form เปลี่ยน/สำเร็จ; ใช้ค่าเดียวกันใน txnFields + finalPayload; replay ใช้ live stock ไม่เขียน ledger ซ้ำ
+  - unique index `stocktransactions(TXN_ID)` มีอยู่แล้ว (`migrations/20261208_unique_business_keys.sql`) — no schema change
+- Regression tests: `functions/api/d1/stock-cas.test.js` (replay same TXN_ID → no batch/no second row; mismatched part/type → 409), `src/features/stock/StockMovementView.test.jsx` (failed movement retry reuses same TXN_ID)
+- Residual (ยังไม่ปิด — high): new-part path ยัง create part แล้วเขียน ledger แยก; lost response อาจทิ้ง orphan ledger และ retry ด้วย TXN_ID เดิมชน unique ถาวร — ต้องมี create-part+txn atomic endpoint แยก (พร้อม test) ก่อนถือว่าปิด FH-2 ครบ
+- รอบลูป: 0; targeted 130 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 6 tests; restored 56/56 pass; full suite 446 files / 4098 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน stock-cas.js + entities.js + StockMovement.jsx + 2 tests + BUG_LOG; unique index เดิมไม่เปลี่ยน)
+- Commit: branch `fix/high2-stock-idempotency` (2026-12-18; hash ดู `git log --oneline -1`)

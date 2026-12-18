@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus,
   RefreshCw,
@@ -154,6 +154,12 @@ export default function StockMovement() {
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
+  const submitTxnIdRef = useRef(null)
+  // A stable TXN_ID belongs to one logical submission. Reuse it across retries
+  // after a lost response; a real form edit starts a new movement.
+  useEffect(() => {
+    submitTxnIdRef.current = null
+  }, [form])
   const [filterSort, setFilterSort] = useState(() => ({
     ...INIT_FS,
     sort: { key: 'created_date', dir: 'desc' },
@@ -468,9 +474,18 @@ export default function StockMovement() {
       })
       before = cas.expectedStock
       after = cas.nextStock
+      if (cas.replayed) {
+        // The original attempt already committed this movement; keep the UI
+        // values on the live row and skip any second ledger write.
+        const liveQty = toNumber(cas.data?.Stock_Qty)
+        if (Number.isFinite(liveQty)) {
+          before = liveQty
+          after = liveQty
+        }
+      }
       saved = cas.data
       txnApplied = Boolean(cas.txnApplied)
-      if (Array.isArray(operations)) {
+      if (Array.isArray(operations) && !cas.replayed) {
         operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart }, appliedQty: cas.nextStock })
       }
     } else {
@@ -792,7 +807,10 @@ export default function StockMovement() {
       const dateObj = parseStockDateInput(form.created_date)
       let stockTxnApplied = false
       if (!isEdit) {
+        const requestTxnId = submitTxnIdRef.current || generateStockTxnId(dateObj)
+        submitTxnIdRef.current = requestTxnId
         const txnFields = {
+          TXN_ID: requestTxnId,
           TXN_Type: form.TXN_Type,
           Reference: form.Reference || '',
           Reference_Type: form.Reference_Type || 'MANUAL',
@@ -808,7 +826,7 @@ export default function StockMovement() {
         stockTxnApplied = Boolean(txnApplied)
         finalPayload = {
           ...finalPayload,
-          TXN_ID: generateStockTxnId(dateObj),
+          TXN_ID: requestTxnId,
           Part_ID: partId,
           Qty_Before: before,
           Qty_After: after,
@@ -852,6 +870,7 @@ export default function StockMovement() {
         isEdit ? 'แก้ไขรายการเคลื่อนไหวสำเร็จ' : 'บันทึกเคลื่อนไหวสต๊อกสำเร็จ',
         `${finalPayload.Part_Code} (${finalPayload.TXN_Type})`
       )
+      submitTxnIdRef.current = null
       setModal(false)
       await load()
     } catch (e) {
