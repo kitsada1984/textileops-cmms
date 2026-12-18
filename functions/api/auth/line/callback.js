@@ -3,6 +3,7 @@
 // Exchanges code for profile, upserts user in D1, issues session token, and redirects back
 
 import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
+import { buildAuthenticatedQrSession, qrSessionKey } from './qrSession.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -32,6 +33,26 @@ async function saveConfigValue(db, key, value) {
 
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
+
+async function bindQrLoginSession(db, stateData, { user }) {
+  const sessionCode = String(stateData?.sessionCode || '').trim().toUpperCase()
+  if (!sessionCode) return
+  const sessionKey = qrSessionKey(sessionCode)
+  let existingSession = null
+  if (db && typeof db.prepare === 'function') {
+    const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(sessionKey).first()
+    if (row?.value) {
+      try {
+        existingSession = JSON.parse(row.value)
+      } catch {
+        existingSession = row.value
+      }
+    }
+  }
+  const updatedSession = buildAuthenticatedQrSession(existingSession, { code: sessionCode, user })
+  if (!updatedSession) return
+  await saveConfigValue(db, sessionKey, updatedSession)
+}
 
 function readCookieValue(request, name) {
   const header = request?.headers?.get?.('cookie') || ''
@@ -407,6 +428,15 @@ export async function onRequestGet(context) {
     `).bind(auditId, appUser.id, appUser.full_name || appUser.line_display_name || appUser.username).run()
   } catch (auditErr) {
     console.warn('OAuth login audit log failed:', auditErr?.message)
+  }
+
+  try {
+    await bindQrLoginSession(db, stateData, { user: appUser })
+  } catch (sessionSyncErr) {
+    console.warn('LINE OAuth QR session sync failed:', sessionSyncErr?.message)
+    const errUrl = new URL('/', urlObj.origin)
+    errUrl.searchParams.set('line_error', 'บันทึกสถานะเข้าสู่ระบบด้วย QR ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
+    return Response.redirect(errUrl.toString(), 302)
   }
 
   const exchangeCode = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`)

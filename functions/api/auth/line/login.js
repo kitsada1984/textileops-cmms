@@ -3,6 +3,7 @@
 
 import { corsHeaders, jsonResponse, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
+import { QR_SESSION_TTL_MS, isSessionTimestampExpired, qrSessionKey } from './qrSession.js'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -47,7 +48,6 @@ export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
-const SESSION_TTL_MS = 10 * 60 * 1000
 const USER_SESSION_COLS = 'id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url'
 
 async function deleteConfigValue(db, key) {
@@ -85,16 +85,16 @@ async function resolveSessionUser(db, sessionUser) {
 }
 
 async function handleCheckSession(db, checkSession, request, env) {
-  const sessionKey = `line_login_session_${checkSession}`
+  const sessionKey = qrSessionKey(checkSession)
   const sessionData = await getConfigValue(db, sessionKey)
   if (!sessionData) {
     return jsonResponse({ ok: false, status: 'expired' }, 404, request)
   }
-  if (Date.now() - (sessionData.created_at || 0) > SESSION_TTL_MS) {
+  if (isSessionTimestampExpired(sessionData.created_at, QR_SESSION_TTL_MS)) {
     await deleteConfigValue(db, sessionKey)
     return jsonResponse({ ok: false, status: 'expired' }, 410, request)
   }
-  if (sessionData.status !== 'authenticated' || !sessionData.token || !sessionData.user) {
+  if (sessionData.status !== 'authenticated' || !sessionData.user) {
     return jsonResponse({ ok: true, status: 'pending' }, 200, request)
   }
 
@@ -223,15 +223,7 @@ export async function onRequestGet(context) {
         return Response.redirect(errUrl.toString(), 302)
       }
     }
-    const rawCreatedAt = magicData?.created_at
-    const createdMs = typeof rawCreatedAt === 'number'
-      ? rawCreatedAt
-      : (typeof rawCreatedAt === 'string' && rawCreatedAt.trim() !== ''
-          ? (/^\d+$/.test(rawCreatedAt.trim()) ? Number(rawCreatedAt.trim()) : Date.parse(rawCreatedAt))
-          : NaN)
-    const isExpired = !Number.isFinite(createdMs)
-      || createdMs <= 0
-      || Date.now() - createdMs > 15 * 60 * 1000
+    const isExpired = isSessionTimestampExpired(magicData?.created_at, 15 * 60 * 1000)
     if (!magicData || magicData.consumed || isExpired || !magicData.token || !magicData.user) {
       const errUrl = new URL('/', urlObj.origin)
       errUrl.searchParams.set('line_error', 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง')
@@ -331,7 +323,7 @@ export async function onRequestGet(context) {
     returnTo,
     created_at: Date.now(),
   }
-  await saveConfigValue(db, `line_login_session_${sessionCode}`, sessionPayload)
+  await saveConfigValue(db, qrSessionKey(sessionCode), sessionPayload)
 
   // Determine if we should use LINE OA Bot QR/Deep-link login (works immediately with Messaging API Channel 2010027205 / @418mmtcs)
   const botBasicId = lineSettings.bot_basic_id || '@418mmtcs'
@@ -365,10 +357,14 @@ export async function onRequestGet(context) {
   const redirectUri = configuredCallback || `${urlObj.origin}/api/auth/line/callback`
 
   const nonce = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)
+  const bindQrSession =
+    urlObj.searchParams.get('format') === 'json' &&
+    urlObj.searchParams.get('bind_session') !== '0'
   const state = await createAuthToken(env, {
     purpose: 'line_login_state',
     nonce,
     returnTo,
+    ...(bindQrSession ? { sessionCode } : {}),
   })
   const stateCookie = buildOAuthStateCookie(urlObj, nonce)
   const withStateCookie = (response) => {

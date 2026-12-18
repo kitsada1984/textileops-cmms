@@ -94,11 +94,12 @@ export default function Login() {
     }
   }, [qrSessionCode, loginWithToken])
 
-  const fetchLineQrUrl = async () => {
+  const fetchLineQrUrl = async ({ bindSession = true } = {}) => {
     setQrLoading(true)
     setQrError('')
     try {
       let loginApiUrl = '/api/auth/line/login?format=json'
+      if (!bindSession) loginApiUrl += '&bind_session=0'
       try {
         const returnTo = sessionStorage.getItem('textileops_return_to')
         if (returnTo) {
@@ -135,7 +136,9 @@ export default function Login() {
     setMode('qr')
     setError('')
     const isMobile = typeof navigator !== 'undefined' && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
-    const data = qrUrl ? { url: qrUrl, session_code: qrSessionCode } : await fetchLineQrUrl()
+    const data = isMobile
+      ? await fetchLineQrUrl({ bindSession: false })
+      : (qrUrl ? { url: qrUrl, session_code: qrSessionCode } : await fetchLineQrUrl())
     if (data?.url && isMobile) {
       window.location.href = data.url
     }
@@ -378,7 +381,7 @@ export default function Login() {
                   <span className="text-xs text-red-500 font-semibold leading-relaxed">{qrError}</span>
                   <button
                     type="button"
-                    onClick={fetchLineQrUrl}
+                    onClick={() => fetchLineQrUrl()}
                     className="mt-2 text-xs text-blue-600 underline font-bold"
                   >
                     ลองใหม่อีกครั้ง
@@ -409,7 +412,7 @@ export default function Login() {
             <div className="flex items-center gap-2 mt-4">
               <button
                 type="button"
-                onClick={fetchLineQrUrl}
+                onClick={() => fetchLineQrUrl()}
                 disabled={qrLoading}
                 className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition-colors"
               >
