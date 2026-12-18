@@ -494,6 +494,55 @@ export default function StockMovement() {
       txnApplied = Boolean(cas.txnApplied)
       if (Array.isArray(operations) && !cas.replayed) {
         operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart }, appliedQty: cas.nextStock })
+        if (cas.txnId) operations.push({ kind: 'createTxn', id: cas.txnId })
+      }
+    } else if (txnFields && typeof SparePartAPI.updateStockCas === 'function') {
+      // Create at zero, then let the atomic CAS+ledger endpoint apply the
+      // movement. If the CAS response is lost, the part stays at zero (no
+      // rollback op yet) and a retry reuses the same TXN_ID: the server either
+      // applies once or replays the committed row. Never create the part with
+      // the final stock and write the ledger separately.
+      const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
+      const created = await SparePartAPI.create({
+        ...partPayload,
+        Stock_Qty: 0,
+        Status: zeroStatus,
+      })
+      const createdId = created?.id || created?._id
+      if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+      const cas = await SparePartAPI.updateStockCas({
+        id: createdId,
+        part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+        expectedStock: 0,
+        nextStock: after,
+        status: partPayload.Status,
+        txn: txnFields,
+        recompute: (livePart) => {
+          const { after: retryAfter } = computeValidatedStockTransition({
+            before: livePart?.Stock_Qty,
+            delta,
+            label: livePart?.Part_Code || partCode,
+          })
+          return {
+            expectedStock: toNumber(livePart?.Stock_Qty),
+            nextStock: retryAfter,
+            status: getPartStockStatus(retryAfter, livePart?.Min_Qty),
+          }
+        },
+      })
+      before = cas.replayed ? toNumber(cas.data?.Stock_Qty) : 0
+      after = cas.replayed ? toNumber(cas.data?.Stock_Qty) : cas.nextStock
+      saved = cas.data
+      txnApplied = Boolean(cas.txnApplied)
+      if (Array.isArray(operations) && !cas.replayed) {
+        operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
+        operations.push({
+          kind: 'updatePart',
+          id: createdId,
+          previousPart: { ...(cas.previousPart || {}), id: createdId, Stock_Qty: 0 },
+          appliedQty: cas.nextStock,
+        })
+        if (cas.txnId) operations.push({ kind: 'createTxn', id: cas.txnId })
       }
     } else {
       saved = await SparePartAPI.create(partPayload)

@@ -1300,7 +1300,7 @@ async function postStockCasAttempt({ id, expectedStock, nextStock, status, field
       current: body?.current,
     })
   }
-  return { conflict: false, data: body?.data ?? null, replayed: Boolean(body?.replayed) }
+  return { conflict: false, data: body?.data ?? null, replayed: Boolean(body?.replayed), txnId: body?.txnId || null }
 }
 
 /**
@@ -1440,6 +1440,7 @@ async function updateSparePartStockCas(options = {}) {
     nextStock,
     retried,
     replayed: Boolean(attempt.replayed),
+    txnId: attempt.txnId || null,
     txnApplied: Boolean(txn),
   }
 }

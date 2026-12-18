@@ -1242,3 +1242,16 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 82 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 2 tests; restored 46/46 pass; full suite 446 files / 4101 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน StockMovement.jsx + stock-txn-update.js + tests + BUG_LOG)
 - Commit: branch `fix/medium4-po-ledger-edit-guard` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-2 residual — new-part create is now create-at-zero + atomic CAS (2026-12-19)
+
+- `[FH-2 residual / high]` อาการ: new-part path เดิมสร้าง part พร้อม stock สุดท้าย แล้วเขียน ledger แยก; ถ้า response หาย/rollback ลบ part จะเหลือ orphan ledger และ retry ด้วย TXN_ID เดิมชน unique ถาวร
+- Root cause + ประเภท: two-step non-atomic create+ledger; rollback op ถูก push ก่อน CAS สำเร็จ (D/E)
+- จุดแก้:
+  - `src/features/stock/StockMovement.jsx` — new-part สร้างด้วย `Stock_Qty: 0` ก่อน แล้วเรียก `updateStockCas` พร้อม txn (stable TXN_ID); push rollback ops (createPart stock 0 + updatePart + createTxn) เฉพาะหลัง CAS สำเร็จ; ถ้า CAS fail/lost part จะคงอยู่ที่ 0 เพื่อให้ retry ใช้ TXN_ID เดิม replay/apply ได้
+  - `functions/api/d1/stock-cas.js` — คืน `txnId` ทั้ง success และ replay เพื่อให้ rollback ลบ ledger ได้ถูกแถว
+  - `src/api/entities.js` — ส่งต่อ `txnId`
+- Regression tests: existing stock-cas replay/unique-race tests + StockMovement existing-part tests + full suite; **ยังไม่มี UI test เฉพาะ new-part** (form harness ของ SearchableDropdown รับรหัสใหม่ไม่ได้ใน test) — ระบุเป็น test gap
+- รอบลูป: 0; targeted 119 tests ผ่าน; lint 0 errors; build clean; full suite 446 files / 4101 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน StockMovement.jsx + stock-cas.js + entities.js + BUG_LOG)
+- Commit: branch `fix/fh2-new-part-atomic` (2026-12-19; hash ดู `git log --oneline -1`)

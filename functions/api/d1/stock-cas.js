@@ -318,7 +318,7 @@ export async function onRequestPost(context) {
         if (!replay.current) {
           return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
         }
-        return jr({ data: replay.current, replayed: true, error: null }, 200)
+        return jr({ data: replay.current, replayed: true, txnId: replay.txn?.id || null, error: null }, 200)
       }
     }
     const useCasVersion = Object.prototype.hasOwnProperty.call(existingPart, 'Cas_Version')
@@ -426,7 +426,7 @@ export async function onRequestPost(context) {
 
     if (updated) {
       await logRealtimeEvent(db, updated)
-      return jr({ data: updated, error: null }, 200)
+      return jr({ data: updated, txnId: txnRowId, error: null }, 200)
     }
 
     // A same-millisecond loser can still match the winner's post-UPDATE row
@@ -472,7 +472,7 @@ export async function onRequestPost(context) {
         return jr({ data: null, error: 'TXN_ID ถูกใช้กับรายการเคลื่อนไหวอื่นแล้ว' }, 409)
       }
       if (replay.txn && replay.current) {
-        return jr({ data: replay.current, replayed: true, error: null }, 200)
+        return jr({ data: replay.current, replayed: true, txnId: replay.txn?.id || null, error: null }, 200)
       }
       if (replay.txn && !replay.current) {
         return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
