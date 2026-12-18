@@ -17,6 +17,8 @@ import {
   deleteCategoryFromList,
 } from './sparePartCategories'
 
+export const CATEGORY_LOAD_WAIT_TIMEOUT_MS = 5000
+
 export function useSparePartCategories(sparePartsData = []) {
   const [storedCategories, setStoredCategories] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -98,7 +100,21 @@ export function useSparePartCategories(sparePartsData = []) {
         if (!waitForLoading) {
           return { success: false, error: 'กำลังโหลดหมวดหมู่ กรุณารอสักครู่แล้วลองใหม่' }
         }
-        await loadPromiseRef.current
+        let timerId = null
+        let settled = false
+        try {
+          settled = await Promise.race([
+            Promise.resolve(loadPromiseRef.current).then(() => true, () => true),
+            new Promise((resolve) => {
+              timerId = setTimeout(() => resolve(false), CATEGORY_LOAD_WAIT_TIMEOUT_MS)
+            }),
+          ])
+        } finally {
+          if (timerId) clearTimeout(timerId)
+        }
+        if (!settled) {
+          return { success: false, error: 'โหลดหมวดหมู่ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง' }
+        }
         if (loadErrorRef.current) {
           return { success: false, error: 'โหลดหมวดหมู่ไม่สำเร็จ กรุณาลองรีเฟรชก่อนแก้ไข' }
         }

@@ -1081,3 +1081,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; A-7 stored version capture, A-12/R-0 fail-closed, legacy storedUpdatedAt:null, no-getById fallback เดิมครบ; `SpareNeedleRequestAPI.update` strip/reject `__versionReadFailed` ก่อนแตะ DB ตามเดิม; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ (คืน `EditSpareNeedleModal.jsx` + `SpareNeedleFlow.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/b3-version-failed-race` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix C-1 — SpareParts.submit could hang awaiting a stuck category load (2026-12-18)
+
+- `[C-1]` อาการ: `SpareParts.submit` บันทึกอะไหล่แล้วเรียก `await addCategoryWhenReady(form.Category)`; ถ้า initial category fetch (`loadPromiseRef.current`) ค้างไม่ settle (network hang) การ await จะไม่มีที่สิ้นสุด → modal ค้างสถานะ saving และไม่แสดง warning/ปิด modal แม้ part ถูกบันทึกแล้ว
+- Root cause + ประเภท: wait-for-initial-load ใน `addCategoryInternal` ไม่มี timeout bound (unbounded async wait)
+- จุดแก้: `src/modules/sparePart/useSparePartCategories.js` — export `CATEGORY_LOAD_WAIT_TIMEOUT_MS = 5000`; race `loadPromiseRef.current` กับ timer ใน `waitForLoading` path, clearTimeout ใน `finally`; ครบเวลา → คืน `{success:false, error:'โหลดหมวดหมู่ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'}` โดยไม่ mutate/persist หมวดหมู่; โหลดปกติยังรอแล้วบันทึกต่อ/ตรวจ `loadErrorRef` เดิม; non-waiting paths (add/edit/delete/reset) ไม่เปลี่ยน
+- Regression tests: `src/modules/sparePart/useSparePartCategories.test.js` — 1 case (fake timers: stuck initial fetch → addCategoryWhenReady resolve failure หลัง timeout, ไม่เรียก saveSparePartCategories แม้ fetch resolve มาทีหลัง)
+- รอบลูป: 0; targeted 53 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 1/pass 52; restored 53/53 pass; full suite 438 files / 4046 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only + Code Review 2 แกน: target symptom หาย; AO-12 residual normal wait behavior คงเดิม; loadError blocking เดิม; non-waiting mutations เดิม; timer cleanup ครบ; rename `loaded` → `settled` ตาม Standards; ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `useSparePartCategories.js` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
+- Commit: branch `fix/c1-category-load-timeout` (2026-12-18; hash ดู `git log --oneline -1`)

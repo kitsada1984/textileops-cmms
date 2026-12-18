@@ -10,7 +10,7 @@ vi.mock('./sparePartCategories', async (importOriginal) => {
   }
 })
 
-import { useSparePartCategories } from './useSparePartCategories'
+import { useSparePartCategories, CATEGORY_LOAD_WAIT_TIMEOUT_MS } from './useSparePartCategories'
 import { fetchSparePartCategories, saveSparePartCategories } from './sparePartCategories'
 
 const STORED = ['อะไหล่', 'สายพาน']
@@ -190,5 +190,39 @@ describe('useSparePartCategories persistence failures', () => {
     expect(result).toMatchObject({ success: true, name: 'ลูกปืน' })
     expect(view.result.current.storedCategories).toEqual(expect.arrayContaining(['ลูกปืน']))
     expect(saveSparePartCategories).toHaveBeenCalledWith(expect.arrayContaining(['ลูกปืน']))
+  })
+
+  it('C-1: addCategoryWhenReady times out instead of hanging forever on a stuck initial load', async () => {
+    vi.useFakeTimers()
+    try {
+      let resolveFetch
+      fetchSparePartCategories.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFetch = resolve })
+      )
+      const view = renderHook(() => useSparePartCategories([]))
+      expect(view.result.current.loading).toBe(true)
+
+      let result = null
+      act(() => {
+        view.result.current.addCategoryWhenReady('ลูกปืน').then((res) => {
+          result = res
+        })
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CATEGORY_LOAD_WAIT_TIMEOUT_MS)
+      })
+      expect(result).toMatchObject({ success: false })
+      expect(result.error).toMatch(/หมดเวลา|นาน/)
+      expect(saveSparePartCategories).not.toHaveBeenCalled()
+
+      await act(async () => {
+        resolveFetch([...STORED])
+        await Promise.resolve()
+      })
+      expect(saveSparePartCategories).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
