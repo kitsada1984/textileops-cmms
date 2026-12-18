@@ -336,6 +336,13 @@ export default function StockMovement() {
   }
 
   const openEdit = (tx) => {
+    if (String(tx?.Reference_Type || '').trim().toUpperCase() === 'PO') {
+      toast.warning(
+        'ไม่สามารถแก้ไขรายการนี้ได้',
+        'รายการนี้มาจากใบสั่งซื้อ (PO) กรุณาจัดการผ่านใบสั่งซื้อ เพื่อให้ย้อนสต๊อกได้ถูกต้อง'
+      )
+      return
+    }
     setForm({
       ...EMPTY,
       ...tx,

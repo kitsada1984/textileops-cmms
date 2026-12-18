@@ -1230,3 +1230,15 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 95 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 5/5 pass; full suite 446 files / 4099 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน query.js + test + BUG_LOG; no schema change)
 - Commit: branch `fix/medium3-sparepart-delete-atomic` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-4 — PO-sourced ledger rows were editable (2026-12-18)
+
+- `[FH-4 / medium]` อาการ: ปุ่ม delete ของ StockMovement บล็อก `Reference_Type === 'PO'` แต่ปุ่ม edit/drawer ยังแก้ Qty/Part_Code ของ row PO ได้ → `InventoryAppliedItems` ของ PO ไม่ตรง; การ cancel/receive ต่อมาอาจ reverse ผิดจำนวนหรือ stock ไม่พอ
+- Root cause + ประเภท: guard ทำเฉพาะ delete path; edit path (client + `stock-txn-update` endpoint) ไม่มี PO rule (D. แก้ไม่ครบทุกจุด)
+- จุดแก้:
+  - `src/features/stock/StockMovement.jsx` — `openEdit` ปฏิเสธ PO receipt พร้อม warning
+  - `functions/api/d1/stock-txn-update.js` — server reject PO row 409 ก่อน batch
+- Regression tests: `functions/api/d1/stock-txn-update.test.js` (PO edit → 409/no batch), `src/features/stock/StockMovementView.test.jsx` (PO edit → warning/no atomic call)
+- รอบลูป: 0; targeted 82 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 2 tests; restored 46/46 pass; full suite 446 files / 4101 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน StockMovement.jsx + stock-txn-update.js + tests + BUG_LOG)
+- Commit: branch `fix/medium4-po-ledger-edit-guard` (2026-12-18; hash ดู `git log --oneline -1`)

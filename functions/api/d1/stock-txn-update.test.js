@@ -266,6 +266,28 @@ describe('stock-txn-update endpoint', () => {
     expect(state.batchCalls[0].some((sql) => sql.startsWith('UPDATE stocktransactions'))).toBe(true)
   })
 
+  it('rejects editing a PO-sourced ledger row', async () => {
+    const { db, state } = makeDb({
+      txns: [{
+        id: 'tx-1',
+        TXN_ID: 'SM-PO-1',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Qty_Before: 7,
+        Qty_Change: 3,
+        Qty_After: 10,
+        Reference_Type: 'PO',
+        created_at: '2026-12-01T00:00:00.000Z',
+      }],
+    })
+    const { res, body } = await post(validBody(), db, await adminToken())
+
+    expect(res.status).toBe(409)
+    expect(body.error).toMatch(/ใบสั่งซื้อ/)
+    expect(state.parts[0].Stock_Qty).toBe(10)
+    expect(state.batchCalls).toHaveLength(0)
+  })
+
   it('allows a stock writer (non-admin)', async () => {
     const { db, state } = makeDb({
       role: 'technician',

@@ -871,6 +871,37 @@ describe('StockMovement characterization', () => {
     expect(mockState.remove).not.toHaveBeenCalled()
   })
 
+  it('blocks editing PO receipt rows so PO metadata cannot drift from the ledger', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-po-edit',
+        TXN_ID: 'SM-20261203-002',
+        TXN_Type: 'RECEIVE',
+        Reference_Type: 'PO',
+        Reference: 'PO-2026-002',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Location_Store: 'Store',
+        Qty_Change: 3,
+        created_date: '2026-12-03',
+      },
+    ]
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalledWith(
+        'ไม่สามารถแก้ไขรายการนี้ได้',
+        expect.stringContaining('ใบสั่งซื้อ')
+      )
+    })
+    expect(SparePartAPI.updateStockTxnAtomic).not.toHaveBeenCalled()
+  })
+
   it('A-02 regression: transport 404 on live edit read falls back to snapshot instead of claiming deleted', async () => {
     const transport404 = Object.assign(new Error('404 Not Found'), { status: 404 })
     mockState.parts = [

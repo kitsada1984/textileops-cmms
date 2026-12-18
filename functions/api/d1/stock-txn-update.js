@@ -129,6 +129,12 @@ export async function onRequestPost(context) {
     if (String(existingTxn.Part_ID || '') !== String(part.id)) {
       return jr({ data: null, error: 'รายการเคลื่อนไหวไม่ได้ผูกกับอะไหล่นี้' }, 400)
     }
+    if (String(existingTxn.Reference_Type || '').trim().toUpperCase() === 'PO') {
+      return jr(
+        { data: null, error: 'ไม่อนุญาต: แก้ไขรายการที่มาจากใบสั่งซื้อไม่ได้ กรุณาจัดการผ่านใบสั่งซื้อ' },
+        409
+      )
+    }
 
     // Only update columns that exist in the live D1 schema. This keeps the
     // endpoint working on the current schema and on deployments that still
