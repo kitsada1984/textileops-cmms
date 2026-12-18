@@ -856,7 +856,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
               sparePartApi: SparePartAPI,
               stockTxnApi: StockTxnAPI,
               previousPart: isEdit ? existingBeforeSave : null,
-              appliedQty: isEdit ? afterQty : null,
+              appliedQty: afterQty,
               createdPartId: !isEdit ? (savedPart?.id || savedPart?._id || null) : null,
             })
             rollbackOk = rollback?.ok !== false

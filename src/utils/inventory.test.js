@@ -366,6 +366,149 @@ describe('Stock safety & ledger helpers', () => {
   })
 })
 
+describe('B-1 regression: rollback of a newly created spare part with opening stock', () => {
+  it('zeroes the created part stock before deleting it so the server delete guard accepts cleanup', async () => {
+    const calls = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async (options) => {
+        calls.push(`casPart:${options.id}:${options.expectedStock}->${options.nextStock}`)
+      },
+      delete: async (id) => {
+        calls.push(`deletePart:${id}`)
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5 }],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual(['casPart:sp-new:5->0', 'deletePart:sp-new'])
+  })
+
+  it('rollbackSparePartMutation forwards appliedQty as the created part stock before delete', async () => {
+    const calls = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 7, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async (options) => {
+        calls.push(`casPart:${options.id}:${options.expectedStock}->${options.nextStock}`)
+      },
+      delete: async (id) => {
+        calls.push(`deletePart:${id}`)
+      },
+    }
+
+    const result = await rollbackSparePartMutation({
+      sparePartApi,
+      stockTxnApi: null,
+      previousPart: null,
+      appliedQty: 7,
+      createdPartId: 'sp-new',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(calls).toEqual(['casPart:sp-new:7->0', 'deletePart:sp-new'])
+  })
+
+  it('restores the created part stock when delete fails after zeroing', async () => {
+    const calls = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async (options) => {
+        calls.push(`casPart:${options.id}:${options.expectedStock}->${options.nextStock}`)
+      },
+      delete: async (id) => {
+        calls.push(`deletePart:${id}`)
+        throw new Error('delete failed')
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5 }],
+    })
+
+    expect(result.ok).toBe(false)
+    expect(calls).toEqual([
+      'casPart:sp-new:5->0',
+      'deletePart:sp-new',
+      'casPart:sp-new:0->5',
+    ])
+  })
+
+  it('surfaces both delete and restore errors when restoring created part stock fails', async () => {
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async (options) => {
+        if (options.nextStock === 5) throw new Error('restore failed')
+      },
+      delete: async () => {
+        throw new Error('delete failed')
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5 }],
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.failures[0].error.message).toContain('delete failed')
+    expect(result.failures[0].error.message).toContain('restore failed')
+    expect(result.failures[0].error.cause.message).toBe('delete failed')
+  })
+
+  it('refuses to zero and delete a created part whose live stock changed after creation', async () => {
+    const calls = []
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 7, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async () => {
+        calls.push('casPart')
+      },
+      delete: async () => {
+        calls.push('deletePart')
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5 }],
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.failures[0]).toMatchObject({ reason: 'live-row-changed' })
+    expect(calls).toEqual([])
+  })
+
+  it('treats a lost delete response as success when the restore finds the part already gone', async () => {
+    const sparePartApi = {
+      get: async (id) => ({ id, Stock_Qty: 5, Min_Qty: 0, Status: 'IN_STOCK' }),
+      updateStockCas: async (options) => {
+        if (options.nextStock === 5) {
+          throw Object.assign(new Error('ไม่พบอะไหล่รหัส sp-new ในระบบ (อาจถูกลบไปแล้ว)'), { status: 404 })
+        }
+      },
+      delete: async () => {
+        throw new Error('network timeout after server delete')
+      },
+    }
+
+    const result = await rollbackInventoryOperations({
+      sparePartApi,
+      stockTxnApi: null,
+      operations: [{ kind: 'createPart', id: 'sp-new', stockQty: 5 }],
+    })
+
+    expect(result.ok).toBe(true)
+  })
+})
+
 describe('BUG-080: strict row-level missing predicate', () => {
   it('matches PGRST116, row-not-found text, and exact legacy 404 Not Found', () => {
     expect(isMissingRowErrorStrict(Object.assign(new Error('x'), { code: 'PGRST116' }))).toBe(true)

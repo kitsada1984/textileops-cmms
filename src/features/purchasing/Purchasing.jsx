@@ -856,7 +856,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       } else {
         savedPart = await SparePartAPI.create(partPayload)
         if (Array.isArray(operations) && (savedPart?.id || savedPart?._id)) {
-          operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id })
+          operations.push({ kind: 'createPart', id: savedPart.id || savedPart._id, stockQty: after })
         }
       }
       return savedPart

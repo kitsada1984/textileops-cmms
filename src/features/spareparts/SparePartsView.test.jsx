@@ -386,6 +386,58 @@ describe('SpareParts characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
+  it('B-1: rolls back a newly created part with opening stock by zeroing stock before delete', async () => {
+    const createdPart = {
+      id: 'p-new',
+      Part_Code: 'SP-NEW',
+      Part_Name_EN: 'New Part',
+      Stock_Qty: 5,
+      Min_Qty: 0,
+      Status: 'IN_STOCK',
+      Location_Store: 'Store',
+      Unit: 'ตัว',
+      Unit_Price: 10,
+    }
+    saveMock.mockResolvedValueOnce(createdPart)
+    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
+    SparePartAPI.get.mockResolvedValue({ ...createdPart })
+    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValue({
+      data: { ...createdPart, Stock_Qty: 0, Status: 'OUT_OF_STOCK' },
+      expectedStock: 5,
+      nextStock: 0,
+    })
+    const deleteSpy = vi.spyOn(SparePartAPI, 'delete').mockResolvedValue({})
+
+    try {
+      render(<SpareParts />)
+      await screen.findAllByText('Needle S-01')
+
+      fireEvent.click(screen.getByText('sp_add'))
+      await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
+      fireEvent.change(screen.getByLabelText(/sp_th_code/), { target: { value: 'SP-NEW' } })
+      fireEvent.change(screen.getByLabelText(/sp_th_name_en/), { target: { value: 'New Part' } })
+      fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => {
+        expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({
+          id: 'p-new',
+          expectedStock: 5,
+          nextStock: 0,
+        }))
+        expect(deleteSpy).toHaveBeenCalledWith('p-new')
+      })
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        'เกิดข้อผิดพลาด',
+        expect.stringContaining('คืนยอดเดิมแล้ว')
+      )
+      expect(toastErrorMock.mock.calls.flat().join(' ')).not.toContain('คืนยอดอัตโนมัติไม่สำเร็จ')
+    } finally {
+      casSpy.mockRestore()
+      deleteSpy.mockRestore()
+    }
+  })
+
   it('still accepts an explicitly entered 0 Stock_Qty', async () => {
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')

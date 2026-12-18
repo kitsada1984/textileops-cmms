@@ -994,3 +994,14 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - Review note: self-review + Step-10 bug-hunt read-only: symptom หาย; rollback paths ที่ลบอะไหล่ใหม่ (stock 0/no txn) ยังผ่าน; admin/permission gate เดิมไม่เปลี่ยน; ไม่มี schema/data migration
 - Rollback plan: revert commit นี้ได้จบ
 - Commit: branch `fix/bughunt-remaining-a01-a02-bn-rk` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix B-1 — rollback newly created spare part with opening stock rejected by delete guard (2026-12-18)
+
+- `[B-1]` อาการ: `SpareParts.submit` สร้างอะไหล่ใหม่ที่มี `Stock_Qty` เริ่มต้น > 0 สำเร็จ แต่ `StockTxnAPI.create` ล้มเหลว → rollback เรียก `SparePartAPI.delete` ตรง ๆ แล้ว server guard (`functions/api/d1/query.js`) ตอบ 409 เพราะ `Stock_Qty !== 0` → คืนสถานะไม่สำเร็จ อะไหล่/สต็อกใหม่ค้างเป็น orphan ไม่มี ledger
+- Root cause + ประเภท: shared `compensateSingleOperation` (`src/utils/inventory.js`) ไม่รู้ยอด stock ที่สร้าง จึงไม่ zero ก่อนลบ และ caller ไม่ส่ง `stockQty` ของรายการที่สร้าง (rollback compensation gap)
+- จุดแก้: `src/utils/inventory.js` — compensation `createPart` อ่าน live row ผ่าน `get`, ตรวจ `liveQty === recordedQty` (ถ้าเปลี่ยน fail safe reason `live-row-changed`), zero stock ด้วย `updateStockCas` (fallback `update`) ก่อน `delete`, restore stock เดิมถ้า delete ล้มเหลว และถือว่า row หายระหว่าง restore = delete สำเร็จ; `rollbackSparePartMutation` ส่ง `stockQty: appliedQty`; `isMissingRowErrorStrict` รู้จักข้อความ row-not-found ของ stock-cas (`ไม่พบอะไหล่รหัส`); `SpareParts.jsx`, `Purchasing.jsx`, `StockMovement.jsx` ส่ง `stockQty` ของ part ที่สร้างเข้า rollback op
+- Regression tests: `src/utils/inventory.test.js` — 6 cases (zero→delete, forward appliedQty, restore เมื่อ delete fail, รวม delete+restore error, ปฏิเสธเมื่อ live stock เปลี่ยน, lost delete response + restore 404 row missing); `src/features/spareparts/SparePartsView.test.jsx` — 1 case B-1 component rollback สำเร็จและ toast คืนยอดเดิม
+- รอบลูป: 1 (Step-10 bug-hunt พบ restore error handling ของ delete response lost → แก้ + เพิ่มเทสต์); targeted 99 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 7/pass 53; restored 60/60 pass; full suite 436 files / 4017 tests passed
+- Review note: self-review + Step-10 bug-hunt read-only: target symptom หาย; server guard invariant เดิม (stock != 0 / มี ledger → 409, pre-read fail → 503) ไม่เปลี่ยน; existing call-order tests `deleteTxn→casPart→deletePart` ผ่าน; ยังพบ sibling path ใหม่ที่ `Purchasing` PO receive marker ผูก Part_ID กับ part ใหม่ก่อน PO save (แยก finding รออนุมัติ ไม่รวมใน diff นี้); ไม่มี schema/data migration
+- Rollback plan: revert commit นี้ได้จบ (คืน `inventory.js` + 3 callers + tests + BUG_LOG; server guard/DB ไม่ถูกแก้)
+- Commit: branch `fix/b1-sparepart-rollback-delete-guard` (2026-12-18; hash ดู `git log --oneline -1`)

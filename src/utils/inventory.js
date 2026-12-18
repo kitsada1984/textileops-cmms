@@ -28,7 +28,7 @@ export function isMissingRowErrorStrict(err) {
   if (!err) return false
   if (err.code === 'PGRST116') return true
   const msg = String(err?.message || '')
-  if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล/i.test(msg)) {
+  if (/multiple \(or no\) rows|\bno rows\b|0 rows affected|row not found|record not found|ไม่พบข้อมูล|ไม่พบอะไหล่รหัส/i.test(msg)) {
     return true
   }
   return err.status === 404 && /^\s*not\s+found\s*$/i.test(msg)
@@ -357,6 +357,78 @@ async function compensateSingleOperation({ sparePartApi, stockTxnApi, entry }) {
   }
   if (entry.kind === 'createPart') {
     if (typeof sparePartApi?.delete !== 'function') return { ok: true }
+    const recordedQty = toNumber(entry.stockQty)
+    if (recordedQty > 0) {
+      if (typeof sparePartApi?.get !== 'function') {
+        return { ok: false, reason: 'cannot-read-live-row' }
+      }
+      let live = null
+      try {
+        live = await sparePartApi.get(entry.id)
+      } catch (err) {
+        if (isMissingRowErrorStrict(err)) live = null
+        else throw err
+      }
+      if (!live) return { ok: true }
+      const liveQty = toNumber(live.Stock_Qty)
+      if (liveQty !== recordedQty) {
+        return { ok: false, reason: 'live-row-changed' }
+      }
+      const rawRestoreStatus = live.Status ?? live.status
+      const restoreStatus =
+        String(rawRestoreStatus ?? '').trim() || getPartStockStatus(liveQty, live.Min_Qty)
+      const casFn = typeof sparePartApi?.updateStockCas === 'function' ? sparePartApi.updateStockCas : null
+      const writeStock = async ({ part, expectedStock, nextStock, status }) => {
+        if (casFn) {
+          await casFn.call(sparePartApi, {
+            id: entry.id,
+            part,
+            expectedStock,
+            nextStock,
+            status,
+          })
+          return true
+        }
+        if (typeof sparePartApi?.update === 'function') {
+          await sparePartApi.update(entry.id, {
+            Stock_Qty: nextStock,
+            Status: status,
+          })
+          return true
+        }
+        return false
+      }
+      const zeroed = await writeStock({
+        part: live,
+        expectedStock: liveQty,
+        nextStock: 0,
+        status: getPartStockStatus(0, live.Min_Qty),
+      })
+      if (!zeroed) return { ok: false, reason: 'cannot-zero-created-part-stock' }
+      try {
+        await sparePartApi.delete(entry.id)
+      } catch (deleteErr) {
+        try {
+          await writeStock({
+            part: { ...live, Stock_Qty: 0 },
+            expectedStock: 0,
+            nextStock: liveQty,
+            status: restoreStatus,
+          })
+        } catch (restoreErr) {
+          // The delete may have committed before its response was lost; a
+          // missing row during restore means the rollback goal was achieved.
+          if (isMissingRowErrorStrict(restoreErr)) return { ok: true }
+          const combined = new Error(
+            `delete created part failed: ${deleteErr?.message || deleteErr}; restore stock failed: ${restoreErr?.message || restoreErr}`
+          )
+          combined.cause = deleteErr
+          throw combined
+        }
+        throw deleteErr
+      }
+      return { ok: true }
+    }
     await sparePartApi.delete(entry.id)
   }
   return { ok: true }
@@ -402,7 +474,7 @@ export async function rollbackSparePartMutation({
   if (previousId) {
     operations.push({ kind: 'updatePart', id: previousId, previousPart: { ...previousPart }, appliedQty })
   } else if (createdPartId) {
-    operations.push({ kind: 'createPart', id: createdPartId })
+    operations.push({ kind: 'createPart', id: createdPartId, stockQty: appliedQty ?? 0 })
   }
   if (createdTxnId) {
     operations.push({ kind: 'createTxn', id: createdTxnId })

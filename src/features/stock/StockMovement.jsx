@@ -476,7 +476,7 @@ export default function StockMovement() {
     } else {
       saved = await SparePartAPI.create(partPayload)
       if (Array.isArray(operations) && (saved?.id || saved?._id)) {
-        operations.push({ kind: 'createPart', id: saved.id || saved._id })
+        operations.push({ kind: 'createPart', id: saved.id || saved._id, stockQty: after })
       }
     }
 
@@ -619,7 +619,11 @@ export default function StockMovement() {
       const created = await SparePartAPI.create(plan.partCreate)
       resolvedPartId = created?.id || created?._id || resolvedPartId
       if (Array.isArray(operations) && (created?.id || created?._id)) {
-        operations.push({ kind: 'createPart', id: created.id || created._id })
+        operations.push({
+          kind: 'createPart',
+          id: created.id || created._id,
+          stockQty: toNumber(created?.Stock_Qty ?? plan.partCreate?.Stock_Qty),
+        })
       }
     }
 
