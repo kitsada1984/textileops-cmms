@@ -1,8 +1,10 @@
 // src/utils/geminiVision.js
 // Google Gemini Vision AI Integration (Free Tier) for Precision Spare Part Reverse Image Search
 import { getSystemConfig, saveSystemConfig, saveSystemConfigVersioned } from '../modules/systemConfig/systemConfigRepository'
+import { getAuthToken } from '../api/d1Client'
 
 export const GEMINI_CONFIG_KEY = 'gemini_settings'
+export const GEMINI_PROXY_URL = '/api/gemini-proxy'
 export const GEMINI_LOCAL_CACHE_KEY = 'textileops_gemini_config'
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite'
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models'
@@ -25,12 +27,24 @@ function isModelUnavailableError(status, message = '') {
   )
 }
 
-async function fetchDynamicFlashModels(apiKey, signal) {
+async function fetchDynamicFlashModels(apiKey, signal, serverManaged = false) {
   try {
-    const res = await fetch(`${GEMINI_API_BASE_URL}?key=${encodeURIComponent(apiKey)}`, {
-      method: 'GET',
-      signal,
-    })
+    const authToken = serverManaged ? getAuthToken() : ''
+    const headers = {
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(serverManaged ? { 'Content-Type': 'application/json' } : {}),
+    }
+    const res = serverManaged
+      ? await fetch(GEMINI_PROXY_URL, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ action: 'models' }),
+          signal,
+        })
+      : await fetch(`${GEMINI_API_BASE_URL}?key=${encodeURIComponent(apiKey)}`, {
+          method: 'GET',
+          signal,
+        })
     if (!res.ok) return []
     const json = await res.json().catch(() => ({}))
     const models = Array.isArray(json?.models) ? json.models : []
@@ -55,23 +69,37 @@ async function fetchDynamicFlashModels(apiKey, signal) {
   }
 }
 
-async function callGeminiGenerateContent({ apiKey, model, body, signal }) {
+async function callGeminiGenerateContent({ apiKey, model, body, signal, serverManaged = false }) {
   const primaryModel = String(model || DEFAULT_GEMINI_MODEL).trim()
   const trySingleModel = async (targetModel) => {
-    const endpoint = `${GEMINI_API_BASE_URL}/${targetModel}:generateContent?key=${encodeURIComponent(apiKey)}`
+    const authToken = serverManaged ? getAuthToken() : ''
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    }
+    const endpoint = serverManaged
+      ? GEMINI_PROXY_URL
+      : `${GEMINI_API_BASE_URL}/${targetModel}:generateContent?key=${encodeURIComponent(apiKey)}`
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers,
+      body: JSON.stringify(serverManaged
+        ? { action: 'generateContent', model: targetModel, body }
+        : body),
       signal,
     })
-    if (res.ok) {
-      const data = await res.json()
-      return { ok: true, data, modelUsed: targetModel }
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json?.ok !== false) {
+      return {
+        ok: true,
+        data: serverManaged ? (json.data || {}) : json,
+        modelUsed: serverManaged ? (json.modelUsed || targetModel) : targetModel,
+      }
     }
-    const errJson = await res.json().catch(() => ({}))
-    const errMsg = errJson?.error?.message || `HTTP ${res.status}: ไม่สามารถเชื่อมต่อกับ Gemini API`
-    return { ok: false, status: res.status, message: errMsg }
+    const errMsg = json?.error?.message
+      || json?.error
+      || `HTTP ${res.status}: ไม่สามารถเชื่อมต่อกับ Gemini API`
+    return { ok: false, status: json?.status || res.status, message: errMsg }
   }
 
   const firstAttempt = await trySingleModel(primaryModel)
@@ -82,7 +110,7 @@ async function callGeminiGenerateContent({ apiKey, model, body, signal }) {
   }
 
   // Model was retired/unavailable (e.g. gemini-1.5-flash) — auto-discover & fallback seamlessly
-  const dynamicModels = await fetchDynamicFlashModels(apiKey, signal)
+  const dynamicModels = await fetchDynamicFlashModels(apiKey, signal, serverManaged)
   const candidates = [...new Set([...FALLBACK_GEMINI_MODELS, ...dynamicModels])].filter(
     (m) => m && m !== primaryModel
   )
@@ -170,6 +198,13 @@ export async function getGeminiConfig() {
     if (cloudConfig && typeof cloudConfig === 'object' && cloudConfig.apiKey) {
       inMemoryConfig = cloudConfig
       return cloudConfig
+    }
+    // Non-admin cloud reads are redacted (apiKey removed). The key stays on the
+    // server; AI calls go through GEMINI_PROXY_URL with this marker.
+    if (cloudConfig && typeof cloudConfig === 'object' && cloudConfig.isEnabled === true) {
+      const serverConfig = { ...cloudConfig, apiKey: 'server', serverManaged: true }
+      inMemoryConfig = serverConfig
+      return serverConfig
     }
   } catch {}
 
@@ -424,7 +459,8 @@ export function parseGeminiJsonResponse(rawText = '') {
 export async function identifySparePartWithGemini(imageSource, candidates = [], options = {}) {
   const config = await getGeminiConfig()
   const apiKey = config.apiKey
-  if (!apiKey) {
+  const serverManaged = config.serverManaged === true
+  if (!apiKey && !serverManaged) {
     throw new Error('ยังไม่ได้กำหนด Google Gemini API Key')
   }
 
@@ -476,6 +512,7 @@ export async function identifySparePartWithGemini(imageSource, candidates = [], 
     const { data, modelUsed } = await callGeminiGenerateContent({
       apiKey,
       model,
+      serverManaged,
       body: {
         contents: [
           {

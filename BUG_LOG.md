@@ -1138,3 +1138,18 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 153 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source-only fail 5 A1 assertions (pass 77/82); restored 82/82 pass; full suite 440 files / 4061 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน `repairSteps.jsx` + `RepairRequests.jsx` + `RepairPage.jsx` + tests + BUG_LOG; DB schema ไม่เปลี่ยน)
 - Commit: branch `fix/a1-linked-wo-sync-failures` (2026-12-18; hash ดู `git log --oneline -1`)
+
+### Root-cause fix A2 — non-admin Telegram/Gemini secret redaction breaks notifications and AI (2026-12-18)
+
+- `[A2]` อาการ: non-admin อ่าน `telegram_settings`/`gemini_settings` ผ่าน D1 query แล้วได้ค่าที่ server redact (`bot_token`/`apiKey` หาย); client นำค่าที่ redact ไปเขียนทับ cache และเรียก Telegram/Gemini ด้วย token/key ว่าง → notification/AI ล้มเหลวแบบเงียบ
+- Root cause + ประเภท: client-side operations ต้องใช้ secret ที่ server ตั้งใจซ่อนจาก non-admin (architecture mismatch หลัง security redaction)
+- จุดแก้:
+  - `functions/api/telegram-notify.js` — server relay สำหรับ supervisor/technician/completed/spare/test/crash; อ่าน `telegram_settings`+registry ฝั่ง server, resolve target ตาม kind (รวม `technician_chat_id` fallback), ส่ง Telegram, ไม่คืน token/chat id; viewer ส่งได้เฉพาะ crash
+  - `functions/api/gemini-proxy.js` — POST รองรับ `models`/`generateContent` โดยแนบ API key จาก D1 ฝั่ง server และไม่คืน key (ไม่มี GET endpoint)
+  - `src/utils/telegram.js` — เมื่อ cloud config ไม่มี `bot_token` (redacted) ใช้ `/api/telegram-notify`; admin/local token path เดิมยังใช้ direct API; `loadTelegramSettingsDB` ไม่เขียนทับ cache เต็มด้วยค่าที่ redact; crash relay ทำงานได้แม้ token ถูก redact
+  - `src/utils/geminiVision.js` — redacted config ที่ enabled → `{apiKey:'server', serverManaged:true}`; `identifySparePartWithGemini` และ model fallback เรียก `/api/gemini-proxy` พร้อม Bearer token; direct API path เดิมสำหรับ key ที่ผู้ใช้มี
+- Regression tests: `functions/api/telegram-notify.regression.test.js` (4 cases: relay technician/no token leak, technician_chat_id fallback with empty name, viewer 403, viewer crash rendered server-side without raw HTML), `functions/api/gemini-proxy.regression.test.js` (2 cases: generate forwards server key/no leak, disabled server config 400), `src/utils/telegram.serverRelay.regression.test.js` (3 cases: redacted config uses relay/cache token preserved, crash relay with structured details, 2xx without `ok:true` treated as failure), `src/utils/geminiVision.serverProxy.regression.test.js` (redacted enabled config routes AI via proxy)
+- Residual risk (accepted): relay ยังรับข้อความที่ client render สำหรับ kind ที่ผู้ใช้มี write permission (ผู้ใช้เหล่านี้เดิมมี bot token จึงส่งได้กว้างกว่า); crash ถูก render ฝั่ง server เพื่อไม่ให้ viewer ฝัง HTML เข้าแชทแอดมิน; การย้าย template ที่เหลือไป server เป็นงานแยก
+- รอบลูป: 0; targeted 79 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check source/remove new endpoints fail 4 ไฟล์ (2 assertion + 2 import); restored 10/10 pass; full suite 444 files / 4071 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน `telegram.js` + `geminiVision.js` + tests + BUG_LOG; ลบ `telegram-notify.js` + `gemini-proxy.js`; DB secret ไม่เปลี่ยน)
+- Commit: branch `fix/a2-server-notification-secrets` (2026-12-18; hash ดู `git log --oneline -1`)

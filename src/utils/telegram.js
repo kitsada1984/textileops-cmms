@@ -1,4 +1,5 @@
 import { db } from '../api/dbClient'
+import { getAuthToken } from '../api/d1Client'
 import { mergeChannelListChange } from './technicianRosterMerge'
 import { saveAppConfigWithCas } from './appConfigVersionedSave'
 
@@ -77,7 +78,11 @@ export const loadTelegramSettingsDB = async (options = {}) => {
       }
     } else if (data?.value) {
       const parsed = JSON.parse(data.value)
-      try { localStorage.setItem(STORAGE_KEY, data.value) } catch {}
+      // Non-admin reads are redacted (bot_token removed). Never overwrite a
+      // browser's full cached config with that projection.
+      if (Object.prototype.hasOwnProperty.call(parsed || {}, 'bot_token')) {
+        try { localStorage.setItem(STORAGE_KEY, data.value) } catch {}
+      }
       const result = {
         ...DEFAULTS,
         ...parsed,
@@ -219,6 +224,30 @@ export function escapeHtml(str) {
     .replace(/>/g, '&gt;')
 }
 
+async function sendTelegramRelay(kind, text, technicianName = '', details = null) {
+  try {
+    const token = getAuthToken()
+    const res = await fetch('/api/telegram-notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ kind, text, technicianName, ...(details ? { details } : {}) }),
+      ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { signal: AbortSignal.timeout(10000) }
+        : {}),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok || json?.ok !== true) {
+      return { ok: false, error: json?.error || 'ส่งการแจ้งเตือน Telegram ผ่าน server ไม่สำเร็จ' }
+    }
+    return { ok: true, ...json }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Telegram relay network error' }
+  }
+}
+
 async function sendMessage(token, chatId, text) {
   if (!token || !chatId) return { ok: false, error: 'ไม่มี Bot Token หรือ Chat ID' }
   try {
@@ -288,6 +317,7 @@ export async function notifySupervisor(request, cylinder, isEasyRepair = false) 
       : `🔗 <a href="${approveLink}">คลิกเพื่ออนุมัติและมอบหมายช่าง</a>`,
   ].filter(l => l !== null).join('\n')
 
+  if (!cfg.bot_token) return sendTelegramRelay('supervisor', text)
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -310,6 +340,9 @@ export async function notifyTechnician(request) {
     `🔗 <a href="${completeLink}">คลิกเพื่อบันทึกผลการซ่อม</a>`,
   ].filter(l => l !== null).join('\n')
 
+  if (!cfg.bot_token) {
+    return sendTelegramRelay('technician', text, request.technician_name)
+  }
   const chatId = getTechnicianChatId(cfg, request.technician_name)
   return sendMessage(cfg.bot_token, chatId, text)
 }
@@ -327,6 +360,7 @@ export async function notifyCompleted(request) {
     `⏰ เสร็จ: ${new Date(request.completed_at || Date.now()).toLocaleString('th-TH')}`,
   ].filter(l => l !== null).join('\n')
 
+  if (!cfg.bot_token) return sendTelegramRelay('completed', text)
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -336,6 +370,7 @@ export async function notifyCompleted(request) {
 export async function testTelegram() {
   const cfg = await loadTelegramSettingsDB({ throwOnCloudError: true })
   const text = '✅ TextileOps CMMS — ทดสอบการเชื่อมต่อ Telegram สำเร็จ!'
+  if (!cfg.bot_token) return sendTelegramRelay('test', text)
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -389,6 +424,7 @@ export async function notifySpareNeedleRequested(snr, cylinder) {
     `🔗 <a href="${prepareLink}">👉 คลิกที่นี่เพื่อจัดเตรียมเข็มและตัดสต็อก</a>`,
   ].filter(l => l !== null).join('\n')
 
+  if (!cfg.bot_token) return sendTelegramRelay('spare_requested', text)
   const ids = getNeedleKeeperIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Chat ID สำหรับผู้จ่ายเข็ม/หัวหน้างาน' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -424,6 +460,9 @@ export async function notifySpareNeedlePrepared(snr, cylinder) {
     `🔗 <a href="${ackLink}">👉 คลิกที่นี่เพื่อดูรายการและกดรับทราบ</a>`,
   ].filter(l => l !== null).join('\n')
 
+  if (!cfg.bot_token) {
+    return sendTelegramRelay('spare_prepared', text, snr.technician_name)
+  }
   const techChatId = getTechnicianChatId(cfg, snr.technician_name)
   const supervisorIds = getSupervisorIds(cfg)
   const keeperIds = getNeedleKeeperIds(cfg)
@@ -446,6 +485,7 @@ export async function notifySpareNeedleReceived(snr, cylinder) {
     `✅ สถานะ: <b>ปิดงานเบิกเข็ม Spare สมบูรณ์</b>`,
   ].join('\n')
 
+  if (!cfg.bot_token) return sendTelegramRelay('spare_received', text)
   const ids = Array.from(new Set([...getSupervisorIds(cfg), ...getNeedleKeeperIds(cfg)]))
   if (!ids.length) return { ok: false, error: 'ไม่มี Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -478,10 +518,10 @@ export async function notifySystemCrash({ error, path, url, version, user }) {
     // Crash reporting is best-effort: keep the offline local-config fallback so
     // an alert can still go out when the cloud settings lookup fails.
     const cfg = await loadTelegramSettingsDB()
-    if (!cfg?.bot_token) return { ok: false, error: 'ไม่มี Telegram Bot Token' }
-
     const adminIds = Array.from(new Set(getAdminIds(cfg)))
-    if (!adminIds.length) return { ok: false, error: 'ไม่มี Chat ID ของแอดมินหรือหัวหน้างาน' }
+    if (cfg?.bot_token && !adminIds.length) {
+      return { ok: false, error: 'ไม่มี Chat ID ของแอดมินหรือหัวหน้างาน' }
+    }
 
     const timeStr = new Date().toLocaleString('th-TH')
     const stackSnippet = error?.stack
@@ -501,6 +541,17 @@ export async function notifySystemCrash({ error, path, url, version, user }) {
       stackSnippet ? `\n📌 <b>ตำแหน่ง Stack:</b>\n<pre>${escapeHtml(stackSnippet)}</pre>` : null,
     ].filter(Boolean).join('\n')
 
+    if (!cfg.bot_token) {
+      const relay = await sendTelegramRelay('crash', '', '', {
+        message: errMsg,
+        path: path || url || '',
+        version: version || '',
+        userName: user?.full_name || user?.username || '',
+        userRole: user?.role || '',
+        stack: stackSnippet,
+      })
+      return relay.ok ? { ok: true, results: [] } : relay
+    }
     const results = await Promise.all(adminIds.map(id => sendMessage(cfg.bot_token, id, text)))
     return { ok: true, results }
   } catch (err) {
