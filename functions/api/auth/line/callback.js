@@ -3,83 +3,79 @@
 // Exchanges code for profile, upserts user in D1, issues session token, and redirects back
 
 import { CORS_HEADERS, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
-import { buildAuthenticatedQrSession, buildInactiveQrSession, INACTIVE_LINE_USER_MESSAGE, qrSessionKey } from './qrSession.js'
-
-function getDb(env) {
-  return env?.DB || env?.textileops_db
-}
-
-async function getConfigValue(db, key) {
-  if (!db) return null
-  try {
-    const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
-    if (!row?.value) return null
-    try { return JSON.parse(row.value) } catch { return row.value }
-  } catch {
-    return null
-  }
-}
-
-async function saveConfigValue(db, key, value) {
-  if (!db) return
-  await db
-    .prepare(
-      'INSERT INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, ?, ?) ' +
-      'ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
-    )
-    .bind(`cfg_${key}`, key, JSON.stringify(value), new Date().toISOString())
-    .run()
-}
+import {
+  QR_SESSION_TTL_MS,
+  INACTIVE_LINE_USER_MESSAGE,
+  isSessionTimestampExpired,
+  qrSessionKey,
+  qrBindKey,
+  normalizeQrSessionCode,
+  readCookieValue,
+  generateOpaqueToken,
+  buildAwaitingConfirmQrSession,
+  buildInactiveQrSession,
+  buildQrConfirmCookie,
+} from './qrSession.js'
+import { getLineDb, getConfigValue, saveConfigValue } from './_lineStore.js'
 
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
 
-async function updateQrLoginSession(db, stateData, buildSessionUpdate) {
-  const sessionCode = String(stateData?.sessionCode || '').trim().toUpperCase()
-  if (!sessionCode) return
+async function resolveBoundQrSession(db, stateData, now = Date.now()) {
+  const bindId = String(stateData?.qrBindId || '').trim()
+  if (!bindId) return null
+  const bindRecord = await getConfigValue(db, qrBindKey(bindId), { throwOnError: true })
+  if (!bindRecord || typeof bindRecord !== 'object' || !bindRecord.code) return null
+  if (isSessionTimestampExpired(bindRecord.created_at, QR_SESSION_TTL_MS, now)) return null
+  const sessionCode = normalizeQrSessionCode(bindRecord.code)
+  if (!sessionCode) return null
   const sessionKey = qrSessionKey(sessionCode)
-  let existingSession = null
-  if (db && typeof db.prepare === 'function') {
-    const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(sessionKey).first()
-    if (row?.value) {
-      try {
-        existingSession = JSON.parse(row.value)
-      } catch {
-        existingSession = row.value
-      }
-    }
-  }
-  const updatedSession = buildSessionUpdate(existingSession, sessionCode)
-  if (!updatedSession) return
-  await saveConfigValue(db, sessionKey, updatedSession)
+  const session = await getConfigValue(db, sessionKey, { throwOnError: true })
+  if (!session || typeof session !== 'object') return null
+  if (session.status !== 'pending') return null
+  if (isSessionTimestampExpired(session.created_at, QR_SESSION_TTL_MS, now)) return null
+  const storedSessionCode = session.code ? normalizeQrSessionCode(session.code) : sessionCode
+  if (storedSessionCode !== sessionCode) return null
+  if (!session.bind_id || session.bind_id !== bindId) return null
+  return { bindId, sessionCode, sessionKey, session }
 }
 
-async function bindQrLoginSession(db, stateData, { user }) {
-  await updateQrLoginSession(db, stateData, (existingSession, sessionCode) =>
-    buildAuthenticatedQrSession(existingSession, { code: sessionCode, user })
-  )
+async function updateBoundQrSession(db, stateData, buildSessionUpdate) {
+  const bound = await resolveBoundQrSession(db, stateData)
+  if (!bound) return null
+  const updatedSession = buildSessionUpdate(bound.session, bound.sessionCode)
+  if (!updatedSession) return null
+  await saveConfigValue(db, bound.sessionKey, updatedSession)
+  return updatedSession
 }
 
 async function rejectInactiveQrSession(db, stateData, { error }) {
-  await updateQrLoginSession(db, stateData, (existingSession, sessionCode) =>
+  await updateBoundQrSession(db, stateData, (existingSession, sessionCode) =>
     buildInactiveQrSession(existingSession, { code: sessionCode, error })
   )
 }
 
-function readCookieValue(request, name) {
-  const header = request?.headers?.get?.('cookie') || ''
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=')
-    if (eq < 0) continue
-    if (part.slice(0, eq).trim() !== name) continue
-    const raw = part.slice(eq + 1).trim()
-    try {
-      return decodeURIComponent(raw)
-    } catch {
-      return raw
-    }
-  }
-  return ''
+async function awaitQrSessionConfirmation(db, stateData, { user }) {
+  const confirmId = generateOpaqueToken(18)
+  const updatedSession = await updateBoundQrSession(db, stateData, (existingSession, sessionCode) =>
+    buildAwaitingConfirmQrSession(existingSession, { code: sessionCode, confirmId, user })
+  )
+  if (!updatedSession) return null
+  return { confirmId, sessionCode: updatedSession.code }
+}
+
+function withClearedOAuthCookie(response, urlObj, extraCookies = []) {
+  const headers = new Headers(response.headers)
+  headers.append(
+    'Set-Cookie',
+    `${OAUTH_STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=${OAUTH_STATE_COOKIE_PATH}; Max-Age=0${urlObj.protocol === 'https:' ? '; Secure' : ''}`
+  )
+  for (const cookie of extraCookies) headers.append('Set-Cookie', cookie)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }
 
 export const VIEWER_DEFAULT_PERMISSIONS = {
@@ -103,7 +99,7 @@ export async function onRequestOptions() {
 
 export async function onRequestGet(context) {
   const { request, env } = context
-  const db = getDb(env)
+  const db = getLineDb(env)
   const urlObj = new URL(request.url)
 
   const error = urlObj.searchParams.get('error')
@@ -430,6 +426,42 @@ export async function onRequestGet(context) {
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
+  // Desktop QR requires an explicit phone-side confirmation before desktop
+  // polling can receive a bearer token.
+  let awaitingConfirm
+  try {
+    awaitingConfirm = await awaitQrSessionConfirmation(db, stateData, { user: appUser })
+  } catch (sessionSyncErr) {
+    console.warn('LINE OAuth QR confirmation sync failed:', sessionSyncErr?.message)
+    const errorUrl = new URL('/', urlObj.origin)
+    errorUrl.searchParams.set(
+      'line_error',
+      'บันทึกสถานะรอการยืนยันการเข้าสู่ระบบด้วย QR ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'
+    )
+    return Response.redirect(errorUrl.toString(), 302)
+  }
+  if (awaitingConfirm) {
+    const confirmToken = await createAuthToken(env, {
+      purpose: 'line_qr_confirm',
+      code: awaitingConfirm.sessionCode,
+      confirmId: awaitingConfirm.confirmId,
+    })
+    const confirmUrl = new URL('/api/auth/line/confirm', urlObj.origin)
+    return withClearedOAuthCookie(
+      Response.redirect(confirmUrl.toString(), 302),
+      urlObj,
+      [buildQrConfirmCookie(urlObj, confirmToken)]
+    )
+  }
+  if (stateData.qrBindId) {
+    const errorUrl = new URL('/', urlObj.origin)
+    errorUrl.searchParams.set(
+      'line_error',
+      'QR Code หมดอายุหรือไม่สามารถยืนยันการเข้าสู่ระบบได้ กรุณาสร้าง QR Code ใหม่บนคอมพิวเตอร์'
+    )
+    return Response.redirect(errorUrl.toString(), 302)
+  }
+
   // Issue session token. `ver` tracks the live revocation epoch so a token
   // minted after a logout/password change is not immediately rejected.
   const ver = await getLiveTokenVersion(db, appUser.id)
@@ -453,15 +485,6 @@ export async function onRequestGet(context) {
     console.warn('OAuth login audit log failed:', auditErr?.message)
   }
 
-  try {
-    await bindQrLoginSession(db, stateData, { user: appUser })
-  } catch (sessionSyncErr) {
-    console.warn('LINE OAuth QR session sync failed:', sessionSyncErr?.message)
-    const errUrl = new URL('/', urlObj.origin)
-    errUrl.searchParams.set('line_error', 'บันทึกสถานะเข้าสู่ระบบด้วย QR ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
-    return Response.redirect(errUrl.toString(), 302)
-  }
-
   const exchangeCode = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`)
     .replace(/-/g, '')
   await saveConfigValue(db, `line_exchange_${exchangeCode}`, {
@@ -477,15 +500,5 @@ export async function onRequestGet(context) {
   targetUrl.searchParams.set('line_auth', 'success')
   targetUrl.searchParams.set('line_code', exchangeCode)
 
-  const redirectResponse = Response.redirect(targetUrl.toString(), 302)
-  const headers = new Headers(redirectResponse.headers)
-  headers.append(
-    'Set-Cookie',
-    `${OAUTH_STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=${OAUTH_STATE_COOKIE_PATH}; Max-Age=0${urlObj.protocol === 'https:' ? '; Secure' : ''}`
-  )
-  return new Response(redirectResponse.body, {
-    status: redirectResponse.status,
-    statusText: redirectResponse.statusText,
-    headers,
-  })
+  return withClearedOAuthCookie(Response.redirect(targetUrl.toString(), 302), urlObj)
 }

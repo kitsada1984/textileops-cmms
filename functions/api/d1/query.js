@@ -352,7 +352,7 @@ const WORKORDER_READ_FAILED_ERROR =
   'ไม่สามารถตรวจสอบข้อมูลใบสั่งงานได้ชั่วคราว กรุณาลองใหม่'
 const EMPTY_REGISTRY_WRITE = Object.freeze({ ok: false, reason: 'EMPTY_REGISTRY_WRITE' })
 
-const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|magic|exchange)_/i
+const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|login_bind|magic|exchange)_/i
 const LINE_SECURITY_FIELDS = new Set([
   'channel_access_token',
   'channel_secret',

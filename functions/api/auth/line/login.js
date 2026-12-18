@@ -3,33 +3,17 @@
 
 import { corsHeaders, jsonResponse, createAuthToken, verifyAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
 import { upsertLineUserInDb } from '../../line-webhook.js'
-import { QR_SESSION_TTL_MS, INACTIVE_LINE_USER_MESSAGE, isSessionTimestampExpired, qrSessionKey } from './qrSession.js'
-
-function getDb(env) {
-  return env?.DB || env?.textileops_db
-}
-
-async function getConfigValue(db, key) {
-  if (!db) return null
-  try {
-    const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
-    if (!row?.value) return null
-    try { return JSON.parse(row.value) } catch { return row.value }
-  } catch {
-    return null
-  }
-}
-
-async function saveConfigValue(db, key, value) {
-  if (!db) return
-  await db
-    .prepare(
-      'INSERT INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, ?, ?) ' +
-      'ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
-    )
-    .bind(`cfg_${key}`, key, JSON.stringify(value), new Date().toISOString())
-    .run()
-}
+import {
+  QR_SESSION_TTL_MS,
+  INACTIVE_LINE_USER_MESSAGE,
+  DENIED_QR_MESSAGE,
+  isSessionTimestampExpired,
+  qrSessionKey,
+  qrBindKey,
+  generateOpaqueToken,
+  secureTokenEquals,
+} from './qrSession.js'
+import { getLineDb, getConfigValue, saveConfigValue, deleteConfigValue } from './_lineStore.js'
 
 function generateShortCode(len = 6) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -49,13 +33,6 @@ export async function onRequestOptions(context) {
 }
 
 const USER_SESSION_COLS = 'id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url'
-
-async function deleteConfigValue(db, key) {
-  if (!db || typeof db.prepare !== 'function') return
-  try {
-    await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(key).run()
-  } catch {}
-}
 
 async function resolveSessionUser(db, sessionUser) {
   if (!db || !sessionUser) return sessionUser || null
@@ -93,26 +70,54 @@ async function consumeQrSession(db, sessionKey) {
   return true
 }
 
-async function handleCheckSession(db, checkSession, request, env) {
+async function handleCheckSession(db, checkSession, pollSecret, request, env) {
   const sessionKey = qrSessionKey(checkSession)
   const sessionData = await getConfigValue(db, sessionKey)
   if (!sessionData) {
     return jsonResponse({ ok: false, status: 'expired' }, 404, request)
   }
+  const deleteBoundKey = async () => {
+    if (sessionData?.bind_id) await deleteConfigValue(db, qrBindKey(sessionData.bind_id))
+  }
   if (isSessionTimestampExpired(sessionData.created_at, QR_SESSION_TTL_MS)) {
     await deleteConfigValue(db, sessionKey)
+    await deleteBoundKey()
     return jsonResponse({ ok: false, status: 'expired' }, 410, request)
+  }
+  const storedPollSecret = String(sessionData.poll_secret || '')
+  if (storedPollSecret && !secureTokenEquals(pollSecret, storedPollSecret)) {
+    return jsonResponse(
+      { ok: false, status: 'forbidden', error: 'รหัสตรวจสอบเซสชัน QR ไม่ถูกต้อง กรุณาสร้าง QR Code ใหม่' },
+      403,
+      request
+    )
   }
   if (sessionData.status === 'inactive') {
     const consumed = await consumeQrSession(db, sessionKey)
     if (!consumed) {
       return jsonResponse({ ok: false, status: 'expired' }, 404, request)
     }
+    await deleteBoundKey()
     return jsonResponse(
       { ok: false, status: 'inactive', error: sessionData.error || INACTIVE_LINE_USER_MESSAGE },
       403,
       request
     )
+  }
+  if (sessionData.status === 'denied') {
+    const consumed = await consumeQrSession(db, sessionKey)
+    if (!consumed) {
+      return jsonResponse({ ok: false, status: 'expired' }, 404, request)
+    }
+    await deleteBoundKey()
+    return jsonResponse(
+      { ok: false, status: 'denied', error: sessionData.error || DENIED_QR_MESSAGE },
+      403,
+      request
+    )
+  }
+  if (sessionData.status === 'awaiting_confirm') {
+    return jsonResponse({ ok: true, status: 'awaiting_confirm' }, 200, request)
   }
   if (sessionData.status !== 'authenticated' || !sessionData.user) {
     return jsonResponse({ ok: true, status: 'pending' }, 200, request)
@@ -130,6 +135,7 @@ async function handleCheckSession(db, checkSession, request, env) {
   if (!consumed) {
     return jsonResponse({ ok: false, status: 'expired' }, 404, request)
   }
+  await deleteBoundKey()
 
   if (finalUser?.status === 'inactive') {
     return jsonResponse(
@@ -160,7 +166,7 @@ async function handleCheckSession(db, checkSession, request, env) {
 
 export async function onRequestGet(context) {
   const { request, env } = context
-  const db = getDb(env)
+  const db = getLineDb(env)
   const urlObj = new URL(request.url)
   const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
 
@@ -218,7 +224,8 @@ export async function onRequestGet(context) {
   // 1. Poll session status for QR Code auto-login on PC / Browser
   const checkSession = urlObj.searchParams.get('check_session')?.trim()?.toUpperCase()
   if (checkSession) {
-    return handleCheckSession(db, checkSession, request, env)
+    const pollSecret = request?.headers?.get?.('x-qr-poll-secret')?.trim() || ''
+    return handleCheckSession(db, checkSession, pollSecret, request, env)
   }
 
   // 2. Magic Link exchange (when user taps "เข้าสู่ระบบทันที" button inside LINE chat on mobile)
@@ -333,13 +340,7 @@ export async function onRequestGet(context) {
 
   // Create a 6-digit session code for Webhook / QR Login via LINE Official Account (@418mmtcs)
   const sessionCode = generateShortCode(6)
-  const sessionPayload = {
-    code: sessionCode,
-    status: 'pending',
-    returnTo,
-    created_at: Date.now(),
-  }
-  await saveConfigValue(db, qrSessionKey(sessionCode), sessionPayload)
+  const formatJson = urlObj.searchParams.get('format') === 'json'
 
   // Determine if we should use LINE OA Bot QR/Deep-link login (works immediately with Messaging API Channel 2010027205 / @418mmtcs)
   const botBasicId = lineSettings.bot_basic_id || '@418mmtcs'
@@ -348,13 +349,19 @@ export async function onRequestGet(context) {
     (channelId === '2010027205' || Boolean(lineSettings.channel_access_token) || !channelId)
 
   if (useBotLogin) {
+    await saveConfigValue(db, qrSessionKey(sessionCode), {
+      code: sessionCode,
+      status: 'pending',
+      returnTo,
+      created_at: Date.now(),
+    })
     // Keep the prefilled message short ASCII-only: a long percent-encoded
     // Thai text balloons the QR to 200+ chars and makes it hard to scan
     // from a screen. The webhook only needs the #CODE to match the session.
     const loginText = `TextileOps #${sessionCode}`
     const botDeepLink = `https://line.me/R/oaMessage/${encodeURIComponent(botBasicId)}/?${encodeURIComponent(loginText)}`
 
-    if (urlObj.searchParams.get('format') === 'json') {
+    if (formatJson) {
       return jsonResponse({
         ok: true,
         mode: 'bot_qr',
@@ -373,14 +380,25 @@ export async function onRequestGet(context) {
   const redirectUri = configuredCallback || `${urlObj.origin}/api/auth/line/callback`
 
   const nonce = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)
-  const bindQrSession =
-    urlObj.searchParams.get('format') === 'json' &&
-    urlObj.searchParams.get('bind_session') !== '0'
+  const bindQrSession = formatJson && urlObj.searchParams.get('bind_session') !== '0'
+  const createdAt = Date.now()
+  const pollSecret = bindQrSession ? generateOpaqueToken(24) : ''
+  const bindId = bindQrSession ? generateOpaqueToken(24) : ''
+  await saveConfigValue(db, qrSessionKey(sessionCode), {
+    code: sessionCode,
+    status: 'pending',
+    returnTo,
+    created_at: createdAt,
+    ...(bindQrSession ? { poll_secret: pollSecret, bind_id: bindId } : {}),
+  })
+  if (bindQrSession) {
+    await saveConfigValue(db, qrBindKey(bindId), { code: sessionCode, created_at: createdAt })
+  }
   const state = await createAuthToken(env, {
     purpose: 'line_login_state',
     nonce,
     returnTo,
-    ...(bindQrSession ? { sessionCode } : {}),
+    ...(bindQrSession ? { qrBindId: bindId } : {}),
   })
   const stateCookie = buildOAuthStateCookie(urlObj, nonce)
   const withStateCookie = (response) => {
@@ -401,13 +419,14 @@ export async function onRequestGet(context) {
   lineAuthUrl.searchParams.set('scope', 'profile openid')
   lineAuthUrl.searchParams.set('bot_prompt', 'normal')
 
-  if (urlObj.searchParams.get('format') === 'json') {
+  if (formatJson) {
     const handoffUrl = new URL('/api/auth/line/login', urlObj.origin)
     handoffUrl.searchParams.set('resume_state', state)
     return withStateCookie(jsonResponse({
       ok: true,
       mode: 'oauth',
       session_code: sessionCode,
+      ...(bindQrSession ? { poll_secret: pollSecret } : {}),
       url: handoffUrl.toString(),
       state,
       redirect_uri: redirectUri,

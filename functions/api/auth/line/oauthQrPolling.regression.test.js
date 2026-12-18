@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onRequestGet as loginGet } from './login.js'
 import { onRequestGet as callbackGet } from './callback.js'
+import { onRequestPost as confirmPost } from './confirm.js'
 import { createAuthToken, verifyAuthToken } from '../../_auth.js'
 import { buildInactiveQrSession } from './qrSession.js'
 
@@ -41,6 +42,12 @@ function makeDb(store, users = [], { failOnKeyPrefix = '' } = {}) {
               throw new Error('session sync write failed')
             }
             store.set(key, record.args[2])
+            return { meta: { changes: 1 } }
+          }
+          if (sql.includes('UPDATE appconfigs SET value = ?')) {
+            const [nextValue, , key, expectedRaw] = record.args
+            if (store.get(key) !== expectedRaw) return { meta: { changes: 0 } }
+            store.set(key, nextValue)
             return { meta: { changes: 1 } }
           }
           if (sql.includes('DELETE FROM appconfigs')) {
@@ -100,6 +107,20 @@ function seedUser() {
   }
 }
 
+function pollRequest(code, secret) {
+  const headers = secret === undefined ? undefined : { 'X-QR-Poll-Secret': secret }
+  return new Request(
+    `https://x.test/api/auth/line/login?check_session=${code}`,
+    headers ? { headers } : undefined
+  )
+}
+
+function readResponseCookie(response, name) {
+  const setCookie = response.headers.get('set-cookie') || ''
+  const match = setCookie.match(new RegExp(`${name}=([^;,\\s]+)`))
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
 describe('A-1: desktop LINE OAuth QR polling completes after phone callback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -109,7 +130,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     vi.unstubAllGlobals()
   })
 
-  it('binds the signed OAuth state to the QR session and delivers the token to desktop polling', async () => {
+  it('binds the signed OAuth state to the QR session and delivers the token to desktop polling after phone confirmation', async () => {
     const store = new Map()
     const users = [seedUser()]
     seedOauthSettings(store)
@@ -127,7 +148,8 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
 
     const stateData = await verifyAuthToken(ENV, start.state)
     expect(stateData.purpose).toBe('line_login_state')
-    expect(stateData.sessionCode).toBe(start.session_code)
+    expect(stateData).not.toHaveProperty('sessionCode')
+    expect(typeof stateData.qrBindId).toBe('string')
 
     const sessionKey = `line_login_session_${start.session_code}`
     const pendingSession = JSON.parse(store.get(sessionKey))
@@ -135,7 +157,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(pendingSession.status).toBe('pending')
 
     const pendingRes = await loginGet({
-      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      request: pollRequest(start.session_code, start.poll_secret),
       env: { ...ENV, DB: db },
     })
     expect(pendingRes.status).toBe(200)
@@ -164,8 +186,35 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     })
     expect(callbackRes.status).toBe(302)
     const callbackLocation = new URL(callbackRes.headers.get('Location'))
-    expect(callbackLocation.searchParams.get('line_auth')).toBe('success')
-    expect(callbackLocation.searchParams.get('line_code')).toBeTruthy()
+    expect(callbackLocation.pathname).toBe('/api/auth/line/confirm')
+    const confirmToken = readResponseCookie(callbackRes, 'line_qr_confirm_state')
+    expect(confirmToken).toBeTruthy()
+
+    const awaitingSession = JSON.parse(store.get(sessionKey))
+    expect(awaitingSession.status).toBe('awaiting_confirm')
+    expect(awaitingSession.user.id).toBe('usr_1')
+    expect(awaitingSession).not.toHaveProperty('token')
+    expect(awaitingSession.created_at).toBe(originalCreatedAt)
+
+    const awaitingRes = await loginGet({
+      request: pollRequest(start.session_code, start.poll_secret),
+      env: { ...ENV, DB: db },
+    })
+    expect(awaitingRes.status).toBe(200)
+    expect((await awaitingRes.json()).status).toBe('awaiting_confirm')
+
+    const confirmRes = await confirmPost({
+      request: new Request('https://x.test/api/auth/line/confirm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: `line_qr_confirm_state=${encodeURIComponent(confirmToken)}`,
+        },
+        body: new URLSearchParams({ action: 'confirm' }).toString(),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(confirmRes.status).toBe(200)
 
     const boundSession = JSON.parse(store.get(sessionKey))
     expect(boundSession.status).toBe('authenticated')
@@ -174,7 +223,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(boundSession.created_at).toBe(originalCreatedAt)
 
     const doneRes = await loginGet({
-      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      request: pollRequest(start.session_code, start.poll_secret),
       env: { ...ENV, DB: db },
     })
     expect(doneRes.status).toBe(200)
@@ -187,7 +236,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(store.has(sessionKey)).toBe(false)
 
     const replayRes = await loginGet({
-      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      request: pollRequest(start.session_code, start.poll_secret),
       env: { ...ENV, DB: db },
     })
     expect(replayRes.status).toBe(404)
@@ -198,18 +247,25 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     seedOauthSettings(store)
     const db = makeDb(store, [seedUser()])
     const sessionKey = 'line_login_session_OLD999'
+    const expiredCreatedAt = Date.now() - 11 * 60 * 1000
     const expiredSession = JSON.stringify({
       code: 'OLD999',
       status: 'pending',
       returnTo: '/',
-      created_at: Date.now() - 11 * 60 * 1000,
+      created_at: expiredCreatedAt,
+      bind_id: 'bind-old',
+      poll_secret: 'poll-old',
     })
     store.set(sessionKey, expiredSession)
+    store.set(
+      'line_login_bind_bind-old',
+      JSON.stringify({ code: 'OLD999', created_at: expiredCreatedAt })
+    )
     const state = await createAuthToken(ENV, {
       purpose: 'line_login_state',
       nonce: 'nonce-expired',
       returnTo: '/',
-      sessionCode: 'OLD999',
+      qrBindId: 'bind-old',
     })
 
     stubLineProfileFetch()
@@ -222,7 +278,9 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
       env: { ...ENV, DB: db },
     })
     expect(res.status).toBe(302)
-    expect(new URL(res.headers.get('Location')).searchParams.get('line_auth')).toBe('success')
+    const location = new URL(res.headers.get('Location'))
+    expect(location.searchParams.get('line_error')).toContain('QR Code หมดอายุ')
+    expect(location.searchParams.get('line_auth')).toBeNull()
     expect(store.get(sessionKey)).toBe(expiredSession)
   })
 
@@ -239,6 +297,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(start.mode).toBe('oauth')
     const stateData = await verifyAuthToken(ENV, start.state)
     expect(stateData).not.toHaveProperty('sessionCode')
+    expect(stateData).not.toHaveProperty('qrBindId')
     const sessionKey = `line_login_session_${start.session_code}`
     expect(JSON.parse(store.get(sessionKey)).status).toBe('pending')
 
@@ -260,16 +319,25 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     seedOauthSettings(store)
     const sessionCode = 'FAIL01'
     const sessionKey = `line_login_session_${sessionCode}`
+    const createdAt = Date.now()
     store.set(
       sessionKey,
-      JSON.stringify({ code: sessionCode, status: 'pending', returnTo: '/', created_at: Date.now() })
+      JSON.stringify({
+        code: sessionCode,
+        status: 'pending',
+        returnTo: '/',
+        created_at: createdAt,
+        bind_id: 'bind-fail',
+        poll_secret: 'poll-fail',
+      })
     )
+    store.set('line_login_bind_bind-fail', JSON.stringify({ code: sessionCode, created_at: createdAt }))
     const db = makeDb(store, [seedUser()], { failOnKeyPrefix: 'line_login_session_' })
     const state = await createAuthToken(ENV, {
       purpose: 'line_login_state',
       nonce: 'nonce-fail',
       returnTo: '/',
-      sessionCode,
+      qrBindId: 'bind-fail',
     })
     stubLineProfileFetch()
 
@@ -321,7 +389,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(rejected).not.toHaveProperty('user')
 
     const pollRes = await loginGet({
-      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      request: pollRequest(start.session_code, start.poll_secret),
       env: { ...ENV, DB: db },
     })
     expect(pollRes.status).toBe(403)
@@ -332,7 +400,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     expect(store.has(sessionKey)).toBe(false)
 
     const replayRes = await loginGet({
-      request: new Request(`https://x.test/api/auth/line/login?check_session=${start.session_code}`),
+      request: pollRequest(start.session_code, start.poll_secret),
       env: { ...ENV, DB: db },
     })
     expect(replayRes.status).toBe(404)
@@ -360,9 +428,21 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
     seedOauthSettings(store)
     const sessionCode = 'FAIL02'
     const sessionKey = `line_login_session_${sessionCode}`
+    const createdAt = Date.now()
     store.set(
       sessionKey,
-      JSON.stringify({ code: sessionCode, status: 'pending', returnTo: '/', created_at: Date.now() })
+      JSON.stringify({
+        code: sessionCode,
+        status: 'pending',
+        returnTo: '/',
+        created_at: createdAt,
+        bind_id: 'bind-inactive-fail',
+        poll_secret: 'poll-inactive-fail',
+      })
+    )
+    store.set(
+      'line_login_bind_bind-inactive-fail',
+      JSON.stringify({ code: sessionCode, created_at: createdAt })
     )
     const db = makeDb(store, [{ ...seedUser(), status: 'inactive' }], {
       failOnKeyPrefix: 'line_login_session_',
@@ -371,7 +451,7 @@ describe('A-1: desktop LINE OAuth QR polling completes after phone callback', ()
       purpose: 'line_login_state',
       nonce: 'nonce-inactive-fail',
       returnTo: '/',
-      sessionCode,
+      qrBindId: 'bind-inactive-fail',
     })
     stubLineProfileFetch()
 

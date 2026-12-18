@@ -26,7 +26,10 @@ export default function Login() {
 
   // QR Login State
   const [qrUrl, setQrUrl]                   = useState('')
+  const [qrMode, setQrMode]                 = useState('')
   const [qrSessionCode, setQrSessionCode]   = useState('')
+  const [qrPollSecret, setQrPollSecret]     = useState('')
+  const [qrAwaitingConfirm, setQrAwaitingConfirm] = useState(false)
   const [qrLoading, setQrLoading]           = useState(false)
   const [qrError, setQrError]               = useState('')
 
@@ -49,27 +52,54 @@ export default function Login() {
   useEffect(() => {
     if (!qrSessionCode) return
     let active = true
-    const timer = setInterval(async () => {
+    let timer
+    const resetQrSessionState = () => {
+      clearInterval(timer)
+      setQrSessionCode('')
+      setQrPollSecret('')
+      setQrAwaitingConfirm(false)
+    }
+    const stopWithError = (message) => {
+      resetQrSessionState()
+      setQrError(message)
+    }
+    timer = setInterval(async () => {
       if (!active) return
       try {
-        const res = await fetch(`/api/auth/line/login?check_session=${encodeURIComponent(qrSessionCode)}`)
+        const pollParams = new URLSearchParams({ check_session: qrSessionCode })
+        const res = await fetch(
+          `/api/auth/line/login?${pollParams.toString()}`,
+          qrPollSecret ? { headers: { 'X-QR-Poll-Secret': qrPollSecret } } : undefined
+        )
         const data = await res.json().catch(() => ({}))
         if (!active) return
 
         if (res.status === 410 || res.status === 404 || data?.status === 'expired') {
-          clearInterval(timer)
-          setQrSessionCode('')
-          setQrError('QR Code หมดอายุแล้ว กรุณากด "สร้าง QR Code ใหม่"')
+          stopWithError('QR Code หมดอายุแล้ว กรุณากด "สร้าง QR Code ใหม่"')
           return
         }
-        if (res.status === 403 || data?.status === 'inactive') {
-          clearInterval(timer)
-          setQrSessionCode('')
-          setQrError(data?.error || 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+        if (data?.status === 'inactive') {
+          stopWithError(data?.error || 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ')
+          return
+        }
+        if (data?.status === 'denied') {
+          stopWithError(data?.error || 'การเข้าสู่ระบบถูกยกเลิกจากอุปกรณ์มือถือ')
+          return
+        }
+        if (res.status === 403 || data?.status === 'forbidden') {
+          stopWithError(data?.error || 'ไม่สามารถตรวจสอบเซสชัน QR ได้ กรุณาสร้าง QR Code ใหม่')
+          return
+        }
+        if (data?.ok && data.status === 'awaiting_confirm') {
+          setQrAwaitingConfirm(true)
+          return
+        }
+        if (data?.ok && data.status === 'pending') {
+          setQrAwaitingConfirm(false)
           return
         }
         if (data?.ok && data.status === 'authenticated' && data.token && data.user) {
-          clearInterval(timer)
+          resetQrSessionState()
           if (typeof loginWithToken === 'function') {
             loginWithToken(data.token, data.user)
           }
@@ -92,11 +122,12 @@ export default function Login() {
       active = false
       clearInterval(timer)
     }
-  }, [qrSessionCode, loginWithToken])
+  }, [qrSessionCode, qrPollSecret, loginWithToken])
 
   const fetchLineQrUrl = async ({ bindSession = true } = {}) => {
     setQrLoading(true)
     setQrError('')
+    setQrAwaitingConfirm(false)
     try {
       let loginApiUrl = '/api/auth/line/login?format=json'
       if (!bindSession) loginApiUrl += '&bind_session=0'
@@ -112,6 +143,8 @@ export default function Login() {
         throw new Error(data.error || 'ไม่สามารถสร้างลิงก์สำหรับสแกน LINE QR ได้')
       }
       setQrUrl(data.url)
+      setQrMode(data.mode || '')
+      setQrPollSecret(data.poll_secret || '')
       if (data.session_code) {
         setQrSessionCode(data.session_code)
       }
@@ -353,17 +386,29 @@ export default function Login() {
         {mode === 'qr' && (
           <div className="flex flex-col items-center text-center py-2">
             <div className="text-xs text-slate-300 font-medium mb-2 max-w-xs leading-relaxed">
-              สแกน QR Code ด้านล่างด้วยกล้องหรือแอป <span className="text-[#06C755] font-bold">LINE</span> แล้วกด <span className="text-white font-bold">&quot;ส่งข้อความ&quot;</span> ในแชท ระบบจะเข้าใช้งานให้อัตโนมัติทันที
+              {qrMode === 'oauth' ? (
+                <>สแกน QR Code ด้านล่างด้วยกล้องหรือแอป <span className="text-[#06C755] font-bold">LINE</span> แล้วยืนยันการเข้าสู่ระบบบนมือถือ ระบบจะเข้าใช้งานให้อัตโนมัติทันที</>
+              ) : (
+                <>สแกน QR Code ด้านล่างด้วยกล้องหรือแอป <span className="text-[#06C755] font-bold">LINE</span> แล้วกด <span className="text-white font-bold">&quot;ส่งข้อความ&quot;</span> ในแชท ระบบจะเข้าใช้งานให้อัตโนมัติทันที</>
+              )}
             </div>
 
-            <div className="text-[11px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 rounded-xl px-3 py-1.5 mb-3 max-w-xs leading-normal">
-              💡 <b>กรณีใช้งานบนมือถือ:</b> หากระบบเปิดห้องแชท LINE กรุณากดปุ่ม <b>&quot;ส่ง&quot; (ลูกศร)</b> ในห้องแชทเพื่อยืนยันตัวตน
-            </div>
+            {qrMode !== 'oauth' && (
+              <div className="text-[11px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 rounded-xl px-3 py-1.5 mb-3 max-w-xs leading-normal">
+                💡 <b>กรณีใช้งานบนมือถือ:</b> หากระบบเปิดห้องแชท LINE กรุณากดปุ่ม <b>&quot;ส่ง&quot; (ลูกศร)</b> ในห้องแชทเพื่อยืนยันตัวตน
+              </div>
+            )}
 
             {qrSessionCode && (
               <div className="mb-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-emerald-300 font-semibold">
                 <span className="w-2 h-2 rounded-full bg-[#06C755] animate-pulse" />
-                <span>รอรับการยืนยันจาก LINE (รหัส #{qrSessionCode})</span>
+                <span>{qrAwaitingConfirm ? 'รอการยืนยันจากมือถือ' : 'รอรับการยืนยันจาก LINE'} (รหัส #{qrSessionCode})</span>
+              </div>
+            )}
+
+            {qrSessionCode && qrAwaitingConfirm && (
+              <div className="mb-3 text-[11px] text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-xl px-3 py-1.5 max-w-xs leading-normal">
+                ตรวจสอบรหัส <b>#{qrSessionCode}</b> บนหน้าจอมือถือ แล้วกด <b>&quot;ยืนยันการเข้าสู่ระบบ&quot;</b>
               </div>
             )}
 
