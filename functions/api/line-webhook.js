@@ -588,39 +588,29 @@ export async function onRequestPost({ request, env }) {
               existingCreatedMs <= 0 ||
               Date.now() - existingCreatedMs > 10 * 60 * 1000
             const canBindSession = Boolean(
-              existingSession && existingSession.status === 'pending' && !isExistingExpired
+              existingSession &&
+              existingSession.status === 'pending' &&
+              existingSession.poll_secret &&
+              !isExistingExpired
             )
             if (canBindSession) {
-              const desktopPending = Boolean(existingSession?.poll_secret)
-              if (desktopPending) {
-                const confirmId = generateOpaqueToken(16)
-                botConfirmToken = await createAuthToken(env, {
-                  purpose: 'line_qr_confirm',
-                  flow: 'bot',
-                  code: matchedCode,
-                  confirmId,
-                })
-                await saveConfigValue(db, `line_login_session_${matchedCode}`, {
-                  ...(existingSession || {}),
-                  code: matchedCode,
-                  status: 'awaiting_confirm',
-                  token: authToken,
-                  user: appUser,
-                  confirm_id: confirmId,
-                  created_at: existingSession?.created_at || Date.now(),
-                  updated_at: Date.now(),
-                })
-              } else {
-                await saveConfigValue(db, `line_login_session_${matchedCode}`, {
-                  ...(existingSession || {}),
-                  code: matchedCode,
-                  status: 'authenticated',
-                  token: authToken,
-                  user: appUser,
-                  created_at: existingSession?.created_at || Date.now(),
-                  updated_at: Date.now(),
-                })
-              }
+              const confirmId = generateOpaqueToken(16)
+              botConfirmToken = await createAuthToken(env, {
+                purpose: 'line_qr_confirm',
+                flow: 'bot',
+                code: matchedCode,
+                confirmId,
+              })
+              await saveConfigValue(db, `line_login_session_${matchedCode}`, {
+                ...(existingSession || {}),
+                code: matchedCode,
+                status: 'awaiting_confirm',
+                token: authToken,
+                user: appUser,
+                confirm_id: confirmId,
+                created_at: existingSession?.created_at || Date.now(),
+                updated_at: Date.now(),
+              })
             }
           }
 

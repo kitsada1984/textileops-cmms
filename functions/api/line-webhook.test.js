@@ -150,7 +150,7 @@ describe('webhook signature gate', () => {
 })
 
 describe('webhook QR session flow', () => {
-  it('marks the matched session authenticated on a valid message', async () => {
+  it('A1 regression: refuses to auto-authenticate a pending QR session without poll_secret', async () => {
     const { db, calls } = makeDb({
       settings: { value: JSON.stringify({ channel_access_token: 'tok' }) },
       session: { value: JSON.stringify({ status: 'pending', created_at: new Date().toISOString() }) },
@@ -164,8 +164,7 @@ describe('webhook QR session flow', () => {
 
     expect(res.status).toBe(200)
     const sessionSave = calls.saves.find((args) => args[1] === 'line_login_session_ABC123')
-    expect(sessionSave).toBeTruthy()
-    expect(JSON.parse(sessionSave[2]).status).toBe('authenticated')
+    expect(sessionSave).toBeUndefined()
     expect(fetchCalls.some((c) => String(c.url).includes('/message/reply'))).toBe(true)
 
     // Verify Realtime SSE log and user creation audit log were emitted

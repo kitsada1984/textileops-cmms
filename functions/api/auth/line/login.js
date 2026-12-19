@@ -91,7 +91,7 @@ async function handleCheckSession(db, checkSession, pollSecret, request, env) {
     return jsonResponse({ ok: false, status: 'expired' }, 410, request)
   }
   const storedPollSecret = String(sessionData.poll_secret || '')
-  if (storedPollSecret && !secureTokenEquals(pollSecret, storedPollSecret)) {
+  if (!storedPollSecret || !secureTokenEquals(pollSecret, storedPollSecret)) {
     return jsonResponse(
       { ok: false, status: 'forbidden', error: 'รหัสตรวจสอบเซสชัน QR ไม่ถูกต้อง กรุณาสร้าง QR Code ใหม่' },
       403,

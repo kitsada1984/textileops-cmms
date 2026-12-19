@@ -162,11 +162,11 @@ describe('line login QR url', () => {
     const store = new Map([
       [
         'line_login_session_ACT999',
-        JSON.stringify({ status: 'authenticated', token: 'tok-act', user: { id: 'u-inactive' }, created_at: Date.now() }),
+        JSON.stringify({ status: 'authenticated', token: 'tok-act', poll_secret: 'sec-act', user: { id: 'u-inactive' }, created_at: Date.now() }),
       ],
       [
         'line_login_session_OK1234',
-        JSON.stringify({ status: 'authenticated', token: 'tok-ok', user: { id: 'u-active' }, created_at: Date.now() }),
+        JSON.stringify({ status: 'authenticated', token: 'tok-ok', poll_secret: 'sec-ok', user: { id: 'u-active' }, created_at: Date.now() }),
       ],
     ])
     const db = {
@@ -198,14 +198,18 @@ describe('line login QR url', () => {
     }
 
     const inactiveRes = await onRequestGet({
-      request: new Request('https://x.test/api/auth/line/login?check_session=ACT999'),
+      request: new Request('https://x.test/api/auth/line/login?check_session=ACT999', {
+        headers: { 'X-QR-Poll-Secret': 'sec-act' },
+      }),
       env: { DB: db, AUTH_SECRET: 'test-secret' },
     })
     expect(inactiveRes.status).toBe(403)
     expect(store.has('line_login_session_ACT999')).toBe(false)
 
     const firstOkRes = await onRequestGet({
-      request: new Request('https://x.test/api/auth/line/login?check_session=OK1234'),
+      request: new Request('https://x.test/api/auth/line/login?check_session=OK1234', {
+        headers: { 'X-QR-Poll-Secret': 'sec-ok' },
+      }),
       env: { DB: db, AUTH_SECRET: 'test-secret' },
     })
     expect(firstOkRes.status).toBe(200)
