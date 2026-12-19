@@ -486,6 +486,10 @@ export async function onRequestPost(context) {
         return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${id} ในระบบ (อาจถูกลบไปแล้ว)` }, 404)
       }
     }
-    return jr({ data: null, error: err?.message || 'Atomic stock update failed' }, 500)
+    const errMsg = String(err?.message || '')
+    if (/unique constraint|duplicate/i.test(errMsg) && /part_code|spareparts/i.test(errMsg)) {
+      return jr({ data: null, error: 'รหัสอะไหล่นี้มีอยู่ในระบบแล้ว กรุณาตรวจสอบและลองใหม่' }, 409)
+    }
+    return jr({ data: null, error: errMsg || 'Atomic stock update failed' }, 500)
   }
 }
