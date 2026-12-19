@@ -41,6 +41,47 @@ describe('round 5 query fixes', () => {
     )).toBe(false)
   })
 
+  it('rejects a multi-row update that would copy secrets across settings rows', async () => {
+    const stored = JSON.stringify({ channel_access_token: 'line-token', channel_secret: 'line-secret' })
+    const captured = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => { rec.args = args; captured.push(rec); return bound },
+          first: async () => ({ role: 'technician', status: 'active', permissions: {} }),
+          all: async () => {
+            if (sql.startsWith('SELECT "key", "value" FROM "appconfigs"')) {
+              return { results: [
+                { key: 'line_settings', value: stored },
+                { key: 'telegram_settings', value: JSON.stringify({ bot_token: 'tg-token' }) },
+              ] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-settings', role: 'technician', permissions: { settings: ['view', 'edit'] },
+    })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'key', op: 'in', value: ['line_settings', 'telegram_settings'] }],
+        data: { value: JSON.stringify({ channel_secret: '' }) },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(409)
+    expect(captured.some((c) => c.sql.startsWith('UPDATE "appconfigs"'))).toBe(false)
+  })
+
   it('A-20: merges redacted secret fields from the stored settings row on non-admin update', async () => {
     const storedValue = JSON.stringify({
       channel_access_token: 'stored-token',

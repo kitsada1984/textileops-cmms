@@ -1493,6 +1493,19 @@ export async function onRequestPost(context) {
         try {
           const checkRes = await db.prepare(`SELECT "key", "value" FROM "appconfigs"${whereSql}`).bind(...whereParams).all()
           const matchedConfigRows = Array.isArray(checkRes?.results) ? checkRes.results : []
+          if (
+            normAction === 'update'
+            && matchedConfigRows.length > 1
+            && matchedConfigRows.some((r) => {
+              const key = getRecordAppConfigKey(r)
+              return isSettingsManagedSecretConfigKey(key) || isAdminOnlySecretConfigKey(key)
+            })
+          ) {
+            return jr(
+              { data: null, error: 'ไม่อนุญาต: แก้ไขการตั้งค่าลับหลายรายการพร้อมกันไม่ได้ กรุณาแยกบันทึกทีละรายการ' },
+              409
+            )
+          }
           if (matchedConfigRows.some((r) => isAdminOnlySecretConfigKey(getRecordAppConfigKey(r)))) {
             return jr({
               data: null,
