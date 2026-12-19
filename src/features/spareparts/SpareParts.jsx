@@ -839,7 +839,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         created_at: dateObj.toISOString(),
       }
       const changedFields = {}
-      for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
+      for (const key of ['Part_Code', 'Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark', 'Compatible_Machines', 'ImageUrl']) {
         if (payload[key] !== existingBeforeSave?.[key]) changedFields[key] = payload[key]
       }
 

@@ -524,7 +524,7 @@ describe('stock-cas endpoint', () => {
     const { db, state } = makeDb({ rows: [{ id: 'sp-1', Stock_Qty: 10 }] })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u1', role: 'admin' })
     const { res } = await post(
-      { id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK', fields: { ImageUrl: 'x' } },
+      { id: 'sp-1', expectedStock: 10, stockQty: 9, status: 'IN_STOCK', fields: { ArbitraryField: 'x' } },
       db,
       token
     )

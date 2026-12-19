@@ -16,6 +16,7 @@ import {
 const MAX_ID_LENGTH = 200
 const MAX_STATUS_LENGTH = 50
 const STOCK_CAS_METADATA_FIELDS = new Set([
+  'Part_Code',
   'Part_Name_TH',
   'Part_Name_EN',
   'Category',
@@ -25,6 +26,8 @@ const STOCK_CAS_METADATA_FIELDS = new Set([
   'Min_Qty',
   'Supplier',
   'Remark',
+  'Compatible_Machines',
+  'ImageUrl',
 ])
 
 // Menus that grant stock-writing ability. `purchasing` is required because PO
