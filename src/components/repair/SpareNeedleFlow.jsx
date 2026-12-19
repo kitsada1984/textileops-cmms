@@ -1145,28 +1145,38 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
 
           const trackSlug = item.trackKey || `track_${idx}`
           const logId = `LOG-SPARE-${reqIdKey}-${trackSlug}`
-          await NeedleHistoryAPI.create({
-            id: logId,
-            setId: item.needleCode || item.setId || 'TRACK_AUTO',
-            actionType: 'ISSUE_SPARE',
-            oldGrade: 'เกรด B',
-            newGrade: 'เกรด B',
-            conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
-            quantity: qty,
-            dateAction: formatLocalDateYMD(new Date()),
-            technician: snr.technician_name,
-            remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
-            targetMachine: activeSpecs.mc,
-            qtyChange: `-${qty}`,
-            balanceAfter: 0,
-            stockDetail: 'SPARE',
-            requestId: snr.id,
-            requestNo: snr.request_no,
-            shift: snr.shift,
-            issuerName: activeIssuer,
-            tracksRequested: snr.tracks_requested,
-          })
-          createdLogIds.push(logId)
+          try {
+            await NeedleHistoryAPI.create({
+              id: logId,
+              setId: item.needleCode || item.setId || 'TRACK_AUTO',
+              actionType: 'ISSUE_SPARE',
+              oldGrade: 'เกรด B',
+              newGrade: 'เกรด B',
+              conditionDetail: `${item.trackLabel || 'Spare'}${item.needleCode ? ` (${item.needleCode})` : ''}`,
+              quantity: qty,
+              dateAction: formatLocalDateYMD(new Date()),
+              technician: snr.technician_name,
+              remarks: `เบิกเข็ม Spare [${item.trackLabel || 'Track'}: ${item.needleCode || item.needleModel || '-'}] (${qty} ตัว) สำหรับ ${activeSpecs.mc} (${snr.request_no || snr.id})`,
+              targetMachine: activeSpecs.mc,
+              qtyChange: `-${qty}`,
+              balanceAfter: 0,
+              stockDetail: 'SPARE',
+              requestId: snr.id,
+              requestNo: snr.request_no,
+              shift: snr.shift,
+              issuerName: activeIssuer,
+              tracksRequested: snr.tracks_requested,
+            })
+            createdLogIds.push(logId)
+          } catch (itemErr) {
+            const isItemDuplicatePk = /unique|duplicate|primary key|already exists/i.test(
+              String(itemErr?.message || itemErr || '')
+            )
+            if (!isItemDuplicatePk) throw itemErr
+            // A6: skip only this already-written deterministic track row so
+            // remaining tracks still get written on retry.
+            console.warn('Spare needle prepare history already exists (idempotent track retry):', logId, itemErr)
+          }
         }
       } catch (logErr) {
         const isDuplicatePk = /unique|duplicate|primary key|already exists/i.test(
