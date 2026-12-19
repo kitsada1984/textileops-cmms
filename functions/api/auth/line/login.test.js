@@ -336,3 +336,21 @@ describe('line login QR url', () => {
     expect((await replay.json()).ok).toBe(false)
   })
 })
+
+describe('bot redirect flow', () => {
+  it('does not create a pollable session for the redirect-only bot flow', async () => {
+    const saves = []
+    const db = {
+      prepare: () => ({
+        bind: (...args) => ({
+          first: async () => null,
+          run: async () => { saves.push(args); return {} },
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+    const res = await onRequestGet({ request: getRequest(''), env: { DB: db } })
+    expect(res.status).toBe(302)
+    expect(saves).toHaveLength(0)
+  })
+})

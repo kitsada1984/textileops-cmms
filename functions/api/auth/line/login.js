@@ -356,13 +356,18 @@ export async function onRequestGet(context) {
 
   if (useBotLogin) {
     const botPollSecret = formatJson ? generateOpaqueToken(24) : ''
-    await saveConfigValue(db, qrSessionKey(sessionCode), {
-      code: sessionCode,
-      status: 'pending',
-      returnTo,
-      created_at: Date.now(),
-      ...(botPollSecret ? { poll_secret: botPollSecret } : {}),
-    })
+    // A redirect-only bot flow has no browser polling. Do not create a
+    // pollable session (and never store a reusable token) for it; the webhook
+    // still replies with the magic login link for the mobile device.
+    if (botPollSecret) {
+      await saveConfigValue(db, qrSessionKey(sessionCode), {
+        code: sessionCode,
+        status: 'pending',
+        returnTo,
+        created_at: Date.now(),
+        poll_secret: botPollSecret,
+      })
+    }
     // Keep the prefilled message short ASCII-only: a long percent-encoded
     // Thai text balloons the QR to 200+ chars and makes it hard to scan
     // from a screen. The webhook only needs the #CODE to match the session.
