@@ -810,6 +810,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     }
 
     const legacyTxnDate = new Date()
+    let atomicTxnRowId = null
     const legacyAtomicTxn = !receiveKey
       ? {
           TXN_ID: generateStockTxnId(legacyTxnDate),
@@ -878,6 +879,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           ...(atomicTxn ? { txn: atomicTxn } : {}),
         })
         savedPart = cas.data
+        atomicTxnRowId = cas.txnId || null
         if (Array.isArray(operations)) {
           operations.push({ kind: 'updatePart', id: existingId, previousPart: cas.previousPart || { ...existing }, appliedQty: cas.nextStock })
         }
@@ -901,6 +903,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           txn: atomicTxn,
         })
         savedPart = cas.data || { ...created, ...partPayload, id: createdId }
+        atomicTxnRowId = cas.txnId || null
         if (Array.isArray(operations)) {
           operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
           operations.push({ kind: 'updatePart', id: createdId, previousPart: { ...created, id: createdId, Stock_Qty: 0 }, appliedQty: after })
@@ -919,7 +922,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     if (!receiveKey) {
       const savedPart = await writePartStock(legacyAtomicTxn)
       if (legacyAtomicTxn && typeof SparePartAPI.updateStockCas === 'function') {
-        return { savedPart, txn: { id: legacyAtomicTxn.TXN_ID } }
+        if (Array.isArray(operations) && atomicTxnRowId) {
+          operations.push({ kind: 'createTxn', id: atomicTxnRowId })
+        }
+        return { savedPart, txn: { id: atomicTxnRowId || legacyAtomicTxn.TXN_ID } }
       }
       const createdTxn = await StockTxnAPI.create(buildTxnPayload(savedPart))
       const createdTxnId = createdTxn?.id || createdTxn?._id
