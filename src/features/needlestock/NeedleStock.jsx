@@ -771,7 +771,15 @@ export default function NeedleStock() {
       }
       const logIdsToDelete = createdLogIds.filter((id) => !keepLogIds.has(id))
       if (logIdsToDelete.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
-        await NeedleHistoryAPI.deleteManyByIds(logIdsToDelete).catch(() => {})
+        try {
+          await NeedleHistoryAPI.deleteManyByIds(logIdsToDelete)
+        } catch (logDelErr) {
+          console.warn('[NeedleStock] Failed to delete rolled-back RETURN_SPARE log(s):', logIdsToDelete, logDelErr)
+          toast.warning(
+            'ลบประวัติการคืนสต็อกย้อนหลังไม่สำเร็จ',
+            `กรุณาลบรายการประวัติคืน ${logIdsToDelete.join(', ')} ก่อนลองลบใบเบิกซ้ำ เพื่อไม่ให้ระบบข้ามการคืนยอดสต็อก`
+          )
+        }
       }
       if (failedRollbacks.length > 0) {
         toast.warning(
