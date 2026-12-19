@@ -364,17 +364,11 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
               const syncMsg = sync?.error?.message || 'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ'
               console.warn('Rejected repair WO sync failed:', syncMsg)
               setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
-              setSaving('')
-              approveLockRef.current = false
-              return
             }
           } catch (syncErr) {
             const syncMsg = syncErr?.message || String(syncErr || 'unknown error')
             console.warn('Rejected repair WO sync failed:', syncMsg)
             setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
-            setSaving('')
-            approveLockRef.current = false
-            return
           }
         }
         onUpdated(data)
