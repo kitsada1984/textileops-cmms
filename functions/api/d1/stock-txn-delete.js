@@ -164,6 +164,23 @@ export async function onRequestPost(context) {
         409
       )
     }
+    // A4: in `reverse` mode, verify the client's nextStock against the exact
+    // ledger reversal delta so delete-only callers cannot set arbitrary stock.
+    if (
+      !skipStock
+      && mode === 'reverse'
+      && expectedMatchesLive
+      && Number.isFinite(recordedBefore)
+      && Number.isFinite(recordedAfter)
+    ) {
+      const expectedReversed = liveStock - (recordedAfter - recordedBefore)
+      if (Math.abs(Number(part.nextStock) - expectedReversed) > 1e-9) {
+        return jr(
+          { data: null, error: 'ยอดสต็อกที่จะคืนไม่ตรงกับรายการเคลื่อนไหวเดิม กรุณาโหลดใหม่แล้วลองอีกครั้ง' },
+          409
+        )
+      }
+    }
     if (!skipStock && part.nextStock < 0) {
       const required = part.expectedStock - part.nextStock
       return jr({
