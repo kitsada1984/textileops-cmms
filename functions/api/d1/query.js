@@ -382,6 +382,7 @@ const TELEGRAM_SECURITY_FIELDS = new Set([
   'admins',
   'supervisors',
   'supervisor_chat_id',
+  'technician_chat_id',
   'needle_keepers',
 ])
 const GEMINI_SECURITY_FIELDS = new Set(['apiKey'])

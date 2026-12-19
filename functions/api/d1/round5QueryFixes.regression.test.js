@@ -163,6 +163,66 @@ describe('round 5 query fixes', () => {
     expect(written.notify_token).toBe('stored-notify')
   })
 
+  it('A2 residual: preserves telegram_settings.technician_chat_id on non-admin update', async () => {
+    const storedValue = JSON.stringify({
+      bot_token: 'stored-tg-token',
+      supervisor_chat_id: '100',
+      technician_chat_id: '200',
+      enabled: true,
+    })
+    const captured = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            captured.push(rec)
+            return bound
+          },
+          first: async () => ({ role: 'technician', status: 'active', permissions: { workorders: ['view', 'edit'] } }),
+          all: async () => {
+            if (sql.startsWith('SELECT * FROM "appconfigs"')) {
+              return { results: [{ id: 'cfg-tg', key: 'telegram_settings', value: storedValue, updated_at: 'V1' }] }
+            }
+            if (sql.startsWith('SELECT "key", "value" FROM "appconfigs"')) {
+              return { results: [{ key: 'telegram_settings', value: storedValue }] }
+            }
+            if (sql.startsWith('UPDATE "appconfigs"')) {
+              return { results: [{ id: 'cfg-tg', key: 'telegram_settings', value: rec.args[0], updated_at: rec.args[1] }] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({}),
+        }
+        return bound
+      },
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-wo',
+      role: 'technician',
+      permissions: { workorders: ['view', 'edit'] },
+    })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'key', op: 'eq', value: 'telegram_settings' }],
+        data: { value: JSON.stringify({ bot_token: '', supervisor_chat_id: '999', technician_chat_id: '888', enabled: false }) },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(200)
+    const updateCall = captured.find((c) => c.sql.startsWith('UPDATE "appconfigs"'))
+    expect(updateCall).toBeTruthy()
+    const written = JSON.parse(updateCall.args[0])
+    expect(written.technician_chat_id).toBe('200')
+    expect(written.supervisor_chat_id).toBe('100')
+    expect(written.bot_token).toBe('stored-tg-token')
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
