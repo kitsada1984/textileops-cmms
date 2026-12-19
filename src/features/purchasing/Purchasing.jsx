@@ -589,7 +589,6 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       if (!candidate?.isReverse) continue
       if (candidate.poId !== parsed.poId || candidate.applyKey !== parsed.applyKey) continue
       if (toNumber(candidate.prevAppliedQty) !== toNumber(parsed.prevAppliedQty)) continue
-      if (toNumber(candidate.targetQty) !== toNumber(parsed.targetQty)) continue
       if (!rawKey.includes('#')) {
         // Legacy markers had no cycle discriminator; only treat one as pending
         // when its recorded stock transition still matches live stock.
@@ -716,6 +715,16 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       })
       if (existingReceiveTxn) {
         const liveStock = liveStockForReplay
+        const existingParsed = parsePOReceiveKey(extractPOReceiveKey(existingReceiveTxn?.Note))
+        if (
+          parsedReceiveKey?.isReverse
+          && existingParsed
+          && toNumber(existingParsed.targetQty) !== toNumber(parsedReceiveKey.targetQty)
+        ) {
+          throw new Error(
+            `พบรายการย้อนสต็อกที่ค้างอยู่ของ PO ${parsedReceiveKey.poId} แต่จำนวนเป้าหมายเปลี่ยนจาก ${existingParsed.targetQty} เป็น ${parsedReceiveKey.targetQty} กรุณาตรวจสอบสต็อกและยืนยันรายการเดิมก่อน`
+          )
+        }
         const replay = resolvePOReceiveReplay({ txn: existingReceiveTxn, liveStock })
         const existingKey = extractPOReceiveKey(existingReceiveTxn?.Note)
         const isFallbackLookup = existingKey !== receiveKey
@@ -723,7 +732,8 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           !parsedReceiveKey?.isReverse &&
           isFallbackLookup &&
           (replay.action === 'skip' || replay.action === 'apply') &&
-          toNumber(existingReceiveTxn.Qty_After) !== toNumber(options?.targetQty)
+          toNumber(existingReceiveTxn.Qty_Change) !==
+            (toNumber(options?.targetQty) - toNumber(parsedReceiveKey?.prevAppliedQty))
         ) {
           // The PO qty was edited after a crash; never guess how to reconcile
           // an already-applied or pending receipt with a different target.
