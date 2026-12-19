@@ -16,6 +16,7 @@ import {
   buildDeniedQrSession,
   isQrSessionAwaitingConfirm,
   clearQrConfirmCookie,
+  buildQrConfirmCookie,
 } from './qrSession.js'
 import { getLineDb, getConfigRecord, saveConfigValueCas, deleteConfigValue } from './_lineStore.js'
 
@@ -107,7 +108,7 @@ async function readConfirmToken(env, rawToken) {
   if (!code) return null
   const confirmId = String(tokenData.confirmId || '').trim()
   if (!confirmId) return null
-  return { code, confirmId }
+  return { code, confirmId, flow: tokenData.flow }
 }
 
 async function loadConfirmSession(db, tokenData) {
@@ -160,8 +161,36 @@ export async function onRequestGet(context) {
   if (!db) {
     return htmlResponse(messagePage('ไม่สามารถยืนยันการเข้าสู่ระบบได้', 'ไม่พบการเชื่อมต่อฐานข้อมูล'), 500)
   }
-  const rawToken = readCookieValue(request, QR_CONFIRM_COOKIE)
+  const urlObj = new URL(request.url)
+  const cookieToken = readCookieValue(request, QR_CONFIRM_COOKIE)
+  const queryToken = urlObj.searchParams.get('token')?.trim() || ''
+  const rawToken = cookieToken || queryToken
   const tokenData = await readConfirmToken(env, rawToken)
+  if (!cookieToken && queryToken && (!tokenData || tokenData.flow !== 'bot')) {
+    return htmlResponse(
+      messagePage(
+        'ไม่สามารถยืนยันการเข้าสู่ระบบได้',
+        'ลิงก์ยืนยันไม่ถูกต้องหรือหมดอายุแล้ว กรุณาสร้าง QR Code ใหม่อีกครั้งบนคอมพิวเตอร์'
+      ),
+      400
+    )
+  }
+  if (cookieToken && tokenData) {
+    // Normal page load with the HttpOnly cookie.
+  } else if (queryToken && tokenData && tokenData.flow === 'bot') {
+    // The bot-QR webhook can only reply with a URL (no Set-Cookie on the LINE
+    // side). Exchange the one-time URL token for the HttpOnly cookie before
+    // rendering, so the confirmation form never relies on a URL token.
+    const redirectUrl = new URL('/api/auth/line/confirm', urlObj.origin)
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: redirectUrl.toString(),
+        'Set-Cookie': buildQrConfirmCookie(urlObj, queryToken),
+        'Cache-Control': 'no-store',
+      },
+    })
+  }
   if (!tokenData) {
     return htmlResponse(
       messagePage(

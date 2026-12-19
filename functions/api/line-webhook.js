@@ -13,6 +13,7 @@ import {
   verifyLineSignature,
 } from './_auth.js'
 import { resolveSpareAppBaseUrl } from './line-dispatch.js'
+import { generateOpaqueToken } from './auth/line/qrSession.js'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -573,6 +574,7 @@ export async function onRequestPost({ request, env }) {
           const codeMatch = msgText.match(/#([A-Z0-9]{4,8})/i)
           const matchedCode = codeMatch ? codeMatch[1].toUpperCase() : null
 
+          let botConfirmToken = ''
           if (matchedCode) {
             const existingSession = await getConfigValue(db, `line_login_session_${matchedCode}`)
             const existingRawCreated = existingSession?.created_at
@@ -589,15 +591,36 @@ export async function onRequestPost({ request, env }) {
               existingSession && existingSession.status === 'pending' && !isExistingExpired
             )
             if (canBindSession) {
-              await saveConfigValue(db, `line_login_session_${matchedCode}`, {
-                ...(existingSession || {}),
-                code: matchedCode,
-                status: 'authenticated',
-                token: authToken,
-                user: appUser,
-                created_at: existingSession?.created_at || Date.now(),
-                updated_at: Date.now(),
-              })
+              const desktopPending = Boolean(existingSession?.poll_secret)
+              if (desktopPending) {
+                const confirmId = generateOpaqueToken(16)
+                botConfirmToken = await createAuthToken(env, {
+                  purpose: 'line_qr_confirm',
+                  flow: 'bot',
+                  code: matchedCode,
+                  confirmId,
+                })
+                await saveConfigValue(db, `line_login_session_${matchedCode}`, {
+                  ...(existingSession || {}),
+                  code: matchedCode,
+                  status: 'awaiting_confirm',
+                  token: authToken,
+                  user: appUser,
+                  confirm_id: confirmId,
+                  created_at: existingSession?.created_at || Date.now(),
+                  updated_at: Date.now(),
+                })
+              } else {
+                await saveConfigValue(db, `line_login_session_${matchedCode}`, {
+                  ...(existingSession || {}),
+                  code: matchedCode,
+                  status: 'authenticated',
+                  token: authToken,
+                  user: appUser,
+                  created_at: existingSession?.created_at || Date.now(),
+                  updated_at: Date.now(),
+                })
+              }
             }
           }
 
@@ -610,20 +633,25 @@ export async function onRequestPost({ request, env }) {
             created_at: Date.now(),
           })
 
-          // Record login event in auditlogs
-          try {
-            const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
-            await db.prepare(`
-              INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
-              VALUES (?, 'AUTH', 'LOGIN', ?, 'login_method', NULL, 'line_bot', ?, 'เข้าสู่ระบบด้วย LINE QR สำเร็จ', datetime('now'))
-            `).bind(auditId, appUser.id, appUser.full_name || appUser.line_display_name || appUser.username).run()
-          } catch (auditErr) {
-            console.warn('Webhook login audit log failed:', auditErr?.message)
+          // Record login event in auditlogs only when the phone can complete the
+          // login directly; desktop bot-QR logs audit after phone confirmation.
+          if (!botConfirmToken) {
+            try {
+              const auditId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now())
+              await db.prepare(`
+                INSERT INTO auditlogs (id, Module, ActionType, RecordID, FieldName, OldValue, NewValue, User, Comment, created_at)
+                VALUES (?, 'AUTH', 'LOGIN', ?, 'login_method', NULL, 'line_bot', ?, 'เข้าสู่ระบบด้วย LINE QR สำเร็จ', datetime('now'))
+              `).bind(auditId, appUser.id, appUser.full_name || appUser.line_display_name || appUser.username).run()
+            } catch (auditErr) {
+              console.warn('Webhook login audit log failed:', auditErr?.message)
+            }
           }
 
           const fallbackOrigin = resolveSpareAppBaseUrl(urlObj.origin, 'https://textileops-cmms.pages.dev') || 'https://textileops-cmms.pages.dev'
           const baseOrigin = resolveSpareAppBaseUrl(settings.app_base_url, fallbackOrigin) || fallbackOrigin
-          const magicUrl = `${baseOrigin.replace(/\/$/, '')}/api/auth/line/login?magic_token=${magicCode}&openExternalBrowser=1`
+          const magicUrl = botConfirmToken
+            ? `${baseOrigin.replace(/\/$/, '')}/api/auth/line/confirm?token=${encodeURIComponent(botConfirmToken)}`
+            : `${baseOrigin.replace(/\/$/, '')}/api/auth/line/login?magic_token=${magicCode}&openExternalBrowser=1`
 
           if (replyToken && channelToken && (event.type === 'follow' || event.type === 'message')) {
             const roleLabel =
@@ -699,7 +727,7 @@ export async function onRequestPost({ request, env }) {
                             },
                             {
                               type: 'text',
-                              text: '• หากสแกนจากคอมพิวเตอร์ หน้าจอได้เข้าสู่ระบบให้อัตโนมัติแล้ว\n• หากใช้งานบนมือถือ กดปุ่มสีเขียวด้านล่างเพื่อเข้าสู่ระบบทันที',
+                              text: botConfirmToken ? '• มีคำขอเข้าสู่ระบบจากคอมพิวเตอร์\n• กดปุ่มด้านล่างเพื่อยืนยันกับหน้าจอคอมพิวเตอร์\n• หากคุณไม่ได้เป็นผู้เริ่ม กรุณากดยกเลิก' : '• หากใช้งานบนมือถือ กดปุ่มสีเขียวด้านล่างเพื่อเข้าสู่ระบบทันที',
                               size: 'xs',
                               color: '#475569',
                               wrap: true,
@@ -719,7 +747,7 @@ export async function onRequestPost({ request, env }) {
                               height: 'sm',
                               action: {
                                 type: 'uri',
-                                label: '🚀 เข้าสู่ระบบบนมือถือทันที',
+                                label: botConfirmToken ? '✅ ยืนยันการเข้าสู่ระบบ' : '🚀 เข้าสู่ระบบบนมือถือทันที',
                                 uri: magicUrl,
                               },
                             },

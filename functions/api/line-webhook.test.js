@@ -296,3 +296,49 @@ describe('webhook QR session flow', () => {
     expect(replyStr).toContain('https://x.test/api/auth/line/login?magic_token=')
   })
 })
+
+describe('bot QR phone confirmation', () => {
+  it('stores a desktop bot session as awaiting_confirm and replies with a confirm URL', async () => {
+    const { db, calls } = makeDb({
+      settings: { value: JSON.stringify({
+        channel_access_token: 'token',
+        login_enabled: true,
+        app_base_url: 'https://textileops-cmms.pages.dev',
+      }) },
+      session: { value: JSON.stringify({
+        code: 'ABC123',
+        status: 'pending',
+        poll_secret: 'poll-secret',
+        created_at: Date.now(),
+        returnTo: '/',
+      }) },
+      userRow: {
+        id: 'usr-1',
+        username: 'line_u1',
+        full_name: 'LINE User',
+        role: 'viewer',
+        status: 'active',
+        line_user_id: 'U111',
+      },
+    })
+    const fetchCalls = stubFetch({ displayName: 'LINE User' })
+    const raw = JSON.stringify({ events: [qrEvent('TextileOps #ABC123')] })
+
+    const res = await onRequestPost({
+      request: makeRequest(raw, sign(raw)),
+      env: { DB: db, AUTH_SECRET: 'test', LINE_CHANNEL_SECRET: SECRET },
+    })
+
+    expect(res.status).toBe(200)
+    const saved = calls.saves.find(([, key]) => key === 'line_login_session_ABC123')
+    expect(saved).toBeTruthy()
+    const value = JSON.parse(saved[2])
+    expect(value.status).toBe('awaiting_confirm')
+    expect(value.confirm_id).toBeTruthy()
+    expect(value.token).toBeTruthy()
+    expect(value.poll_secret).toBe('poll-secret')
+
+    const reply = fetchCalls.find((entry) => String(entry.url).includes('/v2/bot/message/reply'))
+    expect(JSON.stringify(reply?.body)).toContain('/api/auth/line/confirm?token=')
+  })
+})

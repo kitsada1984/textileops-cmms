@@ -504,6 +504,52 @@ describe('A-1 security: desktop LINE OAuth QR requires phone confirmation and se
     expect(run).toHaveBeenCalled()
   })
 
+  it('accepts a bot-flow URL token only after exchanging it for the confirm cookie', async () => {
+    const store = new Map()
+    const db = makeDb(store, [seedUser()])
+    const code = 'BOT001'
+    const sessionKey = `line_login_session_${code}`
+    store.set(sessionKey, JSON.stringify({
+      code,
+      status: 'awaiting_confirm',
+      confirm_id: 'confirm-bot',
+      user: { id: 'usr_1', username: 'line_u1', full_name: 'Bot User' },
+      token: 'bot-session-token',
+      poll_secret: 'poll-bot',
+      created_at: Date.now(),
+    }))
+    const token = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      flow: 'bot',
+      code,
+      confirmId: 'confirm-bot',
+    })
+
+    const urlRes = await confirmGet({
+      request: new Request(`https://x.test/api/auth/line/confirm?token=${encodeURIComponent(token)}`),
+      env: { ...ENV, DB: db },
+    })
+    expect(urlRes.status).toBe(302)
+    const setCookie = urlRes.headers.get('set-cookie') || ''
+    expect(setCookie).toContain(`${CONFIRM_COOKIE}=`)
+
+    const pageRes = await confirmGet({
+      request: new Request('https://x.test/api/auth/line/confirm', { headers: confirmCookieHeaders(token) }),
+      env: { ...ENV, DB: db },
+    })
+    expect(pageRes.status).toBe(200)
+
+    const postRes = await confirmPost({
+      request: formPostRequest({ token, action: 'confirm' }),
+      env: { ...ENV, DB: db },
+    })
+    expect(postRes.status).toBe(200)
+    const saved = JSON.parse(store.get(sessionKey))
+    expect(saved.status).toBe('authenticated')
+    expect(saved.token).toBe('bot-session-token')
+    expect(saved.confirm_id).toBeUndefined()
+  })
+
   it('escapes the LINE profile name on the phone confirmation page', async () => {
     const store = new Map()
     const db = makeDb(store, [seedUser()])
