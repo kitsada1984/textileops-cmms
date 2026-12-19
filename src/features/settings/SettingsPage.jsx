@@ -531,6 +531,10 @@ export default function SettingsPage() {
   }
 
   const handleTestGemini = async () => {
+    if (!canManageSecurityFields) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะผู้ดูแลระบบเท่านั้นที่ทดสอบ Gemini API Key ได้')
+      return
+    }
     if (!geminiKey.trim()) {
       toast.warning('กรุณาระบุ Gemini API Key ก่อนทดสอบ')
       return
@@ -554,6 +558,10 @@ export default function SettingsPage() {
   }
 
   const handleSaveGemini = async () => {
+    if (!canManageSecurityFields && geminiKey.trim()) {
+      toast.error('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการ Gemini API Key ได้')
+      return
+    }
     if (!canEdit) {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
       return
@@ -864,7 +872,7 @@ export default function SettingsPage() {
 
 
       {/* ── GOOGLE GEMINI AI VISION SETTINGS ─────────────────────── */}
-      <AiVisionSettings geminiKey={geminiKey} setGeminiKey={updateGeminiKey} geminiModel={geminiModel} setGeminiModel={updateGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
+      <AiVisionSettings canManageSecurityFields={canManageSecurityFields} geminiKey={geminiKey} setGeminiKey={updateGeminiKey} geminiModel={geminiModel} setGeminiModel={updateGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
 
       {/* ── REPAIR ISSUE OPTIONS SETTINGS (EASY vs COMPLEX) ───────── */}
       <RepairIssueSettings canEdit={canEdit} />

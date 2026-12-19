@@ -1281,3 +1281,16 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 9 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 2/2 pass; full suite 447 files / 4107 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน context + WebBuilder + BUG_LOG)
 - Commit: branch `fix/fh6-webbuilder-config-recovery` (2026-12-19; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-7 — non-admin could replace the Gemini API key (2026-12-19)
+
+- `[FH-7 / medium]` อาการ: `AiVisionSettings` ไม่มี security-field lock เหมือน LINE/Telegram; non-admin settings editor พิมพ์ Gemini key ใหม่แล้ว save/test ได้; server merge เก็บค่า non-empty → AI ไปใช้ key ผู้ใช้
+- Root cause + ประเภท: client permission gap + server non-admin secret preservation ไม่ครอบ `gemini_settings.apiKey`
+- จุดแก้:
+  - `src/features/settings/aiVisionSettings.jsx` — disable key input + test; save อนุญาตเฉพาะ model-only (key ว่าง) สำหรับ non-admin
+  - `src/features/settings/SettingsPage.jsx` — guard save/test; admin-only key replacement
+  - `functions/api/d1/query.js` — `GEMINI_SECURITY_FIELDS = apiKey`; non-admin writes preserve stored key (model/isEnabled ยังแก้ได้)
+- Regression tests: `src/features/settings/securityFieldsLock.regression.test.jsx` (non-admin key/save/test disabled); existing A2 non-admin model save + conflict tests pass
+- รอบลูป: 0; targeted 100 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 4/4 pass; full suite 447 files / 4108 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน 3 source files + test + BUG_LOG)
+- Commit: branch `fix/fh7-gemini-key-admin-only` (2026-12-19; hash ดู `git log --oneline -1`)

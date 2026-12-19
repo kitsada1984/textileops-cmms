@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle, ExternalLink, Eye, EyeOff, Save, Sparkles } from 'lucide-react'
 import { SectionCard } from './settingsComponents.jsx'
 
-export function AiVisionSettings({ geminiKey, setGeminiKey, geminiModel, setGeminiModel, showGeminiKey, setShowGeminiKey, geminiTesting, geminiStatus, setGeminiStatus, geminiSaving, handleSaveGemini, handleTestGemini }) {
+export function AiVisionSettings({ geminiKey, setGeminiKey, geminiModel, setGeminiModel, showGeminiKey, setShowGeminiKey, geminiTesting, geminiStatus, setGeminiStatus, geminiSaving, handleSaveGemini, handleTestGemini, canManageSecurityFields = false }) {
   return (
       <SectionCard icon={Sparkles} title="ระบบ AI ค้นหาอะไหล่ด้วยภาพ (Google Gemini Vision AI)">
         <div className="space-y-4">
@@ -42,6 +42,7 @@ export function AiVisionSettings({ geminiKey, setGeminiKey, geminiModel, setGemi
                   type={showGeminiKey ? 'text' : 'password'}
                   className="input font-mono text-xs w-full pr-20"
                   value={geminiKey}
+                  disabled={!canManageSecurityFields}
                   onChange={(e) => {
                     setGeminiKey(e.target.value)
                     setGeminiStatus(null)
@@ -89,7 +90,7 @@ export function AiVisionSettings({ geminiKey, setGeminiKey, geminiModel, setGemi
               <button
                 type="button"
                 onClick={handleSaveGemini}
-                disabled={geminiSaving}
+                disabled={geminiSaving || (!canManageSecurityFields && Boolean(geminiKey.trim()))}
                 className="btn-primary flex items-center gap-1.5 text-xs font-bold"
               >
                 <Save size={14} />
@@ -98,7 +99,7 @@ export function AiVisionSettings({ geminiKey, setGeminiKey, geminiModel, setGemi
               <button
                 type="button"
                 onClick={handleTestGemini}
-                disabled={geminiTesting || !geminiKey.trim()}
+                disabled={geminiTesting || !canManageSecurityFields || !geminiKey.trim()}
                 className="btn-outline flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400 border-purple-300 dark:border-purple-700 hover:bg-purple-50 dark:hover:bg-purple-950/30"
               >
                 <Sparkles size={14} className={geminiTesting ? 'animate-spin' : ''} />

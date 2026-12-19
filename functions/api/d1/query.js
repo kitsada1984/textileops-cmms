@@ -373,6 +373,7 @@ const LINE_SECURITY_FIELDS = new Set([
   'app_base_url',
 ])
 const TELEGRAM_SECURITY_FIELDS = new Set(['bot_token', 'app_base_url'])
+const GEMINI_SECURITY_FIELDS = new Set(['apiKey'])
 
 function normalizeAppConfigKey(key) {
   return String(key ?? '').trim().toLowerCase()
@@ -582,7 +583,9 @@ function preserveNonAdminConfigSecurityFields(key, incoming, live) {
   const normalizedKey = normalizeAppConfigKey(key)
   const protectedFields = normalizedKey === 'line_settings'
     ? LINE_SECURITY_FIELDS
-    : (normalizedKey === 'telegram_settings' ? TELEGRAM_SECURITY_FIELDS : null)
+    : (normalizedKey === 'telegram_settings'
+      ? TELEGRAM_SECURITY_FIELDS
+      : (normalizedKey === 'gemini_settings' ? GEMINI_SECURITY_FIELDS : null))
   if (!protectedFields) return incoming
   const incomingObj = parsePlainConfigObject(incoming)
   if (!incomingObj) return incoming

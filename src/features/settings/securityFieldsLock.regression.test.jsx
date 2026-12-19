@@ -7,6 +7,7 @@ vi.mock('../../components/ui/Toast', () => ({
 
 import { LineSettings } from './lineSettings'
 import { TelegramSettings } from './telegramSettings'
+import { AiVisionSettings } from './aiVisionSettings'
 
 const lineCfg = {
   provider: 'line_oa',
@@ -70,6 +71,30 @@ describe('B-4: non-admin settings editor cannot edit server-preserved security f
     )
     expect(screen.getByDisplayValue('notify-tok')).toBeDisabled()
     expect(screen.getByDisplayValue('keeper-notify-tok')).toBeDisabled()
+  })
+
+  it('locks the Gemini key, save and test controls for non-admins', () => {
+    render(
+      <AiVisionSettings
+        geminiKey="AIzaSyTestKey"
+        setGeminiKey={vi.fn()}
+        geminiModel="gemini-3.1-flash-lite"
+        setGeminiModel={vi.fn()}
+        showGeminiKey={false}
+        setShowGeminiKey={vi.fn()}
+        geminiTesting={false}
+        geminiStatus={null}
+        setGeminiStatus={vi.fn()}
+        geminiSaving={false}
+        handleSaveGemini={vi.fn()}
+        handleTestGemini={vi.fn()}
+        canManageSecurityFields={false}
+      />
+    )
+
+    expect(screen.getByDisplayValue('AIzaSyTestKey')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /บันทึกการตั้งค่า Gemini/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /ทดสอบการเชื่อมต่อ/i })).toBeDisabled()
   })
 
   it('locks Telegram bot token and app base URL', () => {
