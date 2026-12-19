@@ -29,6 +29,46 @@ describe('line login QR url', () => {
     expect(decodeURIComponent(new URL(data.url).search.slice(1))).toBe(`TextileOps #${data.session_code}`)
   })
 
+  it('requires the bot-QR poll secret for check_session', async () => {
+    const rows = new Map()
+    const db = {
+      prepare: (sql) => ({
+        bind: (...args) => ({
+          first: async () => {
+            if (sql.startsWith('SELECT value FROM appconfigs')) {
+              const value = rows.get(args[0])
+              return value ? { value } : null
+            }
+            return null
+          },
+          run: async () => {
+            if (sql.startsWith('INSERT INTO appconfigs')) rows.set(args[1], args[2])
+            return {}
+          },
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+    const created = await (await onRequestGet({ request: getRequest(), env: { DB: db } })).json()
+    expect(created.poll_secret).toMatch(/^[a-f0-9]{48}$/)
+
+    const denied = await onRequestGet({
+      request: getRequest(`check_session=${created.session_code}`),
+      env: { DB: db },
+    })
+    expect(denied.status).toBe(403)
+
+    const allowed = await onRequestGet({
+      request: {
+        url: `https://x.test/api/auth/line/login?check_session=${created.session_code}`,
+        headers: { get: (key) => key.toLowerCase() === 'x-qr-poll-secret' ? created.poll_secret : null },
+      },
+      env: { DB: db },
+    })
+    expect(allowed.status).toBe(200)
+    expect((await allowed.json()).status).toBe('pending')
+  })
+
   it('answers pending for an unknown session instead of leaking state', async () => {
     const res = await onRequestGet({
       request: getRequest('check_session=NOPE12'),

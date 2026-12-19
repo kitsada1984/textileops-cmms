@@ -18,6 +18,12 @@ import { getLineDb, getConfigValue, saveConfigValue, deleteConfigValue } from '.
 function generateShortCode(len = 6) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   let out = ''
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(len)
+    globalThis.crypto.getRandomValues(bytes)
+    for (let i = 0; i < len; i++) out += chars.charAt(bytes[i] % chars.length)
+    return out
+  }
   for (let i = 0; i < len; i++) {
     out += chars.charAt(Math.floor(Math.random() * chars.length))
   }
@@ -349,11 +355,13 @@ export async function onRequestGet(context) {
     (channelId === '2010027205' || Boolean(lineSettings.channel_access_token) || !channelId)
 
   if (useBotLogin) {
+    const botPollSecret = formatJson ? generateOpaqueToken(24) : ''
     await saveConfigValue(db, qrSessionKey(sessionCode), {
       code: sessionCode,
       status: 'pending',
       returnTo,
       created_at: Date.now(),
+      ...(botPollSecret ? { poll_secret: botPollSecret } : {}),
     })
     // Keep the prefilled message short ASCII-only: a long percent-encoded
     // Thai text balloons the QR to 200+ chars and makes it hard to scan
@@ -366,6 +374,7 @@ export async function onRequestGet(context) {
         ok: true,
         mode: 'bot_qr',
         session_code: sessionCode,
+        poll_secret: botPollSecret,
         bot_basic_id: botBasicId,
         url: botDeepLink,
         channel_id: channelId || '2010027205',
