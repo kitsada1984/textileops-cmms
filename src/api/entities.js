@@ -3256,7 +3256,7 @@ export function calculateDuration(
  * Evaluates SLA Performance based on Job Type and KPI Target Days (12-hour shift base, excluding Sundays).
  */
 export function calculateSlaPerformance(job, targetDaysMap = { REPAIR: 1.0, DESIGN: 3.0, PM: 2.0, SETUP: 1.0 }, hoursPerDay = 12, excludeSunday = true) {
-  const type = String(job.JobType || job['Job Type'] || 'REPAIR').toUpperCase()
+  const type = (String(job.JobType ?? job['Job Type'] ?? '').trim() || 'REPAIR').toUpperCase()
   const targetDays = targetDaysMap[type] || 1.0
   const targetHours = targetDays * hoursPerDay
 

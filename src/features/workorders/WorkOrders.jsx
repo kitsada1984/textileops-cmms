@@ -141,13 +141,13 @@ export const WORK_ORDER_TYPE_OPTIONS = [
  */
 export function matchesWorkOrderTypeFilter(jobType, filterValue = 'ALL') {
   if (!filterValue || filterValue === 'ALL') return true
-  const norm = (jobType || 'REPAIR').toUpperCase()
+  const norm = (String(jobType ?? '').trim() || 'REPAIR').toUpperCase()
   if (Array.isArray(filterValue) || filterValue instanceof Set) {
     const list = Array.isArray(filterValue) ? filterValue : Array.from(filterValue)
     if (list.length === 0 || list.includes('ALL')) return true
-    return list.some((f) => (f || '').toUpperCase() === norm)
+    return list.some((f) => String(f ?? '').trim().toUpperCase() === norm)
   }
-  return (filterValue || '').toUpperCase() === norm
+  return String(filterValue ?? '').trim().toUpperCase() === norm
 }
 
 /**

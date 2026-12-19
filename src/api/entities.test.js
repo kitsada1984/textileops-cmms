@@ -314,6 +314,16 @@ describe('12h/Day Working Shift & SLA Calculations', () => {
     expect(sla.label).toBeDefined()
     expect(sla.hoursDecimal).toBeGreaterThanOrEqual(0)
   })
+
+  it('A17: calculateSlaPerformance trims JobType whitespace before looking up target days', () => {
+    const sla = calculateSlaPerformance(
+      { Job_ID: 'JOB-TRIM', JobType: ' DESIGN ', Status: 'OPEN' },
+      { REPAIR: 1.0, DESIGN: 3.0 },
+      12
+    )
+    expect(sla.targetDays).toBe(3.0)
+    expect(sla.targetHours).toBe(36)
+  })
 })
 
 describe('CenterCheckStandardsAPI', () => {

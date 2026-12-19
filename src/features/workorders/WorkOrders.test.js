@@ -236,6 +236,9 @@ describe('WorkOrders utilities', () => {
       expect(matchesWorkOrderTypeFilter('PM', ['REPAIR', 'DESIGN'])).toBe(false)
       expect(matchesWorkOrderTypeFilter('PM', ['PM'])).toBe(true)
       expect(matchesWorkOrderTypeFilter('SETUP', ['PM'])).toBe(false)
+      expect(matchesWorkOrderTypeFilter(' DESIGN ', 'DESIGN')).toBe(true)
+      expect(matchesWorkOrderTypeFilter(' DESIGN ', [' DESIGN '])).toBe(true)
+      expect(matchesWorkOrderTypeFilter('   ', 'REPAIR')).toBe(true)
     })
   })
 
