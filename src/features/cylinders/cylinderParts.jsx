@@ -335,6 +335,10 @@ export function buildCylinderEditPayload(liveCylinder = {}, formValues = {}, ini
     const userChanged = hasInitial
       ? !sameFieldValue(form[key], initial[key])
       : !guard.has(key)
+    if (key === 'ImageUrl' && !Object.prototype.hasOwnProperty.call(live, key)) {
+      merged.ImageUrl = userChanged ? form.ImageUrl : (getCylinderImageUrl(live) || '')
+      continue
+    }
     if (userChanged || !Object.prototype.hasOwnProperty.call(live, key)) {
       merged[key] = form[key]
     }

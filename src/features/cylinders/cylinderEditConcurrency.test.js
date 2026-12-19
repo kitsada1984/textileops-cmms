@@ -79,4 +79,18 @@ describe('buildCylinderEditPayload concurrency guard', () => {
     expect(payload.Hidden_Column).toBe('keep-me')
     expect(payload.id).toBe('cyl-1')
   })
+
+  it('A16: preserves concurrently updated ImageUrl stored inside Comment when D1 live row lacks ImageUrl column', () => {
+    const live = {
+      ...liveCylinder(),
+      Comment: 'live note\nImageUrl: https://example.com/new.jpg',
+    }
+    delete live.ImageUrl
+    const initial = { ...openedSnapshot(), ImageUrl: 'https://example.com/old.jpg' }
+    const form = { ...initial, Feeder: 'F9' }
+    const payload = buildCylinderEditPayload(live, form, initial)
+
+    expect(payload.Feeder).toBe('F9')
+    expect(payload.ImageUrl).toBe('https://example.com/new.jpg')
+  })
 })
