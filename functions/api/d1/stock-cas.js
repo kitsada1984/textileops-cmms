@@ -277,9 +277,14 @@ export async function onRequestPost(context) {
         .bind(txn.TXN_ID)
         .first()
       if (!replayTxn) return { txn: null }
+      const replayQtyChange = Number(replayTxn.Qty_Change)
+      const requestedQtyChange = Number(stockQty) - Number(expectedStock)
       if (
         String(replayTxn.Part_ID || '') !== String(id)
         || String(replayTxn.TXN_Type || '') !== String(txn.TXN_Type || '')
+        || !Number.isFinite(replayQtyChange)
+        || !Number.isFinite(requestedQtyChange)
+        || Math.abs(replayQtyChange - requestedQtyChange) > 1e-9
       ) {
         return { mismatch: true, txn: replayTxn }
       }

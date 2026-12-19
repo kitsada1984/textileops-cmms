@@ -155,11 +155,9 @@ export default function StockMovement() {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const submitTxnIdRef = useRef(null)
-  // A stable TXN_ID belongs to one logical submission. Reuse it across retries
-  // after a lost response; a real form edit starts a new movement.
-  useEffect(() => {
-    submitTxnIdRef.current = null
-  }, [form])
+  // A stable TXN_ID belongs to one logical submission. It is reset only when a
+  // new movement is opened or the current one succeeds, so a retry after a lost
+  // response cannot be mistaken for a second movement.
   const [filterSort, setFilterSort] = useState(() => ({
     ...INIT_FS,
     sort: { key: 'created_date', dir: 'desc' },
@@ -328,6 +326,7 @@ export default function StockMovement() {
   const displayRows = useMemo(() => applyFilterSort(baseRows, FS_COLS, filterSort), [baseRows, FS_COLS, filterSort])
 
   const openNew = () => {
+    submitTxnIdRef.current = null
     setForm({
       ...EMPTY,
       created_date: toInputDateValue(new Date()),
@@ -336,6 +335,7 @@ export default function StockMovement() {
   }
 
   const openEdit = (tx) => {
+    submitTxnIdRef.current = null
     if (String(tx?.Reference_Type || '').trim().toUpperCase() === 'PO') {
       toast.warning(
         'ไม่สามารถแก้ไขรายการนี้ได้',
@@ -536,10 +536,11 @@ export default function StockMovement() {
       txnApplied = Boolean(cas.txnApplied)
       if (Array.isArray(operations) && !cas.replayed) {
         operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
+        const rollbackBase = toNumber(cas.previousPart?.Stock_Qty ?? cas.expectedStock ?? 0)
         operations.push({
           kind: 'updatePart',
           id: createdId,
-          previousPart: { ...(cas.previousPart || {}), id: createdId, Stock_Qty: 0 },
+          previousPart: { ...(cas.previousPart || {}), id: createdId, Stock_Qty: rollbackBase },
           appliedQty: cas.nextStock,
         })
         if (cas.txnId) operations.push({ kind: 'createTxn', id: cas.txnId })

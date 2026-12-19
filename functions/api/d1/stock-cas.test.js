@@ -351,7 +351,7 @@ describe('stock-cas endpoint', () => {
   it('replays a committed movement when the same client TXN_ID is retried', async () => {
     const { db, state } = makeDb({
       rows: [{ id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bulb', Stock_Qty: 7, Status: 'LOW_STOCK' }],
-      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_After: 7 }],
+      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_After: 7, Qty_Change: -3 }],
     })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
     const { res, body } = await post({
@@ -369,10 +369,27 @@ describe('stock-cas endpoint', () => {
     expect(state.batchCalls).toHaveLength(0)
   })
 
+  it('rejects a replayed TXN_ID when the retried quantity differs', async () => {
+    const { db } = makeDb({
+      rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 7, Status: 'LOW_STOCK' }],
+      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-QTY', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Before: 10, Qty_After: 7, Qty_Change: -3 }],
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
+    const { res } = await post({
+      id: 'sp-1',
+      expectedStock: 10,
+      stockQty: 6,
+      status: 'LOW_STOCK',
+      txn: { TXN_ID: 'SM-IDEMPOTENT-QTY', TXN_Type: 'ISSUE' },
+    }, db, token)
+
+    expect(res.status).toBe(409)
+  })
+
   it('rejects a replayed TXN_ID that belongs to another part or type', async () => {
     const { db } = makeDb({
       rows: [{ id: 'sp-1', Stock_Qty: 7, Status: 'LOW_STOCK' }],
-      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-2', TXN_Type: 'ISSUE', Part_ID: 'sp-other' }],
+      txns: [{ id: 'txn-1', TXN_ID: 'SM-IDEMPOTENT-2', TXN_Type: 'ISSUE', Part_ID: 'sp-other', Qty_Change: -3 }],
     })
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
     const { res } = await post({
@@ -391,7 +408,7 @@ describe('stock-cas endpoint', () => {
       rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 7, Status: 'LOW_STOCK' }],
     })
     state.beforeBatch = () => {
-      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1' })
+      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-1', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Change: -3 })
       throw new Error('UNIQUE constraint failed: stocktransactions.TXN_ID')
     }
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
@@ -414,7 +431,7 @@ describe('stock-cas endpoint', () => {
       rows: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 7, Status: 'LOW_STOCK' }],
     })
     state.beforeBatch = () => {
-      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1' })
+      state.txns.push({ id: 'txn-race', TXN_ID: 'SM-RACE-2', TXN_Type: 'ISSUE', Part_ID: 'sp-1', Qty_Change: -3 })
       throw new Error('NOT NULL constraint failed: auditlogs.id')
     }
     const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', username: 'aeh', role: 'technician' })
