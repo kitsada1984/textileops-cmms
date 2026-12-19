@@ -1002,6 +1002,7 @@ export default function PMPlan({ defaultTab = 'plan' }) {
       Remark: stripImageUrlMeta(p.Remark),
     }
     editInitialRef.current = {
+      ...nextForm,
       id: p.id || p._id,
       Last_PM_Date: nextForm.Last_PM_Date || '',
       Next_PM_Date: nextForm.Next_PM_Date || '',
@@ -1222,6 +1223,26 @@ export default function PMPlan({ defaultTab = 'plan' }) {
             cleanForm.Next_PM_Date = livePlan.Next_PM_Date ?? cleanForm.Next_PM_Date
           }
           if (!statusDirty) cleanForm.Status = livePlan.Status ?? cleanForm.Status
+
+          // Preserve concurrently updated non-date/status fields when the user did not edit them.
+          const liveClean = stripSyntheticPMFields(livePlan)
+          const skipKeys = new Set(['id', '_id', 'updated_at', 'Last_PM_Date', 'Next_PM_Date', 'Status', 'Remark', 'ImageUrl', 'Frequency_Value', 'Machine_MC', 'Machine_KI', 'Location'])
+          for (const key of Object.keys(liveClean)) {
+            if (skipKeys.has(key)) continue
+            const formVal = form[key] ?? ''
+            const initVal = initial[key] ?? ''
+            if (String(formVal) === String(initVal)) {
+              cleanForm[key] = liveClean[key]
+            }
+          }
+          const remarkDirty = String(form.Remark || '') !== String(initial.Remark || '')
+          if (!remarkDirty && livePlan.Remark !== undefined) {
+            cleanForm.Remark = stripImageUrlMeta(livePlan.Remark)
+          }
+          const imageDirty = String(form.ImageUrl || '') !== String(initial.ImageUrl || '')
+          if (!imageDirty) {
+            cleanForm.ImageUrl = getPMImageUrl(livePlan) || ''
+          }
         }
       }
 

@@ -249,6 +249,34 @@ describe('PMPlan live-read guards', () => {
     expect(payload.Status).toBe('COMPLETED')
   })
 
+  it('A8: edit save preserves concurrently updated non-date fields (Remark, Assigned_Tech, Priority, ImageUrl) when unchanged', async () => {
+    mockState.livePlan = {
+      ...basePlan(),
+      Last_PM_Date: '2026-12-05',
+      Next_PM_Date: '2027-03-05',
+      Status: 'COMPLETED',
+      Assigned_Tech: 'ช่างใหม่',
+      Priority: 'HIGH',
+      Remark: 'แก้พร้อมกันจากอีกเครื่อง\nImageUrl: https://example.com/new.jpg',
+      ImageUrl: 'https://example.com/new.jpg',
+    }
+    render(<PMPlan defaultTab="plan" />)
+    await screen.findAllByText('MC-01')
+
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลแผน PM')[0])
+    const lastDateInput = screen.getByDisplayValue('2026-10-01')
+    fireEvent.change(lastDateInput, { target: { value: '2026-12-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'save' }))
+
+    await waitFor(() => expect(mockSavePMPlan).toHaveBeenCalled())
+    const payload = mockSavePMPlan.mock.calls[0][0]
+    expect(payload.Last_PM_Date).toBe('2026-12-01')
+    expect(payload.Assigned_Tech).toBe('ช่างใหม่')
+    expect(payload.Priority).toBe('HIGH')
+    expect(payload.Remark).toContain('แก้พร้อมกันจากอีกเครื่อง')
+    expect(payload.ImageUrl).toBe('https://example.com/new.jpg')
+  })
+
   it('edit save still writes a date the user explicitly changed', async () => {
     render(<PMPlan defaultTab="plan" />)
     await screen.findAllByText('MC-01')
