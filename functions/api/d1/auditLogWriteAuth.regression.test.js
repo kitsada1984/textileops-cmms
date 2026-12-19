@@ -74,11 +74,11 @@ describe('AO-14: audit log inserts are server/admin only', () => {
     expect(statements.some((s) => s.sql.startsWith('INSERT INTO "auditlogs"'))).toBe(false)
   })
 
-  it('still allows admin auditlog writes', async () => {
+  it('rejects admin direct auditlog writes through the generic API', async () => {
     const { db, statements } = makeDb('admin')
     const res = await postAuditInsert(db, 'admin', { Module: 'PM', ActionType: 'CHECK_PLAN', RecordID: 'r1' })
 
-    expect(res.status).toBe(200)
-    expect(statements.some((s) => s.sql.startsWith('INSERT INTO "auditlogs"'))).toBe(true)
+    expect(res.status).toBe(403)
+    expect(statements.some((s) => s.sql.startsWith('INSERT INTO "auditlogs"'))).toBe(false)
   })
 })
