@@ -135,6 +135,7 @@ async function cascadeTechnicianRename({
   let updatedSpareNeedles = 0
   let updatedPmPlans = 0
   let failed = 0
+  const failedTables = new Set()
 
   if (workOrderApi && typeof workOrderApi.list === 'function') {
     try {
@@ -196,10 +197,12 @@ async function cascadeTechnicianRename({
           updatedSpareNeedles += 1
         } catch {
           failed += 1
+          failedTables.add('ใบเบิกเข็ม')
         }
       }
     } catch {
       failed += 1
+      failedTables.add('ใบเบิกเข็ม')
     }
   }
 
@@ -220,18 +223,21 @@ async function cascadeTechnicianRename({
           updatedPmPlans += 1
         } catch {
           failed += 1
+          failedTables.add('แผน PM')
         }
       }
     } catch {
       failed += 1
+      failedTables.add('แผน PM')
     }
   }
 
   const totalUpdated = updatedJobs + updatedRepairs + updatedSpareNeedles + updatedPmPlans
   if (failed > 0) {
+    const tablesText = failedTables.size > 0 ? ` (${Array.from(failedTables).join(', ')})` : ''
     toast?.warning?.(
       'อัปเดตชื่อช่างในใบงานบางรายการไม่สำเร็จ',
-      `อัปเดตแล้ว ${totalUpdated} รายการ, ล้มเหลว ${failed} รายการ`
+      `อัปเดตแล้ว ${totalUpdated} รายการ, ล้มเหลว ${failed} รายการ${tablesText} — หากไม่มีสิทธิ์แก้ไข กรุณาให้ Admin ตรวจสอบ`
     )
   } else if (totalUpdated > 0) {
     toast?.info?.(

@@ -546,4 +546,36 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
       { expectedUpdatedAt: 'PV1' }
     )
   })
+
+  it('A14 round4: warns with table names when supervisor lacks permission on spare_needle_requests or pmplans', async () => {
+    const t = toast()
+    await saveTech({
+      techForm: { Name: 'ช่างสมชายใหม่', Technician_ID: 'T1' },
+      editingTechId: 'T1',
+      technicians: [{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างสมชาย' }],
+      saveTechFn: { update: vi.fn().mockResolvedValue({ id: 'T1', Name: 'ช่างสมชายใหม่' }) },
+      setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(),
+      reloadFn: vi.fn(),
+      toast: t,
+      workOrderApi: { list: vi.fn().mockResolvedValue([]) },
+      repairRequestApi: { list: vi.fn().mockResolvedValue([]), update: vi.fn() },
+      spareNeedleRequestApi: {
+        list: vi.fn().mockResolvedValue([{ id: 'snr-1', technician_name: 'ช่างสมชาย' }]),
+        update: vi.fn().mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 })),
+      },
+      pmPlanApi: {
+        list: vi.fn().mockResolvedValue([{ id: 'pm-1', Assigned_Tech: 'ช่างสมชาย', updated_at: 'V1' }]),
+        updateCas: vi.fn().mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 })),
+      },
+    })
+    expect(t.warning).toHaveBeenCalledWith(
+      'อัปเดตชื่อช่างในใบงานบางรายการไม่สำเร็จ',
+      expect.stringContaining('ใบเบิกเข็ม')
+    )
+    expect(t.warning).toHaveBeenCalledWith(
+      'อัปเดตชื่อช่างในใบงานบางรายการไม่สำเร็จ',
+      expect.stringContaining('แผน PM')
+    )
+  })
 })
