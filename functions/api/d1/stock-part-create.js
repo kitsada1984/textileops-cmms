@@ -111,9 +111,9 @@ export async function onRequestPost(context) {
       const existingPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?')
         .bind(existingTxn.Part_ID).first()
       const sameCode = String(existingTxn.Part_Code || '') === String(part.Part_Code || '')
-      const sameType = !txn?.TXN_Type || !existingTxn.TXN_Type || String(existingTxn.TXN_Type) === String(txn.TXN_Type)
-      const sameQty = existingTxn.Qty_After == null || !Number.isFinite(Number(existingTxn.Qty_After)) || Number(existingTxn.Qty_After) === Number(nextStock)
-      const sameLocation = !existingPart?.Location_Store || !part.Location_Store || String(existingPart.Location_Store) === String(part.Location_Store)
+      const sameType = String(existingTxn.TXN_Type || '').trim() === String(txn?.TXN_Type || '').trim()
+      const sameQty = existingTxn.Qty_After !== null && existingTxn.Qty_After !== undefined && Number.isFinite(Number(existingTxn.Qty_After)) && Number(existingTxn.Qty_After) === Number(nextStock)
+      const sameLocation = String(existingPart?.Location_Store || '').trim() === String(part.Location_Store || '').trim()
       if (existingPart && sameCode && sameType && sameQty && sameLocation) {
         return jr({ data: existingPart, txnId: existingTxn.id, replayed: true, error: null }, 200)
       }

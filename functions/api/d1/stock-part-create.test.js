@@ -71,9 +71,9 @@ describe('stock-part-create endpoint', () => {
   })
 
   it('replays the committed part when the client reuses TXN_ID', async () => {
-    const existingPart = { id: 'p-existing', Part_Code: 'SP-NEW', Stock_Qty: 5, Status: 'IN_STOCK' }
+    const existingPart = { id: 'p-existing', Part_Code: 'SP-NEW', Location_Store: 'Store', Stock_Qty: 5, Status: 'IN_STOCK' }
     const { db, state } = makeDb({
-      existingTxn: { id: 'txn-existing', TXN_ID: 'SM-NEW-1', Part_ID: 'p-existing', Part_Code: 'SP-NEW', Qty_After: 5 },
+      existingTxn: { id: 'txn-existing', TXN_ID: 'SM-NEW-1', TXN_Type: 'RECEIVE', Part_ID: 'p-existing', Part_Code: 'SP-NEW', Qty_After: 5 },
       existingPart,
     })
     const res = await onRequestPost({
@@ -89,6 +89,24 @@ describe('stock-part-create endpoint', () => {
     expect(json.replayed).toBe(true)
     expect(json.data).toEqual(existingPart)
     expect(json.txnId).toBe('txn-existing')
+    expect(state.batchCalls).toBe(0)
+  })
+
+  it('D1 regression: rejects TXN_ID replay when Location_Store or TXN_Type differs (even from blank)', async () => {
+    const existingPart = { id: 'p-existing', Part_Code: 'SP-NEW', Location_Store: '', Stock_Qty: 5, Status: 'IN_STOCK' }
+    const { db, state } = makeDb({
+      existingTxn: { id: 'txn-existing', TXN_ID: 'SM-NEW-1', TXN_Type: 'RECEIVE', Part_ID: 'p-existing', Part_Code: 'SP-NEW', Qty_After: 5 },
+      existingPart,
+    })
+    const res = await onRequestPost({
+      request: new Request('https://x.test/api/d1/stock-part-create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await adminToken()}` },
+        body: JSON.stringify(body()),
+      }),
+      env: { DB: db, AUTH_SECRET },
+    })
+    expect(res.status).toBe(409)
     expect(state.batchCalls).toBe(0)
   })
 
