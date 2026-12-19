@@ -111,8 +111,9 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       }
     } else {
       const tableQuery = db.from('appconfigs')
+      let insertedRows = null
       if (typeof tableQuery.insert === 'function') {
-        const { error: insertErr } = await tableQuery.insert({
+        const { data: insData, error: insertErr } = await tableQuery.insert({
           key: configKey,
           value: JSON.stringify(cfg),
           updated_at: nextUpdatedAt,
@@ -120,13 +121,20 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
         if (insertErr && /unique|duplicate|constraint failed/i.test(String(insertErr.message || insertErr))) {
           return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
         }
+        insertedRows = insData
         writeErr = insertErr
       } else {
-        const { error: upsertErr } = await tableQuery.upsert(
+        const { data: upsData, error: upsertErr } = await tableQuery.upsert(
           { key: configKey, value: JSON.stringify(cfg), updated_at: nextUpdatedAt },
           { onConflict: 'key' }
         )
+        insertedRows = upsData
         writeErr = upsertErr
+      }
+      const savedRow = Array.isArray(insertedRows) ? insertedRows[0] : insertedRows
+      const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
+      if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
+        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
       }
     }
     if (writeErr) {

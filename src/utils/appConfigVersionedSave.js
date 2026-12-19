@@ -40,6 +40,19 @@ export async function saveAppConfigWithCas({
       updated_at: new Date().toISOString(),
     }
 
+    const parseReturnedValue = (res) => {
+      const row = Array.isArray(res?.data) ? res.data[0] : res?.data
+      if (row && typeof row.value === 'string' && typeof nextValue === 'object' && nextValue !== null) {
+        try {
+          const parsed = JSON.parse(row.value)
+          if (parsed && typeof parsed === 'object') return parsed
+        } catch {
+          // Fall back to nextValue if the returned payload is not JSON.
+        }
+      }
+      return nextValue
+    }
+
     if (!liveRow) {
       const tableQuery = db.from('appconfigs')
       if (typeof tableQuery.insert === 'function') {
@@ -51,13 +64,13 @@ export async function saveAppConfigWithCas({
           }
           throw new Error(res.error.message || `บันทึกการตั้งค่า ${key} ลงฐานข้อมูลไม่สำเร็จ`)
         }
-        return nextValue
+        return parseReturnedValue(res)
       }
       const res = await tableQuery.upsert({ key, ...payload }, { onConflict: 'key' })
       if (res?.error) {
         throw new Error(res.error.message || `บันทึกการตั้งค่า ${key} ลงฐานข้อมูลไม่สำเร็จ`)
       }
-      return nextValue
+      return parseReturnedValue(res)
     }
 
     let query = db.from('appconfigs').update(payload).eq('key', key)
