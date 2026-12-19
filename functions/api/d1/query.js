@@ -1796,6 +1796,18 @@ export async function onRequestPost(context) {
               .map((v) => String(v ?? '').trim().toLowerCase())
               .filter(Boolean)
           )
+          // B13: real JWT tokens carry { uid, username, role, ver } without full_name.
+          // Resolve live username/full_name from users so assigned technicians can
+          // complete jobs matched by their Thai display name.
+          if (wantsComplete && auth?.uid && db?.prepare) {
+            try {
+              const userRow = await db.prepare('SELECT username, full_name FROM users WHERE id = ?').bind(auth.uid).first()
+              if (userRow?.full_name) actorNames.add(String(userRow.full_name).trim().toLowerCase())
+              if (userRow?.username) actorNames.add(String(userRow.username).trim().toLowerCase())
+            } catch {
+              // Fall back to token fields if the user lookup is unavailable.
+            }
+          }
           for (const row of liveRepairRows) {
             if (isStatusIn(row?.status, REPAIR_FINISHED_STATUSES)) {
               return jr({ data: null, error: 'ไม่อนุญาต: ใบแจ้งซ่อมนี้ปิดงานแล้ว เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขสถานะได้' }, 403)

@@ -348,6 +348,62 @@ describe('round 5 query fixes', () => {
     expect(db5.updates).toHaveLength(1)
   })
 
+  it('B13: real JWT token without full_name resolves live users.full_name so assigned technician can complete their job', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      uid: 'u-tech-real',
+      username: 'tech1',
+      role: 'technician',
+      ver: 0,
+    })
+    const updates = []
+    const db = {
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            if (sql.startsWith('UPDATE "repair_requests"')) updates.push(rec)
+            return bound
+          },
+          first: async () => {
+            if (sql.includes('FROM users')) {
+              return {
+                role: 'technician',
+                status: 'active',
+                permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+                token_version: 0,
+                tokens_revoked_before: null,
+                username: 'tech1',
+                full_name: 'ช่างสมชาย',
+              }
+            }
+            return null
+          },
+          all: async () => {
+            if (sql.includes('FROM "repair_requests"')) {
+              return { results: [{ id: 'rr-b13', status: 'IN_PROGRESS', technician_name: 'ช่างสมชาย' }] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    }
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-b13' }],
+        data: { status: 'COMPLETED', completed_at: new Date().toISOString() },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+    expect(res.status).toBe(200)
+    expect(updates).toHaveLength(1)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
