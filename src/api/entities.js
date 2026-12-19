@@ -1291,6 +1291,7 @@ function stockCasError(message, { status, current, stale = false } = {}) {
   if (status) err.status = status
   if (current !== undefined) err.current = current
   if (stale) err.stale = true
+  if (status === 409 || stale) err.code = 'RECORD_CONFLICT'
   return err
 }
 
