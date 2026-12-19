@@ -373,6 +373,7 @@ const LINE_SECURITY_FIELDS = new Set([
   'supervisor_line_id',
   'needle_keeper_user_id',
   'needle_keepers',
+  'technicians',
   'target_group_id',
   'app_base_url',
 ])
@@ -383,6 +384,7 @@ const TELEGRAM_SECURITY_FIELDS = new Set([
   'supervisors',
   'supervisor_chat_id',
   'technician_chat_id',
+  'technicians',
   'needle_keepers',
 ])
 const GEMINI_SECURITY_FIELDS = new Set(['apiKey'])

@@ -168,6 +168,7 @@ describe('round 5 query fixes', () => {
       bot_token: 'stored-tg-token',
       supervisor_chat_id: '100',
       technician_chat_id: '200',
+      technicians: [{ name: 'ช่างเดิม', chat_id: '300' }],
       enabled: true,
     })
     const captured = []
@@ -209,7 +210,7 @@ describe('round 5 query fixes', () => {
         table: 'appconfigs',
         action: 'update',
         filters: [{ column: 'key', op: 'eq', value: 'telegram_settings' }],
-        data: { value: JSON.stringify({ bot_token: '', supervisor_chat_id: '999', technician_chat_id: '888', enabled: false }) },
+        data: { value: JSON.stringify({ bot_token: '', supervisor_chat_id: '999', technician_chat_id: '888', technicians: [{ name: 'attacker', chat_id: '999' }], enabled: false }) },
       }),
       env: { DB: db, AUTH_SECRET: 'secret' },
     })
@@ -219,6 +220,7 @@ describe('round 5 query fixes', () => {
     expect(updateCall).toBeTruthy()
     const written = JSON.parse(updateCall.args[0])
     expect(written.technician_chat_id).toBe('200')
+    expect(written.technicians).toEqual([{ name: 'ช่างเดิม', chat_id: '300' }])
     expect(written.supervisor_chat_id).toBe('100')
     expect(written.bot_token).toBe('stored-tg-token')
   })
