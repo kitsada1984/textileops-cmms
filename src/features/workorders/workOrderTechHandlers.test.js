@@ -470,4 +470,53 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
     expect(TechnicianAPI.delete).not.toHaveBeenCalled()
     expect(t.warning).toHaveBeenCalledWith('ไม่มีสิทธิ์', expect.any(String))
   })
+
+  it('A14: saveTech cascades a technician rename to matching workorders and repair_requests', async () => {
+    const t = toast()
+    const updateTech = vi.fn().mockResolvedValue({ id: 'T1', Name: 'ช่างสมชายใหม่' })
+    const workOrderApi = {
+      list: vi.fn().mockResolvedValue([
+        { id: 'wo-1', Technicians: 'ช่างสมชาย, ช่างบี', Tech: 'ช่างสมชาย, ช่างบี', updated_at: 'V1' },
+        { id: 'wo-2', Technicians: 'ช่างบี', Tech: 'ช่างบี', updated_at: 'V2' },
+      ]),
+      updateCas: vi.fn().mockResolvedValue({}),
+      update: vi.fn().mockResolvedValue({}),
+    }
+    const repairRequestApi = {
+      list: vi.fn().mockResolvedValue([
+        { id: 'rr-1', technician_name: 'ช่างสมชาย' },
+        { id: 'rr-2', technician_name: 'ช่างบี' },
+      ]),
+      update: vi.fn().mockResolvedValue({}),
+    }
+
+    await saveTech({
+      techForm: { Name: 'ช่างสมชายใหม่', Technician_ID: 'T1' },
+      editingTechId: 'T1',
+      technicians: [{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างสมชาย' }],
+      saveTechFn: { update: updateTech },
+      setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(),
+      reloadFn: vi.fn(),
+      toast: t,
+      workOrderApi,
+      repairRequestApi,
+    })
+
+    expect(updateTech).toHaveBeenCalledWith('T1', expect.objectContaining({ Name: 'ช่างสมชายใหม่' }))
+    expect(workOrderApi.updateCas).toHaveBeenCalledTimes(1)
+    expect(workOrderApi.updateCas).toHaveBeenCalledWith(
+      'wo-1',
+      expect.objectContaining({
+        Technicians: 'ช่างสมชายใหม่, ช่างบี',
+        Tech: 'ช่างสมชายใหม่, ช่างบี',
+      }),
+      { expectedUpdatedAt: 'V1' }
+    )
+    expect(repairRequestApi.update).toHaveBeenCalledTimes(1)
+    expect(repairRequestApi.update).toHaveBeenCalledWith(
+      'rr-1',
+      expect.objectContaining({ technician_name: 'ช่างสมชายใหม่' })
+    )
+  })
 })

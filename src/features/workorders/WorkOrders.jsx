@@ -1556,7 +1556,20 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
 
   const handleSaveTech = async () => {
-    await saveTech({ techForm, editingTechId, technicians, saveTechFn: TechnicianAPI, setTechnicians, setTechModalOpen, reloadFn: loadTechsAndSettings, toast, canAdd, canEdit })
+    await saveTech({
+      techForm,
+      editingTechId,
+      technicians,
+      saveTechFn: TechnicianAPI,
+      setTechnicians,
+      setTechModalOpen,
+      reloadFn: loadTechsAndSettings,
+      toast,
+      canAdd,
+      canEdit,
+      workOrderApi: WorkOrderAPI,
+      repairRequestApi: RepairRequestAPI,
+    })
   }
 
   const handleDeleteTech = async (tech) => {

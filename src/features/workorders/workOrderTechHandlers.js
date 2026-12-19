@@ -98,10 +98,104 @@ function warnIfNotificationSyncFailed(syncRes, toast) {
   }
 }
 
+export function replaceTechnicianNameInList(rawValue, oldName, newName) {
+  const oldNorm = String(oldName ?? '').trim().toLowerCase()
+  const cleanNew = String(newName ?? '').trim()
+  if (!oldNorm || !cleanNew) return { changed: false, value: rawValue }
+  const isArray = Array.isArray(rawValue)
+  const parts = isArray
+    ? rawValue.map((v) => String(v ?? '').trim()).filter(Boolean)
+    : String(rawValue ?? '').split(/[,/]+/).map((v) => v.trim()).filter(Boolean)
+  let changed = false
+  const seen = new Set()
+  const nextParts = []
+  for (const part of parts) {
+    const replaced = part.toLowerCase() === oldNorm ? cleanNew : part
+    if (replaced !== part) changed = true
+    const key = replaced.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      nextParts.push(replaced)
+    }
+  }
+  if (!changed) return { changed: false, value: rawValue }
+  return { changed: true, value: isArray ? nextParts : nextParts.join(', ') }
+}
+
+async function cascadeTechnicianRename({ oldName, newName, workOrderApi, repairRequestApi, toast }) {
+  const oldClean = String(oldName ?? '').trim()
+  const newClean = String(newName ?? '').trim()
+  if (!oldClean || !newClean || oldClean === newClean) return { updatedJobs: 0, updatedRepairs: 0, failed: 0 }
+  let updatedJobs = 0
+  let updatedRepairs = 0
+  let failed = 0
+
+  if (workOrderApi && typeof workOrderApi.list === 'function') {
+    try {
+      const jobs = await workOrderApi.list()
+      for (const job of Array.isArray(jobs) ? jobs : []) {
+        const jobId = job?.id ?? job?._id
+        if (!jobId) continue
+        const resTechs = replaceTechnicianNameInList(job?.Technicians, oldClean, newClean)
+        const resTech = replaceTechnicianNameInList(job?.Tech, oldClean, newClean)
+        if (!resTechs.changed && !resTech.changed) continue
+        const nextVal = resTechs.changed ? resTechs.value : resTech.value
+        const patch = { Technicians: nextVal, Tech: nextVal }
+        try {
+          if (typeof workOrderApi.updateCas === 'function' && job?.updated_at) {
+            await workOrderApi.updateCas(jobId, patch, { expectedUpdatedAt: job.updated_at })
+          } else if (typeof workOrderApi.update === 'function') {
+            await workOrderApi.update(jobId, patch)
+          }
+          updatedJobs += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } catch {
+      failed += 1
+    }
+  }
+
+  if (repairRequestApi && typeof repairRequestApi.list === 'function' && typeof repairRequestApi.update === 'function') {
+    try {
+      const repairs = await repairRequestApi.list()
+      for (const req of Array.isArray(repairs) ? repairs : []) {
+        const reqId = req?.id ?? req?._id
+        if (!reqId) continue
+        const resName = replaceTechnicianNameInList(req?.technician_name, oldClean, newClean)
+        if (!resName.changed) continue
+        try {
+          await repairRequestApi.update(reqId, { technician_name: resName.value })
+          updatedRepairs += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } catch {
+      failed += 1
+    }
+  }
+
+  if (failed > 0) {
+    toast?.warning?.(
+      'อัปเดตชื่อช่างในใบงานบางรายการไม่สำเร็จ',
+      `อัปเดตแล้ว ${updatedJobs + updatedRepairs} รายการ, ล้มเหลว ${failed} รายการ`
+    )
+  } else if (updatedJobs > 0 || updatedRepairs > 0) {
+    toast?.info?.(
+      'อัปเดตชื่อช่างในใบงานที่เกี่ยวข้องแล้ว',
+      `ใบสั่งงาน ${updatedJobs} ใบ, ใบแจ้งซ่อม ${updatedRepairs} ใบ`
+    )
+  }
+  return { updatedJobs, updatedRepairs, failed }
+}
+
 // Was `const handleSaveTech = async () => {...}`.
 export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
   setTechModalOpen, reloadFn, toast, canAdd = true, canEdit = true,
+  workOrderApi = null, repairRequestApi = null,
 }) {
   if (editingTechId ? !canEdit : (!canAdd || !canEdit)) {
     toast?.warning?.('ไม่มีสิทธิ์', editingTechId ? 'บัญชีนี้ไม่สามารถแก้ไขข้อมูลช่างได้' : 'บัญชีนี้ไม่สามารถเพิ่มช่างได้')
@@ -141,10 +235,17 @@ export async function saveTech({
   try {
     let nextList
     if (editingTechId) {
+      const prevTech = (Array.isArray(technicians) ? technicians : []).find(
+        (t) => t.id === editingTechId || t.Technician_ID === editingTechId
+      )
+      const oldName = String(prevTech?.Name || prevTech?.name || '').trim()
       await saveTechFn.update(editingTechId, payload)
       nextList = technicians.map((t) => (t.id === editingTechId || t.Technician_ID === editingTechId ? { ...t, ...payload } : t))
       setTechnicians(nextList)
       toast.success('อัปเดตข้อมูลช่างเรียบร้อย', payload.Name)
+      if (oldName && oldName !== cleanName && (workOrderApi || repairRequestApi)) {
+        await cascadeTechnicianRename({ oldName, newName: cleanName, workOrderApi, repairRequestApi, toast })
+      }
     } else {
       const created = await saveTechFn.create(payload)
       const itemToAdd = created || payload
