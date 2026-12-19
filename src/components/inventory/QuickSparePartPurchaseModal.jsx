@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { format } from 'date-fns'
 import {
   ShoppingCart,
@@ -66,6 +66,7 @@ async function applyImmediateReceiptToSparePart({
   catalogList,
   performedBy,
   operations = null,
+  txnId = '',
 }) {
   const targetLoc = String(item?.Location_Store || '').trim()
   const matched =
@@ -87,9 +88,9 @@ async function applyImmediateReceiptToSparePart({
   const nextStatus = getPartStockStatus(after, latestPart.Min_Qty)
   const dateObj = new Date()
   const txnNote = `รับเข้าทันทีจากใบสั่งซื้อด่วน ${poNumber} (+${qtyDelta})`
-  const txnId = generateStockTxnId(dateObj)
+  const requestTxnId = txnId || generateStockTxnId(dateObj)
   const atomicTxn = {
-    TXN_ID: txnId,
+    TXN_ID: requestTxnId,
     TXN_Type: 'RECEIVE',
     Reference: poNumber,
     Reference_Type: 'PO',
@@ -156,6 +157,7 @@ export async function persistQuickPurchaseOrder({
   existingParts,
   totalAmount,
   performedBy,
+  txnId = '',
 }) {
   const trimmedName = String(formState.partName || '').trim()
   const qtyNum = toNumber(formState.qty)
@@ -202,6 +204,7 @@ export async function persistQuickPurchaseOrder({
         catalogList,
         performedBy,
         operations: rollbackOps,
+        txnId,
       })
     }
 
@@ -253,6 +256,8 @@ export default function QuickSparePartPurchaseModal({
   const toast = useToast()
   const [formState, setFormState] = useState(() => buildInitialQuickPOState(initialPart))
   const [submitting, setSubmitting] = useState(false)
+  const submitTxnIdRef = useRef(null)
+  useEffect(() => { if (!open) submitTxnIdRef.current = null }, [open])
 
   const canCreatePO = useMemo(() => {
     if (!user) return false
@@ -383,10 +388,15 @@ export default function QuickSparePartPurchaseModal({
         existingParts,
         totalAmount,
         performedBy: user?.name || user?.username || 'ผู้สั่งซื้อ',
+        txnId: (() => {
+          if (!submitTxnIdRef.current) submitTxnIdRef.current = generateStockTxnId(new Date())
+          return submitTxnIdRef.current
+        })(),
       })
 
       const createdNote = createdCount > 0 ? ' + เพิ่มรายการใหม่เข้าทะเบียนอะไหล่อัตโนมัติแล้ว' : ''
       const receiveNote = isImmediateReceive ? ' และรับเข้าสต๊อกทันที' : ''
+      submitTxnIdRef.current = null
       toast.success(
         'เปิดใบสั่งซื้อสำเร็จ',
         `PO: ${poNumber} · ${finalItem.Part_Code} (${qtyNum} ${finalItem.Unit || 'หน่วย'})${receiveNote}${createdNote}`
