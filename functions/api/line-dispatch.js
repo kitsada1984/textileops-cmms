@@ -871,6 +871,10 @@ async function createLineDispatchSession(db, baseKey) {
       const targetKey = await buildLineTargetClaimKey(baseKey, targetId)
       const targetClaim = await claimLineNotificationOnce(db, targetKey)
       if (!targetClaim.claimed) {
+        if (targetClaim.error) {
+          failed += 1
+          return { skipped: false, result: { ok: false, error: targetClaim.error } }
+        }
         skipped += 1
         return { skipped: true, result: null }
       }

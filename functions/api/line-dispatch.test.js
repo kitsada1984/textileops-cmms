@@ -439,6 +439,45 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
     expect(result.already_sent).not.toBe(true)
     expect(result.error).toBeTruthy()
   })
+
+  it('A19 round4: propagates per-target claim DB error as failure instead of already_sent', async () => {
+    let claimCount = 0
+    const mockDb = {
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => (sql.includes('line_settings') ? {
+            value: JSON.stringify({
+              is_enabled: true,
+              notify_on_new_request: true,
+              channel_access_token: 'valid-test-token-123',
+              supervisors: [{ name: 'หัวหน้า', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+            }),
+          } : null),
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('INSERT OR IGNORE INTO appconfigs')) {
+              claimCount += 1
+              // Event-level claim succeeds; target-level claim throws.
+              if (claimCount >= 2) throw new Error('target claim D1 error')
+            }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return stmt
+      },
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'new_repair', {
+      id: 'rep-a19-target',
+      request_no: 'RR202612-0020',
+      repair_type: 'COMPLEX',
+      status: 'PENDING',
+    })
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(result.ok).toBe(false)
+    expect(result.already_sent).not.toBe(true)
+  })
 })
 
 describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () => {
