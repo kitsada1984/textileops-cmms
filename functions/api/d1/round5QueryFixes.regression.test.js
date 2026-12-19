@@ -455,6 +455,81 @@ describe('round 5 query fixes', () => {
     expect(writes).toHaveLength(0)
   })
 
+  it('A3 round4: guards repair_requests insert (allowing EASY APPROVED only) and recognizes supervisor role aliases', async () => {
+    const makeDb = (userRole) => {
+      const writes = []
+      const db = {
+        prepare: (sql) => {
+          const bound = {
+            bind: () => bound,
+            first: async () => (sql.includes('FROM users') ? {
+              role: userRole, status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+              token_version: 0, tokens_revoked_before: null, username: 'u1', full_name: 'ผู้ใช้',
+            } : null),
+            all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [{ id: 'rr-1', status: 'PENDING', technician_name: '' }] : [] }),
+            run: async () => { writes.push(sql); return { meta: { changes: 1 } } },
+          }
+          return bound
+        },
+      }
+      return { db, writes }
+    }
+
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'u1', role: 'technician', ver: 0 })
+
+    // 1. Non-privileged insert COMPLEX with status APPROVED -> 403
+    const d1 = makeDb('technician')
+    const r1 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'COMPLEX', status: 'APPROVED', approved_by: 'hacker', machine_mc: 'MC-1' },
+      }),
+      env: { DB: d1.db, AUTH_SECRET: 'secret' },
+    })
+    expect(r1.status).toBe(403)
+    expect(d1.writes).toHaveLength(0)
+
+    // 2. Non-privileged insert EASY with status COMPLETED -> 403
+    const d2 = makeDb('technician')
+    const r2 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'COMPLETED', completed_at: new Date().toISOString(), machine_mc: 'MC-1' },
+      }),
+      env: { DB: d2.db, AUTH_SECRET: 'secret' },
+    })
+    expect(r2.status).toBe(403)
+    expect(d2.writes).toHaveLength(0)
+
+    // 3. Non-privileged insert EASY with status APPROVED -> 200
+    const d3 = makeDb('technician')
+    const r3 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'APPROVED', approved_by: 'ผู้แจ้งซ่อม (งานง่าย)', machine_mc: 'MC-1' },
+      }),
+      env: { DB: d3.db, AUTH_SECRET: 'secret' },
+    })
+    expect(r3.status).toBe(200)
+
+    // 4. Legacy privileged role head_tech approving PENDING -> 200
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-head', username: 'u1', role: 'head_tech', ver: 0 })
+    const d4 = makeDb('head_tech')
+    const r4 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-1' }],
+        data: { status: 'APPROVED', technician_name: 'ช่างสมชาย' },
+      }),
+      env: { DB: d4.db, AUTH_SECRET: 'secret' },
+    })
+    expect(r4.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

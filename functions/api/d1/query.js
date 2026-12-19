@@ -1732,9 +1732,64 @@ export async function onRequestPost(context) {
       }
     }
 
-    // A3: Server-side role and assignment guard for repair_requests updates.
-    // Preserves technician self-completion of assigned jobs and admin/supervisor
-    // approval/reject/reopen workflows while preventing privilege escalation.
+    // A3: Server-side role and assignment guard for repair_requests writes.
+    // Preserves technician self-completion of assigned jobs, EASY self-assign
+    // inserts, and admin/supervisor (plus legacy aliases) approval workflows.
+    const PRIVILEGED_REPAIR_ROLES = new Set([
+      'admin',
+      'supervisor',
+      'head_tech',
+      'lead_tech',
+      'หัวหน้าช่าง',
+      'หัวหน้างาน',
+      'manager',
+    ])
+    const isPrivilegedRepairActor = (userAuth) => {
+      const actorRole = String(userAuth?.role || '').trim().toLowerCase()
+      return PRIVILEGED_REPAIR_ROLES.has(actorRole)
+    }
+
+    if (
+      normTable === 'repair_requests'
+      && normAction === 'insert'
+      && !publicRepairInsert
+      && !isPrivilegedRepairActor(auth)
+    ) {
+      const REPAIR_INSERT_BLOCKED_STATUSES = new Set([
+        'APPROVED', 'อนุมัติแล้ว',
+        'COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ', 'แก้ไขสำเร็จ',
+        'REJECTED', 'ไม่อนุมัติ',
+        'CANCELLED', 'ยกเลิก',
+      ])
+      const REPAIR_INSERT_PRIVILEGED_FIELDS = ['approved_by', 'approved_at', 'approval_notes', 'completed_at']
+      const insertRecords = Array.isArray(data) ? data : (data ? [data] : [])
+      for (const rec of insertRecords) {
+        if (!rec || typeof rec !== 'object') continue
+        const typeVal = String(getFieldCaseInsensitive(rec, 'repair_type').value ?? '').trim().toUpperCase()
+        const isEasy = typeVal === 'EASY'
+        const statusVal = String(getFieldCaseInsensitive(rec, 'status').value ?? '').trim()
+        const statusUpper = statusVal.toUpperCase()
+        const isApprovedOnly = statusUpper === 'APPROVED' || statusVal === 'อนุมัติแล้ว'
+        if (statusVal && (REPAIR_INSERT_BLOCKED_STATUSES.has(statusUpper) || REPAIR_INSERT_BLOCKED_STATUSES.has(statusVal))) {
+          if (!(isEasy && isApprovedOnly)) {
+            return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่สร้างใบแจ้งซ่อมในสถานะนี้ได้' }, 403)
+          }
+        }
+        const completedAtVal = String(getFieldCaseInsensitive(rec, 'completed_at').value ?? '').trim()
+        if (completedAtVal) {
+          return jr({ data: null, error: 'ไม่อนุญาต: ไม่สามารถระบุเวลาปิดงานขณะสร้างใบแจ้งซ่อมได้' }, 403)
+        }
+        if (!isEasy) {
+          for (const field of REPAIR_INSERT_PRIVILEGED_FIELDS) {
+            const f = getFieldCaseInsensitive(rec, field)
+            if (f.has && String(f.value ?? '').trim() !== '') {
+              return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุข้อมูลการอนุมัติได้' }, 403)
+            }
+          }
+        }
+      }
+    }
+
     if (
       normTable === 'repair_requests'
       && normAction === 'update'
@@ -1742,8 +1797,7 @@ export async function onRequestPost(context) {
       && typeof data === 'object'
       && !Array.isArray(data)
     ) {
-      const actorRole = String(auth?.role || '').trim().toLowerCase()
-      const isPrivilegedActor = actorRole === 'admin' || actorRole === 'supervisor'
+      const isPrivilegedActor = isPrivilegedRepairActor(auth)
       if (!isPrivilegedActor) {
         const REPAIR_PRIVILEGED_STATUSES = new Set([
           'APPROVED', 'อนุมัติแล้ว',
@@ -2440,8 +2494,7 @@ export async function onRequestPost(context) {
       }
       // A3: prevent non-privileged callers from bypassing repair_requests update guards via upsert.
       if (normTable === 'repair_requests') {
-        const actorRole = String(auth?.role || '').trim().toLowerCase()
-        if (actorRole !== 'admin' && actorRole !== 'supervisor') {
+        if (!isPrivilegedRepairActor(auth)) {
           return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ upsert ใบแจ้งซ่อมได้' }, 403)
         }
       }
