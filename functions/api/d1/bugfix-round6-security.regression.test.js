@@ -168,8 +168,9 @@ describe('round 6 query security regressions', () => {
     expect(written.login_enabled).toBe(true)
     expect(written.supervisors).toEqual([{ name: 'Boss', user_id: 'U_BOSS' }])
     expect(written.app_base_url).toBe('https://app.example')
+    // A2: routing array technicians is now protected from non-admin rewriting.
+    expect(written.technicians).toEqual([{ name: 'A', user_id: 'U1' }])
     // Normal operational fields remain editable by a settings editor.
-    expect(written.technicians).toEqual([{ name: 'A', user_id: 'U1' }, { name: 'B', user_id: 'U2' }])
     expect(written.notify_on_new_request).toBe(true)
   })
 
