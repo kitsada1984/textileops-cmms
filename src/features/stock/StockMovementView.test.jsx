@@ -626,7 +626,7 @@ describe('StockMovement characterization', () => {
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(mockState.save).toHaveBeenCalled()
+      expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalled()
     })
     // The live Part_ID still points at the moved part, so no duplicate copy is
     // created at the stale warehouse and no phantom stock update is applied.
@@ -713,8 +713,18 @@ describe('StockMovement characterization', () => {
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(mockState.save).toHaveBeenCalled()
+      expect(SparePartAPI.updateStockTxnAtomic).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txnId: 'tx-issue-atomic',
+          part: expect.objectContaining({
+            id: 'sp-1',
+            expectedStock: 10,
+            nextStock: 10,
+          }),
+        })
+      )
     })
+    expect(mockState.save).not.toHaveBeenCalled()
     expect(mockToast.warning).not.toHaveBeenCalledWith(
       'จำนวนไม่ถูกต้อง',
       'กรุณาระบุจำนวนที่เปลี่ยนแปลงให้มากกว่า 0'

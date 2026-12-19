@@ -575,6 +575,46 @@ export default function StockMovement() {
     let atomicUnavailable = false
 
     const txnRowId = originalTxn?.id || originalTxn?._id
+    // Metadata-only edits (Note/date/reference) have no part delta. On D1 the
+    // generic ledger update is blocked, so route them through the atomic
+    // endpoint with a zero stock transition instead of the legacy save path.
+    if (
+      plan.partUpdates.length === 0
+      && txnRowId
+      && originalTxn?.Part_ID
+      && originalPart
+      && typeof SparePartAPI.updateStockTxnAtomic === 'function'
+    ) {
+      const liveStock = toNumber(originalPart.Stock_Qty)
+      const fullTxn = buildStockPayload({
+        ...nextForm,
+        Qty_Before: liveStock,
+        Qty_After: liveStock,
+        Date: nextForm?.created_date || nextForm?.Date,
+      })
+      const txnPatch = {}
+      for (const key of ATOMIC_TXN_FIELDS) {
+        if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+      }
+      const res = await SparePartAPI.updateStockTxnAtomic({
+        txnId: String(txnRowId),
+        part: {
+          id: originalTxn.Part_ID,
+          expectedStock: liveStock,
+          nextStock: liveStock,
+          status: getPartStockStatus(liveStock, originalPart?.Min_Qty),
+          fields: {},
+        },
+        txn: txnPatch,
+      })
+      await loadParts()
+      return {
+        before: liveStock,
+        after: liveStock,
+        partId: originalTxn.Part_ID,
+        atomicApplied: Boolean(res),
+      }
+    }
     if (
       plan.partUpdates.length === 1 &&
       !plan.partCreate &&
