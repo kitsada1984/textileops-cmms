@@ -622,23 +622,32 @@ export default function StockMovement() {
       delete txnPatch.Qty_Before
       delete txnPatch.Qty_Change
       delete txnPatch.Qty_After
-      const res = await SparePartAPI.updateStockTxnAtomic({
-        txnId: String(txnRowId),
-        part: {
-          id: originalTxn.Part_ID,
-          expectedStock: liveStock,
-          nextStock: liveStock,
-          status: String(originalPart?.Status || '').trim() || getPartStockStatus(liveStock, originalPart?.Min_Qty),
-          fields: {},
-        },
-        txn: txnPatch,
-      })
-      await loadParts()
-      return {
-        before: liveStock,
-        after: liveStock,
-        partId: originalTxn.Part_ID,
-        atomicApplied: Boolean(res),
+      let res = null
+      try {
+        res = await SparePartAPI.updateStockTxnAtomic({
+          txnId: String(txnRowId),
+          part: {
+            id: originalTxn.Part_ID,
+            expectedStock: liveStock,
+            nextStock: liveStock,
+            status: String(originalPart?.Status || '').trim() || getPartStockStatus(liveStock, originalPart?.Min_Qty),
+            fields: {},
+          },
+          txn: txnPatch,
+        })
+      } catch (err) {
+        // Supabase (development fallback) has no atomic batch endpoint.
+        if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        atomicUnavailable = true
+      }
+      if (!atomicUnavailable) {
+        await loadParts()
+        return {
+          before: liveStock,
+          after: liveStock,
+          partId: originalTxn.Part_ID,
+          atomicApplied: Boolean(res),
+        }
       }
     }
     if (
