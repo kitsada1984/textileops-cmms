@@ -1307,6 +1307,7 @@ export async function ensureMissingSparePartsForPO({
   existingParts = [],
   poImageUrl = '',
   operations = null,
+  createMissing = true,
 } = {}) {
   const catalogList = [...(Array.isArray(existingParts) ? existingParts : [])]
   const resolvedItems = []
@@ -1324,13 +1325,20 @@ export async function ensureMissingSparePartsForPO({
     const normalizedItem = { ...item, Part_Code: code, Part_Name_EN: name }
     if (code && sparePartApi && isNewCatalogPOItem(normalizedItem, catalogList)) {
       const payload = buildAutoSparePartFromPOItem(normalizedItem, form, { imageUrl: poImageUrl })
-      const created = await sparePartApi.create(payload)
-      const createdId = created?.id || created?._id
-      if (Array.isArray(operations) && createdId) {
-        operations.push({ kind: 'createPart', id: createdId })
+      if (!createMissing) {
+        // A receive save creates the part together with its opening stock in
+        // the receive path. Pre-creating it at zero here would leave a
+        // zero-stock row behind when the receive is interrupted.
+        catalogList.push(payload)
+      } else {
+        const created = await sparePartApi.create(payload)
+        const createdId = created?.id || created?._id
+        if (Array.isArray(operations) && createdId) {
+          operations.push({ kind: 'createPart', id: createdId })
+        }
+        catalogList.push(created || payload)
+        createdCount += 1
       }
-      catalogList.push(created || payload)
-      createdCount += 1
     }
 
     resolvedItems.push(normalizedItem)

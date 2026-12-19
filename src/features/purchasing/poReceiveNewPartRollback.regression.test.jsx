@@ -330,6 +330,26 @@ describe('B-1 sibling: PO receive new-part rollback with receive marker', () => 
     expect(mockState.txns[0].Part_ID ?? null).toBeNull()
   })
 
+  it('creates a new part with its opening stock in one receive write for a new RECEIVED PO', async () => {
+    mockState.orders = []
+    mockState.save.mockResolvedValue({ id: 'po-rec-atomic', Status: 'RECEIVED' })
+
+    await submitNewReceivedPO('PO-REC-ATOMIC')
+
+    await waitFor(() => {
+      expect(mockState.save).toHaveBeenCalledWith(
+        expect.objectContaining({ Status: 'RECEIVED' })
+      )
+    })
+    expect(SparePartAPI.create).toHaveBeenCalledTimes(1)
+    expect(SparePartAPI.create).toHaveBeenCalledWith(
+      expect.objectContaining({ Part_Code: 'SP-NEW', Stock_Qty: 2 })
+    )
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+    expect(mockState.parts).toHaveLength(1)
+    expect(mockState.parts[0].Stock_Qty).toBe(2)
+  })
+
   it('failed new RECEIVED PO removes the draft, new part, and pending marker', async () => {
     mockState.orders = []
     mockState.save
@@ -347,10 +367,10 @@ describe('B-1 sibling: PO receive new-part rollback with receive marker', () => 
     expect(mockToast.error).toHaveBeenCalledWith('เกิดข้อผิดพลาด', 'receive save failed')
   })
 
-  it('failed new RECEIVED PO cleans up the part and linked marker even when stock write fails', async () => {
+  it('failed new RECEIVED PO cleans up the draft and pending marker when part creation fails', async () => {
     mockState.orders = []
     mockState.save.mockResolvedValueOnce({ id: 'po-draft-stockfail' })
-    SparePartAPI.updateStockCas.mockRejectedValueOnce(new Error('stock write failed'))
+    SparePartAPI.create.mockRejectedValueOnce(new Error('stock write failed'))
 
     await submitNewReceivedPO('PO-REC-STOCK-FAIL')
 

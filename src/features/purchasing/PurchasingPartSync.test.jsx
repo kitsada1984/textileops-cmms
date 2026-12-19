@@ -550,6 +550,30 @@ describe('Purchasing Part Auto-Fill & Auto-Creation Logic', () => {
       expect(createdPayloads[1].Unit).toBe('ชิ้น')
     })
 
+    it('skips zero-stock pre-creation for a received save but still resolves Part_Codes', async () => {
+      const created = []
+      const fakeApi = {
+        create: (payload) => {
+          created.push(payload)
+          return Promise.resolve({ id: `new-${created.length}`, ...payload })
+        },
+      }
+
+      const result = await ensureMissingSparePartsForPO({
+        items: [
+          { Part_Code: '', Part_Name_EN: 'Received Pin', Category: 'อะไหล่', Unit: 'ตัว', UnitPrice: 50, Qty: 2 },
+        ],
+        form: { PO_Number: 'PO-RECEIVED', Status: 'RECEIVED' },
+        sparePartApi: fakeApi,
+        existingParts: mockParts,
+        createMissing: false,
+      })
+
+      expect(created).toHaveLength(0)
+      expect(result.createdCount).toBe(0)
+      expect(result.updatedItems[0].Part_Code).toBe('SP-003')
+    })
+
     it('tracks multi-warehouse duplicate Part_Code lines independently via Location_Store composite key', () => {
       const po = {
         PO_Number: 'PO-MULTI-WH',

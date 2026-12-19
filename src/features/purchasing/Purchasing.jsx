@@ -889,24 +889,56 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...existing }, appliedQty: after })
         }
       } else if (atomicTxn && typeof SparePartAPI.updateStockCas === 'function') {
-        const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
-        const created = await SparePartAPI.create({ ...partPayload, Stock_Qty: 0, Status: zeroStatus })
-        const createdId = created?.id || created?._id
-        if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
-        const cas = await SparePartAPI.updateStockCas({
-          id: createdId,
-          part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
-          expectedStock: 0,
-          nextStock: after,
-          status: partPayload.Status,
-          fields: {},
-          txn: atomicTxn,
-        })
-        savedPart = cas.data || { ...created, ...partPayload, id: createdId }
-        atomicTxnRowId = cas.txnId || null
-        if (Array.isArray(operations)) {
-          operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
-          operations.push({ kind: 'updatePart', id: createdId, previousPart: { ...created, id: createdId, Stock_Qty: 0 }, appliedQty: after })
+        let createdAtomically = false
+        if (typeof SparePartAPI.createStockPartWithOpening === 'function') {
+          try {
+            // Insert the part and its opening ledger row in one D1 batch. A
+            // crash between two client requests can no longer leave a zero
+            // part behind.
+            const created = await SparePartAPI.createStockPartWithOpening({
+              part: partPayload,
+              nextStock: after,
+              status: partPayload.Status || getPartStockStatus(after, partPayload.Min_Qty),
+              txn: atomicTxn,
+            })
+            savedPart = created.data
+            atomicTxnRowId = created.txnId || null
+            createdAtomically = true
+            if (Array.isArray(operations)) {
+              operations.push({
+                kind: 'createPart',
+                id: savedPart?.id || savedPart?._id,
+                stockQty: 0,
+                ...(atomicTxnRowId ? { releaseTxnId: atomicTxnRowId } : {}),
+              })
+            }
+          } catch (createErr) {
+            // Supabase (development fallback) has no atomic batch endpoint.
+            if (createErr?.code !== 'ATOMIC_UNSUPPORTED') throw createErr
+          }
+        }
+        if (!createdAtomically) {
+          // Fallback: create at zero, then let the atomic CAS+ledger endpoint
+          // apply the opening stock.
+          const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
+          const created = await SparePartAPI.create({ ...partPayload, Stock_Qty: 0, Status: zeroStatus })
+          const createdId = created?.id || created?._id
+          if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+          const cas = await SparePartAPI.updateStockCas({
+            id: createdId,
+            part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+            expectedStock: 0,
+            nextStock: after,
+            status: partPayload.Status,
+            fields: {},
+            txn: atomicTxn,
+          })
+          savedPart = cas.data || { ...created, ...partPayload, id: createdId }
+          atomicTxnRowId = cas.txnId || null
+          if (Array.isArray(operations)) {
+            operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
+            operations.push({ kind: 'updatePart', id: createdId, previousPart: { ...created, id: createdId, Stock_Qty: 0 }, appliedQty: after })
+          }
         }
       } else {
         savedPart = await SparePartAPI.create(partPayload)
@@ -1365,6 +1397,9 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         existingParts: allParts,
         poImageUrl: getPOImageUrl(form),
         operations: rollbackOps,
+        // A RECEIVED save lets updateSparePartStock create each missing part
+        // with its opening stock. Pre-creating at zero would be a crash window.
+        createMissing: String(form.Status || '').toUpperCase() !== 'RECEIVED',
       })
 
       await loadParts()
