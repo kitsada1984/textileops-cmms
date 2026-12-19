@@ -164,17 +164,24 @@ export async function onRequestPost(context) {
         409
       )
     }
-    // A4: in `reverse` mode, verify the client's nextStock against the exact
-    // ledger reversal delta so delete-only callers cannot set arbitrary stock.
-    if (
-      !skipStock
-      && mode === 'reverse'
-      && expectedMatchesLive
-      && Number.isFinite(recordedBefore)
-      && Number.isFinite(recordedAfter)
-    ) {
-      const expectedReversed = liveStock - (recordedAfter - recordedBefore)
-      if (Math.abs(Number(part.nextStock) - expectedReversed) > 1e-9) {
+    // A4 / D2: in `reverse` mode, verify the client's nextStock against the exact
+    // ledger reversal delta so delete-only callers cannot set arbitrary stock,
+    // including legacy rows missing Qty_Before/Qty_After.
+    if (!skipStock && mode === 'reverse' && expectedMatchesLive) {
+      let expectedReversed = null
+      if (Number.isFinite(recordedBefore) && Number.isFinite(recordedAfter)) {
+        expectedReversed = liveStock - (recordedAfter - recordedBefore)
+      } else {
+        const rawChange = Number(existingTxn.Qty_Change)
+        const txnType = String(existingTxn.TXN_Type || '').trim().toUpperCase()
+        if (Number.isFinite(rawChange) && ['IN', 'RECEIVE', 'RETURN', 'OUT', 'ISSUE', 'WITHDRAW'].includes(txnType)) {
+          const signedDelta = ['OUT', 'ISSUE', 'WITHDRAW'].includes(txnType)
+            ? -Math.abs(rawChange)
+            : Math.abs(rawChange)
+          expectedReversed = liveStock - signedDelta
+        }
+      }
+      if (expectedReversed === null || Math.abs(Number(part.nextStock) - expectedReversed) > 1e-9) {
         return jr(
           { data: null, error: 'ยอดสต็อกที่จะคืนไม่ตรงกับรายการเคลื่อนไหวเดิม กรุณาโหลดใหม่แล้วลองอีกครั้ง' },
           409
