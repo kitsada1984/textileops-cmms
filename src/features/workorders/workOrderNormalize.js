@@ -211,8 +211,8 @@ export function requiresRepairApprovalPermission({
   nextStatus = 'PENDING',
   isEasyAutoApprove = false,
 } = {}) {
-  const prev = String(previousStatus || 'PENDING').trim().toUpperCase()
-  const next = String(nextStatus || 'PENDING').trim().toUpperCase()
+  const prev = canonicalizeTimelineStatus(previousStatus || 'PENDING')
+  const next = canonicalizeTimelineStatus(nextStatus || 'PENDING')
   if (next === prev) return false
   if (next === 'PENDING' || next === 'CANCELLED' || next === 'REJECTED') return true
   const isPendingExit = ['PENDING', 'REJECTED', 'CANCELLED'].includes(prev)

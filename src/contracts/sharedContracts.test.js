@@ -178,6 +178,8 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     expect(requiresRepairApprovalPermission({ previousStatus: 'IN_PROGRESS', nextStatus: 'WAITING_PARTS' })).toBe(false)
     expect(requiresRepairApprovalPermission({ previousStatus: 'PENDING', nextStatus: 'APPROVED' })).toBe(true)
     expect(requiresRepairApprovalPermission({ previousStatus: 'PENDING', nextStatus: 'APPROVED', isEasyAutoApprove: true })).toBe(false)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'รออนุมัติ', nextStatus: 'APPROVED' })).toBe(true)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'กำลังทำ', nextStatus: 'รออนุมัติ' })).toBe(true)
 
     expect(isActiveTechnician({ Name: 'A', Status: 'INACTIVE' })).toBe(false)
     expect(isActiveTechnician({ Name: 'B', Status: 'ACTIVE' })).toBe(true)
