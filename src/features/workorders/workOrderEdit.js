@@ -1482,7 +1482,9 @@ export async function saveEditJob({
         try {
           authJob = (await workOrderApi.get(liveId)) || editJob
         } catch {
-          authJob = editJob
+          // A13: fail closed when live row read fails during completion auth check.
+          toast.error('ตรวจสอบสิทธิ์จบงานไม่สำเร็จ', 'ไม่สามารถอ่านข้อมูลล่าสุดของใบสั่งงานได้ กรุณาลองใหม่อีกครั้ง')
+          return
         }
       }
       if (!canUserCompleteJob(authJob, user)) {
