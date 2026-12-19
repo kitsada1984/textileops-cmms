@@ -16,6 +16,7 @@ describe('round 6 LINE QR session token freshness', () => {
       ['line_login_session_OK1234', JSON.stringify({
         status: 'authenticated',
         token: oldToken,
+        poll_secret: 'round6-poll-secret',
         user: { id: 'u-old', username: 'old_user', role: 'viewer', line_user_id: 'U999' },
         created_at: Date.now(),
       })],
@@ -56,7 +57,9 @@ describe('round 6 LINE QR session token freshness', () => {
     }
 
     const res = await onRequestGet({
-      request: new Request('https://x.test/api/auth/line/login?check_session=OK1234'),
+      request: new Request('https://x.test/api/auth/line/login?check_session=OK1234', {
+        headers: { 'X-QR-Poll-Secret': 'round6-poll-secret' },
+      }),
       env: { ...env, DB: db },
     })
     expect(res.status).toBe(200)
