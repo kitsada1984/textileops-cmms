@@ -176,4 +176,38 @@ describe('workOrderTechSync behavior', () => {
     expect(tgSaved.bot_token).toBe('keep-bot')
     expect(lineSaved.technicians).toEqual([{ name: 'ช่างA', user_id: 'L1' }])
   })
+
+  it('C8/B14: reports error and skips localStorage update when server preserves old technicians roster', async () => {
+    const { db } = await import('../../api/dbClient')
+    const origFrom = db.from
+    localStorage.setItem('line_settings', JSON.stringify({ technicians: [{ name: 'OLD', user_id: 'U_OLD' }] }))
+    db.from = () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: { value: JSON.stringify({ technicians: [{ name: 'OLD', user_id: 'U_OLD' }] }), updated_at: 'V1' },
+            error: null,
+          }),
+        }),
+      }),
+      update: () => ({
+        eq: () => ({
+          eq: () => ({
+            select: async () => ({
+              data: [{ value: JSON.stringify({ technicians: [{ name: 'OLD', user_id: 'U_OLD' }] }) }],
+              error: null,
+            }),
+          }),
+        }),
+      }),
+    })
+    try {
+      const res = await syncTechToNotifications([{ Name: 'NEW', Line_ID: 'U_NEW', Telegram_ID: 'T_NEW' }])
+      expect(res.ok).toBe(false)
+      expect(res.errors.length).toBeGreaterThan(0)
+      expect(JSON.parse(localStorage.getItem('line_settings')).technicians).toEqual([{ name: 'OLD', user_id: 'U_OLD' }])
+    } finally {
+      db.from = origFrom
+    }
+  })
 })
