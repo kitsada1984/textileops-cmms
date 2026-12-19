@@ -1311,3 +1311,19 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 58 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 58/58 pass; full suite 448 files / 4109 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน tech-lock.js + test + BUG_LOG; no schema change)
 - Commit: branch `fix/fh8-tech-lock-targeted-context` (2026-12-19; hash ดู `git log --oneline -1`)
+
+### FH-8 Phase 2 — production shadow compare for tech-lock context (2026-12-19)
+
+- เป้าหมาย: พิสูจน์ก่อนสลับว่า prefilter ให้ decision เท่ากับ full scan ใน traffic จริง โดยไม่เปลี่ยนคำตอบผู้ใช้
+- โหมดที่เพิ่ม (env ของ Pages Functions):
+  - `TECH_LOCK_CONTEXT_MODE=legacy` (default) — full scan เหมือนก่อน FH-8; deploy ได้ปลอดภัย
+  - `TECH_LOCK_CONTEXT_MODE=shadow` — full scan ยังเป็น authoritative; prefilter รันคู่กันเพื่อเทียบ + log
+  - `TECH_LOCK_CONTEXT_MODE=prefilter` — ใช้ prefilter เป็นคำตอบ (หลัง shadow ผ่านเท่านั้น)
+  - `TECH_LOCK_SHADOW_RATE=0.05` — สัดส่วน request ที่จะรัน shadow (clamp 0..1)
+- Shadow decision compare: canonicalId, aliases ทุก tipo, linked WO/RR, และ live conflict ต่อ tech; raw missing/extra rows ถูก log เพื่อ diagnose
+- Fail-safe: prefilter error ใน shadow → log `prefilter_error` แล้วตอบด้วย full scan ต่อ; full scan error ยัง fail เหมือนเดิม
+- Log: structured `{"evt":"tech_lock_shadow",...}` ทาง console — มีเฉพาะ row id/count/duration/holder type ไม่มีชื่อช่างหรือเนื้อหา Comment
+- Regression tests: `functions/api/d1/tech-lock.test.js` (67 tests) — config parsing, compare matrix (linked repair, inactive row, live conflict), request wiring (default legacy, shadow match, prefilter failure, rate 0)
+- รอบลูป: 0; targeted 67 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check (force legacy) fail 1; restored 67/67; full suite 448 files / 4118 tests passed
+- Rollback plan: ตั้ง `TECH_LOCK_CONTEXT_MODE=legacy` หรือลบ env → กลับ full scan ทันที; revert commit นี้ได้จบ (ไม่ schema change)
+- Commit: branch `fix/fh8-tech-lock-targeted-context` (2026-12-19; hash ดู `git log --oneline -1`)

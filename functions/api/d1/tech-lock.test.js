@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   onRequestPost,
   normalizeTechName,
@@ -8,6 +8,9 @@ import {
   isActiveRepairStatus,
   resolveRepairType,
   canonicalizeTimelineStatus,
+  buildHolderContext,
+  compareHolderContexts,
+  resolveLockContextConfig,
 } from './tech-lock.js'
 import { createAuthToken } from '../_auth.js'
 
@@ -45,6 +48,7 @@ function makeDb({
   workorders = [],
   repairRequests = [],
   missingTable = false,
+  failPrefilter = false,
 } = {}) {
   const state = {
     role,
@@ -57,6 +61,7 @@ function makeDb({
     beforeInsert: null,
     beforeUpdate: null,
     missingTable,
+    failPrefilter,
   }
   const permissionsJson = typeof permissions === 'string' ? permissions : JSON.stringify(permissions)
 
@@ -232,9 +237,11 @@ function makeDb({
       return selectLocks(sql, args)
     }
     if (sql.startsWith('SELECT * FROM workorders')) {
+      if (state.failPrefilter && sql.includes(' WHERE ')) throw new Error('prefilter boom')
       return state.workorders.map((row) => ({ ...row }))
     }
     if (sql.startsWith('SELECT * FROM repair_requests')) {
+      if (state.failPrefilter && sql.includes(' WHERE ')) throw new Error('prefilter boom')
       return state.repairRequests.map((row) => ({ ...row }))
     }
     return []
@@ -306,10 +313,10 @@ function makeBadJsonRequest(token) {
   }
 }
 
-async function post(body, db, token) {
+async function post(body, db, token, envOverrides = {}) {
   const res = await onRequestPost({
     request: makeRequest(body, token),
-    env: { AUTH_SECRET, DB: db },
+    env: { AUTH_SECRET, DB: db, ...envOverrides },
   })
   return { res, body: await res.json() }
 }
@@ -1422,7 +1429,9 @@ describe('tech-lock claim', () => {
       workorders: [{ id: 'job-new', Status: 'IN_PROGRESS', Tech: '' }],
     })
 
-    await post(claimBody({ holderId: 'job-new', techs: ['Somchai'] }), db, token)
+    await post(claimBody({ holderId: 'job-new', techs: ['Somchai'] }), db, token, {
+      TECH_LOCK_CONTEXT_MODE: 'prefilter',
+    })
 
     const workSql = state.prepared.find((sql) => sql.startsWith('SELECT * FROM workorders'))
     const repairSql = state.prepared.find((sql) => sql.startsWith('SELECT * FROM repair_requests'))
@@ -2687,5 +2696,203 @@ describe('tech-lock missing table', () => {
     )
     expect(releaseRes.res.status).toBe(503)
     expect(releaseRes.body).toEqual({ data: null, error: 'TECH_LOCK_TABLE_MISSING' })
+  })
+})
+
+describe('FH-8 shadow validation helpers', () => {
+  it('defaults to legacy and parses shadow mode/rate safely', () => {
+    expect(resolveLockContextConfig({})).toEqual({ mode: 'legacy', shadowRate: 0.05 })
+    expect(
+      resolveLockContextConfig({
+        TECH_LOCK_CONTEXT_MODE: 'shadow',
+        TECH_LOCK_SHADOW_RATE: '1',
+      })
+    ).toEqual({ mode: 'shadow', shadowRate: 1 })
+    expect(
+      resolveLockContextConfig({
+        TECH_LOCK_CONTEXT_MODE: 'PREFILTER',
+        TECH_LOCK_SHADOW_RATE: '0.25',
+      })
+    ).toEqual({ mode: 'prefilter', shadowRate: 0.25 })
+    expect(
+      resolveLockContextConfig({
+        TECH_LOCK_CONTEXT_MODE: 'bogus',
+        TECH_LOCK_SHADOW_RATE: '2',
+      })
+    ).toEqual({ mode: 'legacy', shadowRate: 1 })
+    expect(resolveLockContextConfig({ TECH_LOCK_SHADOW_RATE: '-1' })).toEqual({
+      mode: 'legacy',
+      shadowRate: 0,
+    })
+    expect(resolveLockContextConfig({ TECH_LOCK_SHADOW_RATE: 'abc' })).toEqual({
+      mode: 'legacy',
+      shadowRate: 0.05,
+    })
+  })
+
+  it('compares identical contexts as a match', () => {
+    const rows = {
+      workOrders: [{ id: 'job-1', Status: 'IN_PROGRESS', Tech: 'Somchai' }],
+      repairRequests: [],
+    }
+    const full = buildHolderContext({ holderType: 'WORK_ORDER', holderId: 'job-1', ...rows })
+    const fast = buildHolderContext({ holderType: 'WORK_ORDER', holderId: 'job-1', ...rows })
+    const result = compareHolderContexts(full, fast, ['somchai'])
+    expect(result.decisionDiff).toBe(false)
+    expect(result.missingWorkOrders).toEqual([])
+  })
+
+  it('flags a missing linked repair as a decision diff', () => {
+    const wo = { id: 'job-1', Status: 'IN_PROGRESS', Tech: 'Somchai', request_no: 'RR-1' }
+    const rr = { id: 'rr-1', request_no: 'RR-1', status: 'IN_PROGRESS', technician_name: 'Malee' }
+    const full = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [wo],
+      repairRequests: [rr],
+    })
+    const fast = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [wo],
+      repairRequests: [],
+    })
+    const result = compareHolderContexts(full, fast, ['somchai'])
+    expect(result.decisionDiff).toBe(true)
+    expect(result.missingRepairRequests).toEqual(['rr-1'])
+    expect(result.aliasDiffs.REPAIR.missing).toEqual(['rr-1', 'RR-1'])
+  })
+
+  it('does not fail the decision when a missing row cannot change aliases or conflicts', () => {
+    const wo = { id: 'job-1', Status: 'IN_PROGRESS', Tech: 'Somchai' }
+    const old = { id: 'job-old', Status: 'COMPLETED', Tech: 'SomeoneElse' }
+    const full = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [wo, old],
+      repairRequests: [],
+    })
+    const fast = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [wo],
+      repairRequests: [],
+    })
+    const result = compareHolderContexts(full, fast, ['somchai'])
+    expect(result.decisionDiff).toBe(false)
+    expect(result.missingWorkOrders).toEqual(['job-old'])
+  })
+
+  it('flags a missing live technician conflict as a decision diff', () => {
+    const holder = { id: 'job-1', Status: 'IN_PROGRESS', Tech: 'Somchai' }
+    const busy = { id: 'job-2', Status: 'IN_PROGRESS', Tech: 'Malee' }
+    const full = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [holder, busy],
+      repairRequests: [],
+    })
+    const fast = buildHolderContext({
+      holderType: 'WORK_ORDER',
+      holderId: 'job-1',
+      workOrders: [holder],
+      repairRequests: [],
+    })
+    const result = compareHolderContexts(full, fast, ['malee'])
+    expect(result.decisionDiff).toBe(true)
+    expect(result.conflictDiffs).toEqual([
+      { techIndex: 0, full: { holderType: 'WORK_ORDER', holderId: 'job-2' }, fast: null },
+    ])
+  })
+})
+
+describe('FH-8 shadow mode request wiring', () => {
+  it('uses the legacy full scan by default (no prefilter query)', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [{ id: 'job-1', Status: 'IN_PROGRESS', Tech: '' }],
+    })
+    await post(claimBody({ holderId: 'job-1' }), db, token)
+    const workSql = state.prepared.find((sql) => sql.startsWith('SELECT * FROM workorders'))
+    expect(workSql).toBe('SELECT * FROM workorders')
+  })
+
+  it('shadow mode runs both queries, answers from the full scan, and logs a match', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [{ id: 'job-1', Status: 'IN_PROGRESS', Tech: '' }],
+    })
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { res } = await post(claimBody({ holderId: 'job-1' }), db, token, {
+        TECH_LOCK_CONTEXT_MODE: 'shadow',
+        TECH_LOCK_SHADOW_RATE: '1',
+      })
+      expect(res.status).toBe(200)
+      expect(state.prepared.some((sql) => sql === 'SELECT * FROM workorders')).toBe(true)
+      expect(
+        state.prepared.some((sql) => sql.startsWith('SELECT * FROM workorders WHERE'))
+      ).toBe(true)
+      const line = logSpy.mock.calls
+        .map(([value]) => String(value))
+        .find((value) => value.includes('"evt":"tech_lock_shadow"'))
+      expect(line).toBeTruthy()
+      expect(JSON.parse(line)).toEqual(
+        expect.objectContaining({ outcome: 'match', decisionDiff: false })
+      )
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      logSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('shadow mode keeps the request successful when the prefilter query fails', async () => {
+    const token = await tokenFor('admin')
+    const { db } = makeDb({
+      workorders: [{ id: 'job-1', Status: 'IN_PROGRESS', Tech: 'Somchai' }],
+      failPrefilter: true,
+    })
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { res } = await post(claimBody({ holderId: 'job-1' }), db, token, {
+        TECH_LOCK_CONTEXT_MODE: 'shadow',
+        TECH_LOCK_SHADOW_RATE: '1',
+      })
+      expect(res.status).toBe(200)
+      const line = warnSpy.mock.calls
+        .map(([value]) => String(value))
+        .find((value) => value.includes('"evt":"tech_lock_shadow"'))
+      expect(line).toBeTruthy()
+      expect(JSON.parse(line)).toEqual(
+        expect.objectContaining({ outcome: 'prefilter_error' })
+      )
+    } finally {
+      logSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('shadow sampling at rate 0 behaves exactly like legacy', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [{ id: 'job-1', Status: 'IN_PROGRESS', Tech: '' }],
+    })
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const { res } = await post(claimBody({ holderId: 'job-1' }), db, token, {
+        TECH_LOCK_CONTEXT_MODE: 'shadow',
+        TECH_LOCK_SHADOW_RATE: '0',
+      })
+      expect(res.status).toBe(200)
+      expect(
+        state.prepared.some((sql) => sql.startsWith('SELECT * FROM workorders WHERE'))
+      ).toBe(false)
+      expect(logSpy).not.toHaveBeenCalled()
+    } finally {
+      logSpy.mockRestore()
+    }
   })
 })

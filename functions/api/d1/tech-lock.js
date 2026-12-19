@@ -363,15 +363,10 @@ function escapeLike(value) {
   return String(value ?? '').replace(/[\\%_]/g, (match) => `\\${match}`)
 }
 
-async function resolveHolderContext(db, { holderType, holderId, techs = [] }) {
-  // Client-supplied holderAliases are untrusted: an alias resolving to a
-  // different row must never become an ownership/exemption/release target.
-  // Verified identifiers come only from the canonical row matched by holderId
-  // (plus its linked WO/RR counterpart). Unsaved creates use only holderId.
-  //
+function buildHolderQuery({ holderType, holderId, techs = [] }) {
   // FH-8: never load the whole workorder/repair history. The SQL below is a
   // broad prefilter (holder ids + tech names + interruption-log comments); the
-  // existing JS predicates remain authoritative for exact ownership/conflicts.
+  // JS predicates in buildHolderContext/findLiveConflicts remain authoritative.
   const holder = String(holderId ?? '').trim()
   const holderPattern = `%${escapeLike(holder)}%`
   const techNames = []
@@ -407,11 +402,26 @@ async function resolveHolderContext(db, { holderType, holderId, techs = [] }) {
     repairBinds.push(pattern, pattern)
   }
 
-  const workWhere = workConds.length > 0 ? ` WHERE (${workConds.join(' OR ')})` : ''
-  const repairWhere = repairConds.length > 0 ? ` WHERE (${repairConds.join(' OR ')})` : ''
-  const workOrders = await selectAll(db, `SELECT * FROM workorders${workWhere}`, ...workBinds)
-  const repairRequests = await selectAll(db, `SELECT * FROM repair_requests${repairWhere}`, ...repairBinds)
+  return {
+    workSql: `SELECT * FROM workorders${workConds.length > 0 ? ` WHERE (${workConds.join(' OR ')})` : ''}`,
+    workBinds,
+    repairSql: `SELECT * FROM repair_requests${repairConds.length > 0 ? ` WHERE (${repairConds.join(' OR ')})` : ''}`,
+    repairBinds,
+  }
+}
 
+const FULL_HOLDER_ROWS_QUERY = {
+  workSql: 'SELECT * FROM workorders',
+  workBinds: [],
+  repairSql: 'SELECT * FROM repair_requests',
+  repairBinds: [],
+}
+
+export function buildHolderContext({ holderType, holderId, workOrders = [], repairRequests = [] }) {
+  // Client-supplied holderAliases are untrusted: an alias resolving to a
+  // different row must never become an ownership/exemption/release target.
+  // Verified identifiers come only from the canonical row matched by holderId
+  // (plus its linked WO/RR counterpart). Unsaved creates use only holderId.
   const aliasesByType = {
     WORK_ORDER: new Set(),
     REPAIR: new Set(),
@@ -498,6 +508,89 @@ async function resolveHolderContext(db, { holderType, holderId, techs = [] }) {
     linkedWorkOrders,
     linkedRepairRequests,
   }
+}
+
+async function fetchHolderRows(db, query) {
+  const [workOrders, repairRequests] = await Promise.all([
+    selectAll(db, query.workSql, ...query.workBinds),
+    selectAll(db, query.repairSql, ...query.repairBinds),
+  ])
+  return { workOrders, repairRequests }
+}
+
+async function timedFetchHolderRows(db, query) {
+  const startedAt = Date.now()
+  const value = await fetchHolderRows(db, query)
+  return { value, durationMs: Date.now() - startedAt }
+}
+
+async function resolveHolderContext(db, input, contextConfig = {}) {
+  const { holderType, holderId } = input
+  const mode =
+    contextConfig.mode === 'prefilter' || contextConfig.mode === 'shadow'
+      ? contextConfig.mode
+      : 'legacy'
+  const shadowRate = Number.isFinite(contextConfig.shadowRate) ? contextConfig.shadowRate : 0
+  const sampled = mode === 'shadow' && Math.random() < shadowRate
+
+  if (mode === 'legacy' || (mode === 'shadow' && !sampled)) {
+    const rows = await fetchHolderRows(db, FULL_HOLDER_ROWS_QUERY)
+    return buildHolderContext({ holderType, holderId, ...rows })
+  }
+
+  if (mode === 'prefilter') {
+    const rows = await fetchHolderRows(db, buildHolderQuery(input))
+    return buildHolderContext({ holderType, holderId, ...rows })
+  }
+
+  // Shadow compare: the full scan result stays authoritative; the prefilter is
+  // executed only for telemetry. A failing prefilter must never fail the
+  // request, while a failing full scan keeps the legacy failure behaviour.
+  const [fullResult, fastResult] = await Promise.allSettled([
+    timedFetchHolderRows(db, FULL_HOLDER_ROWS_QUERY),
+    timedFetchHolderRows(db, buildHolderQuery(input)),
+  ])
+
+  if (fullResult.status === 'rejected') throw fullResult.reason
+  const fullCtx = buildHolderContext({
+    holderType,
+    holderId,
+    ...fullResult.value.value,
+  })
+
+  if (fastResult.status === 'rejected') {
+    logShadowComparison({
+      input,
+      shadowRate,
+      fullCtx,
+      fastCtx: null,
+      comparison: null,
+      durations: { fullMs: fullResult.value.durationMs, prefilterMs: null },
+      error: fastResult.reason,
+    })
+    return fullCtx
+  }
+
+  const fastCtx = buildHolderContext({
+    holderType,
+    holderId,
+    ...fastResult.value.value,
+  })
+  const techKeys = Array.isArray(input.techs) ? input.techs.map((tech) => tech.key) : []
+  const comparison = compareHolderContexts(fullCtx, fastCtx, techKeys)
+  logShadowComparison({
+    input,
+    shadowRate,
+    fullCtx,
+    fastCtx,
+    comparison,
+    durations: {
+      fullMs: fullResult.value.durationMs,
+      prefilterMs: fastResult.value.durationMs,
+    },
+    error: null,
+  })
+  return fullCtx
 }
 
 function isLockOwnedByContext(row, ctx) {
@@ -778,6 +871,203 @@ function findLiveConflicts(ctx, techKeys) {
   return conflicts
 }
 
+const DEFAULT_SHADOW_RATE = 0.05
+
+export function resolveLockContextConfig(env = {}) {
+  const rawMode = String(env?.TECH_LOCK_CONTEXT_MODE ?? '').trim().toLowerCase()
+  const mode = rawMode === 'shadow' || rawMode === 'prefilter' ? rawMode : 'legacy'
+  const rawRateText = env?.TECH_LOCK_SHADOW_RATE
+  const rawRate =
+    rawRateText === undefined || rawRateText === null || String(rawRateText).trim() === ''
+      ? NaN
+      : Number(rawRateText)
+  const shadowRate = Number.isFinite(rawRate)
+    ? Math.min(Math.max(rawRate, 0), 1)
+    : DEFAULT_SHADOW_RATE
+  return { mode, shadowRate }
+}
+
+function primaryRowId(row, holderType) {
+  const raw =
+    holderType === 'WORK_ORDER'
+      ? (row?.id ?? row?.WO_ID ?? row?.Job_ID ?? row?.wo_id)
+      : (row?.id ?? row?._id ?? row?.request_no ?? row?.Request_No)
+  return String(raw ?? '').trim()
+}
+
+function primaryRowIdSet(rows, holderType) {
+  const ids = new Set()
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = primaryRowId(row, holderType)
+    if (id) ids.add(id)
+  }
+  return ids
+}
+
+function setDifference(left, right) {
+  return [...left].filter((value) => !right.has(value))
+}
+
+function capIds(values, max = 10) {
+  return (Array.isArray(values) ? values : []).slice(0, max)
+}
+
+function conflictSignature(holder) {
+  if (!holder) return null
+  return {
+    holderType: holder.holderType ?? null,
+    holderId: holder.holderId ?? null,
+  }
+}
+
+export function compareHolderContexts(fullCtx, fastCtx, techKeys = []) {
+  const fullWorkIds = primaryRowIdSet(fullCtx?.workOrders, 'WORK_ORDER')
+  const fastWorkIds = primaryRowIdSet(fastCtx?.workOrders, 'WORK_ORDER')
+  const fullRepairIds = primaryRowIdSet(fullCtx?.repairRequests, 'REPAIR')
+  const fastRepairIds = primaryRowIdSet(fastCtx?.repairRequests, 'REPAIR')
+
+  const missingWorkOrders = setDifference(fullWorkIds, fastWorkIds)
+  const extraWorkOrders = setDifference(fastWorkIds, fullWorkIds)
+  const missingRepairRequests = setDifference(fullRepairIds, fastRepairIds)
+  const extraRepairRequests = setDifference(fastRepairIds, fullRepairIds)
+
+  const aliasDiffs = {}
+  for (const holderType of ['WORK_ORDER', 'REPAIR', 'INTERRUPTION']) {
+    const fullSet = fullCtx?.aliasesByType?.[holderType] ?? new Set()
+    const fastSet = fastCtx?.aliasesByType?.[holderType] ?? new Set()
+    const missing = setDifference(fullSet, fastSet)
+    const extra = setDifference(fastSet, fullSet)
+    if (missing.length > 0 || extra.length > 0) {
+      aliasDiffs[holderType] = { missing, extra }
+    }
+  }
+
+  const linkedWorkOrderDiff = {
+    missing: setDifference(
+      primaryRowIdSet(fullCtx?.linkedWorkOrders, 'WORK_ORDER'),
+      primaryRowIdSet(fastCtx?.linkedWorkOrders, 'WORK_ORDER')
+    ),
+    extra: setDifference(
+      primaryRowIdSet(fastCtx?.linkedWorkOrders, 'WORK_ORDER'),
+      primaryRowIdSet(fullCtx?.linkedWorkOrders, 'WORK_ORDER')
+    ),
+  }
+  const linkedRepairRequestDiff = {
+    missing: setDifference(
+      primaryRowIdSet(fullCtx?.linkedRepairRequests, 'REPAIR'),
+      primaryRowIdSet(fastCtx?.linkedRepairRequests, 'REPAIR')
+    ),
+    extra: setDifference(
+      primaryRowIdSet(fastCtx?.linkedRepairRequests, 'REPAIR'),
+      primaryRowIdSet(fullCtx?.linkedRepairRequests, 'REPAIR')
+    ),
+  }
+
+  const fullConflicts = findLiveConflicts(fullCtx, techKeys)
+  const fastConflicts = findLiveConflicts(fastCtx, techKeys)
+  const conflictDiffs = []
+  techKeys.forEach((techKey, index) => {
+    const fullHolder = conflictSignature(fullConflicts.get(techKey))
+    const fastHolder = conflictSignature(fastConflicts.get(techKey))
+    const fullSignature = fullHolder ? `${fullHolder.holderType}:${fullHolder.holderId}` : ''
+    const fastSignature = fastHolder ? `${fastHolder.holderType}:${fastHolder.holderId}` : ''
+    if (fullSignature !== fastSignature) {
+      conflictDiffs.push({ techIndex: index, full: fullHolder, fast: fastHolder })
+    }
+  })
+
+  const canonicalDiff =
+    String(fullCtx?.canonicalId ?? '') !== String(fastCtx?.canonicalId ?? '')
+  const decisionDiff = Boolean(
+    canonicalDiff ||
+      Object.keys(aliasDiffs).length > 0 ||
+      linkedWorkOrderDiff.missing.length > 0 ||
+      linkedWorkOrderDiff.extra.length > 0 ||
+      linkedRepairRequestDiff.missing.length > 0 ||
+      linkedRepairRequestDiff.extra.length > 0 ||
+      conflictDiffs.length > 0
+  )
+
+  return {
+    decisionDiff,
+    canonicalDiff,
+    missingWorkOrders,
+    extraWorkOrders,
+    missingRepairRequests,
+    extraRepairRequests,
+    aliasDiffs,
+    linkedWorkOrderDiff,
+    linkedRepairRequestDiff,
+    conflictDiffs,
+  }
+}
+
+function logShadowComparison({ input, shadowRate, fullCtx, fastCtx, comparison, durations, error }) {
+  const outcome = error ? 'prefilter_error' : comparison?.decisionDiff ? 'diff' : 'match'
+  const payload = {
+    evt: 'tech_lock_shadow',
+    action: String(input?.action || ''),
+    holderType: String(input?.holderType || ''),
+    sampleRate: shadowRate,
+    techCount: Array.isArray(input?.techs) ? input.techs.length : 0,
+    outcome,
+    decisionDiff: Boolean(comparison?.decisionDiff),
+    counts: {
+      fullWorkOrders: Array.isArray(fullCtx?.workOrders) ? fullCtx.workOrders.length : 0,
+      fullRepairRequests: Array.isArray(fullCtx?.repairRequests) ? fullCtx.repairRequests.length : 0,
+      prefilterWorkOrders: Array.isArray(fastCtx?.workOrders) ? fastCtx.workOrders.length : 0,
+      prefilterRepairRequests: Array.isArray(fastCtx?.repairRequests)
+        ? fastCtx.repairRequests.length
+        : 0,
+    },
+    durations: {
+      fullMs: durations?.fullMs ?? null,
+      prefilterMs: durations?.prefilterMs ?? null,
+    },
+  }
+
+  if (comparison) {
+    payload.missing = {
+      workOrders: capIds(comparison.missingWorkOrders),
+      repairRequests: capIds(comparison.missingRepairRequests),
+    }
+    payload.extra = {
+      workOrders: capIds(comparison.extraWorkOrders),
+      repairRequests: capIds(comparison.extraRepairRequests),
+    }
+    if (comparison.decisionDiff) {
+      const aliasDiffs = {}
+      for (const [holderType, diff] of Object.entries(comparison.aliasDiffs ?? {})) {
+        aliasDiffs[holderType] = {
+          missing: capIds(diff.missing),
+          extra: capIds(diff.extra),
+        }
+      }
+      payload.details = {
+        canonicalDiff: comparison.canonicalDiff,
+        aliasDiffs,
+        linkedWorkOrderDiff: {
+          missing: capIds(comparison.linkedWorkOrderDiff.missing),
+          extra: capIds(comparison.linkedWorkOrderDiff.extra),
+        },
+        linkedRepairRequestDiff: {
+          missing: capIds(comparison.linkedRepairRequestDiff.missing),
+          extra: capIds(comparison.linkedRepairRequestDiff.extra),
+        },
+        conflictDiffs: comparison.conflictDiffs.slice(0, 10),
+      }
+    }
+  }
+  if (error) payload.error = String(error?.message || error).slice(0, 200)
+
+  const line = JSON.stringify(payload)
+  if (outcome === 'match') {
+    console.log(line)
+  } else {
+    console.warn(line)
+  }
+}
+
 function newLeaseId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -825,8 +1115,8 @@ async function readLeaseLostConflicts(db, techs) {
   })
 }
 
-async function handleClaim(db, input, jr) {
-  const ctx = await resolveHolderContext(db, input)
+async function handleClaim(db, input, jr, contextConfig) {
+  const ctx = await resolveHolderContext(db, input, contextConfig)
   const nowMs = Date.now()
   const now = new Date(nowMs).toISOString()
   const leaseId = newLeaseId()
@@ -1018,8 +1308,8 @@ async function handleClaim(db, input, jr) {
   )
 }
 
-async function handleCommit(db, input, jr) {
-  const ctx = await resolveHolderContext(db, input)
+async function handleCommit(db, input, jr, contextConfig) {
+  const ctx = await resolveHolderContext(db, input, contextConfig)
   const nowMs = Date.now()
   const now = new Date(nowMs).toISOString()
   const { holderLabel, techs, leaseId } = input
@@ -1117,8 +1407,8 @@ async function handleCommit(db, input, jr) {
   return jr({ data: { ok: true, committed, leaseId }, error: null }, 200)
 }
 
-async function handleRelease(db, input, jr) {
-  const ctx = await resolveHolderContext(db, input)
+async function handleRelease(db, input, jr, contextConfig) {
+  const ctx = await resolveHolderContext(db, input, contextConfig)
   const { techs, leaseId } = input
   // An active targetless interruption log's committed lock is only releasable
   // by its lease holder; lease-less cleanup is allowed only after the log is
@@ -1223,14 +1513,15 @@ export async function onRequestPost(context) {
     )
   }
 
+  const contextConfig = resolveLockContextConfig(env)
   try {
     if (parsed.value.action === 'claim') {
-      return await handleClaim(db, parsed.value, jr)
+      return await handleClaim(db, parsed.value, jr, contextConfig)
     }
     if (parsed.value.action === 'commit') {
-      return await handleCommit(db, parsed.value, jr)
+      return await handleCommit(db, parsed.value, jr, contextConfig)
     }
-    return await handleRelease(db, parsed.value, jr)
+    return await handleRelease(db, parsed.value, jr, contextConfig)
   } catch (err) {
     if (isMissingTechLockTable(err)) {
       return jr({ data: null, error: 'TECH_LOCK_TABLE_MISSING' }, 503)
