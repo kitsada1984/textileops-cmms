@@ -435,7 +435,9 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
       status: 'PENDING',
     })
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(result.skipped).toBe(true)
+    expect(result.ok).toBe(false)
+    expect(result.already_sent).not.toBe(true)
+    expect(result.error).toBeTruthy()
   })
 })
 

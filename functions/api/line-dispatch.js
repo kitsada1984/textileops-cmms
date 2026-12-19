@@ -786,7 +786,10 @@ async function cleanupOldLineNotificationClaims(db) {
 }
 
 async function claimLineNotificationOnce(db, claimKey) {
-  if (!db?.prepare) return { claimed: true, release: async () => {} }
+  if (!db?.prepare) {
+    console.warn('[LINE Dispatch] Notification claim unavailable: missing DB binding')
+    return { claimed: false, error: 'Notification claim store unavailable', release: async () => {} }
+  }
   try {
     const res = await db
       .prepare("INSERT OR IGNORE INTO appconfigs (id, key, value, updated_at) VALUES (?, ?, '1', datetime('now'))")
@@ -794,19 +797,21 @@ async function claimLineNotificationOnce(db, claimKey) {
       .run()
     const changes = res?.meta?.changes
     if (typeof changes === 'number' && changes <= 0) {
-      return { claimed: false, release: async () => {} }
+      return { claimed: false, error: null, release: async () => {} }
     }
     await cleanupOldLineNotificationClaims(db)
     return {
       claimed: true,
+      error: null,
       release: async () => {
         try {
           await db.prepare('DELETE FROM appconfigs WHERE key = ?').bind(claimKey).run()
         } catch {}
       },
     }
-  } catch {
-    return { claimed: false, release: async () => {} }
+  } catch (err) {
+    console.warn('[LINE Dispatch] Notification claim failed:', err?.message || err)
+    return { claimed: false, error: String(err?.message || 'Notification claim failed'), release: async () => {} }
   }
 }
 
@@ -851,6 +856,7 @@ async function createLineDispatchSession(db, baseKey) {
   let failed = 0
   return {
     claimed: eventClaim.claimed,
+    error: eventClaim.error || null,
     get processed() { return processed },
     get skipped() { return skipped },
     get failed() { return failed },
@@ -916,6 +922,9 @@ export async function dispatchServerRepairNotification(db, env = {}, eventType, 
     : ''
   const session = await createLineDispatchSession(db, claimKey)
   if (!session.claimed) {
+    if (session.error) {
+      return { ok: false, skipped: false, error: session.error }
+    }
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
   const finalizeRepairDispatch = async (result) => {
@@ -1731,6 +1740,9 @@ export async function dispatchServerSpareNeedleNotification(db, env = {}, eventT
   const spareClaimKey = `line_notify:${eventType}:${snr.id}${spareLifecycleTag ? `:${spareLifecycleTag}` : ''}`
   const session = await createLineDispatchSession(db, spareClaimKey)
   if (!session.claimed) {
+    if (session.error) {
+      return { ok: false, skipped: false, error: session.error }
+    }
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
 
@@ -1965,6 +1977,9 @@ export async function dispatchServerPMNotification(db, env, pmRecord = {}) {
     : ''
   const session = await createLineDispatchSession(db, pmClaimKey)
   if (!session.claimed) {
+    if (session.error) {
+      return { ok: false, skipped: false, error: session.error }
+    }
     return { ok: true, skipped: true, already_sent: true, reason: 'Already notified' }
   }
 
