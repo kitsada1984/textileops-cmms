@@ -1772,6 +1772,7 @@ export async function onRequestPost(context) {
           return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
         }
 
+        const techNameField = getFieldCaseInsensitive(data, 'technician_name')
         const statusField = getFieldCaseInsensitive(data, 'status')
         const completedAtField = getFieldCaseInsensitive(data, 'completed_at')
         if (statusField.has && isStatusIn(statusField.value, REPAIR_PRIVILEGED_STATUSES)) {
@@ -1781,14 +1782,25 @@ export async function onRequestPost(context) {
         const wantsComplete = (statusField.has && isStatusIn(statusField.value, REPAIR_COMPLETED_STATUSES))
           || (completedAtField.has && Boolean(String(completedAtField.value ?? '').trim()))
         const wantsStatusChange = statusField.has && String(statusField.value ?? '').trim() !== ''
+        const wantsTechChange = techNameField.has
 
-        if ((wantsComplete || wantsStatusChange) && whereSql) {
+        if ((wantsComplete || wantsStatusChange || wantsTechChange) && whereSql) {
           let liveRepairRows = []
           try {
             const liveRes = await db.prepare(`SELECT "id", "status", "technician_name" FROM "repair_requests"${whereSql}`).bind(...whereParams).all()
             liveRepairRows = Array.isArray(liveRes?.results) ? liveRes.results : []
           } catch {
             return jr({ data: null, error: 'ไม่สามารถตรวจสอบสถานะใบแจ้งซ่อมล่าสุดได้ กรุณาลองใหม่อีกครั้ง' }, 503)
+          }
+
+          if (wantsTechChange) {
+            const nextTechNorm = String(techNameField.value ?? '').trim().toLowerCase()
+            for (const row of liveRepairRows) {
+              const liveTechNorm = String(row?.technician_name ?? '').trim().toLowerCase()
+              if (nextTechNorm !== liveTechNorm) {
+                return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่มอบหมายหรือเปลี่ยนช่างผู้รับผิดชอบได้' }, 403)
+              }
+            }
           }
 
           const actorNames = new Set(
@@ -2423,6 +2435,13 @@ export async function onRequestPost(context) {
       // must not bypass the update guard above.
       if (normTable === 'stocktransactions') {
         return jr({ data: null, error: STOCK_TXN_GENERIC_UPDATE_ERROR }, 409)
+      }
+      // A3: prevent non-privileged callers from bypassing repair_requests update guards via upsert.
+      if (normTable === 'repair_requests') {
+        const actorRole = String(auth?.role || '').trim().toLowerCase()
+        if (actorRole !== 'admin' && actorRole !== 'supervisor') {
+          return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ upsert ใบแจ้งซ่อมได้' }, 403)
+        }
       }
       const conflictCol = assertIdent(onConflict || 'id', 'conflict column')
       const records = Array.isArray(data) ? data : [data]

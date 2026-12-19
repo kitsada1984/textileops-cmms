@@ -404,6 +404,55 @@ describe('round 5 query fixes', () => {
     expect(updates).toHaveLength(1)
   })
 
+  it('A3 residual: blocks non-privileged upsert and technician_name reassignment on repair_requests', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      uid: 'u-tech',
+      username: 'tech1',
+      role: 'technician',
+      ver: 0,
+    })
+    const writes = []
+    const db = {
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างสมชาย',
+          } : null),
+          all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [{ id: 'rr-1', status: 'PENDING', technician_name: 'ช่างอื่น' }] : [] }),
+          run: async () => { writes.push(sql); return { meta: { changes: 1 } } },
+        }
+        return bound
+      },
+    }
+
+    // 1. upsert on repair_requests -> 403
+    const resUpsert = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'upsert',
+        onConflict: 'id',
+        data: { id: 'rr-1', status: 'APPROVED', approved_by: 'hacker' },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+    expect(resUpsert.status).toBe(403)
+
+    // 2. reassigning technician_name to self -> 403
+    const resReassign = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-1' }],
+        data: { technician_name: 'ช่างสมชาย' },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+    expect(resReassign.status).toBe(403)
+    expect(writes).toHaveLength(0)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
