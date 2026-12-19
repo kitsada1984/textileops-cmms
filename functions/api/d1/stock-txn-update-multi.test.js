@@ -74,6 +74,8 @@ function makeDb({ txns, parts, failPartId = null } = {}) {
               throw new Error('NOT NULL constraint failed: _d1_change_log.table_name')
             }
             results.push(result)
+        } else if (stmt.sql.startsWith('INSERT INTO spareparts')) {
+          results.push({ results: [{ id: stmt.args[0], Part_Code: stmt.args[1], Stock_Qty: stmt.args[stmt.args.length - 3] || 3 }], meta: { changes: 1 } })
         } else if (stmt.sql.startsWith('UPDATE stocktransactions')) {
           results.push(updateTxn(stmt.sql, stmt.args))
           } else {
@@ -152,5 +154,37 @@ describe('stock-txn-update-multi endpoint', () => {
     expect(res.status).toBe(409)
     expect(state.parts[0].Stock_Qty).toBe(10)
     expect(state.txns[0].Note).toBeNull()
+  })
+
+  it('creates a destination part inside the same batch', async () => {
+    const { db, state } = makeDb({
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 7, Qty_After: 10, Qty_Change: 3, Note: null }],
+      parts: [
+        { id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Cas_Version: 'A' },
+      ],
+    })
+    const requestBody = {
+      txnId: 'tx-1',
+      parts: [{ id: 'sp-1', expectedStock: 10, nextStock: 7, status: 'LOW_STOCK', fields: {} }],
+      createPart: {
+        part: { Part_Code: 'SP-NEW', Part_Name_EN: 'New Part', Category: 'อะไหล่', Location_Store: 'Store', Min_Qty: 0 },
+        nextStock: 3,
+        status: 'IN_STOCK',
+      },
+      txn: { TXN_Type: 'RECEIVE', Note: 'moved to new part', Part_Code: 'SP-NEW', Qty_Before: 0, Qty_After: 3, Qty_Change: 3 },
+    }
+    const res = await onRequestPost({
+      request: new Request('https://x.test/api/d1/stock-txn-update-multi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await adminToken()}` },
+        body: JSON.stringify(requestBody),
+      }),
+      env: { DB: db, AUTH_SECRET },
+    })
+    const json = await res.json()
+    expect(res.status).toBe(200)
+    expect(json.createdPart).toEqual(expect.objectContaining({ Part_Code: 'SP-NEW' }))
+    expect(state.parts[0].Stock_Qty).toBe(7)
+    expect(state.txns[0].Note).toBe('moved to new part')
   })
 })

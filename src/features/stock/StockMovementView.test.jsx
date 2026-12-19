@@ -720,7 +720,7 @@ describe('StockMovement characterization', () => {
     multiSpy.mockRestore()
   })
 
-  it('creates a new destination part at zero then uses the multi-part atomic endpoint', async () => {
+  it('creates the destination part inside the multi-part atomic endpoint', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
     ]
@@ -740,9 +740,10 @@ describe('StockMovement characterization', () => {
       },
     ]
     const created = { id: 'sp-new', Part_Code: 'SP-NEW', Part_Name_EN: 'New Part', Location_Store: 'Store', Stock_Qty: 0 }
-    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValue(created)
+    const createSpy = vi.spyOn(SparePartAPI, 'create')
     const multiSpy = vi.spyOn(SparePartAPI, 'updateStockTxnAtomicMulti').mockResolvedValue({
-      data: [mockState.parts[0], created],
+      data: [mockState.parts[0]],
+      createdPart: created,
       previousParts: mockState.parts,
       txn: mockState.txns[0],
     })
@@ -753,8 +754,11 @@ describe('StockMovement characterization', () => {
     fireEvent.click((await screen.findByText('save')).closest('button'))
 
     await waitFor(() => expect(multiSpy).toHaveBeenCalled())
-    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ Part_Code: 'SP-NEW', Stock_Qty: 0 }))
-    expect(multiSpy.mock.calls[0][0].parts.some((part) => part.id === 'sp-new')).toBe(true)
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(multiSpy.mock.calls[0][0].createPart).toEqual(expect.objectContaining({
+      part: expect.objectContaining({ Part_Code: 'SP-NEW' }),
+      nextStock: 3,
+    }))
     expect(mockState.save).not.toHaveBeenCalled()
     createSpy.mockRestore()
     multiSpy.mockRestore()

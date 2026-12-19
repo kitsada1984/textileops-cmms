@@ -26,6 +26,11 @@ const TXN_FIELDS = new Set([
   'created_at', 'created_date',
 ])
 const WRITE_MENUS = ['stock', 'spareparts', 'purchasing']
+const CREATE_PART_FIELDS = [
+  'Part_Code', 'Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit',
+  'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark',
+  'Compatible_Machines', 'ImageUrl', 'ImageFingerprint', 'ImageEmbedding',
+]
 
 export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
@@ -62,8 +67,8 @@ function parseBody(body = {}) {
   const txnId = String(body?.txnId || '').trim()
   if (!txnId || txnId.length > MAX_ID_LENGTH) return { error: 'txnId is required' }
   const rawParts = body?.parts
-  if (!Array.isArray(rawParts) || rawParts.length < 2 || rawParts.length > MAX_PARTS) {
-    return { error: `parts must contain 2-${MAX_PARTS} entries` }
+  if (!Array.isArray(rawParts) || rawParts.length < 1 || rawParts.length > MAX_PARTS) {
+    return { error: `parts must contain 1-${MAX_PARTS} entries` }
   }
   const parts = []
   for (const rawPart of rawParts) {
@@ -74,6 +79,31 @@ function parseBody(body = {}) {
     }
     parts.push(parsed.value)
   }
+  let createPart = null
+  if (body?.createPart !== undefined && body?.createPart !== null) {
+    const input = body.createPart
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'createPart must be an object' }
+    const rawPart = input.part && typeof input.part === 'object' && !Array.isArray(input.part) ? input.part : null
+    if (!rawPart) return { error: 'createPart.part is required' }
+    const part = {}
+    for (const key of CREATE_PART_FIELDS) {
+      if (rawPart[key] === undefined) continue
+      const value = rawPart[key]
+      part[key] = value !== null && typeof value === 'object' ? JSON.stringify(value) : value
+    }
+    const partCode = String(part.Part_Code || '').trim()
+    if (!partCode || partCode.length > MAX_ID_LENGTH) return { error: 'createPart.Part_Code is required' }
+    part.Part_Code = partCode
+    const nextStock = parseStrictFiniteNumber(input.nextStock)
+    const status = String(input.status || '').trim()
+    if (nextStock === null || nextStock < 0) return { error: 'createPart.nextStock must be non-negative' }
+    if (!status || status.length > 50) return { error: 'createPart.status is required' }
+    createPart = { part, nextStock, status }
+  }
+  if (parts.length === 0 || (parts.length < 2 && !createPart)) {
+    return { error: createPart ? 'parts must contain at least 1 entry when createPart is used' : `parts must contain 2-${MAX_PARTS} entries` }
+  }
+  if (parts.length > MAX_PARTS) return { error: `parts must contain 2-${MAX_PARTS} entries` }
   const txnInput = body?.txn && typeof body.txn === 'object' && !Array.isArray(body.txn) ? body.txn : null
   if (!txnInput) return { error: 'txn is required' }
   const txn = {}
@@ -83,7 +113,7 @@ function parseBody(body = {}) {
     txn[key] = value
   }
   if (!txn.TXN_Type) return { error: 'txn.TXN_Type is required' }
-  return { value: { txnId, parts, txn } }
+  return { value: { txnId, parts, createPart, txn } }
 }
 
 function parseFiniteRecorded(value) {
@@ -123,7 +153,7 @@ export async function onRequestPost(context) {
 
   const parsed = parseBody(body)
   if (parsed.error) return jr({ data: null, error: parsed.error }, 400)
-  const { txnId, parts, txn } = parsed.value
+  const { txnId, parts, createPart, txn } = parsed.value
   const now = new Date().toISOString()
   const casToken = `${now}_${newId()}`
 
@@ -154,6 +184,12 @@ export async function onRequestPost(context) {
       previousParts.push(live)
     }
 
+    let createdId = ''
+    let createdPartRow = null
+    if (createPart) {
+      createdId = newId()
+      createdPartRow = { id: createdId, ...createPart.part, Stock_Qty: createPart.nextStock, Status: createPart.status }
+    }
     const originalPart = previousParts.find((part) => String(part.id) === originalPartId)
     const rawBefore = existingTxn.Qty_Before
     const rawAfter = existingTxn.Qty_After
@@ -204,6 +240,23 @@ export async function onRequestPost(context) {
       partMeta.push({ part, live, useCasVersion })
     }
 
+    if (createdPartRow) {
+      const columns = Object.keys(createPart.part)
+      const insertSql = `INSERT INTO spareparts (id, ${columns.map((key) => `"${key}"`).join(', ')}, "Stock_Qty", "Status", "updated_at")
+        VALUES (?, ${columns.map(() => '?').join(', ')}, ?, ?, ?) RETURNING *`
+      statements.push(
+        db.prepare(insertSql).bind(
+          createdId,
+          ...columns.map((key) => createPart.part[key]),
+          createPart.nextStock,
+          createPart.status,
+          now
+        )
+      )
+      // The edited ledger row now belongs to the newly created destination part.
+      txnSets.push('Part_ID = ?')
+      txnBinds.push(createdId)
+    }
     statements.push(
       db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? AND Qty_Before IS ? AND Qty_After IS ? RETURNING *`)
         .bind(...txnBinds, txnId, originalPartId, rawBefore ?? null, rawAfter ?? null)
@@ -223,9 +276,9 @@ export async function onRequestPost(context) {
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)
          SELECT NULL, NULL WHERE NOT EXISTS (
-           SELECT 1 FROM stocktransactions WHERE id = ? AND Part_ID = ?
+           SELECT 1 FROM stocktransactions WHERE id = ?${createdPartRow ? '' : ' AND Part_ID = ?'}
          )`
-      ).bind(txnId, originalPartId)
+      ).bind(...(createdPartRow ? [txnId] : [txnId, originalPartId]))
     )
 
     let batchResults
@@ -239,16 +292,21 @@ export async function onRequestPost(context) {
     }
 
     const updatedParts = parts.map((_, index) => batchResults?.[index]?.results?.[0] || null)
-    const updatedTxn = batchResults?.[parts.length]?.results?.[0] || null
-    if (updatedParts.some((row) => !row) || !updatedTxn) {
+    const createdIndex = createdPartRow ? parts.length : -1
+    const createdPart = createdPartRow ? (batchResults?.[createdIndex]?.results?.[0] || null) : null
+    const txnIndex = parts.length + (createdPartRow ? 1 : 0)
+    const updatedTxn = batchResults?.[txnIndex]?.results?.[0] || null
+    if (updatedParts.some((row) => !row) || (createdPartRow && !createdPart) || !updatedTxn) {
       return jr({ data: null, error: 'สต็อกหรือรายการถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง' }, 409)
     }
 
     await logRealtimeEvent(db, 'stocktransactions', 'UPDATE', updatedTxn)
     for (const row of updatedParts) await logRealtimeEvent(db, 'spareparts', 'UPDATE', row)
+    if (createdPart) await logRealtimeEvent(db, 'spareparts', 'INSERT', createdPart)
 
     return jr({
       data: updatedParts,
+      createdPart,
       previousParts,
       txn: updatedTxn,
       error: null,

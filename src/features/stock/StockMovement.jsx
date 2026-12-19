@@ -612,60 +612,47 @@ export default function StockMovement() {
       && typeof SparePartAPI.updateStockTxnAtomicMulti === 'function'
     ) {
       const createPayload = plan.partCreate
-      const zeroStatus = getPartStockStatus(0, createPayload?.Min_Qty)
-      const created = await SparePartAPI.create({ ...createPayload, Stock_Qty: 0, Status: zeroStatus })
-      const createdId = created?.id || created?._id
-      if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
-      try {
-        const fullTxn = buildStockPayload({
-          ...nextForm,
-          Qty_Before: plan.before,
-          Qty_After: plan.after,
-          Date: nextForm?.created_date || nextForm?.Date,
-        })
-        const txnPatch = {}
-        for (const key of ATOMIC_TXN_FIELDS) {
-          if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+      const fullTxn = buildStockPayload({
+        ...nextForm,
+        Qty_Before: plan.before,
+        Qty_After: plan.after,
+        Date: nextForm?.created_date || nextForm?.Date,
+      })
+      const txnPatch = {}
+      for (const key of ATOMIC_TXN_FIELDS) {
+        if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+      }
+      const parts = plan.partUpdates.map((upd) => {
+        const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
+        return {
+          id: upd.id,
+          expectedStock: upd.expectedStock !== undefined
+            ? toNumber(upd.expectedStock)
+            : toNumber(prevPart?.Stock_Qty),
+          nextStock: toNumber(upd.payload?.Stock_Qty),
+          status: upd.payload?.Status || getPartStockStatus(upd.payload?.Stock_Qty, prevPart?.Min_Qty),
+          fields: buildChangedMetadataFields(upd.payload, prevPart),
         }
-        const parts = plan.partUpdates.map((upd) => {
-          const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
-          return {
-            id: upd.id,
-            expectedStock: upd.expectedStock !== undefined
-              ? toNumber(upd.expectedStock)
-              : toNumber(prevPart?.Stock_Qty),
-            nextStock: toNumber(upd.payload?.Stock_Qty),
-            status: upd.payload?.Status || getPartStockStatus(upd.payload?.Stock_Qty, prevPart?.Min_Qty),
-            fields: buildChangedMetadataFields(upd.payload, prevPart),
-          }
-        })
-        parts.push({
-          id: createdId,
-          expectedStock: 0,
+      })
+      const res = await SparePartAPI.updateStockTxnAtomicMulti({
+        txnId: String(txnRowId),
+        parts,
+        createPart: {
+          part: createPayload,
           nextStock: toNumber(createPayload?.Stock_Qty),
           status: createPayload?.Status || getPartStockStatus(createPayload?.Stock_Qty, createPayload?.Min_Qty),
-          fields: {},
-        })
-        const res = await SparePartAPI.updateStockTxnAtomicMulti({
-          txnId: String(txnRowId),
-          parts,
-          txn: txnPatch,
-        })
-        if (res) {
-          atomicApplied = true
-          await loadParts().catch(() => {})
-          return {
-            before: plan.before,
-            after: plan.after,
-            partId: createdId,
-            atomicApplied,
-          }
+        },
+        txn: txnPatch,
+      })
+      if (res) {
+        atomicApplied = true
+        await loadParts().catch(() => {})
+        return {
+          before: plan.before,
+          after: plan.after,
+          partId: res.createdPart?.id || null,
+          atomicApplied,
         }
-      } catch (multiErr) {
-        if (multiErr?.status >= 400 && multiErr.status < 500) {
-          try { await SparePartAPI.delete(createdId) } catch {}
-        }
-        throw multiErr
       }
     }
     if (
