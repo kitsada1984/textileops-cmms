@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useToast } from '../../components/ui/Toast'
+import { isMissingRowErrorStrict } from '../../utils/inventory'
 import { useAuth } from '../../contexts/AuthContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import {
@@ -556,7 +557,12 @@ export default function NeedleStock() {
           }
 
           let setRecord = undefined
-          try { setRecord = await NeedleSetAPI.getById(targetSetId) } catch {}
+          try {
+            setRecord = await NeedleSetAPI.getById(targetSetId)
+          } catch (getErr) {
+            if (!isMissingRowErrorStrict(getErr)) throw getErr
+            setRecord = null
+          }
           if (setRecord === undefined) {
             setRecord = needleSets.find((s) => s.id === targetSetId || s.setId === targetSetId) || null
           }
@@ -685,6 +691,10 @@ export default function NeedleStock() {
             createdLogIds.push(createdLog.id || createdLog.logId)
           }
         }
+      }
+
+      if (missingSets.length > 0) {
+        throw new Error(`ไม่พบชุดเข็ม ${missingSets.join(', ')} ในคลัง — ยกเลิกการลบใบเบิกเพื่อป้องกันยอดสต็อกไม่ตรง`)
       }
 
       // 2. Remove any non-stock (TRACK_AUTO / OFF_SYSTEM) history logs linked to this request

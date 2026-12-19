@@ -806,6 +806,28 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     mocks.spareReqs[0] = { ...mocks.spareReqs[0], issuer_comment: '' }
   })
 
+  it('A9: aborts spare-request delete without deleting request when NeedleSetAPI.getById fails transiently or set is missing', async () => {
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'PREPARED',
+      updated_at: 'V1',
+      prepared_at: '2026-12-01T08:00:00Z',
+      issued_items: [{ setId: 'SET-MISSING-999', quantity: 5, inSystem: true }],
+      issuer_comment: '',
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' })
+    NeedleSetAPI.getById.mockRejectedValueOnce(new Error('network timeout'))
+
+    await openDeleteConfirm()
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+    expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
+  })
+
   it('B-1: delete-only needlestock user cannot delete a spare request without edit', async () => {
     mocks.perms = { canAdd: false, canEdit: false, canDelete: true }
     render(<NeedleStock />)
