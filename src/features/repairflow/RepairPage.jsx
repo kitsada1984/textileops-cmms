@@ -692,7 +692,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         if (lockHolder?.holderId) {
           const claim = await claimWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs })
           if (!claim?.ok) {
-            setError(claim?.busy
+            setError(claim?.result?.busy || claim?.busy
               ? `ช่าง ${lockTechs.join(', ')} กำลังติดงานอื่นอยู่ กรุณาตรวจสอบและเลือกช่างใหม่`
               : 'ไม่สามารถตรวจสอบสถานะช่างได้ กรุณาลองใหม่อีกครั้ง')
             setSaving('')
@@ -722,7 +722,16 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           throw approveErr
         }
         if (lockLeaseId) {
-          await commitWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
+          const commit = await commitWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
+          if (!commit?.ok) {
+            if (commit?.leaseLost) {
+              await releaseWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
+            }
+            setError('อนุมัติแล้วแต่ยืนยันการล็อกช่างไม่สำเร็จ กรุณาตรวจสอบสถานะงานและช่างล่าสุดอีกครั้ง')
+            setSaving('')
+            approveLockRef.current = false
+            return
+          }
         }
         onUpdated(approvedData)
       }
