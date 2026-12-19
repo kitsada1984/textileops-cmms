@@ -754,12 +754,6 @@ export default function NeedleStock() {
         }
       }
       const failedRollbackIds = new Set(failedRollbacks.map((rb) => rb.id))
-      for (const rb of setRollbacks) {
-        if (!failedRollbackIds.has(rb.id)) {
-          clearSpareReturnMarker(req.id, rb.id)
-          delete serverPendingMarkers[rb.id]
-        }
-      }
       const keepLogIds = new Set(failedRollbacks.map((rb) => rb.logId).filter(Boolean))
       for (const rb of failedRollbacks) {
         if (!rb.logPayload) continue
@@ -770,15 +764,24 @@ export default function NeedleStock() {
         }
       }
       const logIdsToDelete = createdLogIds.filter((id) => !keepLogIds.has(id))
+      let failedLogDeleteIds = new Set()
       if (logIdsToDelete.length > 0 && typeof NeedleHistoryAPI.deleteManyByIds === 'function') {
         try {
           await NeedleHistoryAPI.deleteManyByIds(logIdsToDelete)
         } catch (logDelErr) {
+          failedLogDeleteIds = new Set(logIdsToDelete)
           console.warn('[NeedleStock] Failed to delete rolled-back RETURN_SPARE log(s):', logIdsToDelete, logDelErr)
           toast.warning(
             'ลบประวัติการคืนสต็อกย้อนหลังไม่สำเร็จ',
             `กรุณาลบรายการประวัติคืน ${logIdsToDelete.join(', ')} ก่อนลองลบใบเบิกซ้ำ เพื่อไม่ให้ระบบข้ามการคืนยอดสต็อก`
           )
+        }
+      }
+      for (const rb of setRollbacks) {
+        const logStillPresent = rb.logId && failedLogDeleteIds.has(rb.logId)
+        if (!failedRollbackIds.has(rb.id) && !logStillPresent) {
+          clearSpareReturnMarker(req.id, rb.id)
+          delete serverPendingMarkers[rb.id]
         }
       }
       if (failedRollbacks.length > 0) {

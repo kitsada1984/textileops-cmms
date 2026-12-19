@@ -828,6 +828,38 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(NeedleSetAPI.updateStockCas).not.toHaveBeenCalled()
   })
 
+  it('C7/D5: warns and retains marker when deleting RETURN_SPARE log fails during rollback', async () => {
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'PREPARED',
+      updated_at: 'V1',
+      prepared_at: '2026-12-01T08:00:00Z',
+      issued_items: [
+        { setId: 's2', quantity: 5, inSystem: true },
+        { setId: 'SET-MISSING-999', quantity: 3, inSystem: true },
+      ],
+      issuer_comment: '',
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' })
+    NeedleSetAPI.getById.mockImplementation(async (id) => (
+      id === 's2' || id === 'SET-B-01' ? { ...mocks.sets[1], quantity: 50 } : null
+    ))
+    NeedleSetAPI.updateStockCas.mockResolvedValue({ ...mocks.sets[1], quantity: 55, updated_at: 'SV2' })
+    NeedleHistoryAPI.create.mockResolvedValueOnce({ id: 'LOG-RETURN-SPARE-req-del-1-s2' })
+    NeedleHistoryAPI.deleteManyByIds.mockRejectedValueOnce(new Error('log delete failed'))
+
+    await openDeleteConfirm()
+    await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalledWith(
+      'ลบประวัติการคืนสต็อกย้อนหลังไม่สำเร็จ',
+      expect.stringContaining('LOG-RETURN-SPARE-req-del-1-s2')
+    ))
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+  })
+
   it('B-1: delete-only needlestock user cannot delete a spare request without edit', async () => {
     mocks.perms = { canAdd: false, canEdit: false, canDelete: true }
     render(<NeedleStock />)
