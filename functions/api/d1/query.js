@@ -1755,12 +1755,7 @@ export async function onRequestPost(context) {
       && !publicRepairInsert
       && !isPrivilegedRepairActor(auth)
     ) {
-      const REPAIR_INSERT_BLOCKED_STATUSES = new Set([
-        'APPROVED', 'อนุมัติแล้ว',
-        'COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ', 'แก้ไขสำเร็จ',
-        'REJECTED', 'ไม่อนุมัติ',
-        'CANCELLED', 'ยกเลิก',
-      ])
+      const REPAIR_PENDING_STATUSES = new Set(['PENDING', 'รออนุมัติ', 'รอแก้ไข'])
       const REPAIR_INSERT_PRIVILEGED_FIELDS = ['approved_by', 'approved_at', 'approval_notes', 'completed_at']
       const insertRecords = Array.isArray(data) ? data : (data ? [data] : [])
       for (const rec of insertRecords) {
@@ -1769,17 +1764,20 @@ export async function onRequestPost(context) {
         const isEasy = typeVal === 'EASY'
         const statusVal = String(getFieldCaseInsensitive(rec, 'status').value ?? '').trim()
         const statusUpper = statusVal.toUpperCase()
+        const isPending = !statusVal || REPAIR_PENDING_STATUSES.has(statusUpper) || REPAIR_PENDING_STATUSES.has(statusVal)
         const isApprovedOnly = statusUpper === 'APPROVED' || statusVal === 'อนุมัติแล้ว'
-        if (statusVal && (REPAIR_INSERT_BLOCKED_STATUSES.has(statusUpper) || REPAIR_INSERT_BLOCKED_STATUSES.has(statusVal))) {
-          if (!(isEasy && isApprovedOnly)) {
-            return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่สร้างใบแจ้งซ่อมในสถานะนี้ได้' }, 403)
-          }
+        if (!isPending && !(isEasy && isApprovedOnly)) {
+          return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่สร้างใบแจ้งซ่อมในสถานะนี้ได้' }, 403)
         }
         const completedAtVal = String(getFieldCaseInsensitive(rec, 'completed_at').value ?? '').trim()
         if (completedAtVal) {
           return jr({ data: null, error: 'ไม่อนุญาต: ไม่สามารถระบุเวลาปิดงานขณะสร้างใบแจ้งซ่อมได้' }, 403)
         }
         if (!isEasy) {
+          const techVal = String(getFieldCaseInsensitive(rec, 'technician_name').value ?? '').trim()
+          if (techVal) {
+            return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่มอบหมายช่างขณะสร้างงานซ่อมได้' }, 403)
+          }
           for (const field of REPAIR_INSERT_PRIVILEGED_FIELDS) {
             const f = getFieldCaseInsensitive(rec, field)
             if (f.has && String(f.value ?? '').trim() !== '') {
@@ -1897,6 +1895,10 @@ export async function onRequestPost(context) {
           for (const row of liveRepairRows) {
             if (isStatusIn(row?.status, REPAIR_FINISHED_STATUSES)) {
               return jr({ data: null, error: 'ไม่อนุญาต: ใบแจ้งซ่อมนี้ปิดงานแล้ว เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขสถานะได้' }, 403)
+            }
+            const REPAIR_PENDING_LIVE = new Set(['PENDING', 'รออนุมัติ', 'รอแก้ไข'])
+            if (wantsStatusChange && isStatusIn(row?.status, REPAIR_PENDING_LIVE)) {
+              return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่เปลี่ยนสถานะใบแจ้งซ่อมที่รออนุมัติได้' }, 403)
             }
             if (wantsComplete) {
               const assignedTokens = String(row?.technician_name ?? '')

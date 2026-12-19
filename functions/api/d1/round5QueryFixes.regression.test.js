@@ -590,6 +590,71 @@ describe('round 5 query fixes', () => {
     expect(res.status).toBe(200)
   })
 
+  it('A3 round5: blocks active statuses on non-privileged COMPLEX insert and PENDING->active update', async () => {
+    const makeDb = (liveStatus) => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [{ id: 'rr-r5', status: liveStatus, technician_name: 'ช่างหนึ่ง' }] : [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. insert COMPLEX with status IN_PROGRESS -> 403
+    const r1 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'COMPLEX', status: 'IN_PROGRESS', technician_name: 'tech1', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(r1.status).toBe(403)
+
+    // 2. update PENDING -> IN_PROGRESS -> 403
+    const r2 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r5' }],
+        data: { status: 'IN_PROGRESS' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(r2.status).toBe(403)
+
+    // 3. update PENDING -> WAITING_PARTS -> 403
+    const r3 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r5' }],
+        data: { status: 'WAITING_PARTS' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(r3.status).toBe(403)
+
+    // 4. update IN_PROGRESS -> WAITING_PARTS (already active/approved) -> 200
+    const r4 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r5' }],
+        data: { status: 'WAITING_PARTS' },
+      }),
+      env: { DB: makeDb('IN_PROGRESS'), AUTH_SECRET: 'secret' },
+    })
+    expect(r4.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
