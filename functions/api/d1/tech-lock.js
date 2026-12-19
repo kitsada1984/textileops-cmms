@@ -359,13 +359,58 @@ async function selectLocksByKeys(db, keys) {
   )
 }
 
-async function resolveHolderContext(db, { holderType, holderId }) {
+function escapeLike(value) {
+  return String(value ?? '').replace(/[\\%_]/g, (match) => `\\${match}`)
+}
+
+async function resolveHolderContext(db, { holderType, holderId, techs = [] }) {
   // Client-supplied holderAliases are untrusted: an alias resolving to a
   // different row must never become an ownership/exemption/release target.
   // Verified identifiers come only from the canonical row matched by holderId
   // (plus its linked WO/RR counterpart). Unsaved creates use only holderId.
-  const workOrders = await selectAll(db, 'SELECT * FROM workorders')
-  const repairRequests = await selectAll(db, 'SELECT * FROM repair_requests')
+  //
+  // FH-8: never load the whole workorder/repair history. The SQL below is a
+  // broad prefilter (holder ids + tech names + interruption-log comments); the
+  // existing JS predicates remain authoritative for exact ownership/conflicts.
+  const holder = String(holderId ?? '').trim()
+  const holderPattern = `%${escapeLike(holder)}%`
+  const techNames = []
+  for (const tech of Array.isArray(techs) ? techs : []) {
+    for (const value of [tech?.name, tech?.key]) {
+      const name = String(value ?? '').trim()
+      if (name && !techNames.includes(name)) techNames.push(name)
+    }
+  }
+  const workConds = []
+  const workBinds = []
+  const repairConds = []
+  const repairBinds = []
+
+  if (holderType === 'WORK_ORDER') {
+    workConds.push('id = ?', 'WO_ID = ?', 'Comment LIKE ?')
+    workBinds.push(holder, holder, holderPattern)
+  } else if (holderType === 'REPAIR') {
+    workConds.push('WO_ID = ?', 'Comment LIKE ?')
+    workBinds.push(`WO-${holder}`, holderPattern)
+    repairConds.push('id = ?', 'request_no = ?')
+    repairBinds.push(holder, holder)
+  } else if (holderType === 'INTERRUPTION') {
+    workConds.push('Comment LIKE ?')
+    workBinds.push(holderPattern)
+  }
+
+  for (const name of techNames) {
+    const pattern = `%${escapeLike(name)}%`
+    workConds.push('Tech LIKE ?', 'Comment LIKE ?')
+    workBinds.push(pattern, pattern)
+    repairConds.push('technician_name LIKE ?', 'problem_description LIKE ?')
+    repairBinds.push(pattern, pattern)
+  }
+
+  const workWhere = workConds.length > 0 ? ` WHERE (${workConds.join(' OR ')})` : ''
+  const repairWhere = repairConds.length > 0 ? ` WHERE (${repairConds.join(' OR ')})` : ''
+  const workOrders = await selectAll(db, `SELECT * FROM workorders${workWhere}`, ...workBinds)
+  const repairRequests = await selectAll(db, `SELECT * FROM repair_requests${repairWhere}`, ...repairBinds)
 
   const aliasesByType = {
     WORK_ORDER: new Set(),

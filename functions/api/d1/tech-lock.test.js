@@ -1416,6 +1416,24 @@ describe('tech-lock claim', () => {
     }
   })
 
+  it('FH-8: claim prefilter scans by holder/tech instead of loading full history', async () => {
+    const token = await tokenFor('admin')
+    const { db, state } = makeDb({
+      workorders: [{ id: 'job-new', Status: 'IN_PROGRESS', Tech: '' }],
+    })
+
+    await post(claimBody({ holderId: 'job-new', techs: ['Somchai'] }), db, token)
+
+    const workSql = state.prepared.find((sql) => sql.startsWith('SELECT * FROM workorders'))
+    const repairSql = state.prepared.find((sql) => sql.startsWith('SELECT * FROM repair_requests'))
+    expect(workSql).toContain('WHERE')
+    expect(workSql).toContain('id = ?')
+    expect(workSql).toContain('Tech LIKE ?')
+    expect(workSql).toContain('Comment LIKE ?')
+    expect(repairSql).toContain('technician_name LIKE ?')
+    expect(repairSql).toContain('problem_description LIKE ?')
+  })
+
   it('BN-1 regression: expired pending INTERRUPTION lock still conflicts while its log is active', async () => {
     const token = await tokenFor('admin')
     const { db, state } = makeDb({

@@ -1294,3 +1294,20 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 100 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 4/4 pass; full suite 447 files / 4108 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน 3 source files + test + BUG_LOG)
 - Commit: branch `fix/fh7-gemini-key-admin-only` (2026-12-19; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-8 — tech-lock context no longer full-scans history (2026-12-19)
+
+- `[FH-8 / medium-perf]` อาการ: ทุก claim/commit/release เรียก `SELECT * FROM workorders` + `SELECT * FROM repair_requests` ทั้งตาราง แล้ว loop/parse Comment ทุก row → latency/CPU/memory โตตามประวัติงาน
+- Root cause + ประเภท: live conflict/holder resolution ใช้ full-table scan เป็น prefilter แทน targeted query (performance debt ที่กลายเป็น availability risk)
+- จุดแก้:
+  - `functions/api/d1/tech-lock.js` — `resolveHolderContext` รับ `techs` และสร้าง SQL prefilter:
+    - holder id/WO_ID/Comment LIKE สำหรับ holder
+    - `Tech LIKE`/`Comment LIKE` ต่อชื่อช่าง
+    - repair `technician_name LIKE`/`problem_description LIKE`
+  - **JS predicates เดิมยังเป็น authoritative** (`workOrderTechKeys`, `repairTechKeys`, `parseInterruptionLogsFromRow`, `rowMatchesContext`) — SQL เป็นเพียง prefilter
+  - escape `%`/`_` ใน LIKE; ยัง fail-closed เมื่ออ่านไม่ได้
+- Regression tests: `functions/api/d1/tech-lock.test.js` — existing 57 cases + FH-8 query-shape test (WHERE/Tech LIKE/Comment LIKE/repair LIKE)
+- ข้อจำกัด: SQLite ยังอาจ scan เพราะ leading-wildcard LIKE; การวัด production p95/rows-read ยังต้องทำ (Phase 0 metrics) และ mock ไม่ได้กรอง WHERE จริง — ต้องมี integration test กับ D1 จริงก่อนถือว่าปิด perf ครบ
+- รอบลูป: 0; targeted 58 tests ×3 ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 58/58 pass; full suite 448 files / 4109 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน tech-lock.js + test + BUG_LOG; no schema change)
+- Commit: branch `fix/fh8-tech-lock-targeted-context` (2026-12-19; hash ดู `git log --oneline -1`)
