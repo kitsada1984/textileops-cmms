@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { AppConfigAPI } from '../api/entities'
 import { useRealtimeTables } from '../api/realtimeSync'
 import { useAuth } from './AuthContext'
@@ -164,9 +164,11 @@ export function WebBuilderConfigProvider({ children }) {
   const [configUpdatedAt, setConfigUpdatedAt] = useState(null)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState(null)
+  const reloadSeqRef = useRef(0)
   const hasAuth = Boolean(user) || (typeof window !== 'undefined' ? Boolean(localStorage.getItem('textileops_auth_token')) : false)
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeqRef.current
     if (!hasAuth) {
       setMenus([])
       setConfigRecordId(null)
@@ -177,20 +179,31 @@ export function WebBuilderConfigProvider({ children }) {
     }
     try {
       const rows = await AppConfigAPI.list()
+      if (seq !== reloadSeqRef.current) return
       const row  = (Array.isArray(rows) ? rows : []).find(r => r.key === CONFIG_KEY)
       if (row) {
         setConfigRecordId(row.id ?? row._id ?? null)
         setConfigUpdatedAt(row.updated_at ?? null)
-        const parsed = normalizeMenus(JSON.parse(row.value || '[]'))
-        setMenus(Array.isArray(parsed) ? parsed : [])
+        try {
+          const parsed = normalizeMenus(JSON.parse(row.value || '[]'))
+          setMenus(Array.isArray(parsed) ? parsed : [])
+          setLoadError(null)
+        } catch {
+          // A malformed/legacy value must not leave the app permanently
+          // unloaded: menus fall back to empty, but the admin can still open
+          // WebBuilder and reset/overwrite the row.
+          setMenus([])
+          setLoadError(new Error('รูปแบบการตั้งค่าเมนูในฐานข้อมูลเสียหาย กรุณากดรีเซ็ตค่าเริ่มต้นหรือบันทึกใหม่'))
+        }
       } else {
         setConfigRecordId(null)
         setConfigUpdatedAt(null)
         setMenus([])
+        setLoadError(null)
       }
-      setLoadError(null)
       setLoaded(true)
     } catch (err) {
+      if (seq !== reloadSeqRef.current) return
       setLoadError(err)
       throw err
     }

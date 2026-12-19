@@ -1269,3 +1269,15 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 29 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 2/2 pass; full suite 446 files / 4105 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน Users/NeedleCondition/CenterCheck + helper/test + BUG_LOG)
 - Commit: branch `fix/fh5-record-conflict-refresh` (2026-12-19; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-6 — malformed web_builder_config bricks menus and blocks save (2026-12-19)
+
+- `[FH-6 / medium]` อาการ: `appconfigs.web_builder_config` มี JSON เสีย/legacy → `JSON.parse` throw ใน `reload()`; `loaded` ไม่เป็น true, menus=[], callers กลืน error, ปุ่ม save/reset ถูกบล็อก; กด refresh ก็ parse ค่าเดิมซ้ำ
+- Root cause + ประเภท: parse failure ถูกจัดเป็น load failure ทั้งที่ row อ่านสำเร็จ; ไม่มี sequence guard สำหรับ reload ซ้อน
+- จุดแก้:
+  - `src/contexts/WebBuilderConfigContext.jsx` — parse failure → menus=[] + `loadError` ที่อ่านได้ + `loaded=true` เพื่อให้ reset/overwrite ได้; reload sequence token กันผลเก่าทับใหม่
+  - `src/features/webbuilder/WebBuilder.jsx` — แสดง banner `loadError` ด้านซ้าย
+- Regression tests: `src/contexts/WebBuilderConfigContext.test.jsx` (malformed JSON → loaded true/error/menus 0; valid config → menus 1/error cleared)
+- รอบลูป: 0; targeted 9 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 2/2 pass; full suite 447 files / 4107 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน context + WebBuilder + BUG_LOG)
+- Commit: branch `fix/fh6-webbuilder-config-recovery` (2026-12-19; hash ดู `git log --oneline -1`)

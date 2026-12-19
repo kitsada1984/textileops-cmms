@@ -729,6 +729,12 @@ export default function WebBuilder() {
           </div>
         </div>
 
+        {loadError && (
+          <div role="alert" className="px-3 py-2 text-[11px] leading-snug" style={{ background: 'rgba(239,68,68,0.10)', color: '#b91c1c', borderBottom: '1px solid rgba(239,68,68,0.25)' }}>
+            ⚠️ {loadError.message}
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {menus.length === 0 && (
             <div className="flex flex-col items-center justify-center h-32 gap-2 text-xs" style={{color:'var(--text-400)'}}>
