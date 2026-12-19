@@ -860,6 +860,37 @@ describe('NeedleStock spare-request atomic claim on delete', () => {
     expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
   })
 
+  it('C7 round5: retry with retained marker and orphan RETURN_SPARE log aborts instead of skipping refund', async () => {
+    localStorage.setItem(
+      'txops_spare_return_pending:req-del-1:s2',
+      JSON.stringify({ prevBal: 50, nextBal: 55 })
+    )
+    mocks.spareReqs[0] = {
+      ...mocks.spareReqs[0],
+      status: 'PREPARED',
+      updated_at: 'V1',
+      prepared_at: '2026-12-01T08:00:00Z',
+      issued_items: [{ setId: 's2', quantity: 5, inSystem: true }],
+      issuer_comment: '',
+    }
+    SpareNeedleRequestAPI.getById.mockResolvedValue({
+      record: { ...mocks.spareReqs[0] },
+      storedUpdatedAt: 'V1',
+    })
+    SpareNeedleRequestAPI.update.mockResolvedValue({ ...mocks.spareReqs[0], status: 'DELETING', updated_at: 'V2' })
+    NeedleHistoryAPI.list.mockResolvedValue([
+      { id: 'LOG-RETURN-SPARE-req-del-1-s2', action: 'RETURN_SPARE', setId: 's2', refNo: 'SNR-DEL-1' },
+    ])
+    // Stock was rolled back to prevBal (50), not nextBal (55).
+    NeedleSetAPI.getById.mockResolvedValue({ ...mocks.sets[1], quantity: 50 })
+
+    await openDeleteConfirm()
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled())
+    expect(SpareNeedleRequestAPI.delete).not.toHaveBeenCalled()
+    expect(localStorage.getItem('txops_spare_return_pending:req-del-1:s2')).not.toBeNull()
+    localStorage.removeItem('txops_spare_return_pending:req-del-1:s2')
+  })
+
   it('B-1: delete-only needlestock user cannot delete a spare request without edit', async () => {
     mocks.perms = { canAdd: false, canEdit: false, canDelete: true }
     render(<NeedleStock />)

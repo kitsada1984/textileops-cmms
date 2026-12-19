@@ -536,11 +536,28 @@ export default function NeedleStock() {
         }
 
         for (const [targetSetId, totalReturnQty] of groupedBySetId.entries()) {
+          const pendingReturn = readSpareReturnMarker(req.id, targetSetId) || serverPendingMarkers[targetSetId] || null
           // A RETURN_SPARE log is only written after its refund CAS succeeded, so
-          // its existence proves a previous attempt (crash/retry) already refunded
-          // this set — skip the refund instead of double-adding stock.
+          // its existence normally proves a previous attempt already refunded
+          // this set. When a retained pendingReturn marker also exists (e.g.
+          // rollback reversed stock but deleting the log failed), verify the
+          // live balance before trusting the log as refunded.
           const existingReturn = findSpareReturnLog(liveLogs, req, targetSetId)
           if (existingReturn) {
+            if (pendingReturn) {
+              let liveCheck = null
+              try {
+                liveCheck = await NeedleSetAPI.getById(targetSetId)
+              } catch (checkErr) {
+                if (!isMissingRowErrorStrict(checkErr)) throw checkErr
+              }
+              const liveBal = liveCheck ? (parseInt(liveCheck.quantity, 10) || 0) : null
+              if (liveBal !== pendingReturn.nextBal) {
+                throw new Error(
+                  `พบประวัติการคืนสต็อกค้าง (${existingReturn.id || existingReturn.logId || targetSetId}) แต่ยอดสต็อกยังไม่ถูกคืน กรุณาลบประวัติคืนที่ค้างก่อนลองลบใบเบิกซ้ำ`
+                )
+              }
+            }
             clearSpareReturnMarker(req.id, targetSetId)
             if (serverPendingMarkers[targetSetId]) {
               delete serverPendingMarkers[targetSetId]
@@ -548,7 +565,6 @@ export default function NeedleStock() {
             }
             continue
           }
-          const pendingReturn = readSpareReturnMarker(req.id, targetSetId) || serverPendingMarkers[targetSetId] || null
           if (pendingReturn && claimApplied && !serverPendingMarkers[targetSetId]) {
             // Sync a device-local marker to the shared request row before the
             // refund so another device cannot refund the same set after a crash.
