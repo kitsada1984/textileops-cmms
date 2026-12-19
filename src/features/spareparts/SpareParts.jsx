@@ -30,6 +30,7 @@ import {
   buildStockTxnRecord,
   generatePartCode,
   getPartStockStatus,
+  generateStockTxnId,
   findDuplicatePartInWarehouse,
   getOtherWarehousesForPart,
   findBasePartInfo,
@@ -171,6 +172,8 @@ export default function SpareParts({ defaultTab = 'parts' }) {
   const [uploadingImage, setUploadingImage] = useState(false)
   const uploadGenRef = useRef(0)
   const stockQtyAtOpenRef = useRef(null)
+  const submitTxnIdRef = useRef(null)
+  useEffect(() => { submitTxnIdRef.current = null }, [modal])
   useEffect(() => {
     uploadGenRef.current += 1
     setUploadingImage(false)
@@ -816,18 +819,76 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         Compatible_Machines: form.Compatible_Machines
           ? String(form.Compatible_Machines).split(',').map((s) => s.trim()).filter(Boolean) : [],
       })
-      const useVersionedSave = isEdit && existingBeforeSave?.updated_at && typeof SparePartAPI?.updateCas === 'function'
-      const saveOutcome = useVersionedSave
-        ? { removedColumns: [], savedRecord: await SparePartAPI.updateCas(editId, payload, { expectedUpdatedAt: existingBeforeSave.updated_at }) }
-        : await saveWithColumnFallback(payload)
-      const savedPart = saveOutcome?.savedRecord || payload
-      const removedColumns = saveOutcome?.removedColumns || []
-
-      // Record stock ledger transaction for initial stock OR direct Stock_Qty edits
       const afterQty = toNumber(payload.Stock_Qty)
       const beforeQty = existingBeforeSave ? toNumber(existingBeforeSave.Stock_Qty) : 0
       const stockDelta = isEdit ? afterQty - beforeQty : afterQty
-      if ((!isEdit && afterQty > 0) || (isEdit && existingBeforeSave && stockDelta !== 0)) {
+      const canAtomicStock = stockDelta !== 0 && typeof SparePartAPI.updateStockCas === 'function'
+      const dateObj = new Date()
+      const requestTxnId = submitTxnIdRef.current || generateStockTxnId(dateObj)
+      if (canAtomicStock) submitTxnIdRef.current = requestTxnId
+      const txnFields = {
+        TXN_ID: requestTxnId,
+        TXN_Type: isEdit ? 'ADJUST' : 'RECEIVE',
+        Reference: isEdit ? 'ปรับยอดในทะเบียนอะไหล่' : 'ยอดสต็อกเริ่มต้น',
+        Reference_Type: 'MANUAL',
+        Note: isEdit
+          ? `ปรับปรุงยอดสต๊อกจากหน้าทะเบียนอะไหล่ (${beforeQty} -> ${afterQty})`
+          : 'บันทึกรับเข้าสต็อกเริ่มต้นจากการเพิ่มอะไหล่ใหม่',
+        Performed_By: user?.name || user?.username || 'ผู้ดูแลระบบ',
+        created_at: dateObj.toISOString(),
+      }
+      const changedFields = {}
+      for (const key of ['Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark']) {
+        if (payload[key] !== existingBeforeSave?.[key]) changedFields[key] = payload[key]
+      }
+
+      let savedPart = payload
+      let removedColumns = []
+      let atomicStockApplied = false
+      if (isEdit && existingBeforeSave && canAtomicStock) {
+        const cas = await SparePartAPI.updateStockCas({
+          id: editId,
+          part: existingBeforeSave,
+          expectedStock: beforeQty,
+          nextStock: afterQty,
+          status: nextStatus,
+          fields: changedFields,
+          txn: txnFields,
+        })
+        savedPart = cas.data || payload
+        atomicStockApplied = true
+        if (cas.replayed) {
+          const liveQty = toNumber(cas.data?.Stock_Qty)
+          if (Number.isFinite(liveQty)) payload.Stock_Qty = liveQty
+        }
+      } else if (!isEdit && canAtomicStock) {
+        // Create at zero, then let the atomic CAS+ledger endpoint apply the
+        // opening stock so a lost response cannot leave stock without a ledger.
+        const zeroStatus = getPartStockStatus(0, payload.Min_Qty)
+        const created = await SparePartAPI.create({ ...payload, Stock_Qty: 0, Status: zeroStatus })
+        const createdId = created?.id || created?._id
+        if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+        const cas = await SparePartAPI.updateStockCas({
+          id: createdId,
+          part: { ...created, ...payload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+          expectedStock: 0,
+          nextStock: afterQty,
+          status: nextStatus,
+          fields: {},
+          txn: txnFields,
+        })
+        savedPart = cas.data || { ...created, ...payload, id: createdId }
+        atomicStockApplied = true
+      } else {
+        const useVersionedSave = isEdit && existingBeforeSave?.updated_at && typeof SparePartAPI?.updateCas === 'function'
+        const saveOutcome = useVersionedSave
+          ? { removedColumns: [], savedRecord: await SparePartAPI.updateCas(editId, payload, { expectedUpdatedAt: existingBeforeSave.updated_at }) }
+          : await saveWithColumnFallback(payload)
+        savedPart = saveOutcome?.savedRecord || payload
+        removedColumns = saveOutcome?.removedColumns || []
+      }
+
+      if (!atomicStockApplied && ((!isEdit && afterQty > 0) || (isEdit && existingBeforeSave && stockDelta !== 0))) {
         try {
           await StockTxnAPI.create(
             buildStockTxnRecord({
@@ -846,7 +907,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
                 ? `ปรับปรุงยอดสต๊อกจากหน้าทะเบียนอะไหล่ (${beforeQty} -> ${afterQty})`
                 : 'บันทึกรับเข้าสต็อกเริ่มต้นจากการเพิ่มอะไหล่ใหม่',
               imageUrl: payload.ImageUrl || getSparePartImageUrl(form) || '',
-              date: new Date(),
+              date: dateObj,
             })
           )
         } catch (txnErr) {
@@ -906,6 +967,7 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           `${form.Part_Code} - ${getSparePartName(form)} (${form.Location_Store || 'ไม่ระบุคลัง'})`
         )
       }
+      submitTxnIdRef.current = null
       setModal(false)
     } catch (e) {
       if (String(e?.message || '').includes('spareparts_Part_Code_key')) {

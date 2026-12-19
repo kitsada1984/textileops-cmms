@@ -18,6 +18,7 @@ import {
   getPartStockStatus,
   resolveLatestPartRecord,
   rollbackInventoryOperations,
+  generateStockTxnId,
   toNumber,
 } from '../../utils/inventory'
 import {
@@ -84,8 +85,22 @@ async function applyImmediateReceiptToSparePart({
   const qtyDelta = toNumber(item.Qty)
   const after = before + qtyDelta
   const nextStatus = getPartStockStatus(after, latestPart.Min_Qty)
+  const dateObj = new Date()
+  const txnNote = `รับเข้าทันทีจากใบสั่งซื้อด่วน ${poNumber} (+${qtyDelta})`
+  const txnId = generateStockTxnId(dateObj)
+  const atomicTxn = {
+    TXN_ID: txnId,
+    TXN_Type: 'RECEIVE',
+    Reference: poNumber,
+    Reference_Type: 'PO',
+    Note: txnNote,
+    Performed_By: performedBy,
+    created_at: dateObj.toISOString(),
+  }
 
   let previousPart = latestPart
+  let txnApplied = false
+  let atomicTxnId = null
   if (typeof SparePartAPI.updateStockCas === 'function') {
     const cas = await SparePartAPI.updateStockCas({
       id: targetId,
@@ -96,8 +111,11 @@ async function applyImmediateReceiptToSparePart({
       fields: {
         Supplier: latestPart.Supplier || supplier || '',
       },
+      txn: atomicTxn,
     })
     previousPart = cas.previousPart || latestPart
+    txnApplied = Boolean(cas.txnApplied)
+    atomicTxnId = cas.txnId || null
   } else {
     await SparePartAPI.update(targetId, {
       ...latestPart,
@@ -110,24 +128,26 @@ async function applyImmediateReceiptToSparePart({
     operations.push({ kind: 'updatePart', id: targetId, previousPart: { ...previousPart, id: targetId }, appliedQty: after })
   }
 
-  const createdTxn = await StockTxnAPI.create(
-    buildStockTxnRecord({
-      txnType: 'RECEIVE',
-      part: latestPart,
-      partId: targetId,
-      qtyBefore: before,
-      qtyChange: qtyDelta,
-      qtyAfter: after,
-      reference: poNumber,
-      referenceType: 'PO',
-      performedBy,
-      note: `รับเข้าทันทีจากใบสั่งซื้อด่วน ${poNumber} (+${qtyDelta})`,
-      date: new Date(),
-    })
-  )
-  const createdTxnId = createdTxn?.id || createdTxn?._id
-  if (Array.isArray(operations) && createdTxnId) {
-    operations.push({ kind: 'createTxn', id: createdTxnId })
+  if (!txnApplied) {
+    const createdTxn = await StockTxnAPI.create(
+      buildStockTxnRecord({
+        txnType: 'RECEIVE',
+        part: latestPart,
+        partId: targetId,
+        qtyBefore: before,
+        qtyChange: qtyDelta,
+        qtyAfter: after,
+        reference: poNumber,
+        referenceType: 'PO',
+        performedBy,
+        note: txnNote,
+        date: dateObj,
+      })
+    )
+    atomicTxnId = createdTxn?.id || createdTxn?._id || null
+  }
+  if (Array.isArray(operations) && atomicTxnId) {
+    operations.push({ kind: 'createTxn', id: atomicTxnId })
   }
 }
 

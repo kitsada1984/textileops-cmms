@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Check, RotateCcw, RefreshCw, Cpu, Tag, User, FileText, AlertCircle, Building2, PackageCheck } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { MachineAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
@@ -7,6 +7,7 @@ import {
   getPartStockStatus,
   resolveLatestPartRecord,
   rollbackSparePartMutation,
+  generateStockTxnId,
   toNumber,
 } from '../../utils/inventory'
 import { appendMCMetaToNote } from '../../utils/stockMovementMC'
@@ -39,6 +40,7 @@ export default function QuickSparePartReturnModal({
   const [performedBy, setPerformedBy] = useState('')
   const [note, setNote] = useState('อะไหล่เหลือจากการซ่อม')
   const [submitting, setSubmitting] = useState(false)
+  const submitTxnIdRef = useRef(null)
 
   // Load machine list if not passed from parent
   useEffect(() => {
@@ -60,6 +62,7 @@ export default function QuickSparePartReturnModal({
   const partIdentifier = part?.id || part?._id || part?.Part_Code || ''
   const userName = user?.name || user?.username || ''
   useEffect(() => {
+    submitTxnIdRef.current = null
     if (open && part) {
       setQty(1)
       const defaultMc = Array.isArray(part.Compatible_Machines) && part.Compatible_Machines.length === 1
@@ -116,6 +119,8 @@ export default function QuickSparePartReturnModal({
       const nextStatus = getPartStockStatus(latestNextStock, latestPart?.Min_Qty ?? part.Min_Qty)
       const dateObj = new Date()
       const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้คืน'
+      const requestTxnId = submitTxnIdRef.current || generateStockTxnId(dateObj)
+      submitTxnIdRef.current = requestTxnId
       const txnNote = appendMCMetaToNote(note.trim() || 'คืนอะไหล่เข้าสต็อก', mc.trim(), formatLocalDateYMD(dateObj))
 
       // 1. Atomic conditional stock update + ledger row in the same D1 batch.
@@ -126,6 +131,7 @@ export default function QuickSparePartReturnModal({
         nextStock: latestNextStock,
         status: nextStatus,
         txn: {
+          TXN_ID: requestTxnId,
           TXN_Type: 'RETURN',
           Reference: reference.trim() || 'คืนอะไหล่',
           Reference_Type: 'MANUAL',
@@ -163,6 +169,7 @@ export default function QuickSparePartReturnModal({
 
       if (!cas.txnApplied) await StockTxnAPI.create(txnPayload)
 
+      submitTxnIdRef.current = null
       toast.success(
         'คืนอะไหล่สำเร็จ',
         `คืน ${part.Part_Code} จำนวน ${returnQty} ${part.Unit || ''} เข้าคลัง ${part.Location_Store || 'หลัก'} ยอดใหม่: ${cas.nextStock}`

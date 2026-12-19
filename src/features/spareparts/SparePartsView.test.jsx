@@ -85,6 +85,17 @@ describe('SpareParts characterization', () => {
     vi.clearAllMocks()
     toastErrorMock.mockReset()
     SparePartAPI.get.mockResolvedValue(seedParts[0])
+    if (!vi.isMockFunction(SparePartAPI.updateStockCas)) {
+      vi.spyOn(SparePartAPI, 'updateStockCas')
+    }
+    SparePartAPI.updateStockCas.mockResolvedValue({
+      data: { ...seedParts[0], Stock_Qty: 15 },
+      previousPart: { ...seedParts[0], Stock_Qty: 10 },
+      expectedStock: 10,
+      nextStock: 15,
+      txnApplied: true,
+      txnId: 'txn-atomic',
+    })
     window.print = vi.fn()
     perms.canAdd = true
     perms.canEdit = true
@@ -163,32 +174,25 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
         expect.objectContaining({
-          TXN_Type: 'ADJUST',
-          Part_Code: 'SP-001',
-          Qty_Before: 10,
-          Qty_Change: 5,
-          Qty_After: 15,
-          Reference_Type: 'MANUAL',
+          id: 'p1',
+          expectedStock: 10,
+          nextStock: 15,
+          txn: expect.objectContaining({
+            TXN_Type: 'ADJUST',
+            TXN_ID: expect.any(String),
+            Reference_Type: 'MANUAL',
+          }),
         })
       )
     })
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
-  it('rolls back an edited stock quantity with the inverse delta when the ledger write fails', async () => {
-    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValue({
-      data: { ...seedParts[0], Stock_Qty: 15 },
-      previousPart: { ...seedParts[0], Stock_Qty: 10 },
-      expectedStock: 10,
-      nextStock: 15,
-    })
-    // 1st read = the live row before the save (10); 2nd = the rollback read
-    // after the stock was written (15).
-    SparePartAPI.get
-      .mockResolvedValueOnce({ ...seedParts[0], Stock_Qty: 10 })
-      .mockResolvedValue({ ...seedParts[0], Stock_Qty: 15 })
-    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
+  it('uses the atomic CAS so a stock failure never writes a separate ledger row', async () => {
+    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockRejectedValueOnce(new Error('ledger down'))
+    SparePartAPI.get.mockResolvedValueOnce({ ...seedParts[0], Stock_Qty: 10 })
 
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')
@@ -199,21 +203,20 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      // 15 - (15 - 10) = 10: the inverse delta, not the pre-write snapshot.
       expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({
         id: 'p1',
-        expectedStock: 15,
-        nextStock: 10,
+        expectedStock: 10,
+        nextStock: 15,
+        txn: expect.objectContaining({ TXN_Type: 'ADJUST' }),
       }))
+      expect(toastErrorMock).toHaveBeenCalled()
     })
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
     casSpy.mockRestore()
   })
 
-  it('does not claim the stock was restored when the compensation fails', async () => {
-    SparePartAPI.get
-      .mockResolvedValueOnce({ ...seedParts[0], Stock_Qty: 10 })
-      .mockResolvedValue(null)
-    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
+  it('surfaces an atomic stock failure without claiming a rollback', async () => {
+    SparePartAPI.updateStockCas.mockRejectedValueOnce(new Error('ledger down'))
 
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')
@@ -224,12 +227,10 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      expect(toastErrorMock).toHaveBeenCalledWith(
-        'เกิดข้อผิดพลาด',
-        expect.stringContaining('คืนยอดอัตโนมัติไม่สำเร็จ')
-      )
+      expect(toastErrorMock).toHaveBeenCalled()
     })
     expect(toastErrorMock.mock.calls.flat().join(' ')).not.toContain('คืนยอดเดิมแล้ว')
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
   it('preserves live stock and logs no ADJUST when only name/remark changed', async () => {
@@ -319,17 +320,13 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      expect(casSpy).toHaveBeenCalledWith(
-        'p1',
-        expect.objectContaining({ Stock_Qty: 15 }),
-        { expectedUpdatedAt: 'U1' }
-      )
-      expect(StockTxnAPI.create).toHaveBeenCalledWith(
+      expect(casSpy).not.toHaveBeenCalled()
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
         expect.objectContaining({
-          TXN_Type: 'ADJUST',
-          Qty_Before: 10,
-          Qty_Change: 5,
-          Qty_After: 15,
+          id: 'p1',
+          expectedStock: 10,
+          nextStock: 15,
+          txn: expect.objectContaining({ TXN_Type: 'ADJUST' }),
         })
       )
     })
@@ -338,7 +335,7 @@ describe('SpareParts characterization', () => {
   })
 
   it('stock-quantity edit conflict aborts without writing stock or ledger (A-06)', async () => {
-    const casSpy = vi.spyOn(SparePartAPI, 'updateCas').mockRejectedValueOnce(
+    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockRejectedValueOnce(
       Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' })
     )
     SparePartAPI.get.mockResolvedValueOnce({
@@ -357,9 +354,7 @@ describe('SpareParts characterization', () => {
 
     await waitFor(() => {
       expect(casSpy).toHaveBeenCalledWith(
-        'p1',
-        expect.objectContaining({ Stock_Qty: 15 }),
-        { expectedUpdatedAt: 'U1' }
+        expect.objectContaining({ id: 'p1', expectedStock: 10, nextStock: 15 })
       )
       expect(toastErrorMock).toHaveBeenCalled()
     })
@@ -386,56 +381,53 @@ describe('SpareParts characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
-  it('B-1: rolls back a newly created part with opening stock by zeroing stock before delete', async () => {
+  it('B-1: creates a new part at zero then applies opening stock through the atomic CAS', async () => {
     const createdPart = {
       id: 'p-new',
       Part_Code: 'SP-NEW',
       Part_Name_EN: 'New Part',
-      Stock_Qty: 5,
+      Stock_Qty: 0,
       Min_Qty: 0,
-      Status: 'IN_STOCK',
+      Status: 'OUT_OF_STOCK',
       Location_Store: 'Store',
       Unit: 'ตัว',
       Unit_Price: 10,
     }
-    saveMock.mockResolvedValueOnce(createdPart)
-    StockTxnAPI.create.mockRejectedValueOnce(new Error('ledger down'))
     SparePartAPI.get.mockResolvedValue({ ...createdPart })
-    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValue({
-      data: { ...createdPart, Stock_Qty: 0, Status: 'OUT_OF_STOCK' },
-      expectedStock: 5,
-      nextStock: 0,
+    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValueOnce({ ...createdPart })
+    SparePartAPI.updateStockCas.mockResolvedValueOnce({
+      data: { ...createdPart, Stock_Qty: 5, Status: 'IN_STOCK' },
+      previousPart: { ...createdPart, Stock_Qty: 0 },
+      expectedStock: 0,
+      nextStock: 5,
+      txnApplied: true,
+      txnId: 'txn-new',
     })
-    const deleteSpy = vi.spyOn(SparePartAPI, 'delete').mockResolvedValue({})
 
-    try {
-      render(<SpareParts />)
-      await screen.findAllByText('Needle S-01')
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
 
-      fireEvent.click(screen.getByText('sp_add'))
-      await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
-      fireEvent.change(screen.getByLabelText(/sp_th_code/), { target: { value: 'SP-NEW' } })
-      fireEvent.change(screen.getByLabelText(/sp_th_name_en/), { target: { value: 'New Part' } })
-      fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
-      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    fireEvent.click(screen.getByText('sp_add'))
+    await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
+    fireEvent.change(screen.getByLabelText(/sp_th_code/), { target: { value: 'SP-NEW' } })
+    fireEvent.change(screen.getByLabelText(/sp_th_name_en/), { target: { value: 'New Part' } })
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-      await waitFor(() => {
-        expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({
-          id: 'p-new',
-          expectedStock: 5,
-          nextStock: 0,
-        }))
-        expect(deleteSpy).toHaveBeenCalledWith('p-new')
-      })
-      expect(toastErrorMock).toHaveBeenCalledWith(
-        'เกิดข้อผิดพลาด',
-        expect.stringContaining('คืนยอดเดิมแล้ว')
-      )
-      expect(toastErrorMock.mock.calls.flat().join(' ')).not.toContain('คืนยอดอัตโนมัติไม่สำเร็จ')
-    } finally {
-      casSpy.mockRestore()
-      deleteSpy.mockRestore()
-    }
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+        Part_Code: 'SP-NEW',
+        Stock_Qty: 0,
+      }))
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'p-new',
+        expectedStock: 0,
+        nextStock: 5,
+        txn: expect.objectContaining({ TXN_Type: 'RECEIVE' }),
+      }))
+    })
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
+    createSpy.mockRestore()
   })
 
   it('still accepts an explicitly entered 0 Stock_Qty', async () => {
@@ -449,17 +441,16 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      expect(saveMock).toHaveBeenCalled()
+      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'p1',
+          expectedStock: 10,
+          nextStock: 0,
+          txn: expect.objectContaining({ TXN_Type: 'ADJUST' }),
+        })
+      )
     })
-    expect(saveMock.mock.calls[0][0].Stock_Qty).toBe(0)
-    expect(StockTxnAPI.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        TXN_Type: 'ADJUST',
-        Qty_Before: 10,
-        Qty_Change: -10,
-        Qty_After: 0,
-      })
-    )
+    expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
   it('places the 4 utility buttons (ค้นหาด้วยรูป, อัปเดต Sheet, พิมพ์รายงาน A4, จัดการหมวดหมู่) in a single-row slide strip directly under sub-menu and above stats', async () => {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Check, PackageMinus, RefreshCw, Cpu, Tag, User, FileText, AlertCircle } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { MachineAPI, SparePartAPI, StockTxnAPI } from '../../api/entities'
@@ -8,6 +8,7 @@ import {
   getPartStockStatus,
   resolveLatestPartRecord,
   rollbackSparePartMutation,
+  generateStockTxnId,
   toNumber,
 } from '../../utils/inventory'
 import { appendMCMetaToNote } from '../../utils/stockMovementMC'
@@ -33,6 +34,7 @@ export default function QuickSparePartIssueModal({
   const [performedBy, setPerformedBy] = useState('')
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const submitTxnIdRef = useRef(null)
 
   // Load machine list if not passed from parent
   useEffect(() => {
@@ -53,6 +55,7 @@ export default function QuickSparePartIssueModal({
   // Reset form when part changes or modal opens
   const partIdentifier = part?.id || part?._id || part?.Part_Code || ''
   useEffect(() => {
+    submitTxnIdRef.current = null
     if (open && part) {
       const currentStock = toNumber(part.Stock_Qty)
       setQty(currentStock > 0 ? 1 : 0)
@@ -119,6 +122,8 @@ export default function QuickSparePartIssueModal({
       const nextStatus = getPartStockStatus(nextStock, latestPart?.Min_Qty ?? part.Min_Qty)
       const dateObj = new Date()
       const performedByValue = performedBy.trim() || user?.name || user?.username || 'ผู้เบิก'
+      const requestTxnId = submitTxnIdRef.current || generateStockTxnId(dateObj)
+      submitTxnIdRef.current = requestTxnId
       const txnNote = appendMCMetaToNote(note.trim(), mc.trim(), formatLocalDateYMD(dateObj))
 
       // 1. Atomic conditional stock update + ledger row in the same D1 batch.
@@ -129,6 +134,7 @@ export default function QuickSparePartIssueModal({
         nextStock,
         status: nextStatus,
         txn: {
+          TXN_ID: requestTxnId,
           TXN_Type: 'ISSUE',
           Reference: reference.trim(),
           Reference_Type: 'MANUAL',
@@ -170,6 +176,7 @@ export default function QuickSparePartIssueModal({
 
       if (!cas.txnApplied) await StockTxnAPI.create(txnPayload)
 
+      submitTxnIdRef.current = null
       toast.success(
         'เบิกอะไหล่สำเร็จ',
         `เบิก ${part.Part_Code} (${part.Part_Name_EN || ''}) จำนวน ${issueQty} ${part.Unit || ''} ให้เครื่อง ${mc}`

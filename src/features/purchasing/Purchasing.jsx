@@ -50,6 +50,7 @@ import {
   getPartStockStatus,
   isMissingRowErrorStrict,
   rollbackInventoryOperations,
+  generateStockTxnId,
   toNumber,
 } from '../../utils/inventory'
 import { WAREHOUSE_OPTIONS } from '../stock/stockMovementHelpers.jsx'
@@ -798,6 +799,19 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       Location_Store: targetLoc || existing?.Location_Store || '',
     }
 
+    const legacyTxnDate = new Date()
+    const legacyAtomicTxn = !receiveKey
+      ? {
+          TXN_ID: generateStockTxnId(legacyTxnDate),
+          TXN_Type: delta >= 0 ? 'RECEIVE' : 'ADJUST',
+          Reference: po.PO_Number || po.id || '',
+          Reference_Type: 'PO',
+          Note: `อัปเดตสต๊อกจากใบสั่งซื้อ ${po.PO_Number || ''} (${delta >= 0 ? '+' : ''}${delta})`,
+          Performed_By: 'System (PO)',
+          created_at: legacyTxnDate.toISOString(),
+        }
+      : null
+
     const buildTxnPayload = (savedPart = null) => buildStockTxnRecord({
       txnType: delta >= 0 ? 'RECEIVE' : 'ADJUST',
       part: {
@@ -830,7 +844,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
       if (createPartOp) createPartOp.releaseTxnId = txnId
     }
 
-    const writePartStock = async () => {
+    const writePartStock = async (atomicTxn = null) => {
       const existingId = existing?.id || existing?._id
       let savedPart
       if (existing && typeof SparePartAPI.updateStockCas === 'function') {
@@ -851,6 +865,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
           status: partPayload.Status,
           fields: casFields,
           ...(existing?.updated_at ? { expectedUpdatedAt: existing.updated_at } : {}),
+          ...(atomicTxn ? { txn: atomicTxn } : {}),
         })
         savedPart = cas.data
         if (Array.isArray(operations)) {
@@ -860,6 +875,25 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         savedPart = await SparePartAPI.update(existingId, partPayload)
         if (Array.isArray(operations)) {
           operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...existing }, appliedQty: after })
+        }
+      } else if (atomicTxn && typeof SparePartAPI.updateStockCas === 'function') {
+        const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
+        const created = await SparePartAPI.create({ ...partPayload, Stock_Qty: 0, Status: zeroStatus })
+        const createdId = created?.id || created?._id
+        if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+        const cas = await SparePartAPI.updateStockCas({
+          id: createdId,
+          part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+          expectedStock: 0,
+          nextStock: after,
+          status: partPayload.Status,
+          fields: {},
+          txn: atomicTxn,
+        })
+        savedPart = cas.data || { ...created, ...partPayload, id: createdId }
+        if (Array.isArray(operations)) {
+          operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
+          operations.push({ kind: 'updatePart', id: createdId, previousPart: { ...created, id: createdId, Stock_Qty: 0 }, appliedQty: after })
         }
       } else {
         savedPart = await SparePartAPI.create(partPayload)
@@ -873,7 +907,10 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
     // Legacy / non-receive path (manual stock changes or callers that did not
     // supply an idempotency key): keep the historical stock-then-txn order.
     if (!receiveKey) {
-      const savedPart = await writePartStock()
+      const savedPart = await writePartStock(legacyAtomicTxn)
+      if (legacyAtomicTxn && typeof SparePartAPI.updateStockCas === 'function') {
+        return { savedPart, txn: { id: legacyAtomicTxn.TXN_ID } }
+      }
       const createdTxn = await StockTxnAPI.create(buildTxnPayload(savedPart))
       const createdTxnId = createdTxn?.id || createdTxn?._id
       if (Array.isArray(operations) && createdTxnId) {
