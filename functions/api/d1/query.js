@@ -1452,6 +1452,12 @@ export async function onRequestPost(context) {
       return jr({ data: null, error: 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน' }, 409)
     }
 
+    // Audit rows are append-only through the dedicated audit endpoint. The
+    // generic API must not let even an admin rewrite or erase the trail.
+    if (normTable === 'auditlogs' && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
+      return jr({ data: null, error: 'ไม่อนุญาต: บันทึกระบบเป็นแบบ append-only' }, 403)
+    }
+
     // Defense-in-depth: บล็อกคำสั่งแก้ไข/ลบ/เพิ่ม สำหรับบทบาท viewer
     if (auth?.role === 'viewer' && ['insert', 'update', 'delete', 'upsert'].includes(normAction)) {
       return jr({

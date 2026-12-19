@@ -41,6 +41,26 @@ describe('round 5 query fixes', () => {
     )).toBe(false)
   })
 
+  it('rejects generic writes to auditlogs even for an admin', async () => {
+    const db = {
+      prepare: () => ({
+        bind: () => ({ first: async () => ({ role: 'admin', status: 'active', permissions: {} }), all: async () => ({ results: [] }), run: async () => ({}) }),
+      }),
+    }
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-admin', role: 'admin' })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'auditlogs',
+        action: 'delete',
+        filters: [{ column: 'id', op: 'eq', value: 'audit-1' }],
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+
+    expect(res.status).toBe(403)
+  })
+
   it('rejects a multi-row update that would copy secrets across settings rows', async () => {
     const stored = JSON.stringify({ channel_access_token: 'line-token', channel_secret: 'line-secret' })
     const captured = []
