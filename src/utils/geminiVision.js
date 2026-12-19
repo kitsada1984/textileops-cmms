@@ -209,8 +209,9 @@ export async function getGeminiConfig() {
     const cloudConfig = await getSystemConfig(GEMINI_CONFIG_KEY, {
       localCacheKey: GEMINI_LOCAL_CACHE_KEY,
       defaultValue: null,
+      throwOnCloudError: !cachedKeyAllowed,
     })
-    if (cloudConfig && typeof cloudConfig === 'object' && cloudConfig.apiKey) {
+    if (cachedKeyAllowed && cloudConfig && typeof cloudConfig === 'object' && cloudConfig.apiKey) {
       inMemoryConfig = cloudConfig
       return cloudConfig
     }
