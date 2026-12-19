@@ -670,16 +670,23 @@ export default function StockMovement() {
           fields: buildChangedMetadataFields(upd.payload, prevPart),
         }
       })
-      const res = await SparePartAPI.updateStockTxnAtomicMulti({
-        txnId: String(txnRowId),
-        parts,
-        createPart: {
-          part: createPayload,
-          nextStock: toNumber(createPayload?.Stock_Qty),
-          status: createPayload?.Status || getPartStockStatus(createPayload?.Stock_Qty, createPayload?.Min_Qty),
-        },
-        txn: txnPatch,
-      })
+      let res = null
+      try {
+        res = await SparePartAPI.updateStockTxnAtomicMulti({
+          txnId: String(txnRowId),
+          parts,
+          createPart: {
+            part: createPayload,
+            nextStock: toNumber(createPayload?.Stock_Qty),
+            status: createPayload?.Status || getPartStockStatus(createPayload?.Stock_Qty, createPayload?.Min_Qty),
+          },
+          txn: txnPatch,
+        })
+      } catch (err) {
+        // Supabase (development fallback) has no atomic batch endpoint.
+        if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        atomicUnavailable = true
+      }
       if (res) {
         atomicApplied = true
         await loadParts().catch(() => {})
@@ -720,11 +727,18 @@ export default function StockMovement() {
           fields: buildChangedMetadataFields(upd.payload, prevPart),
         }
       })
-      const res = await SparePartAPI.updateStockTxnAtomicMulti({
-        txnId: String(txnRowId),
-        parts,
-        txn: txnPatch,
-      })
+      let res = null
+      try {
+        res = await SparePartAPI.updateStockTxnAtomicMulti({
+          txnId: String(txnRowId),
+          parts,
+          txn: txnPatch,
+        })
+      } catch (err) {
+        // Supabase (development fallback) has no atomic batch endpoint.
+        if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        atomicUnavailable = true
+      }
       if (res) {
         atomicApplied = true
         // Atomic commit: reload failures must not reverse the committed stock.
