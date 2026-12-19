@@ -6,7 +6,7 @@ import { buildEditJobPayload } from '../features/workorders/workOrderEdit.js'
 import { calculateRepairDaysDuration } from '../features/workorders/RepairRequests.jsx'
 import { shouldOverrideLastPMWithCenterCheck } from '../features/pm/pmHelpers.jsx'
 import { findMatchingCylinderBySerial, sortCylindersActiveFirst } from '../utils/needleConditionSync.js'
-import { isActiveTechnician, resolveRepairRequestEffectiveStatus } from '../features/workorders/workOrderNormalize.js'
+import { isActiveTechnician, requiresRepairApprovalPermission, resolveRepairRequestEffectiveStatus } from '../features/workorders/workOrderNormalize.js'
 import { summarizeMachineParts } from '../utils/stockMovementMC.js'
 import { resolveLiveAuthUser } from '../../functions/api/_auth.js'
 import { mergeNeedleLogExtras, TechnicianAPI } from '../api/entities.js'
@@ -170,7 +170,14 @@ describe('Shared Cross-Module Anti-Regression Contracts', () => {
     expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'IN_PROGRESS', previousStatus: 'PENDING', technicians: '' })).toBe('WAITING_TECH')
     expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'IN_PROGRESS', previousStatus: 'PENDING', technicians: 'ช่าง A' })).toBe('IN_PROGRESS')
     expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'WAITING_TECH', previousStatus: 'IN_PROGRESS', technicians: 'ช่าง A' })).toBe('WAITING_TECH')
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'WAITING_TECH', previousStatus: 'WAITING_TECH', technicians: 'ช่าง A', previousTechnicians: 'ช่าง A' })).toBe('WAITING_TECH')
+    expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'WAITING_TECH', previousStatus: 'WAITING_TECH', technicians: 'ช่าง A', previousTechnicians: '' })).toBe('IN_PROGRESS')
     expect(resolveRepairRequestEffectiveStatus({ nextStatus: 'REJECTED', previousStatus: 'PENDING', technicians: '' })).toBe('REJECTED')
+    expect(requiresRepairApprovalPermission({ previousStatus: 'APPROVED', nextStatus: 'PENDING' })).toBe(true)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'IN_PROGRESS', nextStatus: 'PENDING' })).toBe(true)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'IN_PROGRESS', nextStatus: 'WAITING_PARTS' })).toBe(false)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'PENDING', nextStatus: 'APPROVED' })).toBe(true)
+    expect(requiresRepairApprovalPermission({ previousStatus: 'PENDING', nextStatus: 'APPROVED', isEasyAutoApprove: true })).toBe(false)
 
     expect(isActiveTechnician({ Name: 'A', Status: 'INACTIVE' })).toBe(false)
     expect(isActiveTechnician({ Name: 'B', Status: 'ACTIVE' })).toBe(true)

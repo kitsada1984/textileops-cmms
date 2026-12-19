@@ -24,7 +24,7 @@ export function computeTypeCounts(allJobs, showDeleted) {
   const relevant = selectByDeleteVisibility(allJobs, showDeleted)
   counts.ALL = relevant.length
   relevant.forEach((j) => {
-    const t = (j.JobType || 'REPAIR').toUpperCase()
+    const t = String(j.JobType || 'REPAIR').trim().toUpperCase()
     if (counts[t] !== undefined) counts[t]++
     else counts.REPAIR++
   })

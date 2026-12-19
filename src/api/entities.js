@@ -558,6 +558,12 @@ export const TechnicianAPI = {
   create: async (item) => {
     assertAssignableTechnicianName(item)
     const { result } = await mutateTechnicianRegistry((list) => {
+      const normalizedName = String(item?.Name || '').trim().toLowerCase()
+      if (normalizedName && list.some((t) => String(t?.Name || '').trim().toLowerCase() === normalizedName)) {
+        const err = new Error(`มีชื่อช่าง "${String(item.Name).trim()}" อยู่ในระบบแล้ว`)
+        err.code = 'DUPLICATE_TECHNICIAN_NAME'
+        throw err
+      }
       const isTaken = (id) => list.some((t) => t.id === id || t.Technician_ID === id)
       // The UI pre-allocates TECH-nnn from its local list; two admins can pick
       // the same one. Trust a requested id only when it is still free, then
@@ -583,10 +589,26 @@ export const TechnicianAPI = {
   },
   update: async (id, item) => {
     assertAssignableTechnicianName(item)
-    const { result } = await mutateTechnicianRegistry((list) => ({
-      next: list.map((t) => (t.id === id || t.Technician_ID === id ? { ...t, ...item, id } : t)),
-      result: { ...item, id },
-    }))
+    const { result } = await mutateTechnicianRegistry((list) => {
+      const normalizedName = String(item?.Name || '').trim().toLowerCase()
+      if (
+        normalizedName &&
+        list.some(
+          (t) =>
+            t.id !== id &&
+            t.Technician_ID !== id &&
+            String(t?.Name || '').trim().toLowerCase() === normalizedName
+        )
+      ) {
+        const err = new Error(`มีชื่อช่าง "${String(item.Name).trim()}" อยู่ในระบบแล้ว`)
+        err.code = 'DUPLICATE_TECHNICIAN_NAME'
+        throw err
+      }
+      return {
+        next: list.map((t) => (t.id === id || t.Technician_ID === id ? { ...t, ...item, id } : t)),
+        result: { ...item, id },
+      }
+    })
     return result
   },
   delete: async (id) => {

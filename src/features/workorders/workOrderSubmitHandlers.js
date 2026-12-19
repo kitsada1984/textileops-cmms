@@ -135,6 +135,53 @@ async function linkInterruptionTargetJob({
   }
 }
 
+async function unlinkInterruptionTargetJob({
+  pendingInterruptionLink,
+  targetJobId,
+  allJobs = [],
+  workOrderApi = null,
+  saveJob,
+}) {
+  const sourceRef = pendingInterruptionLink?.pulledFromJobId
+  const logId = pendingInterruptionLink?.interruptionLogId
+  if (!sourceRef || !logId || !targetJobId || typeof saveJob !== 'function') return { ok: true }
+
+  const snapshot = (Array.isArray(allJobs) ? allJobs : []).find(
+    (j) =>
+      String(j?.id ?? '') === String(sourceRef) ||
+      String(j?.Job_ID ?? '') === String(sourceRef) ||
+      String(j?.['Job ID'] ?? '') === String(sourceRef) ||
+      String(j?.WO_ID ?? '') === String(sourceRef)
+  ) || null
+
+  const liveRead = await readLiveSourceJobResult({
+    job: snapshot || { id: sourceRef },
+    workOrderApi,
+  })
+  const sourceJob = liveRead.job
+  if (liveRead.missing || !sourceJob) return { ok: true }
+
+  const sourceLogs = getJobInterruptions(sourceJob)
+  const sourceLog = sourceLogs.find((entry) => entry && entry.id === logId) || null
+  if (!sourceLog || String(sourceLog.target_job_id || '') !== String(targetJobId)) {
+    return { ok: true }
+  }
+
+  const unlinkedLogs = sourceLogs.map((entry) =>
+    entry && entry.id === logId ? { ...entry, target_job_id: null } : entry
+  )
+  try {
+    await saveJob(
+      { ...sourceJob, Interruption_Logs: unlinkedLogs },
+      { expectedUpdatedAt: sourceJob.updated_at },
+    )
+    return { ok: true }
+  } catch (err) {
+    console.warn('[startJob] Failed to roll back interruption target_job_id:', err)
+    return { ok: false, error: err }
+  }
+}
+
 // Resolves the targetless INTERRUPTION lock that must hand off to a new work
 // order created from the interruption modal. The log's pulled technicians come
 // from the current source snapshot when available, falling back to the
@@ -240,7 +287,20 @@ async function startJobUnlocked({
   let createdWorkOrderLockHolder = null
   let pendingInterruptionLock = null
   let pendingInterruptionLockReleased = false
+  let preLinkedTargetJobId = null
+  let preLinkedSourceSkipped = false
   const reclaimPendingInterruptionLock = async () => {
+    if (preLinkedTargetJobId) {
+      const targetToClear = preLinkedTargetJobId
+      preLinkedTargetJobId = null
+      await unlinkInterruptionTargetJob({
+        pendingInterruptionLink,
+        targetJobId: targetToClear,
+        allJobs,
+        workOrderApi,
+        saveJob,
+      })
+    }
     if (!pendingInterruptionLockReleased) return
     pendingInterruptionLockReleased = false
     const lockContext = pendingInterruptionLock
@@ -306,10 +366,41 @@ async function startJobUnlocked({
           fallbackTechs: assignedTechs,
         })
         if (lockContext?.holder?.holderId) {
-          const releaseResult = await releaseWorkOrderTechLocks({
+          let releaseResult = await releaseWorkOrderTechLocks({
             holder: lockContext.holder,
             techs: lockContext.techs.length > 0 ? lockContext.techs : null,
           })
+          // On D1, lease-less release of an active targetless INTERRUPTION log
+          // returns LEASE_REQUIRED (409). Link target_job_id first so the log is
+          // no longer targetless, then retry the release once.
+          if (
+            !releaseResult?.ok &&
+            String(releaseResult?.error || '').toUpperCase().includes('LEASE_REQUIRED')
+          ) {
+            const preLink = await linkInterruptionTargetJob({
+              pendingInterruptionLink,
+              targetJobId: jobId,
+              allJobs,
+              workOrderApi,
+              saveJob,
+            })
+            if (!preLink?.ok) {
+              const linkError = preLink?.error?.message || ''
+              toast.error(
+                'เชื่อมโยงงานแทรกไม่สำเร็จ',
+                `ไม่สามารถเริ่มใบสั่งงาน ${jobId} ได้ กรุณาลองใหม่อีกครั้ง${linkError ? ` (${linkError})` : ''}`
+              )
+              return
+            }
+            preLinkedSourceSkipped = Boolean(preLink?.skipped)
+            if (!preLinkedSourceSkipped) {
+              preLinkedTargetJobId = jobId
+            }
+            releaseResult = await releaseWorkOrderTechLocks({
+              holder: lockContext.holder,
+              techs: lockContext.techs.length > 0 ? lockContext.techs : null,
+            })
+          }
           if (releaseResult?.ok && !releaseResult?.skipped) {
             pendingInterruptionLock = lockContext
             pendingInterruptionLockReleased = true
@@ -488,13 +579,32 @@ async function startJobUnlocked({
       techLockLeaseId = null
     }
     if (pendingInterruptionLink?.pulledFromJobId && pendingInterruptionLink?.interruptionLogId) {
-      const linkResult = await linkInterruptionTargetJob({
-        pendingInterruptionLink,
-        targetJobId: jobId,
-        allJobs,
-        workOrderApi,
-        saveJob,
-      })
+      let linkResult = { ok: true, skipped: preLinkedSourceSkipped }
+      if (preLinkedTargetJobId && String(preLinkedTargetJobId) !== String(jobId)) {
+        await unlinkInterruptionTargetJob({
+          pendingInterruptionLink,
+          targetJobId: preLinkedTargetJobId,
+          allJobs,
+          workOrderApi,
+          saveJob,
+        })
+        preLinkedTargetJobId = null
+        linkResult = await linkInterruptionTargetJob({
+          pendingInterruptionLink,
+          targetJobId: jobId,
+          allJobs,
+          workOrderApi,
+          saveJob,
+        })
+      } else if (!preLinkedTargetJobId && !preLinkedSourceSkipped) {
+        linkResult = await linkInterruptionTargetJob({
+          pendingInterruptionLink,
+          targetJobId: jobId,
+          allJobs,
+          workOrderApi,
+          saveJob,
+        })
+      }
       if (!linkResult?.ok) {
         // Approved G4 (BUG-013): never leave an unlinked interruption work
         // order behind. Delete the row just created and keep the source log
@@ -635,34 +745,35 @@ async function completeJobUnlocked({
   const snapshotCompJob = (Array.isArray(allJobs) && targetId
     ? allJobs.find((j) => j && (j.id === targetId || j.Job_ID === targetId || j['Job ID'] === targetId))
     : null) || compJob
-  // BUG-049: use the shared strict live reader so a deleted row is reported
-  // instead of falling back to the snapshot and recreating it.
-  const liveRead = await readLiveSourceJobResult({ job: snapshotCompJob, workOrderApi })
-  if (liveRead.missing) {
-    toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
-    setCompleteModalOpen(false)
-    setCompJob(null)
-    return
-  }
-  const latestCompJob = liveRead.job || snapshotCompJob
-  // BUG-048: a cancelled row must be reopened to an active status before it
-  // can be completed.
-  if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCancelled) {
-    toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
-    return
-  }
-  // BUG-068: another device already completed this row. Never overwrite its
-  // end time/duration/completedBy from a stale complete dialog.
-  if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCompleted) {
-    toast.warning('จบงานแล้ว', 'งานนี้ถูกจบโดยผู้ใช้อื่นแล้ว กรุณารีเฟรชข้อมูล')
-    return
-  }
-  if (!canUserCompleteJob(latestCompJob, user)) {
-    toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(latestCompJob, user))
-    return
-  }
+  let latestCompJob = snapshotCompJob
   setCompSubmitting(true)
   try {
+    // BUG-049: use the shared strict live reader so a deleted row is reported
+    // instead of falling back to the snapshot and recreating it.
+    const liveRead = await readLiveSourceJobResult({ job: snapshotCompJob, workOrderApi })
+    if (liveRead.missing) {
+      toast.warning('ใบสั่งงานถูกลบไปแล้ว', 'รายการนี้ถูกลบโดยผู้ใช้อื่น จึงไม่สามารถบันทึกได้ กรุณารีเฟรชข้อมูล')
+      setCompleteModalOpen(false)
+      setCompJob(null)
+      return
+    }
+    latestCompJob = liveRead.job || snapshotCompJob
+    // BUG-048: a cancelled row must be reopened to an active status before it
+    // can be completed.
+    if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCancelled) {
+      toast.warning('ไม่สามารถจบงานได้', 'ต้อง reopen เป็นสถานะ active ก่อนจึงจะจบงานได้.')
+      return
+    }
+    // BUG-068: another device already completed this row. Never overwrite its
+    // end time/duration/completedBy from a stale complete dialog.
+    if (getWorkOrderStatusMeta(latestCompJob.Status || latestCompJob.status).isCompleted) {
+      toast.warning('จบงานแล้ว', 'งานนี้ถูกจบโดยผู้ใช้อื่นแล้ว กรุณารีเฟรชข้อมูล')
+      return
+    }
+    if (!canUserCompleteJob(latestCompJob, user)) {
+      toast.error('ไม่มีสิทธิ์กดจบงาน', getCompletionPermissionNotice(latestCompJob, user))
+      return
+    }
     let normalizedEndTime = normalizeEndTimeString(compEndTime)
     const parsedEnd = new Date(`${compEndDate}T${normalizedEndTime}`)
     if (Number.isNaN(parsedEnd.getTime())) {

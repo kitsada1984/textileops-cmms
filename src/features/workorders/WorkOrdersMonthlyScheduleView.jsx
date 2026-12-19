@@ -44,8 +44,17 @@ function getBarGradient(task) {
   if (task.sla?.isOverdue) {
     return 'bg-gradient-to-r from-rose-500 to-rose-600 text-white shadow-xs ring-1 ring-rose-400'
   }
+  if (task.status === 'PENDING') {
+    return 'bg-gradient-to-r from-rose-500 to-rose-600 text-white shadow-xs'
+  }
   if (task.status === 'WAITING_PARTS' || task.status === 'WAITING_TECH') {
     return 'bg-gradient-to-r from-purple-500 to-indigo-600 text-white shadow-xs'
+  }
+  if (task.status === 'WAITING_SUMMARY') {
+    return 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white shadow-xs'
+  }
+  if (task.status === 'WAITING_DYE_TEST') {
+    return 'bg-gradient-to-r from-teal-500 to-cyan-600 text-white shadow-xs'
   }
   return 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs animate-pulse ring-1 ring-amber-300'
 }

@@ -1854,11 +1854,11 @@ export async function stopInterruption({
     // row will be IN_PROGRESS). A busy/unavailable claim aborts without saving
     // the source restore; the source stays WAITING_TECH and the already
     // released target is compensated instead of leaving techs on neither row.
-    const returnedLockTechs = parseAssignedTechList(stoppedEntry?.pulled_techs || [])
+    const returnedLockTechs = parseAssignedTechList(stoppedEntry?.pulled_techs ?? stoppedEntry?.technicians ?? [])
     const willRestoreSource =
       returnTechsToJob &&
       !releaseResult.skipped &&
-      stoppedEntry?.pulled_techs?.length > 0
+      returnedLockTechs.length > 0
     if (
       willRestoreSource &&
       returnedLockTechs.length > 0 &&
@@ -2016,11 +2016,12 @@ export async function stopInterruption({
       }
       // Re-check/claim the source lease again before the retried source restore
       // save (the first claimed lease was released when the source save failed).
-      const freshReturnedTechs = parseAssignedTechList(freshBuilt.stoppedEntry?.pulled_techs || [])
+      const freshReturnedTechs = parseAssignedTechList(
+        freshBuilt.stoppedEntry?.pulled_techs ?? freshBuilt.stoppedEntry?.technicians ?? []
+      )
       if (
         returnTechsToJob &&
         !releaseResult.skipped &&
-        freshBuilt.stoppedEntry?.pulled_techs?.length > 0 &&
         freshReturnedTechs.length > 0 &&
         canonicalizeTimelineStatus(freshBuilt.updatedJob.Status || freshBuilt.updatedJob.status) === 'IN_PROGRESS'
       ) {
@@ -2360,10 +2361,10 @@ export async function deleteInterruption({
     if (!logToDelete) return
     const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
     const logIsOpen = !isStoppedInterruptionLog(logToDelete)
-    const pulledList = logToDelete.pulled_techs || logToDelete.technicians || []
+    const pulledList = parseAssignedTechList(logToDelete.pulled_techs ?? logToDelete.technicians ?? [])
     const returnTechsToJob = !isReturnedToPoolLog(logToDelete)
     const nowIso = new Date().toISOString()
-    const restoreTechs = parseAssignedTechList(logToDelete.pulled_techs || [])
+    const restoreTechs = pulledList
     let releasedTargetLocks = []
     let targetReleaseSkipped = false
     let sourceLockHolder = null
@@ -2637,8 +2638,8 @@ export async function deleteInterruption({
     })
     // When the target release was skipped (or did not run because the log was
     // already stopped), do not claim the technicians were returned in the toast.
-    const techNotice = logIsOpen && !targetReleaseSkipped && logToDelete?.pulled_techs?.length
-      ? ` (คืนช่าง ${logToDelete.pulled_techs.join(', ')} สู่ส่วนกลาง)`
+    const techNotice = logIsOpen && !targetReleaseSkipped && pulledList.length
+      ? ` (คืนช่าง ${pulledList.join(', ')} สู่ส่วนกลาง)`
       : ''
     toast.success('ลบรายการงานแทรกแล้ว', `เปลี่ยนแผน/ยกเลิกงานแทรก${techNotice}`)
   } catch (err) {

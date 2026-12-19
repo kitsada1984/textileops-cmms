@@ -1,5 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRealtimeTables } from '../../api/realtimeSync'
+import {
+  claimWorkOrderTechLocks,
+  commitWorkOrderTechLocks,
+  releaseWorkOrderTechLocks,
+  resolveWorkOrderLockHolder,
+} from '../workorders/workOrderTechLock.js'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import { db } from '../../api/dbClient'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
@@ -351,16 +357,27 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           approved_at: new Date().toISOString(),
           approved_by: activeUser?.full_name || activeUser?.username || 'Supervisor',
         }, { expectedStatus: 'PENDING' })
-        let updatedRecord = data
         if (data) {
           try {
             const sync = await syncRepairWorkOrderRecord(data, { createIfMissing: false })
-            updatedRecord = sync?.workOrder || data
+            if (isRepairWorkOrderSyncFailure(sync)) {
+              const syncMsg = sync?.error?.message || 'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ'
+              console.warn('Rejected repair WO sync failed:', syncMsg)
+              setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
+              setSaving('')
+              approveLockRef.current = false
+              return
+            }
           } catch (syncErr) {
-            console.warn('Rejected repair WO sync failed:', syncErr?.message || syncErr)
+            const syncMsg = syncErr?.message || String(syncErr || 'unknown error')
+            console.warn('Rejected repair WO sync failed:', syncMsg)
+            setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
+            setSaving('')
+            approveLockRef.current = false
+            return
           }
         }
-        onUpdated(updatedRecord)
+        onUpdated(data)
         setSaving('')
         approveLockRef.current = false
         return
@@ -528,7 +545,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           }
           const busyRepairSync = await syncWorkOrderToRepairRequest(updatedBusyJob, {
             repairRequests: allRepairsList,
-            repairsLoaded: true,
+            repairsLoaded: false,
             repairRequestApi: RepairRequestAPI,
           })
           if (isRepairWorkOrderSyncFailure(busyRepairSync)) {
@@ -664,19 +681,50 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
         detachedRepairRollback = null
         onUpdated(data)
       } else {
-        // Standard Flow for Free Technician
-        const { data } = await approveRepairRequest(
-          request.id,
-          {
-            status: 'APPROVED',
-            technician_name: tech.trim(),
-            approval_notes: notes.trim(),
-            approved_at: new Date().toISOString(),
-            approved_by: activeUser?.full_name || activeUser?.username || tech.trim() || 'Supervisor',
-          },
-          { skipNotification: false, expectedStatus: 'PENDING' }
-        )
-        onUpdated(data)
+        // Standard Flow for Free Technician: claim the server tech lock before
+        // persisting APPROVED so two supervisors cannot assign the same free tech.
+        const isEasy = String(request?.repair_type || '').trim().toUpperCase() === 'EASY'
+        const lockTechs = tech.split(',').map((s) => s.trim()).filter(Boolean)
+        const lockHolder = !isEasy && lockTechs.length > 0
+          ? resolveWorkOrderLockHolder(request, 'REPAIR')
+          : null
+        let lockLeaseId = null
+        if (lockHolder?.holderId) {
+          const claim = await claimWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs })
+          if (!claim?.ok) {
+            setError(claim?.busy
+              ? `ช่าง ${lockTechs.join(', ')} กำลังติดงานอื่นอยู่ กรุณาตรวจสอบและเลือกช่างใหม่`
+              : 'ไม่สามารถตรวจสอบสถานะช่างได้ กรุณาลองใหม่อีกครั้ง')
+            setSaving('')
+            approveLockRef.current = false
+            return
+          }
+          lockLeaseId = claim.leaseId || null
+        }
+        let approvedData
+        try {
+          const res = await approveRepairRequest(
+            request.id,
+            {
+              status: 'APPROVED',
+              technician_name: tech.trim(),
+              approval_notes: notes.trim(),
+              approved_at: new Date().toISOString(),
+              approved_by: activeUser?.full_name || activeUser?.username || tech.trim() || 'Supervisor',
+            },
+            { skipNotification: false, expectedStatus: 'PENDING' }
+          )
+          approvedData = res?.data
+        } catch (approveErr) {
+          if (lockLeaseId) {
+            await releaseWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
+          }
+          throw approveErr
+        }
+        if (lockLeaseId) {
+          await commitWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
+        }
+        onUpdated(approvedData)
       }
     } catch (e) {
       if (interruptedWoRollback?.prevBusyJob) {
@@ -694,7 +742,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           try {
             const rollbackSync = await syncWorkOrderToRepairRequest(prevBusyJob, {
               repairRequests: allRepairsList,
-              repairsLoaded: true,
+              repairsLoaded: false,
               repairRequestApi: RepairRequestAPI,
             })
             if (isRepairWorkOrderSyncFailure(rollbackSync)) {

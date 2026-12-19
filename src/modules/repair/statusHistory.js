@@ -60,7 +60,9 @@ export const OPEN_REPAIR_STATUSES = new Set([
 ])
 
 export function isOpenRepairStatus(status) {
-  return OPEN_REPAIR_STATUSES.has(String(status ?? '').trim().toUpperCase())
+  const raw = String(status ?? '').trim()
+  if (!raw) return false
+  return OPEN_REPAIR_STATUSES.has(canonicalizeTimelineStatus(raw))
 }
 
 export function canonicalizeTimelineStatus(status) {

@@ -48,6 +48,11 @@ describe('statusHistory domain module', () => {
       expect(isOpenRepairStatus(status)).toBe(true)
     }
     expect(isOpenRepairStatus('waiting_parts')).toBe(true)
+    expect(isOpenRepairStatus('กำลังทำ')).toBe(true)
+    expect(isOpenRepairStatus('รออะไหล่')).toBe(true)
+    expect(isOpenRepairStatus('เสร็จสิ้น')).toBe(false)
+    expect(isOpenRepairStatus('ยกเลิก')).toBe(false)
+    expect(isOpenRepairStatus('ไม่อนุมัติ')).toBe(false)
 
     for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', '', null]) {
       expect(isOpenRepairStatus(status)).toBe(false)

@@ -183,6 +183,7 @@ export function resolveRepairRequestEffectiveStatus({
   nextStatus,
   previousStatus,
   technicians = '',
+  previousTechnicians,
 } = {}) {
   if (
     nextStatus === 'PENDING' ||
@@ -193,13 +194,33 @@ export function resolveRepairRequestEffectiveStatus({
   ) {
     return nextStatus
   }
+  const techChanged =
+    previousTechnicians !== undefined &&
+    String(technicians || '').trim() !== String(previousTechnicians || '').trim()
   return resolveAutoWaitingStatus({
     currentStatus: nextStatus,
     technicians,
     wasExplicitWaiting:
       nextStatus === 'WAITING_TECH' &&
-      (!String(technicians || '').trim() || previousStatus !== 'WAITING_TECH'),
+      (!String(technicians || '').trim() || previousStatus !== 'WAITING_TECH' || !techChanged),
   })
+}
+
+export function requiresRepairApprovalPermission({
+  previousStatus = 'PENDING',
+  nextStatus = 'PENDING',
+  isEasyAutoApprove = false,
+} = {}) {
+  const prev = String(previousStatus || 'PENDING').trim().toUpperCase()
+  const next = String(nextStatus || 'PENDING').trim().toUpperCase()
+  if (next === prev) return false
+  if (next === 'PENDING' || next === 'CANCELLED' || next === 'REJECTED') return true
+  const isPendingExit = ['PENDING', 'REJECTED', 'CANCELLED'].includes(prev)
+  const approvalTargets = [
+    'APPROVED', 'IN_PROGRESS', 'REJECTED', 'CANCELLED', 'COMPLETED',
+    'WAIT_PARTS', 'WAITING_TECH', 'WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY',
+  ]
+  return isPendingExit && !isEasyAutoApprove && approvalTargets.includes(next)
 }
 
 export function getWorkOrderStatusMeta(status) {
@@ -412,7 +433,7 @@ export function normalizeWorkOrderRow(r) {
     workingDurationText = String(r.Duration)
   }
 
-  const normalizedStatus = r.Status || 'IN_PROGRESS'
+  const normalizedStatus = r.Status || r.status || 'IN_PROGRESS'
   const resolvedRollNo = r.RollNo ?? r.roll_no ?? woMeta?.roll_no
   const resolvedCreatedBy = r.CreatedBy || r.created_by || r.Requester || woMeta?.created_by
   const resolvedCompletedBy = r.CompletedBy || woMeta?.completed_by

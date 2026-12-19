@@ -2506,6 +2506,58 @@ describe('BUG-081 v2 review fixes: create canonical status, retry re-key, post-s
     expect(d.toast.success).not.toHaveBeenCalled()
   })
 
+  it('A3 regression: links the targetless interruption log before lease-less release so D1 accepts the handoff', async () => {
+    const sourceJob = {
+      id: 'src-a3',
+      Job_ID: 'JOB-SRC-A3',
+      Status: 'WAITING_TECH',
+      Technicians: '',
+      updated_at: 'v1',
+      Interruption_Logs: [
+        { id: 'INT-A3', task_name: 'งานแทรก', is_active: true, pulled_techs: ['ช่างA'] },
+      ],
+    }
+    let liveSource = sourceJob
+    releaseTechnicianLocks.mockImplementation(async () => {
+      const log = liveSource.Interruption_Logs[0]
+      if (!log.target_job_id) {
+        return { ok: false, released: 0, error: 'LEASE_REQUIRED' }
+      }
+      return { ok: true, released: 1 }
+    })
+    claimTechnicianLocks.mockImplementationOnce(async () => {
+      const log = liveSource.Interruption_Logs[0]
+      if (!log.target_job_id) {
+        return { ok: false, busy: true, conflicts: [{ tech: 'ช่างA' }] }
+      }
+      return { ok: true, leaseId: 'lease-a3' }
+    })
+    const d = startDeps({
+      selectedTechs: ['ช่างA'],
+      allJobs: [sourceJob],
+      pendingInterruptionLink: { pulledFromJobId: 'src-a3', interruptionLogId: 'INT-A3' },
+      setPendingInterruptionLink: vi.fn(),
+      workOrderApi: { get: vi.fn().mockImplementation(async () => liveSource) },
+    })
+    d.saveJob = vi.fn().mockImplementation(async (payload) => {
+      if (payload.id === 'src-a3') {
+        liveSource = { ...payload, updated_at: 'v2' }
+        return liveSource
+      }
+      return { id: 'wo-a3-new', Job_ID: payload.Job_ID }
+    })
+
+    await startJob(d)
+
+    expect(liveSource.Interruption_Logs[0].target_job_id).toBeTruthy()
+    expect(releaseTechnicianLocks).toHaveBeenCalledTimes(2)
+    expect(claimTechnicianLocks).toHaveBeenCalledWith(expect.objectContaining({
+      holderType: 'WORK_ORDER',
+      techs: ['ช่างA'],
+    }))
+    expect(d.toast.success).toHaveBeenCalled()
+  })
+
   it('start: claims only for canonical IN_PROGRESS statuses (PENDING/APPROVED do not claim)', async () => {
     for (const status of ['IN_PROGRESS', 'กำลังทำ']) {
       resetLockMocks()

@@ -15,7 +15,7 @@ import {
 
 export { WORK_ORDER_STATUS_OPTIONS, DEFAULT_ACTIVE_STATUS_FILTERS, isDefaultStatusSelection, isAdminUser, getWorkOrderStatusMeta, getWorkOrderDetails, getJobDailyLogs, getLatestDailyLog }
 import { filterWorkOrderJobs, toggleMultiFilterValue, nextMultiFilter, nextCauseFilter, getJobYear } from './workOrderFilters.js'
-import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, computeKpiStats, saveKpiSettings, areKpiTargetsEqual } from './workOrderStats.js'
+import { normalizeAllJobs, computeTypeCounts, computeStatusCounts, computeCauseCounts, saveKpiSettings, areKpiTargetsEqual } from './workOrderStats.js'
 import { getJobInterruptions, computeCompleteDuration, closeActiveInterruptionsAt, REOPEN_CLEAR_FIELDS } from './workOrderInterruptions.js'
 import { startInterruption, stopInterruption, addManualInterruption, deleteInterruption, resolveInterruptionStartContext, shouldWarnLinkedRepairSyncFailure } from './workOrderInterruptionHandlers.js'
 import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from './workOrderInterruptionRouting.js'
@@ -905,9 +905,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
     [allJobs, typeFilters, statusFilters, effectiveCauseFilter, showDeleted, search, selectedYears, dateFrom, dateTo, sort]
   );
 
-  // KPI Breakdown Calculations
-  const kpiStats = useMemo(() => computeKpiStats(allJobs, kpiTargets), [allJobs, kpiTargets])
-
   // Handle URL deep link action=interrupt (เด้งเข้าเว็บเปิดป๊อปอัพแทรกงานอัตโนมัติ)
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1487,7 +1484,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   const handleDeleteDailyLog = async (logId) => {
     await deleteDailyLog({
       dailyLogJob, canDelete, allJobs, logId, saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders,
-      setDailyLogStatus, setDailyLogTechs,
+      setDailyLogStatus, setDailyLogTechs, setDailyLogSubmitting,
       repairRequests, repairsLoaded, repairsError, technicians, repairRequestApi: RepairRequestAPI, onRepairChanged: handleRepairChanged,
       workOrderApi: WorkOrderAPI,
     })
@@ -1643,7 +1640,6 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       {/* ══════════════════════════════════════════════════════════ */}
       {currentTab === 'dashboard' && (
         <WorkOrdersDashboard
-          kpiStats={kpiStats}
           allJobs={allJobs}
           repairRequests={repairRequests}
           repairsLoaded={repairsLoaded}

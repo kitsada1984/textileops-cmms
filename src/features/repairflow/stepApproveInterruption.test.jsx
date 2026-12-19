@@ -40,6 +40,16 @@ vi.mock('../../api/entities', async (importOriginal) => {
   }
 })
 
+vi.mock('../../api/techLockClient', async (importOriginal) => {
+  const mod = await importOriginal()
+  return {
+    ...mod,
+    claimTechnicianLocks: vi.fn(async () => ({ ok: true, leaseId: 'lease-rr-1' })),
+    commitTechnicianLocks: vi.fn(async () => ({ ok: true })),
+    releaseTechnicianLocks: vi.fn(async () => ({ ok: true, released: 1 })),
+  }
+})
+
 vi.mock('../../modules/repair', async (importOriginal) => {
   const mod = await importOriginal()
   return {
@@ -458,6 +468,46 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         expect.objectContaining({ status: 'REJECTED' }),
         { createIfMissing: false }
       )
+    })
+  })
+
+  it('B1 regression: reject passes the repair record (not the linked work order) to onUpdated', async () => {
+    const onUpdated = vi.fn()
+    approveRepairRequest.mockResolvedValueOnce({
+      data: { id: 'rr-35', request_no: 'RR-35', status: 'REJECTED' },
+    })
+    syncRepairWorkOrderRecord.mockResolvedValueOnce({
+      action: 'updated',
+      workOrder: { id: 'wo-999', WO_ID: 'WO-RR-35', Status: 'CANCELLED' },
+    })
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText('ไม่อนุมัติ'))
+
+    await waitFor(() => {
+      expect(onUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'rr-35', request_no: 'RR-35', status: 'REJECTED' })
+      )
+      expect(onUpdated.mock.calls[0][0].WO_ID).toBeUndefined()
+    })
+  })
+
+  it('B1 regression: reject surfaces linked-WO sync failure instead of swallowing it', async () => {
+    const onUpdated = vi.fn()
+    approveRepairRequest.mockResolvedValueOnce({
+      data: { id: 'rr-35', request_no: 'RR-35', status: 'REJECTED' },
+    })
+    syncRepairWorkOrderRecord.mockResolvedValueOnce({
+      action: 'error',
+      error: new Error('sync boom'),
+    })
+    render(<StepApprove request={baseRequest} onUpdated={onUpdated} />)
+
+    fireEvent.click(await screen.findByText('ไม่อนุมัติ'))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ/)).toBeInTheDocument()
+      expect(onUpdated).not.toHaveBeenCalled()
     })
   })
 

@@ -901,6 +901,8 @@ describe('Repair Lifecycle DB Operations & Schema Resilience', () => {
       expect(mapRepairStatusToWorkOrderStatus('REJECTED')).toBe('CANCELLED')
       expect(mapRepairStatusToWorkOrderStatus('APPROVED', 'ช่างเอ')).toBe('IN_PROGRESS')
       expect(mapRepairStatusToWorkOrderStatus('PENDING', '')).toBe('WAITING_TECH')
+      expect(mapRepairStatusToWorkOrderStatus('PENDING', 'ช่างเอ')).toBe('WAITING_TECH')
+      expect(mapRepairStatusToWorkOrderStatus('รออนุมัติ', 'ช่างเอ')).toBe('WAITING_TECH')
     })
 
     it('creates synced work order on first completion and updates existing synced work order when edited or reopened', async () => {

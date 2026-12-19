@@ -2,7 +2,7 @@
 
 Project rules derived from cross-codebase bug hunts and regression fixes. Every AI agent and developer must follow these guardrails to prevent re-introducing past bug classes while **preserving existing business logic 100%**.
 
-## 1. `/bug-fix` Workflow (Bug Contract + RED → GREEN)
+## 1. `/bug-fix` Workflow (Bug Contract + RED → GREEN + One-by-One Loop)
 Before editing code for any bug:
 1. State the **Bug Contract**:
    - **C (Condition):** exact input/state triggering the defect
@@ -10,6 +10,18 @@ Before editing code for any bug:
    - **Preserved:** existing characterization tests & workflows that must NOT change
 2. Write or run a **failing regression test (RED)** first whenever testable in Vitest.
 3. Apply the minimal root-cause fix without weakening existing tests, verify **GREEN**, and then re-run the full suite.
+
+For multi-bug lists, follow [`.opencode/commands/fix-bug-loop.md`](.opencode/commands/fix-bug-loop.md):
+- **Preflight:** require clean `git status` (never stash/commit user's WIP), create branch `fix/bughunt-YYYYMMDD`, track progress in `PROGRESS_BUGFIX.md` (added to `.git/info/exclude`).
+- **Baseline:** run existing test/build/lint/typecheck tools **3 rounds** to flag flaky vs pre-existing failures before editing.
+- **Strict 1-by-1 Loop:** prioritize (1) data loss/security → (2) crash/wrong result → (3) broken feature → (4) UI/cosmetic. For each bug: root cause + caller grep → RED test → minimal fix → verify GREEN & `git diff` → check latent bugs (same pattern/root cause added to list; unrelated or 2nd-level bugs report-only) → **1 bug = 1 commit** (`fix(<ID>): <summary>`). Revert immediately on regression; skip & log after **3 failed attempts**.
+- **Safety & Decisions:** never `push`, `merge`, `deploy`, `--no-verify`, or alter config/dependency/schema/real data. Never stall the whole loop for a decision — revert that bug, record options + recommendation under `"รอตัดสินใจ"` in `PROGRESS_BUGFIX.md`, continue, and ask at the final report.
+
+For bug hunting & verification (read-only audits), follow [`.opencode/commands/bug-hunt.md`](.opencode/commands/bug-hunt.md):
+- **Strict READ-ONLY:** no file edits, no mutating git commands, safe mock/in-memory tests only, redact all secrets.
+- **Verify "fixed" claims first:** prove from actual code/diff/callers/tests (never trust commit messages or `BUGLOG.md` alone), keep prior IDs stable, and check all latent-bug maskers (swallowed errors, fallback defaults, stale caches, env gates, duplicate code, weak mocks, race/timezone/encoding).
+- **Deep-dive recurring bugs (≥2 rounds):** full trace, ≥2 hypotheses (with refuting evidence), all entry points, runtime version vs fix commit, and user repro steps if code alone is inconclusive.
+- **Classify into 4 categories:** **A** (old/reopened) / **B** (new from recent diff) / **C** (risk) / **D** (latent/masked), with recurrence root-cause codes **A–K**, declared-vs-actual table, Top 3 priorities, unchecked areas, and requested prod info.
 
 ## 2. Structural Anti-Regression Rules
 1. **1 Business Rule = 1 Pure Helper:** Never duplicate status, filtering, duration, or stock reconciliation logic across a modal (`submit`) and a table/drawer quick-action (`quickStatus`). Share a pure helper (e.g., `resolveInterruptionStartContext`, `isPOItemFullyApplied`, `buildQuickReceivePayload`, `resolveAutoWaitingStatus`).

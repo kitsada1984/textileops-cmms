@@ -443,12 +443,12 @@ function resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, fallbackYe
     const num = parseInt(selectedYears[0], 10)
     if (Number.isInteger(num)) return num
   }
-  if (dateFrom && dateFrom.length >= 4) {
-    const y = parseInt(dateFrom.slice(0, 4), 10)
-    if (Number.isInteger(y) && y > 1900) return y
-  }
   if (dateTo && dateTo.length >= 4) {
     const y = parseInt(dateTo.slice(0, 4), 10)
+    if (Number.isInteger(y) && y > 1900) return y
+  }
+  if (dateFrom && dateFrom.length >= 4) {
+    const y = parseInt(dateFrom.slice(0, 4), 10)
     if (Number.isInteger(y) && y > 1900) return y
   }
   return fallbackYear
@@ -567,7 +567,14 @@ export function WorkOrdersDashboard({
           setSelectedYears([String(newYear)])
         }}
         onSelectMonth={setSelectedMonth}
-        onBackToOverview={() => setViewMode('overview')}
+        onBackToOverview={() => {
+          const validYears = new Set(availableYears.map(String))
+          if (selectedYears.length > 0 && selectedYears.every((y) => !validYears.has(String(y)))) {
+            setSelectedYears([])
+            setSelectedMonth(null)
+          }
+          setViewMode('overview')
+        }}
         onNavigateToTask={onNavigateToTask}
         onRefresh={onRefresh}
         loading={loading}

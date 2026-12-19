@@ -1302,6 +1302,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
           const syncedInterruptions = isClosedStatus
             ? closeActiveInterruptionsAt(mergedInterruptions, nowIso)
             : mergedInterruptions
+          const woDuration = calculateDuration(startTimeStr, nowIso, syncedInterruptions)
           return buildRepairWorkOrderPayload({
             woId: liveWo?.WO_ID || matchedWo?.WO_ID || woId,
             record: {
@@ -1314,7 +1315,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
             techName: tech.trim(),
             startIso: startTimeStr,
             endIso: isClosedStatus ? nowIso : '',
-            durationHours: closingStatus === 'COMPLETED' ? netHours : 0,
+            durationHours: closingStatus === 'COMPLETED' ? woDuration.netHoursDecimal : 0,
             detail: details.trim(),
             woStatus: closingStatus,
             extraComment: {
@@ -1324,10 +1325,10 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
               // Pause states must not publish a completion duration: the later
               // completion would reuse it as the final WO duration.
               ...(isClosedStatus ? {
-                gross_duration_hours: grossHours,
-                sunday_duration_hours: submitDuration.sundayHoursDecimal,
-                lost_duration_hours: lostHours,
-                net_working_hours: netHours,
+                gross_duration_hours: woDuration.grossHoursDecimal,
+                sunday_duration_hours: woDuration.sundayHoursDecimal,
+                lost_duration_hours: woDuration.lostHoursDecimal,
+                net_working_hours: woDuration.netHoursDecimal,
               } : {}),
               interruption_logs: syncedInterruptions,
               status_history: nextHist,

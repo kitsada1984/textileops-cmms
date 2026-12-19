@@ -737,7 +737,7 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
 export async function deleteDailyLog({
   dailyLogJob, canDelete, allJobs, logId,
   saveJob, setDailyLogJob, setDailyLogModalOpen, toast, user, cylinders = [],
-  setDailyLogStatus = null, setDailyLogTechs = null,
+  setDailyLogStatus = null, setDailyLogTechs = null, setDailyLogSubmitting = null,
   repairRequests = [], repairsLoaded = null, repairsError = null, technicians = [],
   repairRequestApi = null, onRepairChanged = null,
   workOrderApi = null,
@@ -749,6 +749,7 @@ export async function deleteDailyLog({
   const lockKey = String(snapshotJob.id || snapshotJob.Job_ID || snapshotJob.WO_ID || 'job')
   if (inFlightDailyLogDeletes.has(lockKey)) return
   inFlightDailyLogDeletes.add(lockKey)
+  setDailyLogSubmitting?.(true)
   // BUG-081 v2: server-side technician lease for the effective final status.
   let techLockHolder = null
   let techLockTechs = []
@@ -887,7 +888,10 @@ export async function deleteDailyLog({
           console.warn('[WorkOrders] Failed to sync deleted daily log to monthly schedule:', e)
         })
       }
-      if (finalStatusPatch.Status) {
+      const techChanged =
+        parseAssignedTechList(liveJob.Technicians || liveJob.Tech || '').join(', ') !==
+        finalTechs.join(', ')
+      if (finalStatusPatch.Status || techChanged) {
         syncWorkOrderToRepairRequest(payload, {
           repairRequests,
           repairsLoaded,
@@ -923,5 +927,6 @@ export async function deleteDailyLog({
     }
   } finally {
     inFlightDailyLogDeletes.delete(lockKey)
+    setDailyLogSubmitting?.(false)
   }
 }

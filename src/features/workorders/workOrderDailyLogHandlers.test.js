@@ -2364,4 +2364,43 @@ describe('BUG-081 v2 review fixes: daily-log post-save commit failures', () => {
     )
     expect(d.setDailyLogJob).not.toHaveBeenCalled()
   })
+
+  it('A5 regression: reverse-syncs to repair request when deleting a log restores technicians without changing status', async () => {
+    const rrSpy = vi.spyOn(repairModule, 'syncWorkOrderToRepairRequest').mockResolvedValue({ action: 'none' })
+    const log = {
+      id: 'DL-A5',
+      date: '2026-12-10',
+      timestamp: '2026-12-10T08:00:00.000Z',
+      status: 'IN_PROGRESS',
+      previousStatus: 'IN_PROGRESS',
+      previousTechs: ['ช่างเอ'],
+      techs: ['ช่างบี'],
+      details: 'เปลี่ยนช่าง',
+    }
+    const job = {
+      id: 'job-a5',
+      Job_ID: 'JOB-A5',
+      Status: 'IN_PROGRESS',
+      Technicians: 'ช่างบี',
+      DailyLogs: JSON.stringify([log]),
+    }
+    const saveJob = vi.fn().mockResolvedValue({ id: 'job-a5', updated_at: 'V2' })
+    await deleteDailyLog(deps({
+      canDelete: true,
+      logId: 'DL-A5',
+      dailyLogJob: job,
+      allJobs: [job],
+      repairsLoaded: true,
+      repairRequests: [],
+      saveJob,
+      setDailyLogJob: vi.fn(),
+      setDailyLogStatus: vi.fn(),
+      setDailyLogTechs: vi.fn(),
+      cylinders: [],
+    }))
+
+    expect(rrSpy).toHaveBeenCalledTimes(1)
+    expect(rrSpy.mock.calls[0][0].Technicians).toBe('ช่างเอ')
+    rrSpy.mockRestore()
+  })
 })

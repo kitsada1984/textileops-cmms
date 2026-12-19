@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { AlertTriangle, ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, Eye, ListFilter } from 'lucide-react'
 import { JOB_TYPE_META, filterTrackingRows } from './workOrderDashboardStats.js'
 
@@ -176,6 +176,10 @@ export function WorkOrdersTrackingTable({
   const [hoveredKey, setHoveredKey] = useState(null)
   const [pinnedKey, setPinnedKey] = useState(null)
   const [showAllRows, setShowAllRows] = useState(false)
+
+  useEffect(() => {
+    setShowAllRows(false)
+  }, [displayLimit, selectedMonth, displayYear, statusFilter, quickChip])
 
   const monthScoped = filterTrackingRows(tasks, { selectedMonth, displayYear, quickChip: 'ALL', statusFilter })
   const allCount = monthScoped.length
