@@ -675,7 +675,9 @@ export async function onRequestPost({ request, env }) {
                   messages: [
                     {
                       type: 'flex',
-                      altText: `ยืนยันตัวตนสำเร็จ - เข้าสู่ระบบ TextileOps (${displayName})`,
+                      altText: botConfirmToken
+                        ? `กรุณายืนยันการเข้าสู่ระบบ TextileOps (${displayName})`
+                        : `ยืนยันตัวตนสำเร็จ - เข้าสู่ระบบ TextileOps (${displayName})`,
                       contents: {
                         type: 'bubble',
                         size: 'mega',
@@ -687,7 +689,7 @@ export async function onRequestPost({ request, env }) {
                           contents: [
                             {
                               type: 'text',
-                              text: '✅ ยืนยันตัวตน LINE สำเร็จ',
+                              text: botConfirmToken ? '🔐 กรุณายืนยันการเข้าสู่ระบบ' : '✅ ยืนยันตัวตน LINE สำเร็จ',
                               color: '#ffffff',
                               weight: 'bold',
                               size: 'md',
