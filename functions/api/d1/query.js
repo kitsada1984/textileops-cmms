@@ -1875,6 +1875,24 @@ export async function onRequestPost(context) {
             } catch {
               // Fall back to token fields if the user lookup is unavailable.
             }
+            // C6: also match registered technician display names linked via User_ID.
+            try {
+              const techCfgRow = await db.prepare('SELECT value FROM appconfigs WHERE key = ?').bind('technicians').first()
+              const rawTechs = techCfgRow?.value
+              const parsedTechs = typeof rawTechs === 'string' ? JSON.parse(rawTechs) : rawTechs
+              if (Array.isArray(parsedTechs)) {
+                const uidStr = String(auth.uid).trim()
+                for (const entry of parsedTechs) {
+                  const linkedUid = String(entry?.User_ID ?? entry?.user_id ?? '').trim()
+                  if (linkedUid && linkedUid === uidStr) {
+                    const regName = String(entry?.Name ?? entry?.name ?? '').trim().toLowerCase()
+                    if (regName) actorNames.add(regName)
+                  }
+                }
+              }
+            } catch {
+              // Registry lookup is optional fallback; fail closed via existing check.
+            }
           }
           for (const row of liveRepairRows) {
             if (isStatusIn(row?.status, REPAIR_FINISHED_STATUSES)) {

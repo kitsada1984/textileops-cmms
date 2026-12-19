@@ -530,6 +530,66 @@ describe('round 5 query fixes', () => {
     expect(r4.status).toBe(200)
   })
 
+  it('C6: resolves assigned technician Name from technicians registry via User_ID when users.full_name differs', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      uid: 'u-roeng',
+      username: 'roengchai',
+      role: 'technician',
+      ver: 0,
+    })
+    const updates = []
+    const db = {
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => {
+            if (sql.includes('FROM users')) {
+              return {
+                role: 'technician',
+                status: 'active',
+                permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+                token_version: 0,
+                tokens_revoked_before: null,
+                username: 'roengchai',
+                full_name: 'เริงชัย',
+              }
+            }
+            if (sql.includes('FROM appconfigs')) {
+              return {
+                value: JSON.stringify([
+                  { id: 'T-1', User_ID: 'u-roeng', Name: 'ช.เริง' },
+                ]),
+              }
+            }
+            return null
+          },
+          all: async () => {
+            if (sql.includes('FROM "repair_requests"')) {
+              return { results: [{ id: 'rr-c6', status: 'IN_PROGRESS', technician_name: 'ช.เริง' }] }
+            }
+            return { results: [] }
+          },
+          run: async () => {
+            if (sql.startsWith('UPDATE "repair_requests"')) updates.push(sql)
+            return { meta: { changes: 1 } }
+          },
+        }
+        return bound
+      },
+    }
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-c6' }],
+        data: { status: 'COMPLETED', completed_at: new Date().toISOString() },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+    expect(res.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
