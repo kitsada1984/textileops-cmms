@@ -122,12 +122,18 @@ export function replaceTechnicianNameInList(rawValue, oldName, newName) {
   return { changed: true, value: isArray ? nextParts : nextParts.join(', ') }
 }
 
-async function cascadeTechnicianRename({ oldName, newName, workOrderApi, repairRequestApi, toast }) {
+async function cascadeTechnicianRename({
+  oldName, newName, workOrderApi, repairRequestApi, spareNeedleRequestApi, pmPlanApi, toast,
+}) {
   const oldClean = String(oldName ?? '').trim()
   const newClean = String(newName ?? '').trim()
-  if (!oldClean || !newClean || oldClean === newClean) return { updatedJobs: 0, updatedRepairs: 0, failed: 0 }
+  if (!oldClean || !newClean || oldClean === newClean) {
+    return { updatedJobs: 0, updatedRepairs: 0, updatedSpareNeedles: 0, updatedPmPlans: 0, failed: 0 }
+  }
   let updatedJobs = 0
   let updatedRepairs = 0
+  let updatedSpareNeedles = 0
+  let updatedPmPlans = 0
   let failed = 0
 
   if (workOrderApi && typeof workOrderApi.list === 'function') {
@@ -177,25 +183,70 @@ async function cascadeTechnicianRename({ oldName, newName, workOrderApi, repairR
     }
   }
 
+  if (spareNeedleRequestApi && typeof spareNeedleRequestApi.list === 'function' && typeof spareNeedleRequestApi.update === 'function') {
+    try {
+      const snrs = await spareNeedleRequestApi.list()
+      for (const snr of Array.isArray(snrs) ? snrs : []) {
+        const snrId = snr?.id ?? snr?._id
+        if (!snrId) continue
+        const resName = replaceTechnicianNameInList(snr?.technician_name, oldClean, newClean)
+        if (!resName.changed) continue
+        try {
+          await spareNeedleRequestApi.update(snrId, { technician_name: resName.value })
+          updatedSpareNeedles += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } catch {
+      failed += 1
+    }
+  }
+
+  if (pmPlanApi && typeof pmPlanApi.list === 'function' && (typeof pmPlanApi.updateCas === 'function' || typeof pmPlanApi.update === 'function')) {
+    try {
+      const plans = await pmPlanApi.list()
+      for (const plan of Array.isArray(plans) ? plans : []) {
+        const planId = plan?.id ?? plan?._id
+        if (!planId) continue
+        const resName = replaceTechnicianNameInList(plan?.Assigned_Tech, oldClean, newClean)
+        if (!resName.changed) continue
+        try {
+          if (typeof pmPlanApi.updateCas === 'function' && plan?.updated_at) {
+            await pmPlanApi.updateCas(planId, { Assigned_Tech: resName.value }, { expectedUpdatedAt: plan.updated_at })
+          } else if (typeof pmPlanApi.update === 'function') {
+            await pmPlanApi.update(planId, { Assigned_Tech: resName.value })
+          }
+          updatedPmPlans += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } catch {
+      failed += 1
+    }
+  }
+
+  const totalUpdated = updatedJobs + updatedRepairs + updatedSpareNeedles + updatedPmPlans
   if (failed > 0) {
     toast?.warning?.(
       'อัปเดตชื่อช่างในใบงานบางรายการไม่สำเร็จ',
-      `อัปเดตแล้ว ${updatedJobs + updatedRepairs} รายการ, ล้มเหลว ${failed} รายการ`
+      `อัปเดตแล้ว ${totalUpdated} รายการ, ล้มเหลว ${failed} รายการ`
     )
-  } else if (updatedJobs > 0 || updatedRepairs > 0) {
+  } else if (totalUpdated > 0) {
     toast?.info?.(
       'อัปเดตชื่อช่างในใบงานที่เกี่ยวข้องแล้ว',
-      `ใบสั่งงาน ${updatedJobs} ใบ, ใบแจ้งซ่อม ${updatedRepairs} ใบ`
+      `ใบสั่งงาน ${updatedJobs} ใบ, ใบแจ้งซ่อม ${updatedRepairs} ใบ, เบิกเข็ม ${updatedSpareNeedles} ใบ, แผน PM ${updatedPmPlans} รายการ`
     )
   }
-  return { updatedJobs, updatedRepairs, failed }
+  return { updatedJobs, updatedRepairs, updatedSpareNeedles, updatedPmPlans, failed }
 }
 
 // Was `const handleSaveTech = async () => {...}`.
 export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
   setTechModalOpen, reloadFn, toast, canAdd = true, canEdit = true,
-  workOrderApi = null, repairRequestApi = null,
+  workOrderApi = null, repairRequestApi = null, spareNeedleRequestApi = null, pmPlanApi = null,
 }) {
   if (editingTechId ? !canEdit : (!canAdd || !canEdit)) {
     toast?.warning?.('ไม่มีสิทธิ์', editingTechId ? 'บัญชีนี้ไม่สามารถแก้ไขข้อมูลช่างได้' : 'บัญชีนี้ไม่สามารถเพิ่มช่างได้')
@@ -243,8 +294,16 @@ export async function saveTech({
       nextList = technicians.map((t) => (t.id === editingTechId || t.Technician_ID === editingTechId ? { ...t, ...payload } : t))
       setTechnicians(nextList)
       toast.success('อัปเดตข้อมูลช่างเรียบร้อย', payload.Name)
-      if (oldName && oldName !== cleanName && (workOrderApi || repairRequestApi)) {
-        await cascadeTechnicianRename({ oldName, newName: cleanName, workOrderApi, repairRequestApi, toast })
+      if (oldName && oldName !== cleanName && (workOrderApi || repairRequestApi || spareNeedleRequestApi || pmPlanApi)) {
+        await cascadeTechnicianRename({
+          oldName,
+          newName: cleanName,
+          workOrderApi,
+          repairRequestApi,
+          spareNeedleRequestApi,
+          pmPlanApi,
+          toast,
+        })
       }
     } else {
       const created = await saveTechFn.create(payload)

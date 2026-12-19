@@ -489,6 +489,20 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
       ]),
       update: vi.fn().mockResolvedValue({}),
     }
+    const spareNeedleRequestApi = {
+      list: vi.fn().mockResolvedValue([
+        { id: 'snr-1', technician_name: 'ช่างสมชาย' },
+        { id: 'snr-2', technician_name: 'ช่างบี' },
+      ]),
+      update: vi.fn().mockResolvedValue({}),
+    }
+    const pmPlanApi = {
+      list: vi.fn().mockResolvedValue([
+        { id: 'pm-1', Assigned_Tech: 'ช่างสมชาย', updated_at: 'PV1' },
+        { id: 'pm-2', Assigned_Tech: 'ช่างบี', updated_at: 'PV2' },
+      ]),
+      updateCas: vi.fn().mockResolvedValue({}),
+    }
 
     await saveTech({
       techForm: { Name: 'ช่างสมชายใหม่', Technician_ID: 'T1' },
@@ -501,6 +515,8 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
       toast: t,
       workOrderApi,
       repairRequestApi,
+      spareNeedleRequestApi,
+      pmPlanApi,
     })
 
     expect(updateTech).toHaveBeenCalledWith('T1', expect.objectContaining({ Name: 'ช่างสมชายใหม่' }))
@@ -517,6 +533,17 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
     expect(repairRequestApi.update).toHaveBeenCalledWith(
       'rr-1',
       expect.objectContaining({ technician_name: 'ช่างสมชายใหม่' })
+    )
+    expect(spareNeedleRequestApi.update).toHaveBeenCalledTimes(1)
+    expect(spareNeedleRequestApi.update).toHaveBeenCalledWith(
+      'snr-1',
+      expect.objectContaining({ technician_name: 'ช่างสมชายใหม่' })
+    )
+    expect(pmPlanApi.updateCas).toHaveBeenCalledTimes(1)
+    expect(pmPlanApi.updateCas).toHaveBeenCalledWith(
+      'pm-1',
+      expect.objectContaining({ Assigned_Tech: 'ช่างสมชายใหม่' }),
+      { expectedUpdatedAt: 'PV1' }
     )
   })
 })

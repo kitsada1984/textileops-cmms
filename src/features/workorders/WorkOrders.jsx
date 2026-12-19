@@ -63,6 +63,8 @@ import {
   WorkOrderAPI,
   TechnicianAPI,
   RepairRequestAPI,
+  SpareNeedleRequestAPI,
+  PMPlanAPI,
   AuditLogAPI,
   WO_JOB_TYPE,
   TECH_SKILL_LEVELS,
@@ -1569,6 +1571,8 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       canEdit,
       workOrderApi: WorkOrderAPI,
       repairRequestApi: RepairRequestAPI,
+      spareNeedleRequestApi: SpareNeedleRequestAPI,
+      pmPlanApi: PMPlanAPI,
     })
   }
 
