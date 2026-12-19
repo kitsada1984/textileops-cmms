@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { buildStockPayload } from '../stock/stockMovementHelpers'
-import { normalizeNeedleLog, AppConfigAPI, WorkOrderAPI } from '../../api/entities'
+import { normalizeNeedleLog, AppConfigAPI, WorkOrderAPI, SparePartAPI } from '../../api/entities'
 import {
   isQrSpareLedgerAction,
   matchSpareRequestForLedgerLog,
@@ -186,17 +186,23 @@ describe('Audit Fix Batch 3 Regression Tests (#12-#20, #23)', () => {
       fireEvent.click(editButtons[0])
       await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
 
+      const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValue({
+        data: { ...mockEntityState.spareParts[0], Stock_Qty: 15 },
+        previousPart: { ...mockEntityState.spareParts[0] },
+        expectedStock: 10,
+        nextStock: 15,
+        txnApplied: true,
+      })
       fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
       fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-      await waitFor(() => {
-        expect(mockSaveFn).toHaveBeenCalled()
-      })
-      const savedPayload = mockSaveFn.mock.calls[0][0]
-      expect(typeof savedPayload.Stock_Qty).toBe('number')
-      expect(typeof savedPayload.Min_Qty).toBe('number')
-      expect(typeof savedPayload.Unit_Price).toBe('number')
-      expect(savedPayload.Stock_Qty).toBe(15)
+      await waitFor(() => expect(casSpy).toHaveBeenCalled())
+      const casArgs = casSpy.mock.calls[0][0]
+      expect(typeof casArgs.expectedStock).toBe('number')
+      expect(typeof casArgs.nextStock).toBe('number')
+      expect(typeof casArgs.part.Unit_Price).toBe('number')
+      expect(casArgs.nextStock).toBe(15)
+      casSpy.mockRestore()
     })
   })
 
