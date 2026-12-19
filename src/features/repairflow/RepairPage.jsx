@@ -357,21 +357,28 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           approved_at: new Date().toISOString(),
           approved_by: activeUser?.full_name || activeUser?.username || 'Supervisor',
         }, { expectedStatus: 'PENDING' })
+        let syncWarning = ''
         if (data) {
           try {
             const sync = await syncRepairWorkOrderRecord(data, { createIfMissing: false })
             if (isRepairWorkOrderSyncFailure(sync)) {
               const syncMsg = sync?.error?.message || 'ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ'
               console.warn('Rejected repair WO sync failed:', syncMsg)
-              setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
+              syncWarning = `ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`
+              setError(syncWarning)
             }
           } catch (syncErr) {
             const syncMsg = syncErr?.message || String(syncErr || 'unknown error')
             console.warn('Rejected repair WO sync failed:', syncMsg)
-            setError(`ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`)
+            syncWarning = `ปฏิเสธใบแจ้งซ่อมแล้ว แต่ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ: ${syncMsg}`
+            setError(syncWarning)
           }
         }
-        onUpdated(data)
+        if (syncWarning) {
+          onUpdated(data, syncWarning)
+        } else {
+          onUpdated(data)
+        }
         setSaving('')
         approveLockRef.current = false
         return
@@ -1493,6 +1500,7 @@ export default function RepairPage() {
   const [activeAction, setActiveAction] = useState(null) // null | 'repair' | 'spare_needle'
   const [loading, setLoading] = useState(true)
   const [done, setDone] = useState(false)
+  const [doneWarning, setDoneWarning] = useState('')
   const [pdfItem, setPdfItem] = useState(null)
   const doneRef = useRef(false)
   const needleDoneRef = useRef(false)
@@ -1696,8 +1704,9 @@ export default function RepairPage() {
     load()
   }, [load])
 
-  const handleDone = (updated) => {
+  const handleDone = (updated, warning = '') => {
     doneRef.current = true
+    setDoneWarning(String(warning || ''))
     setRequest(updated ? normalizeRepairRecord(updated) : null)
     setDone(true)
   }
@@ -1849,6 +1858,11 @@ export default function RepairPage() {
       return (
         <div style={{ padding: '24px 18px', textAlign: 'center' }}>
           <CheckCircle2 size={54} style={{ color: '#10b981', margin: '0 auto 12px' }} />
+          {doneWarning && (
+            <div style={{ background: '#fef3c7', border: '1px solid #f59e0b', color: '#92400e', borderRadius: 12, padding: '10px 14px', fontSize: 13, fontWeight: 700, marginBottom: 12 }}>
+              ⚠️ {doneWarning}
+            </div>
+          )}
           <div style={{ fontSize: 20, fontWeight: 900, color: '#0f172a', marginBottom: 4 }}>
             {request.status === 'COMPLETED'
               ? 'บันทึกปิดงานซ่อมเรียบร้อย'

@@ -510,7 +510,8 @@ describe('StepApprove One-Stop Interruption Flow', () => {
       // B6: repair rejection already landed in DB, so onUpdated still advances
       // the UI out of PENDING while surfacing the linked-WO sync error.
       expect(onUpdated).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'rr-35', request_no: 'RR-35', status: 'REJECTED' })
+        expect.objectContaining({ id: 'rr-35', request_no: 'RR-35', status: 'REJECTED' }),
+        expect.stringContaining('ซิงค์ใบสั่งงานที่เชื่อมโยงไม่สำเร็จ')
       )
     })
   })
