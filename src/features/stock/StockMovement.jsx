@@ -617,6 +617,11 @@ export default function StockMovement() {
       for (const key of ATOMIC_TXN_FIELDS) {
         if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
       }
+      // B1: metadata-only edit has zero stock delta — never overwrite the
+      // historical ledger quantities with the current live stock balance.
+      delete txnPatch.Qty_Before
+      delete txnPatch.Qty_Change
+      delete txnPatch.Qty_After
       const res = await SparePartAPI.updateStockTxnAtomic({
         txnId: String(txnRowId),
         part: {

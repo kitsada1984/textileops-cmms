@@ -190,7 +190,13 @@ export async function onRequestPost(context) {
       partBinds.push(casToken)
     }
 
-    const txnKeys = Object.keys(effectiveTxn).filter((key) => key !== 'TXN_Type')
+    const txnKeys = Object.keys(effectiveTxn).filter((key) => {
+      if (key === 'TXN_Type') return false
+      if (part.expectedStock === part.nextStock && (key === 'Qty_Before' || key === 'Qty_Change' || key === 'Qty_After')) {
+        return false
+      }
+      return true
+    })
     const txnSets = ['TXN_Type = ?', ...txnKeys.map((key) => `"${key}" = ?`)]
     const txnBinds = [effectiveTxn.TXN_Type, ...txnKeys.map((key) => effectiveTxn[key])]
 
