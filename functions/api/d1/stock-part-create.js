@@ -107,12 +107,20 @@ export async function onRequestPost(context) {
     const existingTxn = await db.prepare(
       'SELECT * FROM stocktransactions WHERE TXN_ID = ? ORDER BY created_at DESC LIMIT 1'
     ).bind(txnId).first()
-    if (existingTxn && String(existingTxn.Part_Code || '') === String(part.Part_Code || '')) {
+    if (existingTxn) {
       const existingPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?')
         .bind(existingTxn.Part_ID).first()
-      if (existingPart) {
+      const sameCode = String(existingTxn.Part_Code || '') === String(part.Part_Code || '')
+      const sameType = !txn?.TXN_Type || !existingTxn.TXN_Type || String(existingTxn.TXN_Type) === String(txn.TXN_Type)
+      const sameQty = existingTxn.Qty_After == null || !Number.isFinite(Number(existingTxn.Qty_After)) || Number(existingTxn.Qty_After) === Number(nextStock)
+      const sameLocation = !existingPart?.Location_Store || !part.Location_Store || String(existingPart.Location_Store) === String(part.Location_Store)
+      if (existingPart && sameCode && sameType && sameQty && sameLocation) {
         return jr({ data: existingPart, txnId: existingTxn.id, replayed: true, error: null }, 200)
       }
+      return jr(
+        { data: null, error: 'รหัส TXN_ID นี้ถูกใช้กับรายการสร้างอะไหล่อื่นแล้ว กรุณาลองใหม่อีกครั้ง' },
+        409
+      )
     }
   } catch (err) {
     console.warn('Stock part create replay lookup failed:', err?.message)
