@@ -370,10 +370,20 @@ const LINE_SECURITY_FIELDS = new Set([
   'login_default_role',
   'login_mode',
   'supervisors',
+  'supervisor_line_id',
+  'needle_keeper_user_id',
+  'needle_keepers',
   'target_group_id',
   'app_base_url',
 ])
-const TELEGRAM_SECURITY_FIELDS = new Set(['bot_token', 'app_base_url', 'admins'])
+const TELEGRAM_SECURITY_FIELDS = new Set([
+  'bot_token',
+  'app_base_url',
+  'admins',
+  'supervisors',
+  'supervisor_chat_id',
+  'needle_keepers',
+])
 const GEMINI_SECURITY_FIELDS = new Set(['apiKey'])
 
 function normalizeAppConfigKey(key) {
