@@ -5,7 +5,7 @@ import { computeCompleteDuration, getJobInterruptions, closeActiveInterruptionsA
 import { shouldRejectEndBeforeStart } from '../../utils/safeDate.js'
 import { combineDateTimeInput, buildCompletionDurationFields, toDateInputValue, toTimeInputValue, mergeLiveTechnicianList } from './workOrderEdit.js'
 import { syncPMWorkOrderToMonthlySchedule } from '../../components/pm/PMMonthlyScheduleView'
-import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory } from '../../modules/repair'
+import { syncWorkOrderToRepairRequest, appendStatusHistoryEntry, parseStatusHistory, createClientEntryId } from '../../modules/repair'
 import { readLiveSourceJobResult, createWorkOrderConflictError, handleDeletedWorkOrderWriteError } from './workOrderLiveSource.js'
 import { buildCancelJobPayload } from './WorkOrders.jsx'
 import { buildTechnicianAvailabilityMap, resolveTechnicianAvailabilityWarning } from './workOrderTechAvailability.js'
@@ -162,7 +162,7 @@ function buildDailyLogSavePayload({
     ? captureCompletionSnapshot(currentJob)
     : null
   const newEntry = {
-    id: `DLOG-${Date.now()}`,
+    id: createClientEntryId('DLOG'),
     date: dailyLogDate || format(new Date(), 'yyyy-MM-dd'),
     timestamp: nowIso,
     status: nextMeta.value,

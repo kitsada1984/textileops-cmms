@@ -15,6 +15,7 @@ import {
   encodeRepairProblemDescription,
   buildRepairProblemDescriptionMeta,
   appendStatusHistoryEntry,
+  createClientEntryId,
   parseStatusHistory,
   isFinishedStatusValue,
   isOpenRepairStatus,
@@ -430,7 +431,7 @@ export async function startInterruption({
     )
 
     const newEntry = {
-      id: targetInfo?.interruptionLogId || `INT-${Date.now()}`,
+      id: targetInfo?.interruptionLogId || createClientEntryId('INT'),
       task_name: name,
       technicians: techList,
       pulled_techs: techList,
@@ -2218,7 +2219,7 @@ export async function addManualInterruption({
   const techList = parseAssignedTechList(selectedTechs)
 
   const newEntry = {
-    id: `INT-${Date.now()}`,
+    id: createClientEntryId('INT'),
     task_name: name,
     technicians: techList,
     pulled_techs: techList,

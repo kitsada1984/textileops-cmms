@@ -22,6 +22,7 @@ import { resolveInterruptionAcceptAction, ASSIGNED_WORKORDER_ROUTE_TYPES } from 
 import { readLiveSourceJobResult, createWorkOrderConflictError } from './workOrderLiveSource.js'
 import { parseInterruptionTargetFromTitle } from './workOrderPendingMachines.js'
 import { approveRepairRequest, isWorkOrderLinkedToRepair } from '../../modules/repair/repairLifecycle.js'
+import { createClientEntryId } from '../../modules/repair/statusHistory.js'
 import { saveDailyLog, confirmCancelJob, deleteDailyLog, resolveDailyLogJob } from './workOrderDailyLogHandlers.js'
 import { useDefaultTabSync, useDeepLinkSearch, useTechLoader, useTechRealtimeSync } from './workOrderLifecycle.js'
 import { buildCompleteModalState, buildEditModalState, buildDailyLogModalState, fireOpenPrintModal, fireOpenInterruptionModal, resolvePagePerms } from './workOrderModalOpeners.js'
@@ -308,7 +309,7 @@ export function buildCancelJobPayload(params = {}) {
   // cancel must not keep the finished job's completion metrics.
   const wasCompleted = getWorkOrderStatusMeta(job.Status).isCompleted
   const newEntry = {
-    id: `DLOG-${Date.now()}`,
+    id: createClientEntryId('DLOG'),
     date: dateStr,
     timestamp: cancelIso,
     status: 'CANCELLED',

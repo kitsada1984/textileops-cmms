@@ -23,6 +23,7 @@ import {
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
+  createClientEntryId,
   parseStatusHistory,
   isFinishedStatusValue,
   computeStatusDurations,
@@ -480,7 +481,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           const taskTitle = `[งานแทรก] ${fallbackMc ? `${fallbackMc}: ` : ''}แจ้งซ่อม ${request.request_no || request.id || ''}${cleanDesc ? ` (${cleanDesc.slice(0, 30)})` : ''}`
 
           const newEntry = {
-            id: `INT-${Date.now()}`,
+            id: createClientEntryId('INT'),
             task_name: taskTitle,
             technicians: pulledTechList,
             pulled_techs: pulledTechList,

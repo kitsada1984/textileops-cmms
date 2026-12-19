@@ -54,6 +54,7 @@ export {
   isCompletedStatusValue,
   isCancelledStatusValue,
   OPEN_REPAIR_STATUSES,
+  createClientEntryId,
   isOpenRepairStatus,
   canonicalizeTimelineStatus,
   STATUS_DISPLAY_META,

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Clock, FilePlus } from 'lucide-react'
+import { createClientEntryId } from '../../modules/repair/statusHistory.js'
 
 const CREATE_JOB_TYPE_OPTIONS = [
   { value: 'REPAIR', label: '🛠️ แจ้งซ่อม' },
@@ -26,7 +27,7 @@ export function InterruptionCreateNewCard({
     const taskName = targetMc.trim()
       ? `[งานแทรกเปิดใบงานใหม่] เครื่อง ${targetMc.trim()}${taskDetail.trim() ? `: ${taskDetail.trim()}` : ''}${techSnippet}`
       : `[งานแทรก] เปิดใบสั่งงานใหม่ด่วน${techSnippet}`
-    const interruptionLogId = `INT-${Date.now()}`
+    const interruptionLogId = createClientEntryId('INT')
 
     // Trigger interruption transfer on current job and wait if async before opening Create modal
     if (onStartImmediate) {

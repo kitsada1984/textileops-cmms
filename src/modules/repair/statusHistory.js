@@ -82,6 +82,14 @@ const OPEN_REPAIR_STATUS_ALIASES = new Set([
   'อนุมัติแล้ว',
 ])
 
+export function createClientEntryId(prefix = 'ID') {
+  const safePrefix = String(prefix || 'ID').trim().toUpperCase()
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 10)
+  return `${safePrefix}-${Date.now()}-${rand}`
+}
+
 export function isOpenRepairStatus(status) {
   const raw = String(status ?? '').trim()
   if (!raw) return false

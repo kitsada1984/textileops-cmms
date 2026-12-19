@@ -4,6 +4,7 @@ import {
   isCompletedStatusValue,
   isCancelledStatusValue,
   isOpenRepairStatus,
+  createClientEntryId,
   appendStatusHistoryEntry,
   computeStatusDurations,
   formatStatusDurationsText,
@@ -57,6 +58,15 @@ describe('statusHistory domain module', () => {
     for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', '', null, 'UNKNOWN_TYPO']) {
       expect(isOpenRepairStatus(status)).toBe(false)
     }
+  })
+
+  it('C1: createClientEntryId produces unique prefixed IDs even within the same millisecond', () => {
+    const a = createClientEntryId('DLOG')
+    const b = createClientEntryId('DLOG')
+    expect(a).toMatch(/^DLOG-\d+-[a-z0-9]{8}$/)
+    expect(b).toMatch(/^DLOG-\d+-[a-z0-9]{8}$/)
+    expect(a).not.toBe(b)
+    expect(createClientEntryId('INT')).toMatch(/^INT-\d+-[a-z0-9]{8}$/)
   })
 
   it('tracks multi-status transitions and computes durations separately per status', () => {
