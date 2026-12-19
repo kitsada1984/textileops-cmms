@@ -677,7 +677,9 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
       } else {
         // Standard Flow for Free Technician: claim the server tech lock before
         // persisting APPROVED so two supervisors cannot assign the same free tech.
-        const isEasy = String(request?.repair_type || '').trim().toUpperCase() === 'EASY'
+        const isEasy =
+          String(request?.repair_type || '').trim().toUpperCase() === 'EASY' ||
+          String(request?.approved_by || '').includes('งานง่าย')
         const lockTechs = tech.split(',').map((s) => s.trim()).filter(Boolean)
         const lockHolder = !isEasy && lockTechs.length > 0
           ? resolveWorkOrderLockHolder(request, 'REPAIR')
