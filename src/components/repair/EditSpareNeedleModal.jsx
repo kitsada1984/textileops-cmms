@@ -237,6 +237,17 @@ export default function EditSpareNeedleModal({ isOpen, onClose, onSuccess, req }
       if (onSuccess) onSuccess(updated)
       onClose()
     } catch (err) {
+      if (String(err?.code || '').trim().toUpperCase() === 'RECORD_CONFLICT') {
+        try {
+          const live = await SpareNeedleRequestAPI.getById(req.id, { withMeta: true })
+          const version = live && Object.prototype.hasOwnProperty.call(live, 'storedUpdatedAt')
+            ? (live.storedUpdatedAt ?? null)
+            : null
+          versionPromiseRef.current = Promise.resolve({ version, failed: version === null })
+          setErrorMsg('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+          return
+        } catch {}
+      }
       console.error('Failed to update spare needle request:', err)
       setErrorMsg('เกิดข้อผิดพลาดในการบันทึกการแก้ไข: ' + (err.message || err))
     } finally {

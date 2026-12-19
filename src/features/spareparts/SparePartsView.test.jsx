@@ -356,7 +356,10 @@ describe('SpareParts characterization', () => {
       expect(casSpy).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'p1', expectedStock: 10, nextStock: 15 })
       )
-      expect(toastErrorMock).toHaveBeenCalled()
+      expect(toastWarningMock).toHaveBeenCalledWith(
+        'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น',
+        expect.stringContaining('โหลดเวอร์ชันล่าสุด')
+      )
     })
     expect(saveMock).not.toHaveBeenCalled()
     expect(StockTxnAPI.create).not.toHaveBeenCalled()

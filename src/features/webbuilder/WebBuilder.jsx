@@ -465,7 +465,7 @@ export default function WebBuilder() {
   const toast = useToast()
 
   // ── Shared config state (updates all pages instantly) ────
-  const { menus, setMenus, reload: reloadCtx, loaded, loadError, configRecordId, configUpdatedAt, setConfigUpdatedAt } = useWebBuilderConfig()
+  const { menus, setMenus, reload: reloadCtx, loaded, loadError, configRecordId, configUpdatedAt, setConfigUpdatedAt, setConfigRecordId } = useWebBuilderConfig()
 
   const [selectedId, setSelectedId] = useState(null)
   const [loading,    setLoading]    = useState(false)
@@ -562,6 +562,7 @@ export default function WebBuilder() {
           }
           throw new Error(insertMsg || 'บันทึกการตั้งค่าเว็บไม่สำเร็จ')
         }
+        if (inserted?.data?.id) setConfigRecordId(inserted.data.id)
         committedUpdatedAt = inserted?.data?.updated_at ?? null
         writeCommitted = true
       }
@@ -577,6 +578,19 @@ export default function WebBuilder() {
       setTimeout(() => setSaved(false), 2000)
       return true
     } catch(e) {
+      if (String(e?.code || '').trim().toUpperCase() === 'WEBBUILDER_CONFIG_CONFLICT') {
+        try {
+          const rows = await AppConfigAPI.list()
+          const live = (Array.isArray(rows) ? rows : []).find((row) => row.key === CONFIG_KEY)
+          if (live) {
+            if (live.id) setConfigRecordId(live.id)
+            setConfigUpdatedAt(live.updated_at ?? null)
+            if (!writeCommitted) setMenus(prevMenus)
+            toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+            return false
+          }
+        } catch {}
+      }
       if (!writeCommitted) setMenus(prevMenus)
       toast.error('บันทึกไม่สำเร็จ', e.message)
       return false

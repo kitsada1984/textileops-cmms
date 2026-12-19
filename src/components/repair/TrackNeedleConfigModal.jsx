@@ -176,6 +176,14 @@ export default function TrackNeedleConfigModal({ isOpen, onClose, onSaved }) {
         onClose()
       }, 600)
     } catch (err) {
+      if (String(err?.code || '').trim().toUpperCase() === 'TRACK_NEEDLE_CONFIG_CONFLICT') {
+        try {
+          const loaded = await loadTrackNeedleConfigDB({ withMeta: true })
+          setLoadedVersion(loaded?.updatedAt ?? null)
+          setMsg({ text: 'ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง', type: 'error' })
+          return
+        } catch {}
+      }
       setMsg({ text: 'บันทึกไม่สำเร็จ: ' + (err?.message || err), type: 'error' })
     } finally {
       savingRef.current = false

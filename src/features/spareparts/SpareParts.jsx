@@ -23,6 +23,7 @@ import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import F from '../../components/ui/FormField'
 import { useSparePartCategories, DEFAULT_SPARE_PART_CATEGORIES } from '../../modules/sparePart'
+import { conflictVersionOf, loadConflictLiveRow } from '../../utils/conflictVersion'
 import FilterSortPanel, { INIT_FS } from '../../components/ui/FilterSortPanel'
 import { SpareActionButtons } from './SpareActionButtons'
 import SparePartsFilterCards from './SparePartsFilterCards'
@@ -970,6 +971,13 @@ export default function SpareParts({ defaultTab = 'parts' }) {
       submitTxnIdRef.current = null
       setModal(false)
     } catch (e) {
+      const live = await loadConflictLiveRow({ api: SparePartAPI, id: form._id || form.id, error: e })
+      if (live) {
+        const version = conflictVersionOf(live)
+        setForm((prev) => ({ ...prev, updated_at: version, Updated_At: version }))
+        toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+        return
+      }
       if (String(e?.message || '').includes('spareparts_Part_Code_key')) {
         toast.error(
           'รหัสอะไหล่ซ้ำในฐานข้อมูล',

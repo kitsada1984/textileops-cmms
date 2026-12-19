@@ -26,6 +26,7 @@ import { formatSafeDate } from '../../utils/safeDate'
 import useEntity from '../../hooks/useEntity'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { DesignBomAPI, MachineAPI } from '../../api/entities'
+import { conflictVersionOf, loadConflictLiveRow } from '../../utils/conflictVersion'
 import useWebBuilderMenu from '../../hooks/useWebBuilderMenu'
 import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
@@ -386,6 +387,13 @@ export default function DesignBom() {
       toast.success(isEdit ? 'แก้ไข Design/BOM สำเร็จ' : 'เพิ่ม Design/BOM สำเร็จ', form.Design || form.MC || form.KI)
       setModal(false)
     } catch (e) {
+      const live = await loadConflictLiveRow({ api: DesignBomAPI, id: form._id || form.id, error: e })
+      if (live) {
+        const version = conflictVersionOf(live)
+        setForm((prev) => ({ ...prev, updated_at: version, Updated_At: version }))
+        toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+        return
+      }
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
       setSaving(false)
