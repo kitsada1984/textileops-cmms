@@ -806,7 +806,7 @@ async function claimLineNotificationOnce(db, claimKey) {
       },
     }
   } catch {
-    return { claimed: true, release: async () => {} }
+    return { claimed: false, release: async () => {} }
   }
 }
 

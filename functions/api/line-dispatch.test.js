@@ -193,28 +193,33 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
 
   it('dispatches new EASY repair directly to designated technician only (1 target)', async () => {
     const mockDb = {
-      prepare: (sql) => ({
-        first: async () => {
-          if (sql.includes('line_settings')) {
-            return {
-              value: JSON.stringify({
-                is_enabled: true,
-                notify_on_new_request: true,
-                channel_access_token: 'valid-test-token-123',
-                target_group_id: 'C99999999999999999999999999999999',
-                supervisors: [
-                  { name: 'หัวหน้างาน', user_id: 'U88888888888888888888888888888888' },
-                ],
-                technicians: [
-                  { name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' },
-                ],
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => {
+            if (sql.includes('line_settings')) {
+              return {
+                value: JSON.stringify({
+                  is_enabled: true,
+                  notify_on_new_request: true,
+                  channel_access_token: 'valid-test-token-123',
+                  target_group_id: 'C99999999999999999999999999999999',
+                  supervisors: [
+                    { name: 'หัวหน้างาน', user_id: 'U88888888888888888888888888888888' },
+                  ],
+                  technicians: [
+                    { name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' },
+                  ],
               }),
             }
           }
           return null
         },
         all: async () => ({ results: [] }),
-      }),
+        }
+        return stmt
+      },
     }
 
     const repairRecord = {
@@ -248,23 +253,28 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
 
   it('dispatches COMPLEX repair to supervisor personal LINE only (1 target, 0 to tech)', async () => {
     const mockDb = {
-      prepare: (sql) => ({
-        first: async () => {
-          if (sql.includes('line_settings')) {
-            return {
-              value: JSON.stringify({
-                is_enabled: true,
-                notify_on_new_request: true,
-                channel_access_token: 'valid-test-token-123',
-                target_group_id: 'C99999999999999999999999999999999',
-                supervisors: [{ name: 'กฤษดา', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
-              }),
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => {
+            if (sql.includes('line_settings')) {
+              return {
+                value: JSON.stringify({
+                  is_enabled: true,
+                  notify_on_new_request: true,
+                  channel_access_token: 'valid-test-token-123',
+                  target_group_id: 'C99999999999999999999999999999999',
+                  supervisors: [{ name: 'กฤษดา', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+                }),
+              }
             }
-          }
-          return null
-        },
-        all: async () => ({ results: [] }),
-      }),
+            return null
+          },
+          all: async () => ({ results: [] }),
+        }
+        return stmt
+      },
     }
 
     const repairRecord = {
@@ -294,22 +304,27 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
 
   it('dispatches approval event to designated technician', async () => {
     const mockDb = {
-      prepare: (sql) => ({
-        first: async () => {
-          if (sql.includes('line_settings')) {
-            return {
-              value: JSON.stringify({
-                is_enabled: true,
-                notify_on_approve: true,
-                channel_access_token: 'valid-test-token-123',
-                technicians: [{ name: 'ช่างต๋อง', user_id: 'U55555555555555555555555555555555' }],
-              }),
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => {
+            if (sql.includes('line_settings')) {
+              return {
+                value: JSON.stringify({
+                  is_enabled: true,
+                  notify_on_approve: true,
+                  channel_access_token: 'valid-test-token-123',
+                  technicians: [{ name: 'ช่างต๋อง', user_id: 'U55555555555555555555555555555555' }],
+                }),
+              }
             }
-          }
-          return null
-        },
-        all: async () => ({ results: [] }),
-      }),
+            return null
+          },
+          all: async () => ({ results: [] }),
+        }
+        return stmt
+      },
     }
 
     const approvedRecord = {
@@ -361,14 +376,19 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
     expect(flex[0].contents.footer.contents[0].action.uri).toContain('tab=center_check')
 
     const mockDb = {
-      prepare: () => ({
-        first: async () => ({
-          value: JSON.stringify({
-            channel_access_token: 'valid-line-token',
-            supervisors: [{ name: 'หัวหน้างาน', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+      prepare: () => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => ({
+            value: JSON.stringify({
+              channel_access_token: 'valid-line-token',
+              supervisors: [{ name: 'หัวหน้างาน', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+            }),
           }),
-        }),
-      }),
+        }
+        return stmt
+      },
     }
 
     mockFetch.mockResolvedValue({
@@ -381,6 +401,41 @@ describe('LINE Dispatch Server Resolution & Push Dispatch', () => {
     expect(res.ok).toBe(true)
     expect(res.sent_to).toBe('U66f2b207af94e739c10a3cf937af2965')
     expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('A19: fails closed without sending LINE push when D1 notification claim throws', async () => {
+    const mockDb = {
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => (sql.includes('line_settings') ? {
+            value: JSON.stringify({
+              is_enabled: true,
+              notify_on_new_request: true,
+              channel_access_token: 'valid-test-token-123',
+              supervisors: [{ name: 'หัวหน้า', user_id: 'U66f2b207af94e739c10a3cf937af2965' }],
+            }),
+          } : null),
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('INSERT OR IGNORE INTO appconfigs')) {
+              throw new Error('D1 temporarily unavailable')
+            }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return stmt
+      },
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'new_repair', {
+      id: 'rep-a19',
+      request_no: 'RR202612-0019',
+      repair_type: 'COMPLEX',
+      status: 'PENDING',
+    })
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(result.skipped).toBe(true)
   })
 })
 
@@ -395,10 +450,15 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
   })
 
   const makeDb = (lineSettings) => ({
-    prepare: (sql) => ({
-      first: async () => (sql.includes('line_settings') ? { value: JSON.stringify(lineSettings) } : null),
-      all: async () => ({ results: [] }),
-    }),
+    prepare: (sql) => {
+      const stmt = {
+        bind: () => stmt,
+        run: async () => ({ meta: { changes: 1 } }),
+        first: async () => (sql.includes('line_settings') ? { value: JSON.stringify(lineSettings) } : null),
+        all: async () => ({ results: [] }),
+      }
+      return stmt
+    },
   })
 
   it('returns ok:false when a Messaging API push fails', async () => {
