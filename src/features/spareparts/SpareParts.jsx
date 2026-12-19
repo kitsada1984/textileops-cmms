@@ -869,15 +869,26 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         const created = await SparePartAPI.create({ ...payload, Stock_Qty: 0, Status: zeroStatus })
         const createdId = created?.id || created?._id
         if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
-        const cas = await SparePartAPI.updateStockCas({
-          id: createdId,
-          part: { ...created, ...payload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
-          expectedStock: 0,
-          nextStock: afterQty,
-          status: nextStatus,
-          fields: {},
-          txn: txnFields,
-        })
+        let cas
+        try {
+          cas = await SparePartAPI.updateStockCas({
+            id: createdId,
+            part: { ...created, ...payload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+            expectedStock: 0,
+            nextStock: afterQty,
+            status: nextStatus,
+            fields: {},
+            txn: txnFields,
+          })
+        } catch (casErr) {
+          // A definitive 4xx means the CAS never committed for this new part;
+          // remove the zero row so a failed opening movement cannot orphan it.
+          // 409/network/5xx stay retryable and keep the row for the replay.
+          if (casErr?.status >= 400 && casErr.status < 500 && casErr.status !== 409) {
+            try { await SparePartAPI.delete(createdId) } catch {}
+          }
+          throw casErr
+        }
         savedPart = cas.data || { ...created, ...payload, id: createdId }
         atomicStockApplied = true
       } else {

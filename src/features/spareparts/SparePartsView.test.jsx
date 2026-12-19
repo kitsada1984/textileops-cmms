@@ -433,6 +433,38 @@ describe('SpareParts characterization', () => {
     createSpy.mockRestore()
   })
 
+  it('removes a new part when its opening CAS fails definitively', async () => {
+    const createdPart = {
+      id: 'p-new-fail',
+      Part_Code: 'SP-NEW-FAIL',
+      Part_Name_EN: 'New Fail',
+      Stock_Qty: 0,
+      Min_Qty: 0,
+      Status: 'OUT_OF_STOCK',
+      Location_Store: 'Store',
+      Unit: 'ตัว',
+      Unit_Price: 10,
+    }
+    SparePartAPI.get.mockResolvedValue({ ...createdPart })
+    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValueOnce({ ...createdPart })
+    const deleteSpy = vi.spyOn(SparePartAPI, 'delete').mockResolvedValue({})
+    SparePartAPI.updateStockCas.mockRejectedValueOnce(Object.assign(new Error('invalid'), { status: 400 }))
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+    fireEvent.click(screen.getByText('sp_add'))
+    await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
+    fireEvent.change(screen.getByLabelText(/sp_th_code/), { target: { value: 'SP-NEW-FAIL' } })
+    fireEvent.change(screen.getByLabelText(/sp_th_name_en/), { target: { value: 'New Fail' } })
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('p-new-fail'))
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalled())
+    createSpy.mockRestore()
+    deleteSpy.mockRestore()
+  })
+
   it('still accepts an explicitly entered 0 Stock_Qty', async () => {
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')
