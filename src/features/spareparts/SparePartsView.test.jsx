@@ -526,6 +526,33 @@ describe('SpareParts characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
+  it('D4: omits unchanged Compatible_Machines and serializes changed Compatible_Machines as a primitive string for stock-cas', async () => {
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+
+    // Case 1: change Stock_Qty only -> Compatible_Machines must not be sent as an array
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(SparePartAPI.updateStockCas).toHaveBeenCalled())
+    const firstCall = SparePartAPI.updateStockCas.mock.calls.at(-1)[0]
+    expect(firstCall.fields).not.toHaveProperty('Compatible_Machines')
+
+    // Case 2: change Stock_Qty AND Compatible_Machines -> sent as string, never array
+    fireEvent.click(screen.getAllByTitle('แก้ไขข้อมูลอะไหล่')[0])
+    await screen.findAllByText(/แก้ไขข้อมูลอะไหล่/)
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '15' } })
+    fireEvent.change(screen.getByLabelText(/เครื่องที่ใช้ได้/), { target: { value: 'SA-301M, SA-302M' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(2))
+    const secondCall = SparePartAPI.updateStockCas.mock.calls.at(-1)[0]
+    expect(Array.isArray(secondCall.fields?.Compatible_Machines)).toBe(false)
+    expect(secondCall.fields?.Compatible_Machines).toBe('SA-301M, SA-302M')
+  })
+
   it('places the 4 utility buttons (ค้นหาด้วยรูป, อัปเดต Sheet, พิมพ์รายงาน A4, จัดการหมวดหมู่) in a single-row slide strip directly under sub-menu and above stats', async () => {
     render(<SpareParts />)
     const statsLabel = (await screen.findAllByText('รายการอะไหล่ทั้งหมด'))[0]

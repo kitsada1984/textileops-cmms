@@ -838,8 +838,19 @@ export default function SpareParts({ defaultTab = 'parts' }) {
         Performed_By: user?.name || user?.username || 'ผู้ดูแลระบบ',
         created_at: dateObj.toISOString(),
       }
+      const normalizeCompatibleMachines = (val) => (
+        Array.isArray(val)
+          ? val.map((s) => String(s).trim()).filter(Boolean).join(', ')
+          : String(val || '').split(',').map((s) => s.trim()).filter(Boolean).join(', ')
+      )
       const changedFields = {}
       for (const key of ['Part_Code', 'Part_Name_TH', 'Part_Name_EN', 'Category', 'Unit', 'Unit_Price', 'Location_Store', 'Min_Qty', 'Supplier', 'Remark', 'Compatible_Machines', 'ImageUrl']) {
+        if (key === 'Compatible_Machines') {
+          const nextMachines = normalizeCompatibleMachines(payload[key])
+          const prevMachines = normalizeCompatibleMachines(existingBeforeSave?.[key])
+          if (nextMachines !== prevMachines) changedFields[key] = nextMachines
+          continue
+        }
         if (payload[key] !== existingBeforeSave?.[key]) changedFields[key] = payload[key]
       }
 
