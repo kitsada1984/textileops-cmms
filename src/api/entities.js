@@ -1568,6 +1568,31 @@ async function renewPurchaseOrderReceive(poId) {
   return { renewed: Boolean(body?.data?.renewed), supported: true }
 }
 
+async function createStockPartWithOpening(options = {}) {
+  if (getActiveDbProvider() !== 'd1') {
+    const err = new Error('Atomic part creation requires D1')
+    err.code = 'ATOMIC_UNSUPPORTED'
+    throw err
+  }
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch('/api/d1/stock-part-create', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options),
+  })
+  let body = null
+  try { body = await res.json() } catch {}
+  if (!res.ok || !body?.data) {
+    const err = new Error(body?.error || `Atomic part create failed (${res.status})`)
+    err.status = res.status
+    if (body?.code) err.code = body.code
+    throw err
+  }
+  return body
+}
+
 async function updateStockTxnAtomic(options = {}) {
   // Supabase is a development-only fallback and has no atomic batch, so the
   // caller must keep using the legacy CAS + ledger sequence there.
@@ -1683,6 +1708,7 @@ function isStockTxnMarkerPayload(item) {
 
 export const SparePartAPI = {
   ...createEntityClient('spareparts'),
+  createStockPartWithOpening,
   updateStockCas: updateSparePartStockCas,
   updateStockTxnAtomic,
   updateStockTxnAtomicMulti,

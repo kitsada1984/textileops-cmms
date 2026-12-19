@@ -863,34 +863,51 @@ export default function SpareParts({ defaultTab = 'parts' }) {
           if (Number.isFinite(liveQty)) payload.Stock_Qty = liveQty
         }
       } else if (!isEdit && canAtomicStock) {
-        // Create at zero, then let the atomic CAS+ledger endpoint apply the
-        // opening stock so a lost response cannot leave stock without a ledger.
-        const zeroStatus = getPartStockStatus(0, payload.Min_Qty)
-        const created = await SparePartAPI.create({ ...payload, Stock_Qty: 0, Status: zeroStatus })
-        const createdId = created?.id || created?._id
-        if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
-        let cas
-        try {
-          cas = await SparePartAPI.updateStockCas({
-            id: createdId,
-            part: { ...created, ...payload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
-            expectedStock: 0,
-            nextStock: afterQty,
-            status: nextStatus,
-            fields: {},
-            txn: txnFields,
-          })
-        } catch (casErr) {
-          // A definitive 4xx means the CAS never committed for this new part;
-          // remove the zero row so a failed opening movement cannot orphan it.
-          // 409/network/5xx stay retryable and keep the row for the replay.
-          if (casErr?.status >= 400 && casErr.status < 500 && casErr.status !== 409) {
-            try { await SparePartAPI.delete(createdId) } catch {}
+        let createdAtomically = false
+        if (typeof SparePartAPI.createStockPartWithOpening === 'function') {
+          try {
+            // Create the part and its opening ledger row in one D1 batch. There
+            // is no separate create-at-zero step that a crash can leave behind.
+            const created = await SparePartAPI.createStockPartWithOpening({
+              part: payload,
+              nextStock: afterQty,
+              status: nextStatus,
+              txn: txnFields,
+            })
+            savedPart = created.data
+            atomicStockApplied = true
+            createdAtomically = true
+          } catch (err) {
+            // Supabase (development fallback) has no atomic batch endpoint.
+            if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
           }
-          throw casErr
         }
-        savedPart = cas.data || { ...created, ...payload, id: createdId }
-        atomicStockApplied = true
+        if (!createdAtomically) {
+          // Fallback for a deployment without the atomic create endpoint.
+          const zeroStatus = getPartStockStatus(0, payload.Min_Qty)
+          const created = await SparePartAPI.create({ ...payload, Stock_Qty: 0, Status: zeroStatus })
+          const createdId = created?.id || created?._id
+          if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+          let cas
+          try {
+            cas = await SparePartAPI.updateStockCas({
+              id: createdId,
+              part: { ...created, ...payload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+              expectedStock: 0,
+              nextStock: afterQty,
+              status: nextStatus,
+              fields: {},
+              txn: txnFields,
+            })
+          } catch (casErr) {
+            if (casErr?.status >= 400 && casErr.status < 500 && casErr.status !== 409) {
+              try { await SparePartAPI.delete(createdId) } catch {}
+            }
+            throw casErr
+          }
+          savedPart = cas.data || { ...created, ...payload, id: createdId }
+          atomicStockApplied = true
+        }
       } else {
         const useVersionedSave = isEdit && existingBeforeSave?.updated_at && typeof SparePartAPI?.updateCas === 'function'
         const saveOutcome = useVersionedSave

@@ -384,28 +384,24 @@ describe('SpareParts characterization', () => {
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
   })
 
-  it('B-1: creates a new part at zero then applies opening stock through the atomic CAS', async () => {
+  it('B-1: creates a new part and opening stock in one atomic batch', async () => {
     const createdPart = {
       id: 'p-new',
       Part_Code: 'SP-NEW',
       Part_Name_EN: 'New Part',
-      Stock_Qty: 0,
+      Stock_Qty: 5,
       Min_Qty: 0,
-      Status: 'OUT_OF_STOCK',
+      Status: 'IN_STOCK',
       Location_Store: 'Store',
       Unit: 'ตัว',
       Unit_Price: 10,
     }
     SparePartAPI.get.mockResolvedValue({ ...createdPart })
-    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValueOnce({ ...createdPart })
-    SparePartAPI.updateStockCas.mockResolvedValueOnce({
-      data: { ...createdPart, Stock_Qty: 5, Status: 'IN_STOCK' },
-      previousPart: { ...createdPart, Stock_Qty: 0 },
-      expectedStock: 0,
-      nextStock: 5,
-      txnApplied: true,
+    const openSpy = vi.spyOn(SparePartAPI, 'createStockPartWithOpening').mockResolvedValueOnce({
+      data: createdPart,
       txnId: 'txn-new',
     })
+    const createSpy = vi.spyOn(SparePartAPI, 'create')
 
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')
@@ -418,37 +414,34 @@ describe('SpareParts characterization', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
     await waitFor(() => {
-      expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
-        Part_Code: 'SP-NEW',
-        Stock_Qty: 0,
-      }))
-      expect(SparePartAPI.updateStockCas).toHaveBeenCalledWith(expect.objectContaining({
-        id: 'p-new',
-        expectedStock: 0,
+      expect(openSpy).toHaveBeenCalledWith(expect.objectContaining({
+        part: expect.objectContaining({ Part_Code: 'SP-NEW' }),
         nextStock: 5,
         txn: expect.objectContaining({ TXN_Type: 'RECEIVE' }),
       }))
     })
+    expect(createSpy).not.toHaveBeenCalled()
     expect(StockTxnAPI.create).not.toHaveBeenCalled()
     createSpy.mockRestore()
+    openSpy.mockRestore()
   })
 
-  it('removes a new part when its opening CAS fails definitively', async () => {
+  it('surfaces an atomic new-part failure without creating a separate part', async () => {
     const createdPart = {
       id: 'p-new-fail',
       Part_Code: 'SP-NEW-FAIL',
       Part_Name_EN: 'New Fail',
-      Stock_Qty: 0,
+      Stock_Qty: 5,
       Min_Qty: 0,
-      Status: 'OUT_OF_STOCK',
+      Status: 'IN_STOCK',
       Location_Store: 'Store',
       Unit: 'ตัว',
       Unit_Price: 10,
     }
     SparePartAPI.get.mockResolvedValue({ ...createdPart })
-    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValueOnce({ ...createdPart })
-    const deleteSpy = vi.spyOn(SparePartAPI, 'delete').mockResolvedValue({})
-    SparePartAPI.updateStockCas.mockRejectedValueOnce(Object.assign(new Error('invalid'), { status: 400 }))
+    const openSpy = vi.spyOn(SparePartAPI, 'createStockPartWithOpening')
+      .mockRejectedValueOnce(Object.assign(new Error('invalid'), { status: 400 }))
+    const createSpy = vi.spyOn(SparePartAPI, 'create')
 
     render(<SpareParts />)
     await screen.findAllByText('Needle S-01')
@@ -459,10 +452,55 @@ describe('SpareParts characterization', () => {
     fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('p-new-fail'))
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalled())
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
     createSpy.mockRestore()
-    deleteSpy.mockRestore()
+    openSpy.mockRestore()
+  })
+
+  it('falls back to create-at-zero when the atomic create endpoint is unsupported', async () => {
+    const createdPart = {
+      id: 'p-new-fallback',
+      Part_Code: 'SP-NEW-FB',
+      Part_Name_EN: 'New Fallback',
+      Stock_Qty: 0,
+      Min_Qty: 0,
+      Status: 'OUT_OF_STOCK',
+      Location_Store: 'Store',
+      Unit: 'ตัว',
+      Unit_Price: 10,
+    }
+    SparePartAPI.get.mockResolvedValue({ ...createdPart })
+    const openSpy = vi.spyOn(SparePartAPI, 'createStockPartWithOpening')
+      .mockRejectedValueOnce(Object.assign(new Error('Atomic part creation requires D1'), { code: 'ATOMIC_UNSUPPORTED' }))
+    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValueOnce({ ...createdPart })
+    const casSpy = vi.spyOn(SparePartAPI, 'updateStockCas').mockResolvedValueOnce({
+      data: { ...createdPart, Stock_Qty: 5, Status: 'IN_STOCK' },
+      previousPart: { ...createdPart },
+      expectedStock: 0,
+      nextStock: 5,
+      txnApplied: true,
+    })
+
+    render(<SpareParts />)
+    await screen.findAllByText('Needle S-01')
+    fireEvent.click(screen.getByText('sp_add'))
+    await screen.findAllByText(/เพิ่มข้อมูลอะไหล่ใหม่/)
+    fireEvent.change(screen.getByLabelText(/sp_th_code/), { target: { value: 'SP-NEW-FB' } })
+    fireEvent.change(screen.getByLabelText(/sp_th_name_en/), { target: { value: 'New Fallback' } })
+    fireEvent.change(screen.getByLabelText('sp_th_stock'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(casSpy).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'p-new-fallback',
+      expectedStock: 0,
+      nextStock: 5,
+    })))
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ Stock_Qty: 0 }))
+    openSpy.mockRestore()
+    createSpy.mockRestore()
+    casSpy.mockRestore()
   })
 
   it('still accepts an explicitly entered 0 Stock_Qty', async () => {
