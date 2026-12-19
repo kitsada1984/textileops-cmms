@@ -8,10 +8,20 @@ export async function loadConflictLiveRow({ api, id, error } = {}) {
   const targetId = String(id ?? '').trim()
   if (!targetId || typeof api?.get !== 'function') return null
   try {
-    return await api.get(targetId)
-  } catch {
-    return null
+    const live = await api.get(targetId)
+    if (live) return live
+  } catch {}
+  // Legacy blob-backed rows are not returned by the dedicated table get().
+  // Fall back to the merged list so conflict recovery can still refresh the
+  // version token without discarding the draft.
+  if (typeof api?.list === 'function') {
+    try {
+      const rows = await api.list()
+      const list = Array.isArray(rows) ? rows : (rows?.data || rows?.items || [])
+      return list.find((row) => String(row?.id ?? row?._id ?? '').trim() === targetId) || null
+    } catch {}
   }
+  return null
 }
 
 /** Normalize the version field on a refreshed live row. */

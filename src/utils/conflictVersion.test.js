@@ -25,3 +25,18 @@ describe('loadConflictLiveRow', () => {
     expect(conflictVersionOf(null)).toBeNull()
   })
 })
+
+describe('loadConflictLiveRow legacy fallback', () => {
+  it('falls back to list() when the dedicated table get() misses a legacy row', async () => {
+    const api = {
+      get: async () => { throw Object.assign(new Error('not found'), { status: 404 }) },
+      list: async () => [{ id: 'legacy-1', updated_at: 'V2' }],
+    }
+    const row = await loadConflictLiveRow({
+      api,
+      id: 'legacy-1',
+      error: Object.assign(new Error('conflict'), { code: 'RECORD_CONFLICT' }),
+    })
+    expect(row).toEqual(expect.objectContaining({ id: 'legacy-1', updated_at: 'V2' }))
+  })
+})
