@@ -85,6 +85,11 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       if (!writeErr && matched === 0) {
         return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
       }
+      const savedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows
+      const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
+      if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
+        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
+      }
     } else if (data) {
       // Legacy row with NULL updated_at: guard the metadata write with
       // `updated_at IS NULL` so a concurrent first save cannot be clobbered.
@@ -98,6 +103,11 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
       if (!writeErr && matched === 0) {
         return { channel, message: 'มีการแก้ไขการตั้งค่าพร้อมกัน กรุณาลองใหม่อีกครั้ง' }
+      }
+      const savedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows
+      const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
+      if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
+        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
       }
     } else {
       const tableQuery = db.from('appconfigs')

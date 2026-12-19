@@ -69,7 +69,18 @@ export async function saveAppConfigWithCas({
       throw new Error(writeErr.message || `บันทึกการตั้งค่า ${key} ลงฐานข้อมูลไม่สำเร็จ`)
     }
     const matched = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0)
-    if (matched > 0) return nextValue
+    if (matched > 0) {
+      const savedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows
+      if (savedRow && typeof savedRow.value === 'string' && typeof nextValue === 'object' && nextValue !== null) {
+        try {
+          const parsed = JSON.parse(savedRow.value)
+          if (parsed && typeof parsed === 'object') return parsed
+        } catch {
+          // Fall back to nextValue if the returned payload is not JSON.
+        }
+      }
+      return nextValue
+    }
     if (attempt === maxAttempts - 1) throw new Error(conflictMessage)
   }
   throw new Error(conflictMessage)
