@@ -931,7 +931,7 @@ async function syncWorkOrderToRepairRequestNow(workOrder, {
     r && isWorkOrderLinkedToRepair(workOrder, { reqNo: r.request_no, reqId: r.id ?? r._id })
   )
 
-  const alreadyLoaded = repairsLoaded === true || (Array.isArray(repairRequests) && repairRequests.length > 0)
+  const alreadyLoaded = repairsLoaded === true
   if (!targetRepair && !alreadyLoaded && repairRequestApi && typeof repairRequestApi.list === 'function') {
     const fetched = await repairRequestApi.list().catch(() => [])
     targetRepair = (Array.isArray(fetched) ? fetched : []).find((r) =>
