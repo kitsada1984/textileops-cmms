@@ -4,8 +4,9 @@ import { createAuthToken } from '../_auth.js'
 
 const AUTH_SECRET = 'stock-part-create-test-secret'
 
-function makeDb({ failUnique = false } = {}) {
+function makeDb({ failUnique = false, existingTxn = null, existingPart = null } = {}) {
   const captures = []
+  const state = { batchCalls: 0 }
   const db = {
     prepare(sql) {
       const record = { sql, args: [] }
@@ -17,6 +18,8 @@ function makeDb({ failUnique = false } = {}) {
           if (sql.includes('FROM users WHERE id')) {
             return { role: 'admin', status: 'active', permissions: {}, token_version: 0, tokens_revoked_before: null }
           }
+          if (sql.includes('FROM stocktransactions WHERE TXN_ID')) return existingTxn
+          if (sql.includes('FROM spareparts WHERE id')) return existingPart
           return null
         },
         async run() { return { meta: { changes: 1 } } },
@@ -24,6 +27,7 @@ function makeDb({ failUnique = false } = {}) {
       }
     },
     async batch(statements) {
+      state.batchCalls += 1
       if (failUnique) throw new Error('UNIQUE constraint failed: spareparts.Part_Code')
       return statements.map((stmt) => {
         if (stmt.sql.startsWith('INSERT INTO spareparts')) {
@@ -33,7 +37,7 @@ function makeDb({ failUnique = false } = {}) {
       })
     },
   }
-  return { db, captures }
+  return { db, captures, state }
 }
 
 function body() {
@@ -64,6 +68,28 @@ describe('stock-part-create endpoint', () => {
     expect(res.status).toBe(200)
     expect(json.data.Stock_Qty).toBe(5)
     expect(json.txnId).toBeTruthy()
+  })
+
+  it('replays the committed part when the client reuses TXN_ID', async () => {
+    const existingPart = { id: 'p-existing', Part_Code: 'SP-NEW', Stock_Qty: 5, Status: 'IN_STOCK' }
+    const { db, state } = makeDb({
+      existingTxn: { id: 'txn-existing', TXN_ID: 'SM-NEW-1', Part_ID: 'p-existing', Part_Code: 'SP-NEW', Qty_After: 5 },
+      existingPart,
+    })
+    const res = await onRequestPost({
+      request: new Request('https://x.test/api/d1/stock-part-create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await adminToken()}` },
+        body: JSON.stringify(body()),
+      }),
+      env: { DB: db, AUTH_SECRET },
+    })
+    const json = await res.json()
+    expect(res.status).toBe(200)
+    expect(json.replayed).toBe(true)
+    expect(json.data).toEqual(existingPart)
+    expect(json.txnId).toBe('txn-existing')
+    expect(state.batchCalls).toBe(0)
   })
 
   it('maps a unique part-key failure to 409', async () => {

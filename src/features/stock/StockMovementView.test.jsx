@@ -1095,6 +1095,43 @@ describe('StockMovement characterization', () => {
     expect(parsedDate.getDate()).toBe(2)
   })
 
+  it('creates a new part with its opening ledger in one atomic call from the movement form', async () => {
+    mockState.parts = []
+    mockState.txns = []
+    const openSpy = vi.spyOn(SparePartAPI, 'createStockPartWithOpening').mockResolvedValueOnce({
+      data: {
+        id: 'sp-new',
+        Part_Code: 'SP-NEW',
+        Part_Name_EN: 'New Part',
+        Location_Store: 'Store',
+        Stock_Qty: 4,
+        Min_Qty: 0,
+        Status: 'IN_STOCK',
+      },
+      txnId: 'tx-new',
+    })
+    const createSpy = vi.spyOn(SparePartAPI, 'create')
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('บันทึกเคลื่อนไหว'))
+    fireEvent.change(screen.getByLabelText('ประเภทรายการ'), { target: { value: 'RECEIVE' } })
+    fireEvent.change(document.getElementById('Part_Code'), { target: { value: 'SP-NEW' } })
+    fireEvent.change(document.querySelector('input[type="date"]'), { target: { value: '2026-01-02' } })
+    fireEvent.change(screen.getByLabelText(/จำนวนที่ทำรายการ/), { target: { value: '4' } })
+
+    fireEvent.click(screen.getByText('save').closest('button'))
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(expect.objectContaining({
+      part: expect.objectContaining({ Part_Code: 'SP-NEW' }),
+      nextStock: 4,
+      txn: expect.objectContaining({ TXN_Type: 'RECEIVE' }),
+    })))
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(SparePartAPI.updateStockCas).not.toHaveBeenCalled()
+    createSpy.mockRestore()
+    openSpy.mockRestore()
+  })
+
   it('FH-2: reuses the same client TXN_ID when a failed movement is retried', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2, Unit: 'ชิ้น' },

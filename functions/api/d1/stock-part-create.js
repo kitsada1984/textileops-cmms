@@ -100,6 +100,24 @@ export async function onRequestPost(context) {
   const now = new Date().toISOString()
   const actor = String(auth.username || auth.full_name || auth.uid || 'system')
 
+  // Idempotent replay: the client reuses TXN_ID after a lost response. If the
+  // ledger row already points at a live part with the same code, return the
+  // committed row instead of inserting a duplicate part.
+  try {
+    const existingTxn = await db.prepare(
+      'SELECT * FROM stocktransactions WHERE TXN_ID = ? ORDER BY created_at DESC LIMIT 1'
+    ).bind(txnId).first()
+    if (existingTxn && String(existingTxn.Part_Code || '') === String(part.Part_Code || '')) {
+      const existingPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?')
+        .bind(existingTxn.Part_ID).first()
+      if (existingPart) {
+        return jr({ data: existingPart, txnId: existingTxn.id, replayed: true, error: null }, 200)
+      }
+    }
+  } catch (err) {
+    console.warn('Stock part create replay lookup failed:', err?.message)
+  }
+
   const columns = Object.keys(part)
   const placeholders = columns.map(() => '?').join(', ')
   const insertPartSql = `INSERT INTO spareparts (id, ${columns.map((key) => `"${key}"`).join(', ')}, "Stock_Qty", "Status", "updated_at")

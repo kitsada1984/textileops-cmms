@@ -496,44 +496,75 @@ export default function StockMovement() {
       // compensating stock write for a later UI reload failure.
 
     } else if (txnFields && typeof SparePartAPI.updateStockCas === 'function') {
-      // Create at zero, then let the atomic CAS+ledger endpoint apply the
-      // movement. If the CAS response is lost, the part stays at zero (no
-      // rollback op yet) and a retry reuses the same TXN_ID: the server either
-      // applies once or replays the committed row. Never create the part with
-      // the final stock and write the ledger separately.
-      const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
-      const created = await SparePartAPI.create({
-        ...partPayload,
-        Stock_Qty: 0,
-        Status: zeroStatus,
-      })
-      const createdId = created?.id || created?._id
-      if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
-      const cas = await SparePartAPI.updateStockCas({
-        id: createdId,
-        part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
-        expectedStock: 0,
-        nextStock: after,
-        status: partPayload.Status,
-        txn: txnFields,
-        recompute: (livePart) => {
-          const { after: retryAfter } = computeValidatedStockTransition({
-            before: livePart?.Stock_Qty,
-            delta,
-            label: livePart?.Part_Code || partCode,
+      let createdAtomically = false
+      if (typeof SparePartAPI.createStockPartWithOpening === 'function') {
+        try {
+          // Insert the part and its opening ledger row in one D1 batch. A crash
+          // between two client requests can no longer leave a zero part behind.
+          const created = await SparePartAPI.createStockPartWithOpening({
+            part: partPayload,
+            nextStock: after,
+            status: partPayload.Status || getPartStockStatus(after, partPayload.Min_Qty),
+            txn: txnFields,
           })
-          return {
-            expectedStock: toNumber(livePart?.Stock_Qty),
-            nextStock: retryAfter,
-            status: getPartStockStatus(retryAfter, livePart?.Min_Qty),
+          saved = created.data
+          txnApplied = true
+          createdAtomically = true
+          if (created.replayed) {
+            // The original attempt already committed this movement; keep the
+            // UI values on the live row and skip any second ledger write.
+            const liveQty = toNumber(created.data?.Stock_Qty)
+            if (Number.isFinite(liveQty)) {
+              before = liveQty
+              after = liveQty
+            }
+          } else {
+            before = 0
+            after = toNumber(created.data?.Stock_Qty ?? after)
           }
-        },
-      })
-      before = cas.replayed ? toNumber(cas.data?.Stock_Qty) : 0
-      after = cas.replayed ? toNumber(cas.data?.Stock_Qty) : cas.nextStock
-      saved = cas.data
-      txnApplied = Boolean(cas.txnApplied)
-      // Atomic commit: never compensate it from a later UI reload failure.
+        } catch (err) {
+          // Supabase (development fallback) has no atomic batch endpoint.
+          if (err?.code !== 'ATOMIC_UNSUPPORTED') throw err
+        }
+      }
+      if (!createdAtomically) {
+        // Fallback: create at zero, then let the atomic CAS+ledger endpoint
+        // apply the movement. A retry reuses the same TXN_ID so the CAS either
+        // applies once or replays the committed row.
+        const zeroStatus = getPartStockStatus(0, partPayload.Min_Qty)
+        const created = await SparePartAPI.create({
+          ...partPayload,
+          Stock_Qty: 0,
+          Status: zeroStatus,
+        })
+        const createdId = created?.id || created?._id
+        if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+        const cas = await SparePartAPI.updateStockCas({
+          id: createdId,
+          part: { ...created, ...partPayload, id: createdId, Stock_Qty: 0, Status: zeroStatus },
+          expectedStock: 0,
+          nextStock: after,
+          status: partPayload.Status,
+          txn: txnFields,
+          recompute: (livePart) => {
+            const { after: retryAfter } = computeValidatedStockTransition({
+              before: livePart?.Stock_Qty,
+              delta,
+              label: livePart?.Part_Code || partCode,
+            })
+            return {
+              expectedStock: toNumber(livePart?.Stock_Qty),
+              nextStock: retryAfter,
+              status: getPartStockStatus(retryAfter, livePart?.Min_Qty),
+            }
+          },
+        })
+        before = cas.replayed ? toNumber(cas.data?.Stock_Qty) : 0
+        after = cas.replayed ? toNumber(cas.data?.Stock_Qty) : cas.nextStock
+        saved = cas.data
+        txnApplied = Boolean(cas.txnApplied)
+        // Atomic commit: never compensate it from a later UI reload failure.
+      }
 
     } else {
       saved = await SparePartAPI.create(partPayload)
