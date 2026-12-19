@@ -438,10 +438,12 @@ function DashboardUserMetricsSection({ userMetrics = [] }) {
   )
 }
 
-function resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, fallbackYear) {
+export function resolveDashboardDisplayYear(selectedYears, dateFrom, dateTo, fallbackYear) {
   if (selectedYears && selectedYears.length > 0) {
-    const num = parseInt(selectedYears[0], 10)
-    if (Number.isInteger(num)) return num
+    const valid = selectedYears
+      .map((y) => parseInt(y, 10))
+      .filter((num) => Number.isInteger(num))
+    if (valid.length > 0) return Math.max(...valid)
   }
   if (dateTo && dateTo.length >= 4) {
     const y = parseInt(dateTo.slice(0, 4), 10)
@@ -740,6 +742,15 @@ export function WorkOrdersDashboard({
         statusFilter={statusFilters}
         onToggleStatus={toggleStatusFilter}
       />
+
+      {selectedYears.length > 1 && (
+        <div
+          data-testid="multi-year-chart-notice"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-300"
+        >
+          เลือกหลายปี ({selectedYears.map((y) => Number(y) + 543).sort((a, b) => a - b).join(', ')}) — กราฟรายเดือนแสดงเฉพาะปี {displayYear + 543} (KPI ด้านบนรวมทุกปีที่เลือก)
+        </div>
+      )}
 
       <WorkOrdersMonthlyProgress
         monthlyProgress={monthlyProgress}

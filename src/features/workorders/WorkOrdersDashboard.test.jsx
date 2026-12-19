@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { WorkOrdersDashboard } from './WorkOrdersDashboard'
+import { WorkOrdersDashboard, resolveDashboardDisplayYear } from './WorkOrdersDashboard'
 
 // Characterization: lock the dashboard tab exactly as WorkOrders rendered it.
 const typeStats = (over = {}) => ({
@@ -394,5 +394,11 @@ describe('WorkOrdersDashboard live 2-source & interactive controls', () => {
     expect(screen.queryByTestId('gantt-row-WO-RR-DEL')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('machine-btn-WO-KEEP'))
     expect(screen.queryByTestId('monthly-modal-latest-log')).not.toBeInTheDocument()
+  })
+
+  it('A18: resolveDashboardDisplayYear picks the latest selected year deterministically', () => {
+    expect(resolveDashboardDisplayYear(['2025', '2026'], '', '', 2024)).toBe(2026)
+    expect(resolveDashboardDisplayYear(['2026', '2025'], '', '', 2024)).toBe(2026)
+    expect(resolveDashboardDisplayYear(['2024'], '', '', 2026)).toBe(2024)
   })
 })
