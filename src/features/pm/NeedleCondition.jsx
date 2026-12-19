@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext'
 import { useRealtimeTables } from '../../api/realtimeSync'
 import { useToast } from '../../components/ui/Toast'
+import { conflictVersionOf, loadConflictLiveRow } from '../../utils/conflictVersion'
 import { useT } from '../../contexts/LanguageContext'
 import usePagePerms from '../../hooks/usePagePerms'
 import SearchInput from '../../components/ui/SearchInput'
@@ -771,6 +772,13 @@ export default function NeedleCondition() {
       setFormData(initialForm)
       await loadData()
     } catch (err) {
+      const live = await loadConflictLiveRow({ api: NeedleConditionAPI, id: formData.id, error: err })
+      if (live) {
+        const version = conflictVersionOf(live)
+        setFormData((prev) => ({ ...prev, updated_at: version, Updated_At: version }))
+        toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+        return
+      }
       toast.error('บันทึกข้อมูลไม่สำเร็จ', err?.message || String(err || ''))
     } finally {
       savingRef.current = false

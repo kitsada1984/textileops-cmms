@@ -11,6 +11,7 @@ import { hashSaltedPassword, PERM_ACTIONS, parsePermissions, useAuth } from '../
 import usePagePerms from '../../hooks/usePagePerms'
 import { useToast } from '../../components/ui/Toast'
 import { applyFilterSort, buildFilterSortColumns } from '../../utils/filterSort'
+import { conflictVersionOf, loadConflictLiveRow } from '../../utils/conflictVersion'
 
 import {
   ROLES,
@@ -119,6 +120,13 @@ export default function UsersPage() {
       }
       setModal(false)
     } catch (e) {
+      const live = await loadConflictLiveRow({ api: UserAPI, id: form._id || form.id, error: e })
+      if (live) {
+        const version = conflictVersionOf(live)
+        setForm((prev) => ({ ...prev, updated_at: version, Updated_At: version }))
+        toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+        return
+      }
       toast.error('เกิดข้อผิดพลาด', e?.message || String(e || ''))
     } finally {
       setSaving(false)

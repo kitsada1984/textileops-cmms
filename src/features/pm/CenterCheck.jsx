@@ -26,6 +26,7 @@ import {
   DEFAULT_DOUBLE_CHECKLIST_ITEMS,
   generateCenterCheckDocNo,
 } from '../../api/entities'
+import { conflictVersionOf, loadConflictLiveRow } from '../../utils/conflictVersion'
 import { useT } from '../../contexts/LanguageContext'
 import { useAuth } from '../../contexts/AuthContext'
 import usePagePerms from '../../hooks/usePagePerms'
@@ -1048,6 +1049,14 @@ export default function CenterCheck({ initialPreset, onClearPreset, onBackToPMPl
       await loadRecords()
       setActiveSubTab('history')
     } catch (err) {
+      const live = await loadConflictLiveRow({ api: CenterCheckAPI, id: editingId, error: err })
+      if (live) {
+        const version = conflictVersionOf(live)
+        editingVersionRef.current = version
+        setFormData((prev) => ({ ...prev, updated_at: version, Updated_At: version }))
+        toast.warning('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่น', 'โหลดเวอร์ชันล่าสุดแล้ว กรุณาตรวจสอบและกดบันทึกอีกครั้ง')
+        return
+      }
       console.error(err)
       toast.error('เกิดข้อผิดพลาดในการบันทึก', err.message)
     } finally {

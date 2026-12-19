@@ -1255,3 +1255,17 @@ Status: pending Round 7 re-hunt and production migration `0014_technician_locks.
 - รอบลูป: 0; targeted 119 tests ผ่าน; lint 0 errors; build clean; full suite 446 files / 4101 tests passed
 - Rollback plan: revert commit นี้ได้จบ (คืน StockMovement.jsx + stock-cas.js + entities.js + BUG_LOG)
 - Commit: branch `fix/fh2-new-part-atomic` (2026-12-19; hash ดู `git log --oneline -1`)
+
+### Root-cause fix FH-5 — stale modal version after RECORD_CONFLICT (2026-12-19)
+
+- `[FH-5 / medium]` อาการ: modal เก็บ `updated_at` ตอนเปิด; ผู้ใช้อีกเครื่อง save ก่อน → save แรกได้ RECORD_CONFLICT; retry ส่ง version เก่าเดิม → conflict ตลอดจนปิด/เปิด modal
+- Root cause + ประเภท: conflict handler แสดง error แต่ไม่ refresh version token จาก live row (stale optimistic-concurrency state)
+- จุดแก้:
+  - `src/utils/conflictVersion.js` — helper `loadConflictLiveRow` (เฉพาะ RECORD_CONFLICT, fail-safe) + `conflictVersionOf`
+  - `src/features/users/Users.jsx` — catch conflict → โหลด live, อัปเดต `updated_at`/`Updated_At`, warning ให้ตรวจสอบแล้วกดบันทึกซ้ำ
+  - `src/features/pm/NeedleCondition.jsx` — catch conflict → refresh `formData.updated_at` + warning
+  - `src/features/pm/CenterCheck.jsx` — catch conflict → refresh `editingVersionRef` + `formData.updated_at` + warning
+- Regression tests: `src/utils/conflictVersion.test.js` (3), `src/features/users/Users.cas.regression.test.jsx` (conflict → warning → retry ใช้ V2)
+- รอบลูป: 0; targeted 29 tests ผ่าน; lint 0 errors; build clean; revert-check fail 1 test; restored 2/2 pass; full suite 446 files / 4105 tests passed
+- Rollback plan: revert commit นี้ได้จบ (คืน Users/NeedleCondition/CenterCheck + helper/test + BUG_LOG)
+- Commit: branch `fix/fh5-record-conflict-refresh` (2026-12-19; hash ดู `git log --oneline -1`)
