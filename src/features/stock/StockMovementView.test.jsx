@@ -720,6 +720,46 @@ describe('StockMovement characterization', () => {
     multiSpy.mockRestore()
   })
 
+  it('creates a new destination part at zero then uses the multi-part atomic endpoint', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-create',
+        TXN_ID: 'SM-20261201-004',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 7,
+        Qty_After: 10,
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+    const created = { id: 'sp-new', Part_Code: 'SP-NEW', Part_Name_EN: 'New Part', Location_Store: 'Store', Stock_Qty: 0 }
+    const createSpy = vi.spyOn(SparePartAPI, 'create').mockResolvedValue(created)
+    const multiSpy = vi.spyOn(SparePartAPI, 'updateStockTxnAtomicMulti').mockResolvedValue({
+      data: [mockState.parts[0], created],
+      previousParts: mockState.parts,
+      txn: mockState.txns[0],
+    })
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(document.getElementById('Part_Code'), { target: { value: 'SP-NEW' } })
+    fireEvent.click((await screen.findByText('save')).closest('button'))
+
+    await waitFor(() => expect(multiSpy).toHaveBeenCalled())
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ Part_Code: 'SP-NEW', Stock_Qty: 0 }))
+    expect(multiSpy.mock.calls[0][0].parts.some((part) => part.id === 'sp-new')).toBe(true)
+    expect(mockState.save).not.toHaveBeenCalled()
+    createSpy.mockRestore()
+    multiSpy.mockRestore()
+  })
+
   it('edits an ISSUE row written by the atomic endpoint without retyping the quantity', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
@@ -1119,7 +1159,7 @@ describe('StockMovement characterization', () => {
     expect(txnIds[1]).toBe(txnIds[0])
   })
 
-  it('FH-2: a replay does not queue a rollback for an already-committed movement', async () => {
+  it('FH-2: a replay stays successful when the parts reload fails', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 8, Min_Qty: 2, Unit: 'ชิ้น' },
     ]
@@ -1142,8 +1182,9 @@ describe('StockMovement characterization', () => {
 
     mockState.load.mockRejectedValueOnce(new Error('parts reload failed'))
     fireEvent.click(screen.getByText('save').closest('button'))
-    await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalled())
 
+    expect(mockToast.error).not.toHaveBeenCalled()
     expect(SparePartAPI.updateStockCas).toHaveBeenCalledTimes(1)
   })
 })

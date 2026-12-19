@@ -492,10 +492,9 @@ export default function StockMovement() {
       }
       saved = cas.data
       txnApplied = Boolean(cas.txnApplied)
-      if (Array.isArray(operations) && !cas.replayed) {
-        operations.push({ kind: 'updatePart', id: existingId, previousPart: { ...cas.previousPart }, appliedQty: cas.nextStock })
-        if (cas.txnId) operations.push({ kind: 'createTxn', id: cas.txnId })
-      }
+      // The atomic endpoint already committed stock + ledger. Do not queue a
+      // compensating stock write for a later UI reload failure.
+
     } else if (txnFields && typeof SparePartAPI.updateStockCas === 'function') {
       // Create at zero, then let the atomic CAS+ledger endpoint apply the
       // movement. If the CAS response is lost, the part stays at zero (no
@@ -534,17 +533,8 @@ export default function StockMovement() {
       after = cas.replayed ? toNumber(cas.data?.Stock_Qty) : cas.nextStock
       saved = cas.data
       txnApplied = Boolean(cas.txnApplied)
-      if (Array.isArray(operations) && !cas.replayed) {
-        operations.push({ kind: 'createPart', id: createdId, stockQty: 0 })
-        const rollbackBase = toNumber(cas.previousPart?.Stock_Qty ?? cas.expectedStock ?? 0)
-        operations.push({
-          kind: 'updatePart',
-          id: createdId,
-          previousPart: { ...(cas.previousPart || {}), id: createdId, Stock_Qty: rollbackBase },
-          appliedQty: cas.nextStock,
-        })
-        if (cas.txnId) operations.push({ kind: 'createTxn', id: cas.txnId })
-      }
+      // Atomic commit: never compensate it from a later UI reload failure.
+
     } else {
       saved = await SparePartAPI.create(partPayload)
       if (Array.isArray(operations) && (saved?.id || saved?._id)) {
@@ -552,7 +542,7 @@ export default function StockMovement() {
       }
     }
 
-    await loadParts()
+    await loadParts().catch(() => {})
     return { before, after, partId: saved?.id || saved?._id || existing?.id || null, txnApplied }
   }
 
@@ -616,6 +606,69 @@ export default function StockMovement() {
       }
     }
     if (
+      plan.partCreate
+      && plan.partUpdates.length > 0
+      && txnRowId
+      && typeof SparePartAPI.updateStockTxnAtomicMulti === 'function'
+    ) {
+      const createPayload = plan.partCreate
+      const zeroStatus = getPartStockStatus(0, createPayload?.Min_Qty)
+      const created = await SparePartAPI.create({ ...createPayload, Stock_Qty: 0, Status: zeroStatus })
+      const createdId = created?.id || created?._id
+      if (!createdId) throw new Error('สร้างอะไหล่ใหม่ไม่สำเร็จ')
+      try {
+        const fullTxn = buildStockPayload({
+          ...nextForm,
+          Qty_Before: plan.before,
+          Qty_After: plan.after,
+          Date: nextForm?.created_date || nextForm?.Date,
+        })
+        const txnPatch = {}
+        for (const key of ATOMIC_TXN_FIELDS) {
+          if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+        }
+        const parts = plan.partUpdates.map((upd) => {
+          const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
+          return {
+            id: upd.id,
+            expectedStock: upd.expectedStock !== undefined
+              ? toNumber(upd.expectedStock)
+              : toNumber(prevPart?.Stock_Qty),
+            nextStock: toNumber(upd.payload?.Stock_Qty),
+            status: upd.payload?.Status || getPartStockStatus(upd.payload?.Stock_Qty, prevPart?.Min_Qty),
+            fields: buildChangedMetadataFields(upd.payload, prevPart),
+          }
+        })
+        parts.push({
+          id: createdId,
+          expectedStock: 0,
+          nextStock: toNumber(createPayload?.Stock_Qty),
+          status: createPayload?.Status || getPartStockStatus(createPayload?.Stock_Qty, createPayload?.Min_Qty),
+          fields: {},
+        })
+        const res = await SparePartAPI.updateStockTxnAtomicMulti({
+          txnId: String(txnRowId),
+          parts,
+          txn: txnPatch,
+        })
+        if (res) {
+          atomicApplied = true
+          await loadParts().catch(() => {})
+          return {
+            before: plan.before,
+            after: plan.after,
+            partId: createdId,
+            atomicApplied,
+          }
+        }
+      } catch (multiErr) {
+        if (multiErr?.status >= 400 && multiErr.status < 500 && multiErr.status !== 409) {
+          try { await SparePartAPI.delete(createdId) } catch {}
+        }
+        throw multiErr
+      }
+    }
+    if (
       plan.partUpdates.length > 1
       && !plan.partCreate
       && txnRowId
@@ -650,18 +703,8 @@ export default function StockMovement() {
       })
       if (res) {
         atomicApplied = true
-        if (Array.isArray(operations)) {
-          for (const upd of plan.partUpdates) {
-            const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
-            operations.push({
-              kind: 'updatePart',
-              id: upd.id,
-              previousPart: { ...prevPart },
-              appliedQty: toNumber(upd.payload?.Stock_Qty),
-            })
-          }
-        }
-        await loadParts()
+        // Atomic commit: reload failures must not reverse the committed stock.
+        await loadParts().catch(() => {})
         return {
           before: plan.before,
           after: plan.after,
@@ -714,15 +757,8 @@ export default function StockMovement() {
       }
       if (res) {
         atomicApplied = true
-        if (Array.isArray(operations)) {
-          operations.push({
-            kind: 'updatePart',
-            id: upd.id,
-            previousPart: { ...(res.previousPart || prevPart || upd.payload) },
-            appliedQty: nextStock,
-          })
-        }
-        await loadParts()
+        // Atomic commit: reload failures must not reverse the committed stock.
+        await loadParts().catch(() => {})
         return {
           before: plan.before,
           after: plan.after,
