@@ -70,16 +70,21 @@ describe('round 6 webhook/notify/sheets regressions', () => {
   it('A-09: dispatch error payload does not expose recipient LINE IDs', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 400, text: async () => 'bad request' })))
     const db = {
-      prepare: () => ({
-        first: async () => ({
-          value: JSON.stringify({
-            is_enabled: true,
-            channel_access_token: 'token',
-            supervisors: [{ name: 'Boss', user_id: 'U11111111111111111111111111111111' }],
+      prepare: () => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => ({
+            value: JSON.stringify({
+              is_enabled: true,
+              channel_access_token: 'token',
+              supervisors: [{ name: 'Boss', user_id: 'U11111111111111111111111111111111' }],
+            }),
           }),
-        }),
-        all: async () => ({ results: [] }),
-      }),
+          all: async () => ({ results: [] }),
+        }
+        return stmt
+      },
     }
     const result = await dispatchServerRepairNotification(db, {}, 'new_repair', {
       id: 'rr-1',

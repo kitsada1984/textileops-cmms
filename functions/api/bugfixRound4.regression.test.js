@@ -108,15 +108,20 @@ describe('Bugfix round 4 regression', () => {
     const mockFetch = vi.fn()
     globalThis.fetch = mockFetch
     const db = {
-      prepare: () => ({
-        first: async () => ({ value: JSON.stringify({
-          is_enabled: true,
-          notify_on_new_request: false,
-          channel_access_token: 'valid-test-token-123',
-          technicians: [{ name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' }],
-        }) }),
-        all: async () => ({ results: [] }),
-      }),
+      prepare: () => {
+        const stmt = {
+          bind: () => stmt,
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => ({ value: JSON.stringify({
+            is_enabled: true,
+            notify_on_new_request: false,
+            channel_access_token: 'valid-test-token-123',
+            technicians: [{ name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' }],
+          }) }),
+          all: async () => ({ results: [] }),
+        }
+        return stmt
+      },
     }
     const result = await dispatchServerRepairNotification(db, {}, 'new_repair', {
       id: 'rep-off',

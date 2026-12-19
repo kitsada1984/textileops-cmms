@@ -43,6 +43,7 @@ function mockSpareDb({ lineSettings = null, request = null, technicians = [] } =
           return null
         },
         all: async () => ({ results: [] }),
+        run: async () => ({ meta: { changes: 1 } }),
       }
       return stmt
     },
