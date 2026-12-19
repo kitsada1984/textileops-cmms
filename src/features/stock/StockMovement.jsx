@@ -707,6 +707,7 @@ export default function StockMovement() {
       for (const key of ATOMIC_TXN_FIELDS) {
         if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
       }
+      if (plan.partId) txnPatch.Part_ID = String(plan.partId)
       const parts = plan.partUpdates.map((upd) => {
         const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
         return {

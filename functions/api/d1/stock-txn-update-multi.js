@@ -20,7 +20,7 @@ const PART_FIELDS = new Set([
   'Location_Store', 'Min_Qty', 'Supplier', 'Remark',
 ])
 const TXN_FIELDS = new Set([
-  'TXN_Type', 'Part_Code', 'Part_Name_EN', 'Unit', 'Unit_Price',
+  'TXN_Type', 'Part_ID', 'Part_Code', 'Part_Name_EN', 'Unit', 'Unit_Price',
   'Reference', 'Reference_Type', 'Location_Store', 'Performed_By',
   'Qty_Before', 'Qty_Change', 'Qty_After', 'Note',
   'created_at', 'created_date',
@@ -254,6 +254,11 @@ export async function onRequestPost(context) {
         )
       )
       // The edited ledger row now belongs to the newly created destination part.
+      const existingPartIdIdx = txnSets.indexOf('"Part_ID" = ?')
+      if (existingPartIdIdx !== -1) {
+        txnSets.splice(existingPartIdIdx, 1)
+        txnBinds.splice(existingPartIdIdx, 1)
+      }
       txnSets.push('Part_ID = ?')
       txnBinds.push(createdId)
     }
