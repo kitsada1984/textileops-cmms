@@ -1595,6 +1595,31 @@ async function updateStockTxnAtomic(options = {}) {
   return body
 }
 
+async function updateStockTxnAtomicMulti(options = {}) {
+  if (getActiveDbProvider() !== 'd1') {
+    const err = new Error('Atomic multi-part stock transaction updates require D1')
+    err.code = 'ATOMIC_UNSUPPORTED'
+    throw err
+  }
+  const token = getAuthToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch('/api/d1/stock-txn-update-multi', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options),
+  })
+  let body = null
+  try { body = await res.json() } catch {}
+  if (!res.ok || !Array.isArray(body?.data)) {
+    const err = new Error(body?.error || `Atomic multi-part stock update failed (${res.status})`)
+    err.status = res.status
+    if (body?.code) err.code = body.code
+    throw err
+  }
+  return body
+}
+
 async function updateStockTxnAtomicDelete(options = {}) {
   // Supabase is a development-only fallback and has no atomic batch, so the
   // caller must keep using the legacy CAS + ledger delete sequence there.
@@ -1660,6 +1685,7 @@ export const SparePartAPI = {
   ...createEntityClient('spareparts'),
   updateStockCas: updateSparePartStockCas,
   updateStockTxnAtomic,
+  updateStockTxnAtomicMulti,
   updateStockTxnAtomicDelete,
 }
 const rawAuditLogClient = createEntityClient('auditlogs')

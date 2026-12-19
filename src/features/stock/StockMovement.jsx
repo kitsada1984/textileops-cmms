@@ -616,6 +616,61 @@ export default function StockMovement() {
       }
     }
     if (
+      plan.partUpdates.length > 1
+      && !plan.partCreate
+      && txnRowId
+      && typeof SparePartAPI.updateStockTxnAtomicMulti === 'function'
+    ) {
+      const fullTxn = buildStockPayload({
+        ...nextForm,
+        Qty_Before: plan.before,
+        Qty_After: plan.after,
+        Date: nextForm?.created_date || nextForm?.Date,
+      })
+      const txnPatch = {}
+      for (const key of ATOMIC_TXN_FIELDS) {
+        if (fullTxn[key] !== undefined) txnPatch[key] = fullTxn[key]
+      }
+      const parts = plan.partUpdates.map((upd) => {
+        const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
+        return {
+          id: upd.id,
+          expectedStock: upd.expectedStock !== undefined
+            ? toNumber(upd.expectedStock)
+            : toNumber(prevPart?.Stock_Qty),
+          nextStock: toNumber(upd.payload?.Stock_Qty),
+          status: upd.payload?.Status || getPartStockStatus(upd.payload?.Stock_Qty, prevPart?.Min_Qty),
+          fields: buildChangedMetadataFields(upd.payload, prevPart),
+        }
+      })
+      const res = await SparePartAPI.updateStockTxnAtomicMulti({
+        txnId: String(txnRowId),
+        parts,
+        txn: txnPatch,
+      })
+      if (res) {
+        atomicApplied = true
+        if (Array.isArray(operations)) {
+          for (const upd of plan.partUpdates) {
+            const prevPart = allParts.find((p) => (p.id || p._id) === upd.id)
+            operations.push({
+              kind: 'updatePart',
+              id: upd.id,
+              previousPart: { ...prevPart },
+              appliedQty: toNumber(upd.payload?.Stock_Qty),
+            })
+          }
+        }
+        await loadParts()
+        return {
+          before: plan.before,
+          after: plan.after,
+          partId: plan.partId,
+          atomicApplied,
+        }
+      }
+    }
+    if (
       plan.partUpdates.length === 1 &&
       !plan.partCreate &&
       txnRowId &&

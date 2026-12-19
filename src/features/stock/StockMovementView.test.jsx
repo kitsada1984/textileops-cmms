@@ -680,6 +680,46 @@ describe('StockMovement characterization', () => {
     expect(SparePartAPI.create).not.toHaveBeenCalled()
   })
 
+  it('edits a movement that moves stock between two parts through the multi-part atomic endpoint', async () => {
+    mockState.parts = [
+      { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
+      { id: 'sp-2', Part_Code: 'SP-002', Part_Name_EN: 'Bearing 6205', Location_Store: 'Store', Stock_Qty: 5, Min_Qty: 2 },
+    ]
+    mockState.txns = [
+      {
+        id: 'tx-multi',
+        TXN_ID: 'SM-20261201-003',
+        TXN_Type: 'RECEIVE',
+        Part_ID: 'sp-1',
+        Part_Code: 'SP-001',
+        Part_Name_EN: 'Bearing 6204',
+        Location_Store: 'Store',
+        Qty_Before: 7,
+        Qty_After: 10,
+        Qty_Change: 3,
+        created_date: '2026-12-01',
+      },
+    ]
+    const multiSpy = vi.spyOn(SparePartAPI, 'updateStockTxnAtomicMulti').mockResolvedValue({
+      data: [mockState.parts[0], mockState.parts[1]],
+      previousParts: mockState.parts,
+      txn: mockState.txns[0],
+    })
+
+    render(<StockMovement />)
+    fireEvent.click(await screen.findByTitle('แก้ไขรายการเคลื่อนไหว'))
+    fireEvent.change(document.getElementById('Part_Code'), { target: { value: 'SP-002' } })
+    const saveBtn = (await screen.findByText('save')).closest('button')
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => expect(multiSpy).toHaveBeenCalled())
+    const args = multiSpy.mock.calls[0][0]
+    expect(args.txnId).toBe('tx-multi')
+    expect(args.parts.map((part) => part.id).sort()).toEqual(['sp-1', 'sp-2'])
+    expect(mockState.save).not.toHaveBeenCalled()
+    multiSpy.mockRestore()
+  })
+
   it('edits an ISSUE row written by the atomic endpoint without retyping the quantity', async () => {
     mockState.parts = [
       { id: 'sp-1', Part_Code: 'SP-001', Part_Name_EN: 'Bearing 6204', Location_Store: 'Store', Stock_Qty: 10, Min_Qty: 2 },
