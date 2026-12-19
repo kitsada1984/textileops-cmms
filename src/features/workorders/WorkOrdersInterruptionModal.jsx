@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import { calculateDuration, calculateInterruptionTotal, formatMinutesToThai, RepairRequestAPI } from '../../api/entities'
 import { extractPendingTasks, parseJobTechnicians, evaluateNoTechRemaining, parseInterruptionTargetFromTitle } from './workOrderPendingMachines'
 import { resolveDailyLogJob } from './workOrderDailyLogHandlers'
+import { parseAssignedTechList } from './workOrderNormalize'
 import { approveRepairRequest, syncRepairWorkOrderRecord } from '../../modules/repair/repairLifecycle'
 import { isPrivilegedStaff } from './workOrderPermissions'
 import { InterruptionTechSelector } from './InterruptionTechSelector'
@@ -219,7 +220,7 @@ export function WorkOrdersInterruptionModal({
         const parsedActiveStart = activeInt?.start_time ? new Date(activeInt.start_time) : null
         const activeStart = parsedActiveStart && Number.isFinite(parsedActiveStart.getTime()) ? parsedActiveStart : new Date()
         const activeElapsedMins = Math.max(0, Math.floor((Date.now() - activeStart.getTime()) / 60000))
-        const activeTechs = activeInt?.technicians || activeInt?.pulled_techs || []
+        const activeTechs = parseAssignedTechList(activeInt?.technicians || activeInt?.pulled_techs || [])
 
         const triggerStart = (name, extraOptions = {}) => {
           const title = name || interruptionTaskName
@@ -641,7 +642,7 @@ export function WorkOrdersInterruptionModal({
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden max-h-56 overflow-y-auto">
                     {interruptions.map((item, idx) => {
-                      const itemTechs = item.technicians || item.pulled_techs || []
+                      const itemTechs = parseAssignedTechList(item.technicians || item.pulled_techs || [])
                       const durationMins = item.duration_minutes || (item.start_time && item.end_time ? Math.floor((new Date(item.end_time) - new Date(item.start_time)) / 60000) : 0)
 
                       const parsedTarget = parseInterruptionTargetFromTitle(item.task_name)

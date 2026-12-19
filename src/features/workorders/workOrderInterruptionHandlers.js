@@ -1518,9 +1518,10 @@ function buildStoppedSourceJob({ sourceJob, logId, returnTechsToJob, releaseSkip
   let updatedJob = { ...sourceJob, Interruption_Logs: updatedLogs }
 
   // If returning technicians back to original job, flip WAITING_TECH -> IN_PROGRESS automatically
-  if (returnTechsToJob && !releaseSkipped && stoppedEntry?.pulled_techs?.length) {
+  const stoppedPulledTechs = parseAssignedTechList(stoppedEntry?.pulled_techs || stoppedEntry?.technicians || [])
+  if (returnTechsToJob && !releaseSkipped && stoppedPulledTechs.length) {
     const currentTechs = parseJobTechnicians(sourceJob)
-    const restoredTechs = restoreTechnicians(currentTechs, stoppedEntry.pulled_techs)
+    const restoredTechs = restoreTechnicians(currentTechs, stoppedPulledTechs)
     const nextStatus = resolveAutoWaitingStatus({
       currentStatus: sourceJob.Status || sourceJob.status || 'IN_PROGRESS',
       technicians: restoredTechs,
@@ -1854,7 +1855,7 @@ export async function stopInterruption({
     // row will be IN_PROGRESS). A busy/unavailable claim aborts without saving
     // the source restore; the source stays WAITING_TECH and the already
     // released target is compensated instead of leaving techs on neither row.
-    const returnedLockTechs = parseAssignedTechList(stoppedEntry?.pulled_techs ?? stoppedEntry?.technicians ?? [])
+    const returnedLockTechs = parseAssignedTechList(stoppedEntry?.pulled_techs || stoppedEntry?.technicians || [])
     const willRestoreSource =
       returnTechsToJob &&
       !releaseResult.skipped &&
@@ -2017,7 +2018,7 @@ export async function stopInterruption({
       // Re-check/claim the source lease again before the retried source restore
       // save (the first claimed lease was released when the source save failed).
       const freshReturnedTechs = parseAssignedTechList(
-        freshBuilt.stoppedEntry?.pulled_techs ?? freshBuilt.stoppedEntry?.technicians ?? []
+        freshBuilt.stoppedEntry?.pulled_techs || freshBuilt.stoppedEntry?.technicians || []
       )
       if (
         returnTechsToJob &&
@@ -2361,7 +2362,7 @@ export async function deleteInterruption({
     if (!logToDelete) return
     const updatedLogs = currentLogs.filter((log, idx) => !matchesEntry(log, idx))
     const logIsOpen = !isStoppedInterruptionLog(logToDelete)
-    const pulledList = parseAssignedTechList(logToDelete.pulled_techs ?? logToDelete.technicians ?? [])
+    const pulledList = parseAssignedTechList(logToDelete.pulled_techs || logToDelete.technicians || [])
     const returnTechsToJob = !isReturnedToPoolLog(logToDelete)
     const nowIso = new Date().toISOString()
     const restoreTechs = pulledList
