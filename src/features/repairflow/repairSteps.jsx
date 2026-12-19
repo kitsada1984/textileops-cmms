@@ -22,6 +22,7 @@ import {
   buildMonthlyRequestNo,
   buildRepairWorkOrderPayload,
   appendStatusHistoryEntry,
+  createClientEntryId,
   parseLogsArray,
   parseStatusHistory,
 } from '../../modules/repair'
@@ -1187,7 +1188,7 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
     const endIso = new Date(nowMs).toISOString()
     const startIso = new Date(nowMs - mins * 60_000).toISOString()
     const newLog = {
-      id: `INT-${nowMs}`,
+      id: createClientEntryId('INT'),
       task_name: name,
       duration_minutes: mins,
       duration_hours: Math.round((mins / 60) * 100) / 100,
