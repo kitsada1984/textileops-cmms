@@ -1573,6 +1573,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
       repairRequestApi: RepairRequestAPI,
       spareNeedleRequestApi: SpareNeedleRequestAPI,
       pmPlanApi: PMPlanAPI,
+      user,
     })
   }
 

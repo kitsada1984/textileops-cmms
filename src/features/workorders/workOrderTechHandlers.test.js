@@ -578,4 +578,25 @@ describe('BUG-083: loadTechData surfaces failures and preserves technicians', ()
       expect.stringContaining('แผน PM')
     )
   })
+
+  it('A14 round5: blocks non-admin from renaming a technician to prevent cross-table drift', async () => {
+    const t = toast()
+    const updateMock = vi.fn()
+    await saveTech({
+      techForm: { Name: 'ช่างชื่อใหม่', Technician_ID: 'T1' },
+      editingTechId: 'T1',
+      technicians: [{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างชื่อเดิม' }],
+      saveTechFn: { update: updateMock },
+      setTechnicians: vi.fn(),
+      setTechModalOpen: vi.fn(),
+      reloadFn: vi.fn(),
+      toast: t,
+      user: { role: 'supervisor', username: 'sup1' },
+    })
+    expect(updateMock).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith(
+      'เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อช่างได้',
+      expect.any(String)
+    )
+  })
 })

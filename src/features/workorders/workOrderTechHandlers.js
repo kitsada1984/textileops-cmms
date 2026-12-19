@@ -253,6 +253,7 @@ export async function saveTech({
   techForm, editingTechId, technicians, saveTechFn, setTechnicians,
   setTechModalOpen, reloadFn, toast, canAdd = true, canEdit = true,
   workOrderApi = null, repairRequestApi = null, spareNeedleRequestApi = null, pmPlanApi = null,
+  user = null,
 }) {
   if (editingTechId ? !canEdit : (!canAdd || !canEdit)) {
     toast?.warning?.('ไม่มีสิทธิ์', editingTechId ? 'บัญชีนี้ไม่สามารถแก้ไขข้อมูลช่างได้' : 'บัญชีนี้ไม่สามารถเพิ่มช่างได้')
@@ -296,6 +297,16 @@ export async function saveTech({
         (t) => t.id === editingTechId || t.Technician_ID === editingTechId
       )
       const oldName = String(prevTech?.Name || prevTech?.name || '').trim()
+      // A14: renaming a technician requires cascading across pmplans/spare_needle_requests
+      // (which require separate menu permissions). Restrict renames to admin when user is known
+      // so non-admins never leave half-updated tables behind.
+      if (user && !isAdminUser(user) && oldName && oldName !== cleanName) {
+        toast?.warning?.(
+          'เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อช่างได้',
+          'เพื่อป้องกันชื่อช่างไม่ตรงกันในใบเบิกเข็มและแผน PM (ยังแก้ไขเบอร์โทร/LINE/Telegram/สถานะได้ตามปกติ)'
+        )
+        return
+      }
       await saveTechFn.update(editingTechId, payload)
       nextList = technicians.map((t) => (t.id === editingTechId || t.Technician_ID === editingTechId ? { ...t, ...payload } : t))
       setTechnicians(nextList)
