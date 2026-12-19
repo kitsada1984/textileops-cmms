@@ -78,16 +78,38 @@ export const COMMON_SOLUTIONS = [
 // A-17: preserve local closed logs and append interruption logs added on another device.
 function mergeInterruptionLogs(localClosed = [], liveInterruptions = []) {
   const merged = []
-  const seen = new Set()
+  const byKey = new Map()
+  const keyOf = (log) => {
+    const key = log?.id ?? log?.log_id ?? log?.logId
+    return key !== undefined && key !== null && String(key).trim() !== '' ? String(key) : null
+  }
+  const endTimeOf = (log) => {
+    const raw = log?.end_time || log?.EndTime
+    const ms = raw ? Date.parse(raw) : NaN
+    return Number.isFinite(ms) ? ms : null
+  }
   for (const source of [localClosed, liveInterruptions]) {
     for (const log of Array.isArray(source) ? source : []) {
-      const key = log?.id ?? log?.log_id ?? log?.logId
-      if (key !== undefined && key !== null && String(key).trim() !== '') {
-        const normalized = String(key)
-        if (seen.has(normalized)) continue
-        seen.add(normalized)
+      const key = keyOf(log)
+      if (!key) {
+        merged.push(log)
+        continue
       }
-      merged.push(log)
+      const existing = byKey.get(key)
+      if (!existing) {
+        byKey.set(key, log)
+        merged.push(log)
+        continue
+      }
+      // Same id on two devices: keep the real stopped interval instead of the
+      // later submit-time copy, otherwise a concurrent stop inflates duration.
+      const existingEnd = endTimeOf(existing)
+      const nextEnd = endTimeOf(log)
+      if (nextEnd !== null && (existingEnd === null || nextEnd < existingEnd)) {
+        byKey.set(key, log)
+        const index = merged.indexOf(existing)
+        if (index >= 0) merged[index] = log
+      }
     }
   }
   return merged

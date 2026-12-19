@@ -615,7 +615,11 @@ export async function startInterruption({
     if (!targetLockHolder && techList.length > 0) {
       targetLockHolder = resolveInterruptionLogLockHolder(newEntry, sourceJob)
     }
-    if (targetLockHolder?.holderId && techList.length > 0) {
+    const targetWillReceiveTechs =
+      targetLockHolder?.holderType === 'INTERRUPTION' ||
+      (isWorkOrderTarget && Boolean(liveTargetJob) && !isFinishedStatusValue(liveTargetJob?.Status || liveTargetJob?.status)) ||
+      (Boolean(targetReqId) && Boolean(repairTargetContext?.isOpenReq) && Boolean(repairTargetContext?.canAutoAssign))
+    if (targetLockHolder?.holderId && techList.length > 0 && targetWillReceiveTechs) {
       let rekeyedHolder = targetLockHolder
       const rekeyRecord =
         targetLockHolder.holderType === 'WORK_ORDER'
@@ -1725,7 +1729,7 @@ export async function stopInterruption({
       return toast.info('ไม่พบรายการงานแทรก', 'รายการนี้อาจถูกลบไปแล้ว')
     }
 
-    const pulledList = matchedLog?.pulled_techs || matchedLog?.technicians || []
+    const pulledList = parseAssignedTechList(matchedLog?.pulled_techs || matchedLog?.technicians || [])
     const hasTargetRelease = pulledList.length > 0
 
     let releaseResult = {

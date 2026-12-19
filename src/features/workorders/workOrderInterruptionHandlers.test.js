@@ -9,7 +9,7 @@ import {
   shouldWarnLinkedRepairSyncFailure,
 } from './workOrderInterruptionHandlers'
 import * as repairModule from '../../modules/repair'
-import { commitTechnicianLocks } from '../../api/techLockClient'
+import { claimTechnicianLocks, commitTechnicianLocks } from '../../api/techLockClient'
 
 // Default tech-lock client: no-op/ok for tests that do not exercise locks.
 vi.mock('../../api/techLockClient', async (importOriginal) => {
@@ -1403,6 +1403,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
   it('start: does not reopen a repair request that was completed after the snapshot', async () => {
     vi.mocked(repairModule.approveRepairRequest).mockClear()
     vi.mocked(repairModule.updateRepairRequest).mockClear()
+    vi.mocked(claimTechnicianLocks).mockClear()
 
     const snapshotReq = {
       id: 'rr-live-done',
@@ -1427,6 +1428,7 @@ describe('workOrderInterruptionHandlers behavior', () => {
 
     expect(repairModule.approveRepairRequest).not.toHaveBeenCalled()
     expect(repairModule.updateRepairRequest).not.toHaveBeenCalled()
+    expect(claimTechnicianLocks).not.toHaveBeenCalled()
   })
 
   it('#9: awaits RepairRequest approve/update, rolls back source interruption job on RR failure, and syncs status_history + WO-RR on WAITING_TECH -> IN_PROGRESS', async () => {

@@ -119,7 +119,7 @@ export function InterruptionTechSelector({
             เครื่องนี้ยังไม่มีชื่อช่างที่ลงทะเบียนไว้ในใบสั่งงาน เลือกช่างผู้ไปปฏิบัติงานแทรก:
           </p>
           <div className="flex flex-wrap items-center gap-1 max-h-24 overflow-y-auto">
-            {(Array.isArray(availableTechs) ? availableTechs : []).slice(0, 10).map((t) => {
+            {(Array.isArray(availableTechs) ? availableTechs : []).map((t) => {
               const name = normalizeName(t?.Name || t?.name || t?.Technician_ID)
               if (!name) return null
               const isSelected = normalizedSelectedTechs.includes(name)

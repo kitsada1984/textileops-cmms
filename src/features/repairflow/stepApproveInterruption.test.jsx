@@ -4,7 +4,7 @@ import React from 'react'
 import { StepApprove } from './RepairPage'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { WorkOrderAPI, TechnicianAPI, RepairRequestAPI } from '../../api/entities'
-import { approveRepairRequest, updateRepairRequest, syncWorkOrderToRepairRequest } from '../../modules/repair'
+import { approveRepairRequest, updateRepairRequest, syncWorkOrderToRepairRequest, syncRepairWorkOrderRecord } from '../../modules/repair'
 import { notifyLineInterruptionAssigned } from '../../utils/line'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 
@@ -50,6 +50,7 @@ vi.mock('../../modules/repair', async (importOriginal) => {
     })),
     updateRepairRequest: vi.fn(async (id, payload) => ({ ok: true, data: { id, ...payload } })),
     syncWorkOrderToRepairRequest: vi.fn(async () => ({ action: 'none', record: null })),
+    syncRepairWorkOrderRecord: vi.fn(mod.syncRepairWorkOrderRecord),
   }
 })
 
@@ -439,6 +440,7 @@ describe('StepApprove One-Stop Interruption Flow', () => {
   })
 
   it('reject sends expectedStatus PENDING so a concurrent decision is not overwritten', async () => {
+    syncRepairWorkOrderRecord.mockResolvedValueOnce({ action: 'none', workOrder: null })
     render(<StepApprove request={baseRequest} onUpdated={vi.fn()} />)
 
     await waitFor(() => {
@@ -451,6 +453,10 @@ describe('StepApprove One-Stop Interruption Flow', () => {
         'rr-35',
         expect.objectContaining({ status: 'REJECTED' }),
         { expectedStatus: 'PENDING' }
+      )
+      expect(syncRepairWorkOrderRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'REJECTED' }),
+        { createIfMissing: false }
       )
     })
   })

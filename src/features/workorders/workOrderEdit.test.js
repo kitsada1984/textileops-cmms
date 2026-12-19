@@ -1780,6 +1780,28 @@ describe('workOrderEdit repair release (live + CAS)', () => {
     expect(result.liveRepair).toBe(liveRepair)
   })
 
+  it('releaseSourceRepair: keeps WAITING_PARTS when a technician is pulled', async () => {
+    const sourceRepair = { id: 91, request_no: 'RR202611-091', status: 'WAITING_PARTS', technician_name: 'ช่างX, ช่างY' }
+    const liveRepair = { ...sourceRepair, updated_at: 'R1' }
+    const repairRequestApi = { get: vi.fn().mockResolvedValue(liveRepair), update: vi.fn() }
+    const updateRepairFn = vi.fn().mockResolvedValue({ data: { ...liveRepair, updated_at: 'R2' } })
+
+    await releaseSourceRepair({
+      sourceRepair,
+      pulledTechs: ['ช่างX'],
+      nowIso: '2026-12-11T10:00:00.000Z',
+      repairRequestApi,
+      workOrderApi: null,
+      updateRepairFn,
+    })
+
+    expect(updateRepairFn).toHaveBeenCalledWith(
+      91,
+      expect.objectContaining({ status: 'WAITING_PARTS', technician_name: 'ช่างY' }),
+      { expectedUpdatedAt: 'R1' }
+    )
+  })
+
   it('releaseSourceRepair: a RECORD_CONFLICT is warned and skipped with no absolute fallback', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const sourceRepair = { id: 89, request_no: 'RR202611-089', status: 'IN_PROGRESS', technician_name: 'ช่างX' }

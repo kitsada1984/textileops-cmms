@@ -504,9 +504,10 @@ export async function releaseSourceRepair({
   const remainingTechs = prevTechs.filter((t) => !pulledSet.has(t))
   const remainingStr = remainingTechs.join(', ')
   const prevCanon = canonicalizeTimelineStatus(liveRepair.status || liveRepair.Status)
+  const pausedStatuses = new Set(['WAITING_PARTS', 'WAITING_DYE_TEST', 'WAITING_SUMMARY'])
   const nextStatus = remainingTechs.length === 0
     ? 'WAITING_TECH'
-    : (prevCanon === 'APPROVED' ? 'APPROVED' : 'IN_PROGRESS')
+    : (prevCanon === 'APPROVED' ? 'APPROVED' : (pausedStatuses.has(prevCanon) ? prevCanon : 'IN_PROGRESS'))
   const nextHistory = appendStatusHistoryEntry(parseStatusHistory(liveRepair), nextStatus, {
     nowIso,
     techNames: remainingTechs,

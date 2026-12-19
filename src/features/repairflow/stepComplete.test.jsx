@@ -566,6 +566,51 @@ describe('StepComplete characterization', () => {
     expect(onUpdated).toHaveBeenCalled()
   })
 
+  it('keeps the earlier live stop time for the same interruption id', async () => {
+    const log = {
+      id: 'int-same',
+      task_name: 'งานแทรก',
+      start_time: '2026-06-01T08:00:00Z',
+      is_active: true,
+    }
+    const liveStopped = {
+      ...log,
+      is_active: false,
+      end_time: '2026-06-01T08:30:00Z',
+      resumed_at: '2026-06-01T08:30:00Z',
+    }
+    const listRow = {
+      id: 'wo-same',
+      WO_ID: 'WO-RR-SAME',
+      JobType: 'REPAIR',
+      updated_at: 'U1',
+      Comment: 'งานซ่อมเดิม',
+      Interruption_Logs: [log],
+    }
+    const liveRow = { ...listRow, updated_at: 'U2', Interruption_Logs: [liveStopped] }
+    WorkOrderAPI.list.mockResolvedValue([listRow])
+    WorkOrderAPI.get.mockResolvedValue(liveRow)
+    WorkOrderAPI.updateCas.mockClear()
+    WorkOrderAPI.updateCas.mockResolvedValue({ ...liveRow, updated_at: 'U3' })
+
+    render(
+      <StepComplete
+        request={{ ...base, id: 'r-same', request_no: 'RR-SAME', status: 'IN_PROGRESS', technician_name: 'ช่างสมชาย', interruption_logs: [log] }}
+        onUpdated={vi.fn()}
+        currentUser={{ role: 'technician', full_name: 'ช่างสมชาย' }}
+      />
+    )
+
+    fireEvent.change(screen.getByPlaceholderText(/อธิบายวิธีแก้ไข/), { target: { value: 'ซ่อมเสร็จ' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันบันทึกปิดงานซ่อม/ }))
+
+    await waitFor(() => expect(WorkOrderAPI.updateCas).toHaveBeenCalled())
+    const meta = JSON.parse(WorkOrderAPI.updateCas.mock.calls[0][1].Comment)
+    expect(meta.interruption_logs).toHaveLength(1)
+    expect(meta.interruption_logs[0].end_time).toBe('2026-06-01T08:30:00Z')
+    expect(meta.interruption_logs[0].is_active).toBe(false)
+  })
+
   it('A-17 regression: merges local closed interruptions with concurrent live WO interruption logs', async () => {
     const localLog = {
       id: 'int-local-a17',

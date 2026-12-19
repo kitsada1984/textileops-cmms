@@ -351,7 +351,16 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           approved_at: new Date().toISOString(),
           approved_by: activeUser?.full_name || activeUser?.username || 'Supervisor',
         }, { expectedStatus: 'PENDING' })
-        onUpdated(data)
+        let updatedRecord = data
+        if (data) {
+          try {
+            const sync = await syncRepairWorkOrderRecord(data, { createIfMissing: false })
+            updatedRecord = sync?.workOrder || data
+          } catch (syncErr) {
+            console.warn('Rejected repair WO sync failed:', syncErr?.message || syncErr)
+          }
+        }
+        onUpdated(updatedRecord)
         setSaving('')
         approveLockRef.current = false
         return

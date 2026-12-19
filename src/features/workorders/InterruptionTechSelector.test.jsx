@@ -105,3 +105,22 @@ describe('InterruptionTechSelector Round 4 fixes (BUG-033, BUG-040)', () => {
     expect(onChangeSelectedTechs).toHaveBeenCalledWith(['ช่างว่าง'])
   })
 })
+
+describe('InterruptionTechSelector fallback list', () => {
+  it('renders and selects the 11th available technician', () => {
+    const onChangeSelectedTechs = vi.fn()
+    const availableTechs = Array.from({ length: 11 }, (_, index) => ({ Name: `ช่าง${index + 1}` }))
+    render(
+      <InterruptionTechSelector
+        assignedTechs={[]}
+        availableTechs={availableTechs}
+        selectedTechs={[]}
+        onChangeSelectedTechs={onChangeSelectedTechs}
+        noTechRemaining={false}
+      />
+    )
+
+    fireEvent.click(screen.getByText('ช่าง11'))
+    expect(onChangeSelectedTechs).toHaveBeenCalledWith(['ช่าง11'])
+  })
+})
