@@ -8,6 +8,7 @@ import {
   identifySparePartWithGemini,
   DEFAULT_GEMINI_MODEL,
   GEMINI_LOCAL_CACHE_KEY,
+  clearGeminiConfigCache,
 } from './geminiVision'
 
 describe('geminiVision - Google Gemini Vision AI Integration', () => {
@@ -36,6 +37,19 @@ describe('geminiVision - Google Gemini Vision AI Integration', () => {
       const config = await getGeminiConfig()
       expect(config).toBeDefined()
       expect(config.model).toBe(DEFAULT_GEMINI_MODEL)
+    })
+
+    it('does not return an admin-cached key to a non-admin session', async () => {
+      localStorage.setItem('app_user', JSON.stringify({ id: 'u-tech', role: 'technician' }))
+      localStorage.setItem(GEMINI_LOCAL_CACHE_KEY, JSON.stringify({
+        apiKey: 'AIzaSyAdminCachedKey',
+        model: 'gemini-1.5-flash',
+        isEnabled: true,
+      }))
+      clearGeminiConfigCache()
+
+      const config = await getGeminiConfig()
+      expect(config.apiKey).not.toBe('AIzaSyAdminCachedKey')
     })
 
     it('saves and retrieves Gemini config from cache and localStorage', async () => {

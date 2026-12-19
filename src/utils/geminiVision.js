@@ -170,13 +170,28 @@ export async function refreshGeminiConfig() {
  * Retrieves the current Gemini configuration.
  * Checks in-memory cache, then localStorage, then appconfigs table, then VITE_GEMINI_API_KEY.
  */
+function canUseCachedGeminiKey() {
+  if (typeof localStorage === 'undefined') return true
+  try {
+    const raw = localStorage.getItem('app_user')
+    if (!raw) return true
+    const user = JSON.parse(raw)
+    return String(user?.role || '').trim().toLowerCase() === 'admin'
+  } catch {
+    return false
+  }
+}
+
 export async function getGeminiConfig() {
-  if (inMemoryConfig?.apiKey) {
+  const cachedKeyAllowed = canUseCachedGeminiKey()
+  if (cachedKeyAllowed && inMemoryConfig?.apiKey) {
     return inMemoryConfig
   }
 
-  // 1. Check browser localStorage
-  if (typeof localStorage !== 'undefined') {
+  // 1. Check browser localStorage. Never expose an admin-cached key to a
+  // non-admin session on the same browser; those sessions must use the
+  // redacted cloud config + server proxy.
+  if (cachedKeyAllowed && typeof localStorage !== 'undefined') {
     try {
       const cached = localStorage.getItem(GEMINI_LOCAL_CACHE_KEY)
       if (cached) {

@@ -312,6 +312,7 @@ export function AuthProvider({ children }) {
 
   const loginWithToken = useCallback((token, userData) => {
     sessionEpochRef.current += 1
+    clearGeminiConfigCache()
     setAuthToken(token)
     const norm = normalizeUser(userData)
     localStorage.setItem('app_user', JSON.stringify(norm))
@@ -339,6 +340,7 @@ export function AuthProvider({ children }) {
         throw new Error(result.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
       }
       setAuthToken(result.token)
+      clearGeminiConfigCache()
       localStorage.setItem('app_user', JSON.stringify(normalizeUser(result.user)))
       setUser(normalizeUser(result.user))
       return result.user
@@ -362,6 +364,7 @@ export function AuthProvider({ children }) {
       role: result.user.role,
       permissions: result.user.permissions,
     })
+    clearGeminiConfigCache()
     localStorage.setItem('app_user', JSON.stringify(info))
     setUser(info)
     return info
