@@ -115,9 +115,11 @@ async function saveLineContactsWithCas(db, updates) {
 
 function generateMagicCode(len = 10) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  const bytes = new Uint8Array(len)
+  crypto.getRandomValues(bytes)
   let out = ''
   for (let i = 0; i < len; i++) {
-    out += chars.charAt(Math.floor(Math.random() * chars.length))
+    out += chars.charAt(bytes[i] % chars.length)
   }
   return out
 }
