@@ -706,7 +706,7 @@ function buildDailyLogDeletePayload(currentJob, { logId, user, allowRevertToComp
     : baseStatusAfterDelete
   const finalStatusPatch = effectiveNextStatus !== getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value
     ? { Status: effectiveNextStatus }
-    : statusPatch
+    : {}
   const wasCompleted = getWorkOrderStatusMeta(currentJob.Status || currentJob.status).value === 'COMPLETED'
   const revertedFromCompleted = wasCompleted && finalStatusPatch.Status && finalStatusPatch.Status !== 'COMPLETED'
   const nowIso = new Date().toISOString()
