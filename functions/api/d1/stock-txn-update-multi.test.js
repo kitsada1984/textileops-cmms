@@ -187,4 +187,31 @@ describe('stock-txn-update-multi endpoint', () => {
     expect(state.parts[0].Stock_Qty).toBe(7)
     expect(state.txns[0].Note).toBe('moved to new part')
   })
+
+  it('C5: rejects txn.Part_ID that is not in the updated parts list when createPart is absent', async () => {
+    const { db, state } = makeDb({
+      txns: [{ id: 'tx-1', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 7, Qty_After: 10, Qty_Change: 3, Note: null }],
+      parts: [
+        { id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 10, Status: 'IN_STOCK', Cas_Version: 'A' },
+        { id: 'sp-2', Part_Code: 'SP-002', Stock_Qty: 5, Status: 'IN_STOCK', Cas_Version: 'B' },
+      ],
+    })
+    const res = await onRequestPost({
+      request: new Request('https://x.test/api/d1/stock-txn-update-multi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await adminToken()}` },
+        body: JSON.stringify({
+          txnId: 'tx-1',
+          parts: [
+            { id: 'sp-1', expectedStock: 10, nextStock: 7, status: 'LOW_STOCK', fields: {} },
+            { id: 'sp-2', expectedStock: 5, nextStock: 8, status: 'IN_STOCK', fields: {} },
+          ],
+          txn: { TXN_Type: 'RECEIVE', Part_ID: 'sp-unrelated', Qty_Before: 5, Qty_After: 8, Qty_Change: 3 },
+        }),
+      }),
+      env: { DB: db, AUTH_SECRET },
+    })
+    expect(res.status).toBe(400)
+    expect(state.batchCalls).toBe(0)
+  })
 })

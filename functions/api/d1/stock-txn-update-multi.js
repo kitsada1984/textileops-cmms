@@ -113,6 +113,12 @@ function parseBody(body = {}) {
     txn[key] = value
   }
   if (!txn.TXN_Type) return { error: 'txn.TXN_Type is required' }
+  if (!createPart && txn.Part_ID !== undefined && txn.Part_ID !== null && String(txn.Part_ID).trim() !== '') {
+    const allowedPartIds = new Set(parts.map((p) => p.id))
+    if (!allowedPartIds.has(String(txn.Part_ID).trim())) {
+      return { error: 'txn.Part_ID must match one of the updated parts' }
+    }
+  }
   return { value: { txnId, parts, createPart, txn } }
 }
 
