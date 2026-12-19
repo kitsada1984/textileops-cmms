@@ -602,7 +602,7 @@ export default function StockMovement() {
           id: originalTxn.Part_ID,
           expectedStock: liveStock,
           nextStock: liveStock,
-          status: getPartStockStatus(liveStock, originalPart?.Min_Qty),
+          status: String(originalPart?.Status || '').trim() || getPartStockStatus(liveStock, originalPart?.Min_Qty),
           fields: {},
         },
         txn: txnPatch,
