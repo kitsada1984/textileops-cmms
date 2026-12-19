@@ -725,19 +725,18 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           }
           throw approveErr
         }
+        let lockCommitWarning = ''
         if (lockLeaseId) {
           const commit = await commitWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
           if (!commit?.ok) {
             if (commit?.leaseLost) {
               await releaseWorkOrderTechLocks({ holder: lockHolder, techs: lockTechs, leaseId: lockLeaseId })
             }
-            setError('อนุมัติแล้วแต่ยืนยันการล็อกช่างไม่สำเร็จ กรุณาตรวจสอบสถานะงานและช่างล่าสุดอีกครั้ง')
-            setSaving('')
-            approveLockRef.current = false
-            return
+            lockCommitWarning = 'อนุมัติแล้วแต่ยืนยันการล็อกช่างไม่สำเร็จ กรุณาตรวจสอบสถานะงานและช่างล่าสุดอีกครั้ง'
+            setError(lockCommitWarning)
           }
         }
-        onUpdated(approvedData)
+        onUpdated(approvedData, lockCommitWarning)
       }
     } catch (e) {
       if (interruptedWoRollback?.prevBusyJob) {
