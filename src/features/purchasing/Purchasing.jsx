@@ -630,6 +630,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
         if (!candidate || candidate.isReverse) return false
         if (candidate.poId !== parsed.poId) return false
         if (String(txn?.Part_Code || '').trim() !== String(partCode || '').trim()) return false
+        if (candidate.applyKey && parsed.applyKey && candidate.applyKey !== parsed.applyKey) return false
         // Ignore a receive that was already reversed.
         return Boolean(findStockTxnByReceiveKey(txns, candidateKey))
       })
