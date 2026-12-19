@@ -1730,6 +1730,91 @@ export async function onRequestPost(context) {
       }
     }
 
+    // A3: Server-side role and assignment guard for repair_requests updates.
+    // Preserves technician self-completion of assigned jobs and admin/supervisor
+    // approval/reject/reopen workflows while preventing privilege escalation.
+    if (
+      normTable === 'repair_requests'
+      && normAction === 'update'
+      && data
+      && typeof data === 'object'
+      && !Array.isArray(data)
+    ) {
+      const actorRole = String(auth?.role || '').trim().toLowerCase()
+      const isPrivilegedActor = actorRole === 'admin' || actorRole === 'supervisor'
+      if (!isPrivilegedActor) {
+        const REPAIR_PRIVILEGED_STATUSES = new Set([
+          'APPROVED', 'อนุมัติแล้ว',
+          'REJECTED', 'ไม่อนุมัติ',
+          'CANCELLED', 'ยกเลิก',
+          'PENDING', 'รออนุมัติ', 'รอแก้ไข',
+        ])
+        const REPAIR_COMPLETED_STATUSES = new Set([
+          'COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ', 'แก้ไขสำเร็จ',
+        ])
+        const REPAIR_FINISHED_STATUSES = new Set([
+          'COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ', 'แก้ไขสำเร็จ',
+          'CANCELLED', 'ยกเลิก',
+          'REJECTED', 'ไม่อนุมัติ',
+        ])
+        const REPAIR_PRIVILEGED_FIELDS = new Set(['approved_by', 'approved_at', 'approval_notes'])
+        const normalizeStatusToken = (val) => {
+          const raw = String(val ?? '').trim()
+          return raw ? { raw, upper: raw.toUpperCase() } : null
+        }
+        const isStatusIn = (val, set) => {
+          const tok = normalizeStatusToken(val)
+          return Boolean(tok && (set.has(tok.upper) || set.has(tok.raw)))
+        }
+
+        const hasPrivilegedField = Object.keys(data).some((k) => REPAIR_PRIVILEGED_FIELDS.has(String(k).toLowerCase()))
+        if (hasPrivilegedField) {
+          return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
+        }
+
+        const statusField = getFieldCaseInsensitive(data, 'status')
+        const completedAtField = getFieldCaseInsensitive(data, 'completed_at')
+        if (statusField.has && isStatusIn(statusField.value, REPAIR_PRIVILEGED_STATUSES)) {
+          return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่อนุมัติ ปฏิเสธ ยกเลิก หรือเปิดงานซ้ำได้' }, 403)
+        }
+
+        const wantsComplete = (statusField.has && isStatusIn(statusField.value, REPAIR_COMPLETED_STATUSES))
+          || (completedAtField.has && Boolean(String(completedAtField.value ?? '').trim()))
+        const wantsStatusChange = statusField.has && String(statusField.value ?? '').trim() !== ''
+
+        if ((wantsComplete || wantsStatusChange) && whereSql) {
+          let liveRepairRows = []
+          try {
+            const liveRes = await db.prepare(`SELECT "id", "status", "technician_name" FROM "repair_requests"${whereSql}`).bind(...whereParams).all()
+            liveRepairRows = Array.isArray(liveRes?.results) ? liveRes.results : []
+          } catch {
+            return jr({ data: null, error: 'ไม่สามารถตรวจสอบสถานะใบแจ้งซ่อมล่าสุดได้ กรุณาลองใหม่อีกครั้ง' }, 503)
+          }
+
+          const actorNames = new Set(
+            [auth?.full_name, auth?.username, auth?.name]
+              .map((v) => String(v ?? '').trim().toLowerCase())
+              .filter(Boolean)
+          )
+          for (const row of liveRepairRows) {
+            if (isStatusIn(row?.status, REPAIR_FINISHED_STATUSES)) {
+              return jr({ data: null, error: 'ไม่อนุญาต: ใบแจ้งซ่อมนี้ปิดงานแล้ว เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขสถานะได้' }, 403)
+            }
+            if (wantsComplete) {
+              const assignedTokens = String(row?.technician_name ?? '')
+                .split(/[,/&]+/)
+                .map((s) => s.trim().toLowerCase())
+                .filter(Boolean)
+              const isAssigned = assignedTokens.some((name) => actorNames.has(name))
+              if (!isAssigned) {
+                return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะช่างผู้รับผิดชอบใบงานนี้ หัวหน้างาน หรือผู้ดูแลระบบเท่านั้นที่ปิดงานได้' }, 403)
+              }
+            }
+          }
+        }
+      }
+    }
+
     const TABLE_MODULE_MAP = {
       machines: { code: 'MACHINE', label: 'เครื่องจักร' },
       cylinders: { code: 'CYLINDER', label: 'กระบอก' },

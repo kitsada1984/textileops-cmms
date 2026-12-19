@@ -223,6 +223,131 @@ describe('round 5 query fixes', () => {
     expect(written.bot_token).toBe('stored-tg-token')
   })
 
+  it('A3: enforces server-side role and assignment guards on repair_requests updates', async () => {
+    const makeRepairDb = (liveRows, userRow) => {
+      const updates = []
+      const db = {
+        prepare: (sql) => {
+          const rec = { sql, args: [] }
+          const bound = {
+            bind: (...args) => {
+              rec.args = args
+              if (sql.startsWith('UPDATE "repair_requests"')) updates.push(rec)
+              return bound
+            },
+            first: async () => userRow,
+            all: async () => {
+              if (sql.includes('FROM "repair_requests"')) return { results: liveRows }
+              return { results: [] }
+            },
+            run: async () => ({ meta: { changes: 1 } }),
+          }
+          return bound
+        },
+      }
+      return { db, updates }
+    }
+
+    // 1. Technician trying to APPROVE -> 403
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-tech',
+      username: 'tech1',
+      full_name: 'ช่างสมชาย',
+      role: 'technician',
+      permissions: { workorders: ['view', 'edit'] },
+    })
+    const db1 = makeRepairDb(
+      [{ id: 'rr-1', status: 'PENDING', technician_name: '' }],
+      { role: 'technician', username: 'tech1', full_name: 'ช่างสมชาย', status: 'active', permissions: { workorders: ['view', 'edit'] } }
+    )
+    const res1 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-1' }],
+        data: { status: 'APPROVED', technician_name: 'ช่างสมชาย' },
+      }),
+      env: { DB: db1.db, AUTH_SECRET: 'secret' },
+    })
+    expect(res1.status).toBe(403)
+    expect(db1.updates).toHaveLength(0)
+
+    // 2. Technician trying to write approved_by -> 403
+    const db2 = makeRepairDb(
+      [{ id: 'rr-2', status: 'IN_PROGRESS', technician_name: 'ช่างสมชาย' }],
+      { role: 'technician', username: 'tech1', full_name: 'ช่างสมชาย', status: 'active', permissions: { workorders: ['view', 'edit'] } }
+    )
+    const res2 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-2' }],
+        data: { approved_by: 'hacker' },
+      }),
+      env: { DB: db2.db, AUTH_SECRET: 'secret' },
+    })
+    expect(res2.status).toBe(403)
+    expect(db2.updates).toHaveLength(0)
+
+    // 3. Unassigned technician trying to COMPLETE someone else's job -> 403
+    const db3 = makeRepairDb(
+      [{ id: 'rr-3', status: 'IN_PROGRESS', technician_name: 'ช่างสมศักดิ์' }],
+      { role: 'technician', username: 'tech1', full_name: 'ช่างสมชาย', status: 'active', permissions: { workorders: ['view', 'edit'] } }
+    )
+    const res3 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-3' }],
+        data: { status: 'COMPLETED', completed_at: new Date().toISOString() },
+      }),
+      env: { DB: db3.db, AUTH_SECRET: 'secret' },
+    })
+    expect(res3.status).toBe(403)
+    expect(db3.updates).toHaveLength(0)
+
+    // 4. Assigned technician completing their own job -> 200
+    const db4 = makeRepairDb(
+      [{ id: 'rr-4', status: 'IN_PROGRESS', technician_name: 'ช่างสมชาย' }],
+      { role: 'technician', username: 'tech1', full_name: 'ช่างสมชาย', status: 'active', permissions: { workorders: ['view', 'edit'] } }
+    )
+    const res4 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-4' }],
+        data: { status: 'COMPLETED', completed_at: new Date().toISOString() },
+      }),
+      env: { DB: db4.db, AUTH_SECRET: 'secret' },
+    })
+    expect(res4.status).toBe(200)
+    expect(db4.updates).toHaveLength(1)
+
+    // 5. Supervisor approving PENDING -> APPROVED -> 200
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      user: 'u-sup',
+      username: 'sup1',
+      full_name: 'หัวหน้า',
+      role: 'supervisor',
+      permissions: { workorders: ['view', 'edit'] },
+    })
+    const db5 = makeRepairDb(
+      [{ id: 'rr-5', status: 'PENDING', technician_name: '' }],
+      { role: 'supervisor', username: 'sup1', full_name: 'หัวหน้า', status: 'active', permissions: { workorders: ['view', 'edit'] } }
+    )
+    const res5 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-5' }],
+        data: { status: 'APPROVED', technician_name: 'ช่างสมชาย' },
+      }),
+      env: { DB: db5.db, AUTH_SECRET: 'secret' },
+    })
+    expect(res5.status).toBe(200)
+    expect(db5.updates).toHaveLength(1)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
