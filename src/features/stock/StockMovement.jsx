@@ -662,7 +662,7 @@ export default function StockMovement() {
           }
         }
       } catch (multiErr) {
-        if (multiErr?.status >= 400 && multiErr.status < 500 && multiErr.status !== 409) {
+        if (multiErr?.status >= 400 && multiErr.status < 500) {
           try { await SparePartAPI.delete(createdId) } catch {}
         }
         throw multiErr
@@ -1060,7 +1060,13 @@ export default function StockMovement() {
       )
       submitTxnIdRef.current = null
       setModal(false)
-      await load()
+      try {
+        await load()
+      } catch (loadErr) {
+        // The stock+ledger write already committed; a stale list is not a
+        // reason to report failure or let the operator retry the movement.
+        toast.warning('บันทึกสำเร็จ แต่โหลดรายการใหม่ไม่สำเร็จ', loadErr?.message || 'กรุณารีเฟรชหน้าจอ')
+      }
     } catch (e) {
       if (rollbackOps.length > 0) {
         await rollbackInventoryOperations({
