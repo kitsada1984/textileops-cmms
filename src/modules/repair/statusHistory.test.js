@@ -54,7 +54,7 @@ describe('statusHistory domain module', () => {
     expect(isOpenRepairStatus('ยกเลิก')).toBe(false)
     expect(isOpenRepairStatus('ไม่อนุมัติ')).toBe(false)
 
-    for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', '', null]) {
+    for (const status of ['COMPLETED', 'CANCELLED', 'REJECTED', '', null, 'UNKNOWN_TYPO']) {
       expect(isOpenRepairStatus(status)).toBe(false)
     }
   })

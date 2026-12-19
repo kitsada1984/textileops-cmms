@@ -59,10 +59,34 @@ export const OPEN_REPAIR_STATUSES = new Set([
   'WAITING_DYE_TEST',
 ])
 
+const OPEN_REPAIR_STATUS_ALIASES = new Set([
+  'OPEN',
+  'IN_PROGRESS',
+  'กำลังทำ',
+  'กำลังซ่อม',
+  'กำลังดำเนินการ',
+  'WAITING_TECH',
+  'รอช่าง',
+  'WAIT_PARTS',
+  'WAITING_PARTS',
+  'รออะไหล่',
+  'WAITING_SUMMARY',
+  'รอสรุป',
+  'WAITING_DYE_TEST',
+  'รอเทส-ย้อม',
+  'รอเทสย้อม',
+  'PENDING',
+  'รออนุมัติ',
+  'รอแก้ไข',
+  'APPROVED',
+  'อนุมัติแล้ว',
+])
+
 export function isOpenRepairStatus(status) {
   const raw = String(status ?? '').trim()
   if (!raw) return false
-  return OPEN_REPAIR_STATUSES.has(canonicalizeTimelineStatus(raw))
+  const upper = raw.toUpperCase()
+  return OPEN_REPAIR_STATUS_ALIASES.has(upper) || OPEN_REPAIR_STATUS_ALIASES.has(raw)
 }
 
 export function canonicalizeTimelineStatus(status) {
