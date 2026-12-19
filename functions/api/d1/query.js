@@ -1866,14 +1866,16 @@ export async function onRequestPost(context) {
           // Resolve live username/full_name from users so assigned technicians can
           // complete jobs matched by their Thai display name.
           if (wantsComplete && auth?.uid && db?.prepare) {
+            let actorLineId = String(auth?.line_user_id ?? '').trim()
             try {
-              const userRow = await db.prepare('SELECT username, full_name FROM users WHERE id = ?').bind(auth.uid).first()
+              const userRow = await db.prepare('SELECT username, full_name, line_user_id FROM users WHERE id = ?').bind(auth.uid).first()
               if (userRow?.full_name) actorNames.add(String(userRow.full_name).trim().toLowerCase())
               if (userRow?.username) actorNames.add(String(userRow.username).trim().toLowerCase())
+              if (!actorLineId && userRow?.line_user_id) actorLineId = String(userRow.line_user_id).trim()
             } catch {
               // Fall back to token fields if the user lookup is unavailable.
             }
-            // C6: also match registered technician display names linked via User_ID.
+            // C6: also match registered technician display names linked via User_ID or Line_ID.
             try {
               const techCfgRow = await db.prepare('SELECT value FROM appconfigs WHERE key = ?').bind('technicians').first()
               const rawTechs = techCfgRow?.value
@@ -1882,7 +1884,10 @@ export async function onRequestPost(context) {
                 const uidStr = String(auth.uid).trim()
                 for (const entry of parsedTechs) {
                   const linkedUid = String(entry?.User_ID ?? entry?.user_id ?? '').trim()
-                  if (linkedUid && linkedUid === uidStr) {
+                  const linkedLineId = String(entry?.Line_ID ?? entry?.line_id ?? '').trim()
+                  const matchesUid = Boolean(linkedUid && linkedUid === uidStr)
+                  const matchesLine = Boolean(actorLineId && linkedLineId && linkedLineId === actorLineId)
+                  if (matchesUid || matchesLine) {
                     const regName = String(entry?.Name ?? entry?.name ?? '').trim().toLowerCase()
                     if (regName) actorNames.add(regName)
                   }

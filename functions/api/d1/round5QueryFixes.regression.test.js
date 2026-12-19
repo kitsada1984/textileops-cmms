@@ -530,6 +530,57 @@ describe('round 5 query fixes', () => {
     expect(r4.status).toBe(200)
   })
 
+  it('C6 round5: resolves assigned technician Name from technicians registry via Line_ID when User_ID is empty', async () => {
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
+      uid: 'u-line-only',
+      username: 'lineuser',
+      role: 'technician',
+      line_user_id: 'U_TONG_123',
+      ver: 0,
+    })
+    const db = {
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => {
+            if (sql.includes('FROM users')) {
+              return {
+                role: 'technician', status: 'active',
+                permissions: JSON.stringify({ workorders: ['view', 'edit'] }),
+                token_version: 0, tokens_revoked_before: null,
+                username: 'lineuser', full_name: 'นายต๋อง นามสกุล', line_user_id: 'U_TONG_123',
+              }
+            }
+            if (sql.includes('FROM appconfigs')) {
+              return {
+                value: JSON.stringify([
+                  { id: 'T-2', User_ID: '', Line_ID: 'U_TONG_123', Name: 'ช.ต๋อง' },
+                ]),
+              }
+            }
+            return null
+          },
+          all: async () => ({
+            results: sql.includes('FROM "repair_requests"') ? [{ id: 'rr-c6-line', status: 'IN_PROGRESS', technician_name: 'ช.ต๋อง' }] : [],
+          }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    }
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-c6-line' }],
+        data: { status: 'COMPLETED', completed_at: new Date().toISOString() },
+      }),
+      env: { DB: db, AUTH_SECRET: 'secret' },
+    })
+    expect(res.status).toBe(200)
+  })
+
   it('C6: resolves assigned technician Name from technicians registry via User_ID when users.full_name differs', async () => {
     vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({
       uid: 'u-roeng',
