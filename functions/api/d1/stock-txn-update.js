@@ -16,7 +16,7 @@ import {
   getBearerToken,
   resolveLiveAuthUser,
 } from '../_auth.js'
-import { hasMenuWritePermission, parseStrictFiniteNumber } from './stock-cas.js'
+import { hasMenuEditPermission, parseStrictFiniteNumber } from './stock-cas.js'
 
 const MAX_ID_LENGTH = 200
 const PART_FIELDS = new Set([
@@ -107,8 +107,8 @@ export async function onRequestPost(context) {
   const auth = await resolveLiveAuthUser(db, await verifyAuthToken(env, getBearerToken(request)))
   if (!auth || auth._inactive) return jr({ data: null, error: 'Unauthorized: missing, invalid, or inactive token' }, 401)
   if (auth.role === 'viewer') return jr({ data: null, error: 'Forbidden: view-only account' }, 403)
-  if (!hasMenuWritePermission(auth, WRITE_MENUS)) {
-    return jr({ data: null, error: 'Forbidden: stock write permission required' }, 403)
+  if (!hasMenuEditPermission(auth, WRITE_MENUS)) {
+    return jr({ data: null, error: 'Forbidden: stock edit permission required' }, 403)
   }
 
   const parsed = parseBody(body)
@@ -199,8 +199,8 @@ export async function onRequestPost(context) {
     const statements = [
       db.prepare(`UPDATE spareparts SET ${partSets.join(', ')} WHERE id = ? AND Stock_Qty = ? AND ${partVersionColumn} IS ? RETURNING *`)
         .bind(...partBinds, part.id, part.expectedStock, partVersionValue),
-      db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? RETURNING *`)
-        .bind(...txnBinds, txnId, part.id),
+      db.prepare(`UPDATE stocktransactions SET ${txnSets.join(', ')} WHERE id = ? AND Part_ID = ? AND Qty_Before IS ? AND Qty_After IS ? RETURNING *`)
+        .bind(...txnBinds, txnId, part.id, rawBefore ?? null, rawAfter ?? null),
       // Roll the whole batch back when the stock CAS lost a race.
       db.prepare(
         `INSERT INTO _d1_change_log (table_name, action)

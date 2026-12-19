@@ -113,6 +113,12 @@ export async function onRequestPost(context) {
     if (String(existingTxn.Part_ID || '') !== String(part.id)) {
       return jr({ data: null, error: 'รายการเคลื่อนไหวไม่ได้ผูกกับอะไหล่นี้' }, 400)
     }
+    if (String(existingTxn.Reference_Type || '').trim().toUpperCase() === 'PO') {
+      return jr(
+        { data: null, error: 'ไม่อนุญาต: ลบรายการที่มาจากใบสั่งซื้อไม่ได้ กรุณาจัดการผ่านใบสั่งซื้อ' },
+        409
+      )
+    }
 
     const previousPart = await db.prepare('SELECT * FROM spareparts WHERE id = ?').bind(part.id).first()
     if (!previousPart) return jr({ data: null, error: `ไม่พบอะไหล่รหัส ${part.id}` }, 404)
@@ -142,6 +148,22 @@ export async function onRequestPost(context) {
     }
 
     const skipStock = mode === 'skip'
+    const recordedBefore = Number(existingTxn.Qty_Before)
+    const normalApplied = Number.isFinite(recordedAfter) && liveStock === recordedAfter
+    const expectedMatchesLive = Number(part.expectedStock) === liveStock
+    if (
+      !skipStock
+      && mode !== 'reverse'
+      && normalApplied
+      && expectedMatchesLive
+      && Number.isFinite(recordedBefore)
+      && Math.abs(Number(part.nextStock) - recordedBefore) > 1e-9
+    ) {
+      return jr(
+        { data: null, error: 'ยอดสต็อกที่จะคืนไม่ตรงกับรายการเคลื่อนไหวเดิม กรุณาโหลดใหม่แล้วลองอีกครั้ง' },
+        409
+      )
+    }
     if (!skipStock && part.nextStock < 0) {
       const required = part.expectedStock - part.nextStock
       return jr({

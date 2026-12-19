@@ -81,14 +81,20 @@ function makeDb({
   }
 
   function updateTxn(sql, args) {
-    const txnId = args[args.length - 2]
-    const partId = args[args.length - 1]
     const fields = parseSetKeys(sql)
     const values = args.slice(0, fields.length)
+    const hasSnapshotGuard = sql.includes('Qty_Before IS ?') && sql.includes('Qty_After IS ?')
+    const txnId = args[fields.length]
+    const partId = args[fields.length + 1]
+    const guardBefore = hasSnapshotGuard ? args[fields.length + 2] : undefined
+    const guardAfter = hasSnapshotGuard ? args[fields.length + 3] : undefined
     const row = state.txns.find(
       (r) => String(r.id) === String(txnId) && String(r.Part_ID) === String(partId)
     )
     if (!row) return { results: [], meta: { changes: 0 } }
+    if (hasSnapshotGuard && (Number(row.Qty_Before) !== Number(guardBefore) || Number(row.Qty_After) !== Number(guardAfter))) {
+      return { results: [], meta: { changes: 0 } }
+    }
     fields.forEach((key, idx) => {
       row[key] = values[idx]
     })
@@ -297,6 +303,17 @@ describe('stock-txn-update endpoint', () => {
     const { res } = await post(validBody(), db, token)
     expect(res.status).toBe(200)
     expect(state.parts[0].Stock_Qty).toBe(12)
+  })
+
+  it('rejects an add-only stock writer for ledger edits', async () => {
+    const { db, state } = makeDb({
+      role: 'technician',
+      permissions: { stock: ['view', 'add'] },
+    })
+    const token = await createAuthToken({ AUTH_SECRET }, { uid: 'u-tech', role: 'technician' })
+    const { res } = await post(validBody(), db, token)
+    expect(res.status).toBe(403)
+    expect(state.batchCalls).toHaveLength(0)
   })
 
   it('rejects a stale stock CAS and rolls the ledger back', async () => {

@@ -504,6 +504,18 @@ describe('stock-txn-delete endpoint', () => {
     expect(state.parts[0].Stock_Qty).toBe(5)
   })
 
+  it('rejects deleting a PO-sourced ledger row', async () => {
+    const { db, state } = makeDb({
+      txns: [{ id: 'tx-1', TXN_ID: 'SM-PO', TXN_Type: 'RECEIVE', Part_ID: 'sp-1', Qty_Before: 0, Qty_Change: 5, Qty_After: 5, Reference_Type: 'PO' }],
+      parts: [{ id: 'sp-1', Part_Code: 'SP-001', Stock_Qty: 5, Min_Qty: 2, Status: 'IN_STOCK', Cas_Version: null }],
+    })
+    const { res, body } = await post(validBody(), db, await adminToken())
+    expect(res.status).toBe(409)
+    expect(body.error).toMatch(/ใบสั่งซื้อ/)
+    expect(state.parts[0].Stock_Qty).toBe(5)
+    expect(state.txns).toHaveLength(1)
+  })
+
   it('rejects a ledger row that belongs to another part', async () => {
     const { db, state } = makeDb({
       txns: [{ id: 'tx-1', TXN_ID: 'SM-1', TXN_Type: 'ISSUE', Part_ID: 'sp-other' }],
