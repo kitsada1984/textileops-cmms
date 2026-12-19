@@ -118,7 +118,27 @@ async function linkInterruptionTargetJob({
     return { ok: false, error: new Error('งานแทรกนี้ถูกหยุดไปแล้ว ไม่สามารถเชื่อมโยงได้') }
   }
   if (sourceLog.target_job_id) {
-    return { ok: false, error: new Error('งานแทรกนี้ถูกเชื่อมโยงไปแล้ว ไม่สามารถเชื่อมโยงซ้ำได้') }
+    const existingTargetId = String(sourceLog.target_job_id)
+    const targetSnapshot = (Array.isArray(allJobs) ? allJobs : []).find(
+      (j) =>
+        String(j?.id ?? '') === existingTargetId ||
+        String(j?.Job_ID ?? '') === existingTargetId ||
+        String(j?.['Job ID'] ?? '') === existingTargetId ||
+        String(j?.WO_ID ?? '') === existingTargetId
+    ) || null
+    let targetIsOrphaned = false
+    if (!targetSnapshot && workOrderApi && typeof workOrderApi.get === 'function') {
+      const targetRead = await readLiveSourceJobResult({
+        job: { id: existingTargetId },
+        workOrderApi,
+      }).catch(() => ({ missing: false, job: null }))
+      if (targetRead?.missing) {
+        targetIsOrphaned = true
+      }
+    }
+    if (!targetIsOrphaned) {
+      return { ok: false, error: new Error('งานแทรกนี้ถูกเชื่อมโยงไปแล้ว ไม่สามารถเชื่อมโยงซ้ำได้') }
+    }
   }
   const linkedLogs = sourceLogs.map((entry) =>
     entry && entry.id === logId ? { ...entry, target_job_id: targetJobId } : entry
