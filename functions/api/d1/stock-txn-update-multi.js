@@ -317,6 +317,10 @@ export async function onRequestPost(context) {
       error: null,
     }, 200)
   } catch (err) {
-    return jr({ data: null, error: err?.message || 'Atomic multi-part stock update failed' }, 500)
+    const msg = String(err?.message || '')
+    if (/unique constraint|duplicate/i.test(msg) && /part_code|spareparts/i.test(msg)) {
+      return jr({ data: null, error: 'รหัสอะไหล่นี้มีอยู่ในระบบแล้ว กรุณาตรวจสอบและลองใหม่' }, 409)
+    }
+    return jr({ data: null, error: msg || 'Atomic multi-part stock update failed' }, 500)
   }
 }
