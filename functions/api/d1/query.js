@@ -687,7 +687,13 @@ export function mergeTechnicianPiiValue(incoming, live) {
       continue
     }
     const out = { ...entry }
+    // B18-non-admin-clear: allow explicit *_Cleared: true tombstones to clear
+    // Line_ID/Telegram_ID instead of restoring stored PII for that channel.
+    const explicitClearLine = entry.Line_ID_Cleared === true && isBlankPiiValue(entry.Line_ID) && isBlankPiiValue(entry.line_id)
+    const explicitClearTelegram = entry.Telegram_ID_Cleared === true && isBlankPiiValue(entry.Telegram_ID) && isBlankPiiValue(entry.telegram_id)
     for (const field of TECHNICIAN_PII_FIELDS) {
+      if (explicitClearLine && (field === 'Line_ID' || field === 'line_id')) continue
+      if (explicitClearTelegram && (field === 'Telegram_ID' || field === 'telegram_id')) continue
       if (!isBlankPiiValue(out[field])) continue
       if (isBlankPiiValue(stored[field])) continue
       out[field] = stored[field]
@@ -697,13 +703,13 @@ export function mergeTechnicianPiiValue(incoming, live) {
     const hasLineId = !isBlankPiiValue(out.Line_ID) || !isBlankPiiValue(out.line_id)
     if (hasLineId) {
       if (stored.Line_ID_Cleared === true || out.Line_ID_Cleared === true) out.Line_ID_Cleared = false
-    } else if (stored.Line_ID_Cleared === true) {
+    } else if (stored.Line_ID_Cleared === true || explicitClearLine) {
       out.Line_ID_Cleared = true
     }
     const hasTelegramId = !isBlankPiiValue(out.Telegram_ID) || !isBlankPiiValue(out.telegram_id)
     if (hasTelegramId) {
       if (stored.Telegram_ID_Cleared === true || out.Telegram_ID_Cleared === true) out.Telegram_ID_Cleared = false
-    } else if (stored.Telegram_ID_Cleared === true) {
+    } else if (stored.Telegram_ID_Cleared === true || explicitClearTelegram) {
       out.Telegram_ID_Cleared = true
     }
     merged.push(out)

@@ -1247,6 +1247,35 @@ describe('round 5 query fixes', () => {
     expect(reAdded[0].Telegram_ID_Cleared).toBe(true)
   })
 
+  it('B18-non-admin-clear: allows non-admin to clear Line_ID/Telegram_ID when explicit *_Cleared tombstone is true while preserving unflagged PII', async () => {
+    const { mergeTechnicianPiiValue } = await import('./query.js')
+    const stored = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Phone: '081-111-1111', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: 'TG-OLD', telegram_id: 'TG-OLD' },
+    ])
+
+    // 1. Explicit Line_ID_Cleared: true with blank Line_ID clears Line_ID/line_id but still restores Phone & Telegram_ID
+    const clearedLine = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', line_id: '', Line_ID_Cleared: true, Telegram_ID: '', Phone: '' }]),
+      stored
+    ))
+    expect(clearedLine[0].Line_ID).toBe('')
+    expect(clearedLine[0].line_id).toBe('')
+    expect(clearedLine[0].Line_ID_Cleared).toBe(true)
+    expect(clearedLine[0].Telegram_ID).toBe('TG-OLD')
+    expect(clearedLine[0].Phone).toBe('081-111-1111')
+
+    // 2. Explicit Telegram_ID_Cleared: true with blank Telegram_ID clears Telegram_ID/telegram_id but still restores Line_ID & Phone
+    const clearedTg = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', Telegram_ID: '', telegram_id: '', Telegram_ID_Cleared: true, Phone: '' }]),
+      stored
+    ))
+    expect(clearedTg[0].Telegram_ID).toBe('')
+    expect(clearedTg[0].telegram_id).toBe('')
+    expect(clearedTg[0].Telegram_ID_Cleared).toBe(true)
+    expect(clearedTg[0].Line_ID).toBe('U-OLD')
+    expect(clearedTg[0].Phone).toBe('081-111-1111')
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
