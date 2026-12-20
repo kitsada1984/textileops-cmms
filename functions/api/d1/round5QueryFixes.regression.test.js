@@ -859,6 +859,63 @@ describe('round 5 query fixes', () => {
     expect(updSameName.status).toBe(200)
   })
 
+  it('C9 round6: blocks spoofed approved_by/approval_notes on non-privileged EASY insert while allowing standard auto-approve marker', async () => {
+    const makeDb = () => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. spoofed approved_by -> 403
+    const spoofBy = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'APPROVED', approved_by: 'Supervisor X', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(spoofBy.status).toBe(403)
+
+    // 2. spoofed approval_notes -> 403
+    const spoofNotes = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'APPROVED', approval_notes: 'อนุมัติแล้วด่วน', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(spoofNotes.status).toBe(403)
+
+    // 3. standard EASY auto-approve marker -> 200
+    const legit = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: {
+          repair_type: 'EASY',
+          status: 'APPROVED',
+          approved_by: 'งานง่าย (ไม่ต้องรออนุมัติ)',
+          approved_at: new Date().toISOString(),
+          machine_mc: 'MC-1',
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(legit.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

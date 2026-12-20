@@ -1835,6 +1835,18 @@ export async function onRequestPost(context) {
               return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุข้อมูลการอนุมัติได้' }, 403)
             }
           }
+        } else {
+          // C9: non-privileged EASY auto-approve inserts may only carry the standard
+          // client marker for approved_by and cannot forge approval_notes.
+          const ALLOWED_EASY_APPROVED_BY = new Set(['งานง่าย (ไม่ต้องรออนุมัติ)', 'ผู้แจ้งซ่อม (งานง่าย)'])
+          const approvedByVal = String(getFieldCaseInsensitive(rec, 'approved_by').value ?? '').trim()
+          if (approvedByVal && !ALLOWED_EASY_APPROVED_BY.has(approvedByVal)) {
+            return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุชื่อผู้อนุมัติเองได้' }, 403)
+          }
+          const approvalNotesVal = String(getFieldCaseInsensitive(rec, 'approval_notes').value ?? '').trim()
+          if (approvalNotesVal) {
+            return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุหมายเหตุการอนุมัติได้' }, 403)
+          }
         }
       }
     }
