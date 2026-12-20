@@ -88,7 +88,7 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       const savedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows
       const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
       if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
-        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
+        return { channel, message: 'อัปเดตทะเบียนช่างแล้ว (ใช้ส่งแจ้งเตือนทันที); รายชื่อสำรองใน Settings ต้องใช้สิทธิ์ Admin' }
       }
     } else if (data) {
       // Legacy row with NULL updated_at: guard the metadata write with
@@ -107,7 +107,7 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       const savedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows
       const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
       if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
-        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
+        return { channel, message: 'อัปเดตทะเบียนช่างแล้ว (ใช้ส่งแจ้งเตือนทันที); รายชื่อสำรองใน Settings ต้องใช้สิทธิ์ Admin' }
       }
     } else {
       const tableQuery = db.from('appconfigs')
@@ -134,7 +134,7 @@ async function mirrorChannelRoster({ channel, configKey, localCacheKey, techList
       const savedRow = Array.isArray(insertedRows) ? insertedRows[0] : insertedRows
       const savedCfg = savedRow?.value ? parsePlainObject(savedRow.value) : null
       if (!writeErr && savedCfg && JSON.stringify(savedCfg.technicians) !== JSON.stringify(cfg.technicians)) {
-        return { channel, message: 'เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่อัปเดตรายชื่อแจ้งเตือน LINE/Telegram ได้ (คงค่าเดิมไว้)' }
+        return { channel, message: 'อัปเดตทะเบียนช่างแล้ว (ใช้ส่งแจ้งเตือนทันที); รายชื่อสำรองใน Settings ต้องใช้สิทธิ์ Admin' }
       }
     }
     if (writeErr) {
