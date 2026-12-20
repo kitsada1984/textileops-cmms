@@ -1154,6 +1154,67 @@ describe('round 5 query fixes', () => {
     expect(r3.status).toBe(403)
   })
 
+  it('A3 round9: allows non-privileged repair edit when datetime-local truncates approved_at seconds/ms, while blocking actual time change', async () => {
+    const liveRow = {
+      id: 'rr-a3-r9',
+      status: 'IN_PROGRESS',
+      technician_name: 'ช่างหนึ่ง',
+      approved_by: 'หัวหน้ากะ',
+      approved_at: '2026-12-20T06:16:35.123Z',
+      approval_notes: 'อนุมัติด่วน',
+    }
+    const makeDb = () => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [liveRow] : [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. Truncated seconds/ms from datetime-local input -> 200
+    const truncatedRes = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-a3-r9' }],
+        data: {
+          status: 'IN_PROGRESS',
+          problem_description: 'อัปเดตอาการ',
+          approved_by: liveRow.approved_by,
+          approved_at: '2026-12-20T06:16:00.000Z',
+          approval_notes: liveRow.approval_notes,
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(truncatedRes.status).toBe(200)
+
+    // 2. Different minute (actual change) -> 403
+    const changedRes = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-a3-r9' }],
+        data: {
+          status: 'IN_PROGRESS',
+          approved_by: liveRow.approved_by,
+          approved_at: '2026-12-20T07:00:00.000Z',
+          approval_notes: liveRow.approval_notes,
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(changedRes.status).toBe(403)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

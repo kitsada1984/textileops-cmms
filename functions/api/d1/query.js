@@ -1928,16 +1928,33 @@ export async function onRequestPost(context) {
             return jr({ data: null, error: 'ไม่สามารถตรวจสอบสถานะใบแจ้งซ่อมล่าสุดได้ กรุณาลองใหม่อีกครั้ง' }, 503)
           }
 
-          // A3 round8: only reject privileged approval fields when the value actually
-          // changes from the live row. RepairRequests edit modals always submit empty
-          // or unchanged approval keys from the form state.
+          // A3 round8/round9: only reject privileged approval fields when the value actually
+          // changes from the live row. datetime-local inputs truncate approved_at to minute
+          // precision, so compare approved_at at UTC minute resolution and keep the live value.
+          const isSameApprovalTimestamp = (a, b) => {
+            const msA = Date.parse(a)
+            const msB = Date.parse(b)
+            if (Number.isNaN(msA) || Number.isNaN(msB)) return false
+            return Math.floor(msA / 60000) === Math.floor(msB / 60000)
+          }
           if (privilegedFieldKeys.length > 0) {
             for (const row of liveRepairRows) {
               for (const k of privilegedFieldKeys) {
                 const liveField = getFieldCaseInsensitive(row, k)
-                if (normalizeApprovalVal(data[k]) !== normalizeApprovalVal(liveField.value)) {
-                  return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
+                const nextNorm = normalizeApprovalVal(data[k])
+                const liveNorm = normalizeApprovalVal(liveField.value)
+                if (nextNorm === liveNorm) continue
+                if (
+                  String(k).toLowerCase() === 'approved_at'
+                  && nextNorm
+                  && liveNorm
+                  && isSameApprovalTimestamp(nextNorm, liveNorm)
+                ) {
+                  // Preserve exact live seconds/ms so a non-admin edit never truncates DB history.
+                  data[k] = liveField.value
+                  continue
                 }
+                return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
               }
             }
           }
