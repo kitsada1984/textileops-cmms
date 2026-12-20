@@ -240,7 +240,22 @@ export function getTechnicianLineId(cfg, technicianName) {
 
   const normExactTarget = normalizeNameForExact(normTech)
 
-  // 1. Exact match from cfg.technicians
+  // Read live registry cache once (registry-first to match server dispatch & respect B18 tombstones)
+  let storedTechs = []
+  try {
+    const parsed = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
+    if (Array.isArray(parsed)) storedTechs = parsed
+  } catch {}
+
+  // 1. Exact match from live registry cache (respecting Line_ID_Cleared tombstone)
+  for (const t of storedTechs) {
+    if (normalizeNameForExact(t?.Name || t?.name) !== normExactTarget) continue
+    const rawId = t?.Line_ID || t?.line_id || t?.user_id
+    if (isValidLineTargetId(rawId)) return rawId.trim()
+    if (t?.Line_ID_Cleared === true) return null
+  }
+
+  // 2. Exact match from cfg.technicians (legacy fallback when registry has no cleared tombstone)
   if (Array.isArray(cfg?.technicians)) {
     const exactMatch = cfg.technicians.find((t) => {
       const raw = t?.user_id || t?.Line_ID || t?.line_id
@@ -252,22 +267,15 @@ export function getTechnicianLineId(cfg, technicianName) {
     }
   }
 
-  // 2. Exact match from localStorage technicians table
-  try {
-    const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
-    if (Array.isArray(stored)) {
-      const exactMatch = stored.find((t) => {
-        const rawId = t?.Line_ID || t?.line_id || t?.user_id
-        return normalizeNameForExact(t?.Name || t?.name) === normExactTarget && isValidLineTargetId(rawId)
-      })
-      if (exactMatch) {
-        const raw = exactMatch.Line_ID || exactMatch.line_id || exactMatch.user_id
-        return raw.trim()
-      }
-    }
-  } catch {}
+  // 3. Fuzzy match from live registry cache via namesMatch (respecting Line_ID_Cleared tombstone)
+  for (const t of storedTechs) {
+    if (!namesMatch(t?.Name || t?.name, normTech)) continue
+    const rawId = t?.Line_ID || t?.line_id || t?.user_id
+    if (isValidLineTargetId(rawId)) return rawId.trim()
+    if (t?.Line_ID_Cleared === true) return null
+  }
 
-  // 3. Fuzzy match from cfg.technicians via namesMatch
+  // 4. Fuzzy match from cfg.technicians via namesMatch
   if (Array.isArray(cfg?.technicians)) {
     const match = cfg.technicians.find((t) => {
       const raw = t?.user_id || t?.Line_ID || t?.line_id
@@ -278,21 +286,6 @@ export function getTechnicianLineId(cfg, technicianName) {
       return raw.trim()
     }
   }
-
-  // 4. Fuzzy match from localStorage technicians table via namesMatch
-  try {
-    const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
-    if (Array.isArray(stored)) {
-      const match = stored.find((t) => {
-        const rawId = t?.Line_ID || t?.line_id || t?.user_id
-        return namesMatch(t?.Name || t?.name, normTech) && isValidLineTargetId(rawId)
-      })
-      if (match) {
-        const raw = match.Line_ID || match.line_id || match.user_id
-        return raw.trim()
-      }
-    }
-  } catch {}
 
   // STRICT RULE: Never fall back to supervisor or group for a technician!
   return null
@@ -1044,6 +1037,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
 
   const resolved = []
   const resolvedNames = new Set()
+  const clearedNames = new Set()
   const foundUserIds = new Set()
   const pendingAuthUserIdsByTechName = new Map()
 
@@ -1068,6 +1062,10 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
       if (matched) {
         const directLineId = matched.Line_ID || matched.line_id
         if (addIfValid(tName, directLineId)) continue
+        if (matched.Line_ID_Cleared === true) {
+          clearedNames.add(tName)
+          continue
+        }
 
         const rawUserId = matched.User_ID || matched.user_id
         if (addIfValid(tName, rawUserId)) continue
@@ -1089,7 +1087,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
   if (Array.isArray(inMemoryUsers) && inMemoryUsers.length > 0) {
     const usersWithLine = inMemoryUsers.filter((u) => isValidLineTargetId(u?.line_user_id))
     for (const tName of targetNames) {
-      if (resolvedNames.has(tName)) continue
+      if (resolvedNames.has(tName) || clearedNames.has(tName)) continue
       const matchedUser = findUserByName(usersWithLine, tName)
       if (matchedUser?.line_user_id) {
         addIfValid(tName, matchedUser.line_user_id)
@@ -1101,7 +1099,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
   if (Array.isArray(cfg?.technicians) && cfg.technicians.length > 0) {
     const validCfgTechs = cfg.technicians.filter((t) => isValidLineTargetId(t?.user_id))
     for (const tName of targetNames) {
-      if (resolvedNames.has(tName)) continue
+      if (resolvedNames.has(tName) || clearedNames.has(tName)) continue
       const matched = findTechByName(validCfgTechs, tName, (t) => t.name)
       if (matched?.user_id) {
         addIfValid(tName, matched.user_id)
@@ -1114,12 +1112,16 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
     const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
     if (Array.isArray(stored) && stored.length > 0) {
       for (const tName of targetNames) {
-        if (resolvedNames.has(tName)) continue
+        if (resolvedNames.has(tName) || clearedNames.has(tName)) continue
         const matched = findTechByName(stored, tName, (t) => t.Name || t.name)
         if (matched) {
           const directLine = matched.Line_ID || matched.line_id
-          const rawUser = matched.User_ID || matched.user_id
           if (addIfValid(tName, directLine)) continue
+          if (matched.Line_ID_Cleared === true) {
+            clearedNames.add(tName)
+            continue
+          }
+          const rawUser = matched.User_ID || matched.user_id
           if (addIfValid(tName, rawUser)) continue
           if (rawUser && !pendingAuthUserIdsByTechName.has(tName)) {
             pendingAuthUserIdsByTechName.set(tName, rawUser)
@@ -1130,7 +1132,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
   } catch {}
 
   // 5. If still unresolved, query DB appconfigs ('technicians', 'line_contacts') and users table
-  const unresolvedNames = targetNames.filter((name) => !resolvedNames.has(name))
+  const unresolvedNames = targetNames.filter((name) => !resolvedNames.has(name) && !clearedNames.has(name))
   if (unresolvedNames.length > 0) {
     try {
       const { data: techConfig } = await db
@@ -1147,8 +1149,12 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
             const matched = findTechByName(dbTechs, tName, (t) => t.Name || t.name)
             if (matched) {
               const directLine = matched.Line_ID || matched.line_id
-              const rawUser = matched.User_ID || matched.user_id
               if (addIfValid(tName, directLine)) continue
+              if (matched.Line_ID_Cleared === true) {
+                clearedNames.add(tName)
+                continue
+              }
+              const rawUser = matched.User_ID || matched.user_id
               if (addIfValid(tName, rawUser)) continue
               if (rawUser && !pendingAuthUserIdsByTechName.has(tName)) {
                 pendingAuthUserIdsByTechName.set(tName, rawUser)
@@ -1169,7 +1175,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
       if (Array.isArray(dbUsers) && dbUsers.length > 0) {
         const usersWithLine = dbUsers.filter((u) => isValidLineTargetId(u?.line_user_id))
         for (const tName of unresolvedNames) {
-          if (resolvedNames.has(tName)) continue
+          if (resolvedNames.has(tName) || clearedNames.has(tName)) continue
           // First check if technician had a linked User_ID (UUID)
           const pendingUid = pendingAuthUserIdsByTechName.get(tName)
           if (pendingUid) {
@@ -1188,7 +1194,7 @@ export async function resolveTechniciansLineIds(cfg, techNames = [], extra = {})
     }
 
     // 6. Final fallback: Check auto-captured LINE contacts from Webhook ('line_contacts')
-    const stillUnresolved = targetNames.filter((name) => !resolvedNames.has(name))
+    const stillUnresolved = targetNames.filter((name) => !resolvedNames.has(name) && !clearedNames.has(name))
     if (stillUnresolved.length > 0) {
       try {
         const { contacts } = await fetchLineContacts()

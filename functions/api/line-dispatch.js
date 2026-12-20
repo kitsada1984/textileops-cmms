@@ -740,6 +740,10 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   // PASS 2: Fuzzy Match via namesMatch (Fallback if no exact match exists)
   // -------------------------------------------------------------
 
+  // B18: if an exact dbTechs row explicitly cleared its Line_ID, do not fall through
+  // to fuzzy-matching a sibling registry/config/user row.
+  if (lineIdExplicitlyCleared) return null
+
   // 2a. Check dbTechs (fuzzy)
   let matchedTechUserId = null
   for (const t of dbTechs) {

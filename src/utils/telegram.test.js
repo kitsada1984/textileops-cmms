@@ -119,6 +119,16 @@ describe('getTechnicianChatId', () => {
       technicians: [],
     }, 'ช่างไม่มีในระบบ')).toBeNull()
   })
+
+  it('B18: returns null when registry has Telegram_ID_Cleared tombstone even if cfg has stale IDs', () => {
+    localStorage.setItem('txops_tbl_technicians', JSON.stringify([
+      { Name: 'หนึ่ง', Telegram_ID: '', Telegram_ID_Cleared: true },
+    ]))
+    expect(getTechnicianChatId({
+      technicians: [{ name: 'หนึ่ง', chat_id: '8207474130' }],
+      technician_chat_id: '9999999999',
+    }, 'หนึ่ง')).toBeNull()
+  })
 })
 
 describe('fetchTelegramContacts', () => {

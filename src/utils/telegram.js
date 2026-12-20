@@ -205,13 +205,19 @@ export function getNeedleKeeperIds(cfg) {
 export function getTechnicianChatId(cfg, technicianName) {
   const norm = (s) => String(s || '').trim().toLowerCase()
   const target = norm(technicianName)
-  const match = cfg.technicians?.find(t => norm(t.name) === target)
-  if (match?.chat_id) return match.chat_id
+  // B18: check live registry cache first and respect Telegram_ID_Cleared tombstones
   try {
     const stored = JSON.parse(localStorage.getItem('txops_tbl_technicians') || '[]')
-    const reg = stored.find(t => norm(t.Name) === target || norm(t.name) === target)
-    if (reg?.Telegram_ID || reg?.telegram_id || reg?.chat_id) return reg.Telegram_ID || reg.telegram_id || reg.chat_id
+    if (Array.isArray(stored)) {
+      const reg = stored.find(t => norm(t?.Name) === target || norm(t?.name) === target)
+      if (reg?.Telegram_ID || reg?.telegram_id || reg?.chat_id) {
+        return reg.Telegram_ID || reg.telegram_id || reg.chat_id
+      }
+      if (reg?.Telegram_ID_Cleared === true) return null
+    }
   } catch {}
+  const match = cfg.technicians?.find(t => norm(t.name) === target)
+  if (match?.chat_id) return match.chat_id
   if (cfg.technician_chat_id) return cfg.technician_chat_id
   return null
 }

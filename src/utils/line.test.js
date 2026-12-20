@@ -477,4 +477,29 @@ describe('Repair LINE Notification Client Helpers', () => {
     expect(acceptUri).toContain('jobType=PM')
     expect(acceptUri).toContain('targetMc=MC-03')
   })
+
+  it('B18: getTechnicianLineId respects Line_ID_Cleared tombstone over stale cfg.technicians', () => {
+    const staleId = 'U55555555555555555555555555555555'
+    localStorage.setItem('txops_tbl_technicians', JSON.stringify([
+      { Name: 'ช่างหนึ่ง', Line_ID: '', Line_ID_Cleared: true },
+    ]))
+    const result = getTechnicianLineId(
+      { technicians: [{ name: 'ช่างหนึ่ง', user_id: staleId }] },
+      'ช่างหนึ่ง'
+    )
+    expect(result).toBeNull()
+  })
+
+  it('B18: resolveTechniciansLineIds skips inMemoryUsers and cfg.technicians when Line_ID_Cleared is true', async () => {
+    const staleId = 'U44444444444444444444444444444444'
+    const res = await resolveTechniciansLineIds(
+      { technicians: [{ name: 'สมชาย', user_id: staleId }] },
+      ['สมชาย'],
+      {
+        technicians: [{ Name: 'สมชาย', Line_ID: '', Line_ID_Cleared: true }],
+        systemUsers: [{ id: 'u1', full_name: 'สมชาย', line_user_id: staleId }],
+      }
+    )
+    expect(res).toEqual([])
+  })
 })

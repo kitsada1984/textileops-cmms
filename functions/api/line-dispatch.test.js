@@ -756,4 +756,49 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
     expect(result.sent.technician).toBe(0)
     expect(mockFetch).not.toHaveBeenCalled()
   })
+
+  it('B18 (fuzzy 2a): skips fuzzy dbTechs match when exact row has Line_ID_Cleared tombstone', async () => {
+    const otherLineId = 'U66666666666666666666666666666666'
+    const mockDb = {
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => {
+            if (sql.includes('line_settings')) {
+              return {
+                value: JSON.stringify({
+                  is_enabled: true,
+                  notify_on_approve: true,
+                  channel_access_token: 'valid-test-token-123',
+                  technicians: [],
+                }),
+              }
+            }
+            if (sql.includes("key = 'technicians'")) {
+              return {
+                value: JSON.stringify([
+                  { Name: 'ช่างหนึ่ง', Line_ID: '', Line_ID_Cleared: true },
+                  { Name: 'ช.หนึ่ง', Line_ID: otherLineId },
+                ]),
+              }
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return stmt
+      },
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'approve', {
+      id: 'rep-b18-fuzzy-2a',
+      request_no: 'RR202612-0020',
+      repair_type: 'COMPLEX',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    })
+    expect(result.sent.technician).toBe(0)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 })
