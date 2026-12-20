@@ -916,6 +916,38 @@ describe('round 5 query fixes', () => {
     expect(legit.status).toBe(200)
   })
 
+  it('B16 round7: allows authenticated non-privileged EASY insert produced by buildStepReportPayload', async () => {
+    const { buildStepReportPayload } = await import('../../../src/features/repairflow/stepReportPayload.js')
+    const makeDb = () => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    const payload = buildStepReportPayload({
+      machine: { MC: 'MC-1', Serial_NEW: 'SN-1' },
+      repairType: 'EASY',
+      technicianName: 'ช่างหนึ่ง',
+      reporter: 'ผู้แจ้ง',
+      encodedProblem: 'ซ่อมง่าย',
+    })
+    const res = await onRequestPost({
+      request: makeRequest({ table: 'repair_requests', action: 'insert', data: payload }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(res.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

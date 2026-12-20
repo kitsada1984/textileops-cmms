@@ -1843,8 +1843,9 @@ export async function onRequestPost(context) {
           if (approvedByVal && !ALLOWED_EASY_APPROVED_BY.has(approvedByVal)) {
             return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุชื่อผู้อนุมัติเองได้' }, 403)
           }
+          const ALLOWED_EASY_APPROVAL_NOTES = new Set(['งานทั่วไป/งานง่าย (เลือกช่างตรง)'])
           const approvalNotesVal = String(getFieldCaseInsensitive(rec, 'approval_notes').value ?? '').trim()
-          if (approvalNotesVal) {
+          if (approvalNotesVal && !ALLOWED_EASY_APPROVAL_NOTES.has(approvalNotesVal)) {
             return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุหมายเหตุการอนุมัติได้' }, 403)
           }
         }
