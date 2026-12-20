@@ -948,6 +948,53 @@ describe('round 5 query fixes', () => {
     expect(res.status).toBe(200)
   })
 
+  it('C10 round7: overrides spoofed approved_at with server timestamp on non-privileged EASY insert', async () => {
+    const writes = []
+    const makeDb = () => ({
+      prepare: (sql) => {
+        const rec = { sql, args: [] }
+        const bound = {
+          bind: (...args) => {
+            rec.args = args
+            return bound
+          },
+          first: async () => {
+            if (sql.startsWith('INSERT INTO "repair_requests"')) writes.push(rec)
+            return sql.includes('FROM users') ? {
+              role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+              token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+            } : null
+          },
+          all: async () => {
+            if (sql.startsWith('INSERT INTO "repair_requests"')) writes.push(rec)
+            return { results: [] }
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    const res = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: {
+          repair_type: 'EASY',
+          status: 'APPROVED',
+          approved_by: 'ผู้แจ้งซ่อม (งานง่าย)',
+          approved_at: '2020-01-01T00:00:00.000Z',
+          machine_mc: 'MC-1',
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(res.status).toBe(200)
+    expect(writes).toHaveLength(1)
+    expect(writes[0].args).not.toContain('2020-01-01T00:00:00.000Z')
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

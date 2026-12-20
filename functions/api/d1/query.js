@@ -1848,6 +1848,12 @@ export async function onRequestPost(context) {
           if (approvalNotesVal && !ALLOWED_EASY_APPROVAL_NOTES.has(approvalNotesVal)) {
             return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่ระบุหมายเหตุการอนุมัติได้' }, 403)
           }
+          // C10: server owns approved_at on non-privileged EASY inserts so callers
+          // cannot forge backdated approval timestamps or distort SLA metrics.
+          const approvedAtField = getFieldCaseInsensitive(rec, 'approved_at')
+          if (approvedAtField.has && String(approvedAtField.value ?? '').trim() !== '') {
+            rec[approvedAtField.key] = new Date().toISOString()
+          }
         }
       }
     }
