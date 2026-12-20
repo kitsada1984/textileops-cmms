@@ -1,7 +1,7 @@
 // functions/api/sheets-sync.js
 // Cloudflare Pages Function: Google Sheets Webhook Proxy
 
-import { corsHeaders, CORS_HEADERS, verifyAuthToken, getBearerToken, resolveLiveAuthUser, hasAnyMenuWritePermission } from './_auth.js'
+import { corsHeaders, verifyAuthToken, getBearerToken, resolveLiveAuthUser, hasAnyMenuWritePermission } from './_auth.js'
 
 const DEFAULT_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwRwXwdCgnFZ6CU7L1IxK7aLD7K4VX_L-w4UD1LkyO5bICzhhRAHZpxN7OlJWxdmWdG/exec'
@@ -62,7 +62,7 @@ export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
 }
 
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ request, env }) {
   const webhook = (env?.GOOGLE_SHEETS_SYNC_WEBHOOK || env?.VITE_SHEETS_SYNC_WEBHOOK || DEFAULT_WEBHOOK_URL).trim()
   return new Response(
     JSON.stringify({
@@ -72,7 +72,7 @@ export async function onRequestGet({ env }) {
       configured: Boolean(webhook),
       hasWebhook: Boolean(webhook),
     }),
-    { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+    { status: 200, headers: { ...corsHeaders(request), 'Content-Type': 'application/json' } }
   )
 }
 
@@ -109,7 +109,12 @@ export async function onRequestPost({ request, env }) {
     const response = await fetch(webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, sheetName: payload.sheetName, values: payload.values }),
+      body: JSON.stringify({
+        sheetName: payload.sheetName,
+        values: payload.values,
+        rowCount: payload.rowCount,
+        columnCount: payload.columnCount,
+      }),
     })
     const text = await response.text()
     let json = null

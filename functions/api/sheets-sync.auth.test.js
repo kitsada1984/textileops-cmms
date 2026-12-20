@@ -109,4 +109,21 @@ describe('sheets-sync auth gate (TDD)', () => {
     })
     expect(okUpload.status).toBe(200)
   })
+
+  it('SHEETS-1: does not forward raw unescaped rows/columns alongside escaped values', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const editorToken = await createAuthToken(ENV, { uid: 'u-editor', role: 'technician', permissions: { workorders: ['view', 'edit'] } })
+    const formulaBody = {
+      sheetName: 'Test',
+      columns: [{ key: 'a', label: 'A' }],
+      rows: [{ a: '=SUM(1,2)' }],
+    }
+
+    const res = await onRequestPost({ request: makeRequest(formulaBody, editorToken), env: ENV })
+    expect(res.status).toBe(200)
+    const forwarded = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(forwarded.values[1][0]).toBe("'=SUM(1,2)")
+    expect(forwarded.rows).toBeUndefined()
+  })
 })
