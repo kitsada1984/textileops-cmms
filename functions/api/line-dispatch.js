@@ -690,11 +690,13 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   }
 
   // B14: check live dbTechs registry BEFORE cfg.technicians so non-admin Line_ID
-  // updates in the registry take effect even when cloud line_settings.technicians is preserved.
+  // updates (including clearing) take effect even when cloud line_settings.technicians is preserved.
   // 1a. Check dbTechs (exact)
+  let matchedExactInRegistry = false
   for (const t of dbTechs) {
     const tName = t?.Name || t?.name
     if (normalizeNameForExact(tName) === normExactTarget) {
+      matchedExactInRegistry = true
       const rawId = t?.Line_ID || t?.line_id || t?.user_id
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
@@ -707,8 +709,8 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 1b. Check cfg.technicians in line_settings (exact fallback)
-  if (Array.isArray(cfg.technicians)) {
+  // 1b. Check cfg.technicians in line_settings (exact fallback only if absent from live registry)
+  if (!matchedExactInRegistry && Array.isArray(cfg.technicians)) {
     for (const t of cfg.technicians) {
       const tName = t?.name || t?.Name
       const raw = t?.user_id || t?.Line_ID || t?.line_id
@@ -733,10 +735,12 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   // -------------------------------------------------------------
 
   // 2a. Check dbTechs (fuzzy)
+  let matchedFuzzyInRegistry = false
   let matchedTechUserId = null
   for (const t of dbTechs) {
     const tName = t?.Name || t?.name
     if (namesMatch(tName, normTech)) {
+      matchedFuzzyInRegistry = true
       const rawId = t?.Line_ID || t?.line_id || t?.user_id
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
@@ -747,8 +751,8 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 2b. Check cfg.technicians (fuzzy fallback)
-  if (Array.isArray(cfg.technicians)) {
+  // 2b. Check cfg.technicians (fuzzy fallback only if absent from live registry)
+  if (!matchedExactInRegistry && !matchedFuzzyInRegistry && Array.isArray(cfg.technicians)) {
     for (const t of cfg.technicians) {
       const tName = t?.name || t?.Name
       const raw = t?.user_id || t?.Line_ID || t?.line_id

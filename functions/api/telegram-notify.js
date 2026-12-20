@@ -94,11 +94,13 @@ function technicianChatId(cfg, registry, technicianName) {
   const target = norm(technicianName)
   if (!target) return normalizeChatId(cfg?.technician_chat_id)
   // B14: prefer the live technicians registry over cfg.technicians so non-admin
-  // Telegram_ID updates take effect even when cloud routing fields are preserved.
+  // Telegram_ID updates (including clearing) take effect even when cloud routing fields are preserved.
   const registered = (Array.isArray(registry) ? registry : [])
     .find((entry) => norm(entry?.Name || entry?.name) === target)
-  const registeredId = registered?.Telegram_ID || registered?.telegram_id || registered?.chat_id
-  if (registeredId) return normalizeChatId(registeredId)
+  if (registered) {
+    const registeredId = registered?.Telegram_ID || registered?.telegram_id || registered?.chat_id
+    return registeredId ? normalizeChatId(registeredId) : ''
+  }
   const configured = (Array.isArray(cfg?.technicians) ? cfg.technicians : [])
     .find((entry) => norm(entry?.name) === target)
   if (configured?.chat_id) return normalizeChatId(configured.chat_id)
