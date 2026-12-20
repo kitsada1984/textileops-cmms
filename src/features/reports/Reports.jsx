@@ -232,13 +232,18 @@ export default function Reports() {
   const handlePrint = () => {
     const prevTitle = document.title
     document.title = buildReportFilename()
-    window.addEventListener('afterprint', () => {
+    let restored = false
+    const restoreTitle = () => {
+      if (restored) return
+      restored = true
       document.title = prevTitle
+    }
+    const timerId = setTimeout(restoreTitle, 60000)
+    window.addEventListener('afterprint', () => {
+      clearTimeout(timerId)
+      restoreTitle()
     }, { once: true })
     window.print()
-    setTimeout(() => {
-      document.title = prevTitle
-    }, 1000)
   }
 
   // Handle Open in Desktop View window
