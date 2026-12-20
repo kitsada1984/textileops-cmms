@@ -668,4 +668,46 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
     const sentBodies = mockFetch.mock.calls.map((c) => c[1]?.body || '')
     expect(sentBodies.some((b) => b.includes(legacyId))).toBe(true)
   })
+
+  it('B18 round9: does not fall back to stale cfg.technicians when Line_ID_Cleared tombstone is true', async () => {
+    const staleId = 'U11111111111111111111111111111111'
+    const mockDb = {
+      prepare: (sql) => {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => {
+            if (sql.includes('line_settings')) {
+              return {
+                value: JSON.stringify({
+                  is_enabled: true,
+                  notify_on_approve: true,
+                  channel_access_token: 'valid-test-token-123',
+                  technicians: [{ name: 'ช่างหนึ่ง', user_id: staleId }],
+                }),
+              }
+            }
+            if (sql.includes("key = 'technicians'")) {
+              return {
+                value: JSON.stringify([{ Name: 'ช่างหนึ่ง', Line_ID: '', Line_ID_Cleared: true }]),
+              }
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return stmt
+      },
+    }
+
+    const result = await dispatchServerRepairNotification(mockDb, {}, 'approve', {
+      id: 'rep-b18-cleared',
+      request_no: 'RR202612-0018',
+      repair_type: 'COMPLEX',
+      status: 'APPROVED',
+      technician_name: 'ช่างหนึ่ง',
+    })
+    expect(result.sent.technician).toBe(0)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 })

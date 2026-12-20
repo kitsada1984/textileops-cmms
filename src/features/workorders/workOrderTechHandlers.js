@@ -307,8 +307,17 @@ export async function saveTech({
         )
         return
       }
-      await saveTechFn.update(editingTechId, payload)
-      nextList = technicians.map((t) => (t.id === editingTechId || t.Technician_ID === editingTechId ? { ...t, ...payload } : t))
+      // B18: record explicit cleared tombstones so notification resolvers can
+      // distinguish an intentional clear from an unmigrated legacy blank row (B17).
+      const prevLineId = String(prevTech?.Line_ID ?? prevTech?.line_id ?? '').trim()
+      const prevTelegramId = String(prevTech?.Telegram_ID ?? prevTech?.telegram_id ?? '').trim()
+      const editPayload = {
+        ...payload,
+        Line_ID_Cleared: Boolean(!String(cleanLineId ?? '').trim() && (prevLineId || prevTech?.Line_ID_Cleared === true)),
+        Telegram_ID_Cleared: Boolean(!String(cleanTelegramId ?? '').trim() && (prevTelegramId || prevTech?.Telegram_ID_Cleared === true)),
+      }
+      await saveTechFn.update(editingTechId, editPayload)
+      nextList = technicians.map((t) => (t.id === editingTechId || t.Technician_ID === editingTechId ? { ...t, ...editPayload } : t))
       setTechnicians(nextList)
       toast.success('อัปเดตข้อมูลช่างเรียบร้อย', payload.Name)
       if (oldName && oldName !== cleanName && (workOrderApi || repairRequestApi || spareNeedleRequestApi || pmPlanApi)) {

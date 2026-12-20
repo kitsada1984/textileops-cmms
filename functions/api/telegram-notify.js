@@ -93,12 +93,14 @@ function technicianChatId(cfg, registry, technicianName) {
   const norm = (value) => String(value || '').trim().toLowerCase()
   const target = norm(technicianName)
   if (!target) return normalizeChatId(cfg?.technician_chat_id)
-  // B14/B17: prefer the live technicians registry over cfg.technicians when it has
-  // a non-empty Telegram_ID, while keeping legacy cfg.technicians fallback when blank.
+  // B14/B17/B18: prefer the live technicians registry over cfg.technicians when it has
+  // a non-empty Telegram_ID. Respect explicit Telegram_ID_Cleared tombstones (B18),
+  // while still falling back to legacy cfg.technicians for unmigrated blank rows (B17).
   const registered = (Array.isArray(registry) ? registry : [])
     .find((entry) => norm(entry?.Name || entry?.name) === target)
   const registeredId = registered?.Telegram_ID || registered?.telegram_id || registered?.chat_id
   if (registeredId) return normalizeChatId(registeredId)
+  if (registered?.Telegram_ID_Cleared === true) return ''
   const configured = (Array.isArray(cfg?.technicians) ? cfg.technicians : [])
     .find((entry) => norm(entry?.name) === target)
   if (configured?.chat_id) return normalizeChatId(configured.chat_id)

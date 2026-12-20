@@ -689,16 +689,21 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // B14/B17: check live dbTechs registry BEFORE cfg.technicians so non-admin Line_ID
-  // updates take effect immediately, while still falling back to legacy cfg.technicians
-  // when a registry row has a blank Line_ID (e.g. unmigrated seed row TECH-006).
+  // B14/B17/B18: check live dbTechs registry BEFORE cfg.technicians so non-admin Line_ID
+  // updates take effect immediately. Respect explicit Line_ID_Cleared tombstones (B18),
+  // while still falling back to legacy cfg.technicians for unmigrated blank rows (B17).
   // 1a. Check dbTechs (exact)
+  let lineIdExplicitlyCleared = false
   for (const t of dbTechs) {
     const tName = t?.Name || t?.name
     if (normalizeNameForExact(tName) === normExactTarget) {
       const rawId = t?.Line_ID || t?.line_id || t?.user_id
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
+      }
+      if (t?.Line_ID_Cleared === true) {
+        lineIdExplicitlyCleared = true
+        continue
       }
       const userIdRef = String(t?.User_ID || t?.user_id || '').trim()
       if (userIdRef) {
@@ -708,8 +713,8 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 1b. Check cfg.technicians in line_settings (exact legacy fallback when registry ID is blank)
-  if (Array.isArray(cfg.technicians)) {
+  // 1b. Check cfg.technicians in line_settings (exact legacy fallback unless explicitly cleared)
+  if (!lineIdExplicitlyCleared && Array.isArray(cfg.technicians)) {
     for (const t of cfg.technicians) {
       const tName = t?.name || t?.Name
       const raw = t?.user_id || t?.Line_ID || t?.line_id
@@ -742,14 +747,18 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
       if (isValidLineTargetId(rawId)) {
         return rawId.trim()
       }
+      if (t?.Line_ID_Cleared === true) {
+        lineIdExplicitlyCleared = true
+        continue
+      }
       if (!matchedTechUserId && (t?.User_ID || t?.user_id)) {
         matchedTechUserId = String(t.User_ID || t.user_id).trim()
       }
     }
   }
 
-  // 2b. Check cfg.technicians (fuzzy legacy fallback when registry ID is blank)
-  if (Array.isArray(cfg.technicians)) {
+  // 2b. Check cfg.technicians (fuzzy legacy fallback unless explicitly cleared)
+  if (!lineIdExplicitlyCleared && Array.isArray(cfg.technicians)) {
     for (const t of cfg.technicians) {
       const tName = t?.name || t?.Name
       const raw = t?.user_id || t?.Line_ID || t?.line_id

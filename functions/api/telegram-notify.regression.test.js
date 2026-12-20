@@ -259,4 +259,28 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(sent.chat_id).toBe('222')
   })
+
+  it('B18 round9: does not fall back to stale cfg.technicians when Telegram_ID_Cleared tombstone is true', async () => {
+    const store = new Map()
+    seedSettings(store)
+    store.set('technicians', JSON.stringify([{ Name: 'ช่างก', Telegram_ID: '', Telegram_ID_Cleared: true }]))
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers: await authHeader(),
+        body: JSON.stringify({ kind: 'technician', technicianName: 'ช่างก', text: '<b>hello</b>' }),
+      }),
+      env: { ...ENV, DB: makeDb(store) },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.ok).toBe(false)
+  })
 })
