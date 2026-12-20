@@ -1961,7 +1961,7 @@ export default function RepairRequests({
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <F form={form} setForm={setForm} label={t('rr_field_approved_by')} id="approved_by" />
+              <F form={form} setForm={setForm} label={t('rr_field_approved_by')} id="approved_by" disabled={!isPrivilegedStaff(user)} />
               <F form={form} setForm={setForm} label={t('rr_field_approved_at')} id="approved_at" type="datetime-local" disabled={!isAdminUser(user)} />
             </div>
             <div className={isAdminUser(user) ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
@@ -1979,7 +1979,7 @@ export default function RepairRequests({
             </div>
             <F form={form} setForm={setForm} label="🔍 สาเหตุปัญหา" id="problem_cause" opts={PROBLEM_CAUSE_OPTIONS} useBuilder={false} />
             <F form={form} setForm={setForm} label={t('rr_field_problem')} id="problem_description" type="textarea" placeholder="ระบุอาการเสีย หรือปัญหาที่พบ..." rows={4} />
-            <F form={form} setForm={setForm} label={t('rr_field_approval_notes')} id="approval_notes" type="textarea" placeholder="คำสั่งการเพิ่มเติมจากหัวหน้าช่าง..." rows={2} />
+            <F form={form} setForm={setForm} label={t('rr_field_approval_notes')} id="approval_notes" type="textarea" placeholder="คำสั่งการเพิ่มเติมจากหัวหน้าช่าง..." rows={2} disabled={!isPrivilegedStaff(user)} />
             <F form={form} setForm={setForm} label={t('rr_field_repair_details')} id="repair_details" type="textarea" placeholder="รายละเอียดการซ่อม / วิธีแก้ไข..." rows={3} />
             <F form={form} setForm={setForm} label={t('rr_field_parts_used')} id="parts_used" placeholder="เช่น เข็ม 2 เล่ม, ซีลยาง..." />
           </div>
