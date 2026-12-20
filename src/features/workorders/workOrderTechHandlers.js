@@ -359,6 +359,11 @@ export async function deleteTech({
     toast?.warning?.('ต้องเก็บช่างอย่างน้อย 1 คน', 'เฉพาะ Admin เท่านั้นที่ล้างทะเบียนช่างทั้งหมดได้')
     return
   }
+  // A14 round8: match server-side delete/replace guard so non-admins never hit a 403 after confirming.
+  if (user && !isAdmin) {
+    toast?.warning?.('เฉพาะ Admin เท่านั้นที่ลบช่างได้', 'เพื่อป้องกันข้อมูลชื่อช่างไม่ตรงกันข้ามตาราง กรุณาติดต่อ Admin')
+    return
+  }
   const techId = tech.id || tech.Technician_ID
   if (!confirmFn(`ยืนยันการลบช่าง "${tech.Name}" ออกจากระบบหรือไม่?`)) return
   isDeletingTechInFlight = true

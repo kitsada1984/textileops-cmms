@@ -160,6 +160,31 @@ describe('workOrderTechHandlers behavior', () => {
     )
   })
 
+  it('A14 round8: blocks a non-admin from deleting any technician before confirmation (matches server 403)', async () => {
+    const t = toast()
+    TechnicianAPI.delete = vi.fn()
+    const d = {
+      tech: { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+      confirmFn: vi.fn(),
+      deleteTechFn: TechnicianAPI,
+      technicians: [
+        { id: 'TECH-001', Technician_ID: 'TECH-001', Name: 'ช่างA' },
+        { id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'ช่างB' },
+      ],
+      setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
+      user: { role: 'technician' },
+    }
+
+    await deleteTech(d)
+
+    expect(d.confirmFn).not.toHaveBeenCalled()
+    expect(TechnicianAPI.delete).not.toHaveBeenCalled()
+    expect(t.warning).toHaveBeenCalledWith(
+      'เฉพาะ Admin เท่านั้นที่ลบช่างได้',
+      expect.stringContaining('Admin')
+    )
+  })
+
   it('deleteTech: maps the server empty-registry rejection (message only, no status) to the clear message', async () => {
     const t = toast()
     // No `status` field: production must branch on the message text only.
@@ -174,7 +199,7 @@ describe('workOrderTechHandlers behavior', () => {
         { id: 'TECH-002', Technician_ID: 'TECH-002', Name: 'ช่างB' },
       ],
       setTechnicians: vi.fn(), reloadFn: vi.fn(), toast: t,
-      user: { role: 'technician' },
+      user: { role: 'admin' },
     }
 
     await deleteTech(d)
