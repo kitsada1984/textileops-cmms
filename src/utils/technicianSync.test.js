@@ -262,5 +262,66 @@ describe('technicianSync utility', () => {
         Line_ID_Cleared: true,
       })
     })
+
+    it('B19: does NOT clear Line_ID or set tombstone when renaming a Settings row that keeps the same user_id', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list.mockResolvedValueOnce({
+        value: [
+          { id: 'T1', Technician_ID: 'TECH-001', Name: 'ช่างA', Line_ID: 'U-KEEP', line_id: 'U-KEEP', Telegram_ID: '' },
+        ],
+        updatedAt: 'V1',
+      })
+
+      const res = await syncNotificationTechsToRegistry(
+        [{ name: 'ช่างAใหม่', user_id: 'U-KEEP' }],
+        'LINE',
+        {
+          previousNotificationTechs: [{ name: 'ช่างA', user_id: 'U-KEEP' }],
+        }
+      )
+
+      expect(res.createdCount).toBe(0)
+      expect(res.updatedCount).toBe(0)
+      expect(TechnicianAPI.saveAll).not.toHaveBeenCalled()
+      expect(res.list).toHaveLength(1)
+      expect(res.list[0]).toMatchObject({
+        id: 'T1',
+        Name: 'ช่างA',
+        Line_ID: 'U-KEEP',
+        line_id: 'U-KEEP',
+      })
+      expect(res.list[0].Line_ID_Cleared).toBeUndefined()
+    })
+
+    it('B19: does NOT clear Telegram_ID or set tombstone when clearing the name of a Settings row that keeps the same chat_id', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list.mockResolvedValueOnce({
+        value: [
+          { id: 'T1', Technician_ID: 'TECH-001', Name: 'ช่างB', Line_ID: '', Telegram_ID: '123456', telegram_id: '123456' },
+        ],
+        updatedAt: 'V1',
+      })
+
+      const res = await syncNotificationTechsToRegistry(
+        [{ name: '', chat_id: '123456' }],
+        'TELEGRAM',
+        {
+          previousNotificationTechs: [{ name: 'ช่างB', chat_id: '123456' }],
+        }
+      )
+
+      expect(res.createdCount).toBe(0)
+      expect(res.updatedCount).toBe(0)
+      expect(TechnicianAPI.saveAll).not.toHaveBeenCalled()
+      expect(res.list[0]).toMatchObject({
+        id: 'T1',
+        Name: 'ช่างB',
+        Telegram_ID: '123456',
+        telegram_id: '123456',
+      })
+      expect(res.list[0].Telegram_ID_Cleared).toBeUndefined()
+    })
   })
 })

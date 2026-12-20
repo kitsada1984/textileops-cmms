@@ -44,18 +44,24 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
   let updatedCount = 0
   const createdNames = []
 
-  // B18.3: track technicians that previously had a non-empty channel ID in Settings
-  // so clearing that ID propagates an explicit cleared tombstone to the registry.
-  const previouslyAssignedNames = new Set()
+  // B18.3 / B19: track technicians that previously had a non-empty channel ID in Settings
+  // so clearing that ID or deleting the row propagates an explicit cleared tombstone
+  // without tombstoning rows that were only renamed or had their display name cleared
+  // while keeping the same channel ID.
+  const previouslyAssignedNames = new Map()
   if (Array.isArray(previousNotificationTechs)) {
     for (const prev of previousNotificationTechs) {
       const pName = normalizeText(sanitizeNotificationTechName(prev?.name))
-      const pId = String(prev?.user_id || prev?.chat_id || '').trim()
-      if (pName && pId) previouslyAssignedNames.add(pName)
+      const pId = normalizeText(prev?.user_id || prev?.chat_id)
+      if (pName && pId) {
+        if (!previouslyAssignedNames.has(pName)) previouslyAssignedNames.set(pName, new Set())
+        previouslyAssignedNames.get(pName).add(pId)
+      }
     }
   }
 
   const seenIncomingNames = new Set()
+  const seenIncomingIds = new Set()
   for (const item of notificationTechs) {
     const rawName = sanitizeNotificationTechName(item?.name)
     const rawId = String(item?.user_id || item?.chat_id || '').trim()
@@ -66,6 +72,7 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
     const normName = normalizeText(rawName)
     if (normName) seenIncomingNames.add(normName)
     const normId = normalizeText(rawId)
+    if (normId) seenIncomingIds.add(normId)
 
     // 2. Find matching technician in registry
     // Priority a: match by Channel ID (Line_ID or Telegram_ID)
@@ -159,11 +166,20 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
     }
   }
 
-  // B18-row-delete: if a previously assigned row was removed entirely from Settings
+  // B18-row-delete / B19: if a previously assigned row was removed entirely from Settings
   // (including deleting the last row), clear its channel ID and set a tombstone
-  // without deleting the technician row from the registry.
-  for (const removedName of previouslyAssignedNames) {
+  // without deleting the technician row from the registry. Skip when the same channel ID
+  // is still present under a renamed/blank display name.
+  for (const [removedName, prevIds] of previouslyAssignedNames.entries()) {
     if (seenIncomingNames.has(removedName)) continue
+    let idStillPresent = false
+    for (const prevId of prevIds) {
+      if (seenIncomingIds.has(prevId)) {
+        idStillPresent = true
+        break
+      }
+    }
+    if (idStillPresent) continue
     const matchIndex = updatedList.findIndex((t) => normalizeText(t?.Name || t?.name) === removedName)
     if (matchIndex < 0) continue
     const existing = updatedList[matchIndex]
