@@ -237,7 +237,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     expect(sent.chat_id).toBe('999')
   })
 
-  it('B14 round8: does not fall back to stale cfg.technicians when Telegram_ID is cleared in live registry', async () => {
+  it('B17 round8: falls back to legacy cfg.technicians when live registry entry has blank Telegram_ID', async () => {
     const store = new Map()
     seedSettings(store)
     store.set('technicians', JSON.stringify([{ Name: 'ช่างก', Telegram_ID: '' }]))
@@ -255,9 +255,8 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       }),
       env: { ...ENV, DB: makeDb(store) },
     })
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.ok).toBe(false)
+    expect(res.status).toBe(200)
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.chat_id).toBe('222')
   })
 })

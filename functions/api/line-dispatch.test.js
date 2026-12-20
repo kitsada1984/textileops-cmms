@@ -624,8 +624,8 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
     expect(sentBodies.some((b) => b.includes(staleId))).toBe(false)
   })
 
-  it('B14 round8: does not fall back to stale cfg.technicians when Line_ID is cleared in live registry', async () => {
-    const staleId = 'U11111111111111111111111111111111'
+  it('B17 round8: falls back to legacy cfg.technicians when live registry entry has blank Line_ID (seed TECH-006 ช.หนึ่ง)', async () => {
+    const legacyId = 'Uc25ed474096368484a90164c4403c98d'
     const mockDb = {
       prepare: (sql) => {
         const stmt = {
@@ -637,13 +637,13 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
                   is_enabled: true,
                   notify_on_approve: true,
                   channel_access_token: 'valid-test-token-123',
-                  technicians: [{ name: 'ช่างหนึ่ง', user_id: staleId }],
+                  technicians: [{ name: 'ช.หนึ่ง', user_id: legacyId }],
                 }),
               }
             }
             if (sql.includes("key = 'technicians'")) {
               return {
-                value: JSON.stringify([{ Name: 'ช่างหนึ่ง', Line_ID: '' }]),
+                value: JSON.stringify([{ Name: 'ช.หนึ่ง', Line_ID: '' }]),
               }
             }
             return null
@@ -654,15 +654,18 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
         return stmt
       },
     }
+    mockFetch.mockResolvedValue({ ok: true, status: 200, text: async () => '{}' })
 
     const result = await dispatchServerRepairNotification(mockDb, {}, 'approve', {
-      id: 'rep-b14-cleared',
-      request_no: 'RR202612-0015',
+      id: 'rep-b17-legacy',
+      request_no: 'RR202612-0017',
       repair_type: 'COMPLEX',
       status: 'APPROVED',
-      technician_name: 'ช่างหนึ่ง',
+      technician_name: 'ช.หนึ่ง',
     })
-    expect(result.sent.technician).toBe(0)
-    expect(mockFetch).not.toHaveBeenCalled()
+    expect(result.ok).toBe(true)
+    expect(result.sent.technician).toBe(1)
+    const sentBodies = mockFetch.mock.calls.map((c) => c[1]?.body || '')
+    expect(sentBodies.some((b) => b.includes(legacyId))).toBe(true)
   })
 })
