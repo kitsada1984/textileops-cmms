@@ -995,6 +995,82 @@ describe('round 5 query fixes', () => {
     expect(writes[0].args).not.toContain('2020-01-01T00:00:00.000Z')
   })
 
+  it('A14 round7: blocks non-admin technician delete and delete+add ID replacement via generic API while allowing add and non-name edit', async () => {
+    const storedTechs = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างเดิม', Status: 'ACTIVE', Phone: '081-111-1111' },
+      { id: 'T2', Technician_ID: 'T2', Name: 'ช่างสอง', Status: 'ACTIVE', Phone: '081-222-2222' },
+    ])
+    const makeDb = () => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => {
+            if (sql.includes('FROM users')) {
+              return {
+                role: 'technician', status: 'active',
+                permissions: JSON.stringify({ workorders: ['view', 'add', 'edit', 'delete'] }),
+                token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+              }
+            }
+            return { id: 'cfg-tech', key: 'technicians', value: storedTechs }
+          },
+          all: async () => ({ results: [{ id: 'cfg-tech', key: 'technicians', value: storedTechs }] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. delete T1 (keeping T2) -> 403
+    const delRes = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'key', op: 'eq', value: 'technicians' }],
+        data: { value: JSON.stringify([{ id: 'T2', Technician_ID: 'T2', Name: 'ช่างสอง', Status: 'ACTIVE' }]) },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(delRes.status).toBe(403)
+
+    // 2. delete T1 + add T3 (identity replacement bypass) -> 403
+    const replaceRes = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'upsert',
+        onConflict: 'key',
+        data: {
+          key: 'technicians',
+          value: JSON.stringify([
+            { id: 'T3', Technician_ID: 'T3', Name: 'ช่างใหม่', Status: 'ACTIVE' },
+            { id: 'T2', Technician_ID: 'T2', Name: 'ช่างสอง', Status: 'ACTIVE' },
+          ]),
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(replaceRes.status).toBe(403)
+
+    // 3. keep T1 & T2 and add T3 -> 200
+    const addRes = await onRequestPost({
+      request: makeRequest({
+        table: 'appconfigs',
+        action: 'update',
+        filters: [{ column: 'key', op: 'eq', value: 'technicians' }],
+        data: {
+          value: JSON.stringify([
+            { id: 'T1', Technician_ID: 'T1', Name: 'ช่างเดิม', Status: 'ACTIVE' },
+            { id: 'T2', Technician_ID: 'T2', Name: 'ช่างสอง', Status: 'ACTIVE' },
+            { id: 'T3', Technician_ID: 'T3', Name: 'ช่างใหม่', Status: 'ACTIVE' },
+          ]),
+        },
+      }),
+      env: { DB: makeDb(), AUTH_SECRET: 'secret' },
+    })
+    expect(addRes.status).toBe(200)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

@@ -698,7 +698,7 @@ export function mergeTechnicianPiiValue(incoming, live) {
   return returnsString ? JSON.stringify(merged) : merged
 }
 
-const NON_ADMIN_TECHNICIAN_RENAME_ERROR = 'ไม่อนุญาต: เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อช่างได้'
+const NON_ADMIN_TECHNICIAN_RENAME_ERROR = 'ไม่อนุญาต: เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อ ลบ หรือแทนที่ช่างได้'
 
 export function hasTechnicianRename(incoming, live) {
   let incomingList = incoming
@@ -718,6 +718,8 @@ export function hasTechnicianRename(incoming, live) {
     }
   }
   if (!Array.isArray(incomingList) || !Array.isArray(liveList)) return false
+  // Let the dedicated EMPTY_REGISTRY_WRITE guard return 409 for full-clear writes.
+  if (incomingList.length === 0 && liveList.length > 0) return false
 
   const storedNameById = new Map()
   for (const stored of liveList) {
@@ -725,9 +727,11 @@ export function hasTechnicianRename(incoming, live) {
     if (!id || storedNameById.has(id)) continue
     storedNameById.set(id, String(stored?.Name ?? stored?.name ?? '').trim())
   }
+  const incomingIds = new Set()
   for (const entry of incomingList) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
     const id = technicianEntryId(entry)
+    if (id) incomingIds.add(id)
     if (!id || !storedNameById.has(id)) continue
     const oldName = storedNameById.get(id)
     if (!oldName) continue
@@ -735,6 +739,11 @@ export function hasTechnicianRename(incoming, live) {
     if (!hasNameKey) continue
     const nextName = String(entry?.Name ?? entry?.name ?? '').trim()
     if (nextName !== oldName) return true
+  }
+  // A14 round7: deleting or replacing an existing technician ID bypasses the
+  // same-ID rename guard and leaves historical records pointing to the old name.
+  for (const storedId of storedNameById.keys()) {
+    if (!incomingIds.has(storedId)) return true
   }
   return false
 }
