@@ -1900,8 +1900,10 @@ export async function onRequestPost(context) {
           return Boolean(tok && (set.has(tok.upper) || set.has(tok.raw)))
         }
 
-        const hasPrivilegedField = Object.keys(data).some((k) => REPAIR_PRIVILEGED_FIELDS.has(String(k).toLowerCase()))
-        if (hasPrivilegedField) {
+        const privilegedFieldKeys = Object.keys(data).filter((k) => REPAIR_PRIVILEGED_FIELDS.has(String(k).toLowerCase()))
+        const normalizeApprovalVal = (val) => String(val ?? '').trim()
+        const hasNonEmptyPrivilegedField = privilegedFieldKeys.some((k) => normalizeApprovalVal(data[k]) !== '')
+        if (privilegedFieldKeys.length > 0 && !whereSql && hasNonEmptyPrivilegedField) {
           return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
         }
 
@@ -1917,13 +1919,27 @@ export async function onRequestPost(context) {
         const wantsStatusChange = statusField.has && String(statusField.value ?? '').trim() !== ''
         const wantsTechChange = techNameField.has
 
-        if ((wantsComplete || wantsStatusChange || wantsTechChange) && whereSql) {
+        if ((wantsComplete || wantsStatusChange || wantsTechChange || privilegedFieldKeys.length > 0) && whereSql) {
           let liveRepairRows = []
           try {
-            const liveRes = await db.prepare(`SELECT "id", "status", "technician_name" FROM "repair_requests"${whereSql}`).bind(...whereParams).all()
+            const liveRes = await db.prepare(`SELECT "id", "status", "technician_name", "approved_by", "approved_at", "approval_notes" FROM "repair_requests"${whereSql}`).bind(...whereParams).all()
             liveRepairRows = Array.isArray(liveRes?.results) ? liveRes.results : []
           } catch {
             return jr({ data: null, error: 'ไม่สามารถตรวจสอบสถานะใบแจ้งซ่อมล่าสุดได้ กรุณาลองใหม่อีกครั้ง' }, 503)
+          }
+
+          // A3 round8: only reject privileged approval fields when the value actually
+          // changes from the live row. RepairRequests edit modals always submit empty
+          // or unchanged approval keys from the form state.
+          if (privilegedFieldKeys.length > 0) {
+            for (const row of liveRepairRows) {
+              for (const k of privilegedFieldKeys) {
+                const liveField = getFieldCaseInsensitive(row, k)
+                if (normalizeApprovalVal(data[k]) !== normalizeApprovalVal(liveField.value)) {
+                  return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขข้อมูลการอนุมัติได้' }, 403)
+                }
+              }
+            }
           }
 
           if (wantsTechChange) {

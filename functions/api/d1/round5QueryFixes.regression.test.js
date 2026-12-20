@@ -1071,6 +1071,89 @@ describe('round 5 query fixes', () => {
     expect(addRes.status).toBe(200)
   })
 
+  it('A3 round8: allows non-privileged repair edit when real form payload carries empty or unchanged approval fields, while blocking actual changes', async () => {
+    const { sanitizeRepairRequestPayload } = await import('../../../src/modules/repair/repairLifecycle.js')
+    const liveRow = {
+      id: 'rr-a3-r8',
+      status: 'IN_PROGRESS',
+      technician_name: 'ช่างหนึ่ง',
+      approved_by: 'หัวหน้ากะ',
+      approved_at: '2026-12-20T01:00:00.000Z',
+      approval_notes: 'อนุมัติด่วน',
+    }
+    const makeDb = (row = liveRow) => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [row] : [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. Real form payload with empty approval fields against a PENDING row with null/empty approval fields -> 200
+    const pendingPayload = sanitizeRepairRequestPayload({
+      status: 'PENDING',
+      problem_description: 'แก้รายละเอียด',
+      approved_by: '',
+      approved_at: '',
+      approval_notes: '',
+    })
+    const r1 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-a3-r8' }],
+        data: pendingPayload,
+      }),
+      env: { DB: makeDb({ id: 'rr-a3-r8', status: 'PENDING', technician_name: '', approved_by: null, approved_at: null, approval_notes: null }), AUTH_SECRET: 'secret' },
+    })
+    expect(r1.status).toBe(200)
+
+    // 2. Real form payload carrying unchanged approval fields on IN_PROGRESS row -> 200
+    const unchangedPayload = sanitizeRepairRequestPayload({
+      status: 'IN_PROGRESS',
+      problem_description: 'อัปเดตอาการ',
+      approved_by: liveRow.approved_by,
+      approved_at: liveRow.approved_at,
+      approval_notes: liveRow.approval_notes,
+    })
+    const r2 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-a3-r8' }],
+        data: unchangedPayload,
+      }),
+      env: { DB: makeDb(liveRow), AUTH_SECRET: 'secret' },
+    })
+    expect(r2.status).toBe(200)
+
+    // 3. Actually modifying approval_notes -> 403
+    const changedPayload = sanitizeRepairRequestPayload({
+      status: 'IN_PROGRESS',
+      approved_by: liveRow.approved_by,
+      approved_at: liveRow.approved_at,
+      approval_notes: 'ปลอมหมายเหตุ',
+    })
+    const r3 = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-a3-r8' }],
+        data: changedPayload,
+      }),
+      env: { DB: makeDb(liveRow), AUTH_SECRET: 'secret' },
+    })
+    expect(r3.status).toBe(403)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
