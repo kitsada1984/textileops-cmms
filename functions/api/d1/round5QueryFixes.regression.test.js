@@ -706,6 +706,93 @@ describe('round 5 query fixes', () => {
     expect(r4.status).toBe(200)
   })
 
+  it('A3 round6: allows non-privileged PENDING->PENDING edits and EASY IN_PROGRESS/WAITING_TECH inserts while blocking reopen and EASY COMPLETED', async () => {
+    const makeDb = (liveStatus) => ({
+      prepare: (sql) => {
+        const bound = {
+          bind: () => bound,
+          first: async () => (sql.includes('FROM users') ? {
+            role: 'technician', status: 'active', permissions: JSON.stringify({ workorders: ['view', 'add', 'edit'] }),
+            token_version: 0, tokens_revoked_before: null, username: 'tech1', full_name: 'ช่างหนึ่ง',
+          } : null),
+          all: async () => ({ results: sql.includes('FROM "repair_requests"') ? [{ id: 'rr-r6', status: liveStatus, technician_name: 'ช่างหนึ่ง' }] : [] }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return bound
+      },
+    })
+    vi.spyOn(authModule, 'verifyAuthToken').mockResolvedValue({ uid: 'u-tech', username: 'tech1', role: 'technician', ver: 0 })
+
+    // 1. same-status edit PENDING -> PENDING -> 200
+    const samePending = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r6' }],
+        data: { status: 'PENDING', problem_description: 'แก้รายละเอียด' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(samePending.status).toBe(200)
+
+    // 2. Thai pending synonym รออนุมัติ -> PENDING -> 200
+    const samePendingThai = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r6' }],
+        data: { status: 'PENDING', problem_description: 'แก้รายละเอียด' },
+      }),
+      env: { DB: makeDb('รออนุมัติ'), AUTH_SECRET: 'secret' },
+    })
+    expect(samePendingThai.status).toBe(200)
+
+    // 3. reopen IN_PROGRESS -> PENDING -> 403
+    const reopen = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'update',
+        filters: [{ column: 'id', op: 'eq', value: 'rr-r6' }],
+        data: { status: 'PENDING' },
+      }),
+      env: { DB: makeDb('IN_PROGRESS'), AUTH_SECRET: 'secret' },
+    })
+    expect(reopen.status).toBe(403)
+
+    // 4. EASY insert IN_PROGRESS -> 200 (matches RepairRequests.jsx isEasyAutoApprove)
+    const easyInProgress = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'IN_PROGRESS', technician_name: 'ช่างหนึ่ง', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(easyInProgress.status).toBe(200)
+
+    // 5. EASY insert WAITING_TECH -> 200
+    const easyWaiting = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'WAITING_TECH', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(easyWaiting.status).toBe(200)
+
+    // 6. EASY insert COMPLETED -> 403
+    const easyCompleted = await onRequestPost({
+      request: makeRequest({
+        table: 'repair_requests',
+        action: 'insert',
+        data: { repair_type: 'EASY', status: 'COMPLETED', technician_name: 'ช่างหนึ่ง', machine_mc: 'MC-1' },
+      }),
+      env: { DB: makeDb('PENDING'), AUTH_SECRET: 'secret' },
+    })
+    expect(easyCompleted.status).toBe(403)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

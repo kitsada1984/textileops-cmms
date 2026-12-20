@@ -1756,6 +1756,7 @@ export async function onRequestPost(context) {
       && !isPrivilegedRepairActor(auth)
     ) {
       const REPAIR_PENDING_STATUSES = new Set(['PENDING', 'รออนุมัติ', 'รอแก้ไข'])
+      const REPAIR_EASY_AUTO_APPROVE_STATUSES = new Set(['APPROVED', 'อนุมัติแล้ว', 'IN_PROGRESS', 'WAITING_TECH'])
       const REPAIR_INSERT_PRIVILEGED_FIELDS = ['approved_by', 'approved_at', 'approval_notes', 'completed_at']
       const insertRecords = Array.isArray(data) ? data : (data ? [data] : [])
       for (const rec of insertRecords) {
@@ -1765,8 +1766,8 @@ export async function onRequestPost(context) {
         const statusVal = String(getFieldCaseInsensitive(rec, 'status').value ?? '').trim()
         const statusUpper = statusVal.toUpperCase()
         const isPending = !statusVal || REPAIR_PENDING_STATUSES.has(statusUpper) || REPAIR_PENDING_STATUSES.has(statusVal)
-        const isApprovedOnly = statusUpper === 'APPROVED' || statusVal === 'อนุมัติแล้ว'
-        if (!isPending && !(isEasy && isApprovedOnly)) {
+        const isEasyAllowed = REPAIR_EASY_AUTO_APPROVE_STATUSES.has(statusUpper) || REPAIR_EASY_AUTO_APPROVE_STATUSES.has(statusVal)
+        if (!isPending && !(isEasy && isEasyAllowed)) {
           return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่สร้างใบแจ้งซ่อมในสถานะนี้ได้' }, 403)
         }
         const completedAtVal = String(getFieldCaseInsensitive(rec, 'completed_at').value ?? '').trim()
@@ -1801,8 +1802,8 @@ export async function onRequestPost(context) {
           'APPROVED', 'อนุมัติแล้ว',
           'REJECTED', 'ไม่อนุมัติ',
           'CANCELLED', 'ยกเลิก',
-          'PENDING', 'รออนุมัติ', 'รอแก้ไข',
         ])
+        const REPAIR_PENDING_STATUSES = new Set(['PENDING', 'รออนุมัติ', 'รอแก้ไข'])
         const REPAIR_COMPLETED_STATUSES = new Set([
           'COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ', 'แก้ไขสำเร็จ',
         ])
@@ -1901,8 +1902,12 @@ export async function onRequestPost(context) {
             if (isStatusIn(row?.status, REPAIR_FINISHED_STATUSES)) {
               return jr({ data: null, error: 'ไม่อนุญาต: ใบแจ้งซ่อมนี้ปิดงานแล้ว เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่แก้ไขสถานะได้' }, 403)
             }
-            const REPAIR_PENDING_LIVE = new Set(['PENDING', 'รออนุมัติ', 'รอแก้ไข'])
-            if (wantsStatusChange && isStatusIn(row?.status, REPAIR_PENDING_LIVE)) {
+            const wantsPendingTarget = statusField.has && isStatusIn(statusField.value, REPAIR_PENDING_STATUSES)
+            const liveIsPending = isStatusIn(row?.status, REPAIR_PENDING_STATUSES)
+            if (wantsPendingTarget && !liveIsPending) {
+              return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่อนุมัติ ปฏิเสธ ยกเลิก หรือเปิดงานซ้ำได้' }, 403)
+            }
+            if (wantsStatusChange && liveIsPending && !wantsPendingTarget) {
               return jr({ data: null, error: 'ไม่อนุญาต: เฉพาะหัวหน้างานหรือผู้ดูแลระบบเท่านั้นที่เปลี่ยนสถานะใบแจ้งซ่อมที่รออนุมัติได้' }, 403)
             }
             if (wantsComplete) {
