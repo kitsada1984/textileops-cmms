@@ -665,17 +665,6 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   // PASS 1: Exact Match across all sources
   // -------------------------------------------------------------
 
-  // 1a. Check cfg.technicians in line_settings (exact)
-  if (Array.isArray(cfg.technicians)) {
-    for (const t of cfg.technicians) {
-      const tName = t?.name || t?.Name
-      const raw = t?.user_id || t?.Line_ID || t?.line_id
-      if (normalizeNameForExact(tName) === normExactTarget && isValidLineTargetId(raw)) {
-        return raw.trim()
-      }
-    }
-  }
-
   // Pre-fetch D1 data if db is available
   let dbTechs = []
   let dbUsers = []
@@ -700,7 +689,9 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 1b. Check dbTechs (exact)
+  // B14: check live dbTechs registry BEFORE cfg.technicians so non-admin Line_ID
+  // updates in the registry take effect even when cloud line_settings.technicians is preserved.
+  // 1a. Check dbTechs (exact)
   for (const t of dbTechs) {
     const tName = t?.Name || t?.name
     if (normalizeNameForExact(tName) === normExactTarget) {
@@ -712,6 +703,17 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
       if (userIdRef) {
         const matchById = dbUsers.find((u) => u.id === userIdRef && isValidLineTargetId(u.line_user_id))
         if (matchById) return matchById.line_user_id.trim()
+      }
+    }
+  }
+
+  // 1b. Check cfg.technicians in line_settings (exact fallback)
+  if (Array.isArray(cfg.technicians)) {
+    for (const t of cfg.technicians) {
+      const tName = t?.name || t?.Name
+      const raw = t?.user_id || t?.Line_ID || t?.line_id
+      if (normalizeNameForExact(tName) === normExactTarget && isValidLineTargetId(raw)) {
+        return raw.trim()
       }
     }
   }
@@ -730,18 +732,7 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
   // PASS 2: Fuzzy Match via namesMatch (Fallback if no exact match exists)
   // -------------------------------------------------------------
 
-  // 2a. Check cfg.technicians (fuzzy)
-  if (Array.isArray(cfg.technicians)) {
-    for (const t of cfg.technicians) {
-      const tName = t?.name || t?.Name
-      const raw = t?.user_id || t?.Line_ID || t?.line_id
-      if (namesMatch(tName, normTech) && isValidLineTargetId(raw)) {
-        return raw.trim()
-      }
-    }
-  }
-
-  // 2b. Check dbTechs (fuzzy)
+  // 2a. Check dbTechs (fuzzy)
   let matchedTechUserId = null
   for (const t of dbTechs) {
     const tName = t?.Name || t?.name
@@ -752,6 +743,17 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
       }
       if (!matchedTechUserId && (t?.User_ID || t?.user_id)) {
         matchedTechUserId = String(t.User_ID || t.user_id).trim()
+      }
+    }
+  }
+
+  // 2b. Check cfg.technicians (fuzzy fallback)
+  if (Array.isArray(cfg.technicians)) {
+    for (const t of cfg.technicians) {
+      const tName = t?.name || t?.Name
+      const raw = t?.user_id || t?.Line_ID || t?.line_id
+      if (namesMatch(tName, normTech) && isValidLineTargetId(raw)) {
+        return raw.trim()
       }
     }
   }
