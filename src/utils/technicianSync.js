@@ -37,12 +37,23 @@ export function getNextTechnicianId(techList = []) {
  * Merges notification contacts into a technician list (pure: never mutates the
  * input). Returns the merged list plus the per-run counters.
  */
-function mergeNotificationTechs(currentList, notificationTechs, channelType) {
+function mergeNotificationTechs(currentList, notificationTechs, channelType, previousNotificationTechs = []) {
   // Create a mutable copy of the registry
   const updatedList = [...currentList]
   let createdCount = 0
   let updatedCount = 0
   const createdNames = []
+
+  // B18.3: track technicians that previously had a non-empty channel ID in Settings
+  // so clearing that ID propagates an explicit cleared tombstone to the registry.
+  const previouslyAssignedNames = new Set()
+  if (Array.isArray(previousNotificationTechs)) {
+    for (const prev of previousNotificationTechs) {
+      const pName = normalizeText(sanitizeNotificationTechName(prev?.name))
+      const pId = String(prev?.user_id || prev?.chat_id || '').trim()
+      if (pName && pId) previouslyAssignedNames.add(pName)
+    }
+  }
 
   for (const item of notificationTechs) {
     const rawName = sanitizeNotificationTechName(item?.name)
@@ -84,15 +95,31 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType) {
       let changed = false
 
       if (channelType === 'LINE' && rawId) {
-        if ((existing.Line_ID || existing.line_id) !== rawId) {
+        if ((existing.Line_ID || existing.line_id) !== rawId || existing.Line_ID_Cleared === true) {
           existing.Line_ID = rawId
           existing.line_id = rawId
+          if (existing.Line_ID_Cleared === true) existing.Line_ID_Cleared = false
+          changed = true
+        }
+      } else if (channelType === 'LINE' && !rawId && normName && previouslyAssignedNames.has(normName)) {
+        if (existing.Line_ID || existing.line_id || existing.Line_ID_Cleared !== true) {
+          existing.Line_ID = ''
+          existing.line_id = ''
+          existing.Line_ID_Cleared = true
           changed = true
         }
       } else if (channelType === 'TELEGRAM' && rawId) {
-        if ((existing.Telegram_ID || existing.telegram_id) !== rawId) {
+        if ((existing.Telegram_ID || existing.telegram_id) !== rawId || existing.Telegram_ID_Cleared === true) {
           existing.Telegram_ID = rawId
           existing.telegram_id = rawId
+          if (existing.Telegram_ID_Cleared === true) existing.Telegram_ID_Cleared = false
+          changed = true
+        }
+      } else if (channelType === 'TELEGRAM' && !rawId && normName && previouslyAssignedNames.has(normName)) {
+        if (existing.Telegram_ID || existing.telegram_id || existing.Telegram_ID_Cleared !== true) {
+          existing.Telegram_ID = ''
+          existing.telegram_id = ''
+          existing.Telegram_ID_Cleared = true
           changed = true
         }
       }
@@ -155,7 +182,11 @@ function normalizeRegistrySnapshot(snap) {
  * @param {'LINE' | 'TELEGRAM'} channelType
  * @returns {Promise<{ updatedCount: number, createdCount: number, createdNames: string[], list: Array }>}
  */
-export async function syncNotificationTechsToRegistry(notificationTechs = [], channelType = 'LINE') {
+export async function syncNotificationTechsToRegistry(
+  notificationTechs = [],
+  channelType = 'LINE',
+  { previousNotificationTechs = [] } = {}
+) {
   if (!Array.isArray(notificationTechs) || notificationTechs.length === 0) {
     return { updatedCount: 0, createdCount: 0, createdNames: [], list: [] }
   }
@@ -170,7 +201,8 @@ export async function syncNotificationTechsToRegistry(notificationTechs = [], ch
     const { updatedList, createdCount, updatedCount, createdNames } = mergeNotificationTechs(
       items,
       notificationTechs,
-      channelType
+      channelType,
+      previousNotificationTechs
     )
 
     // 4. Save to registry if there were additions or updates

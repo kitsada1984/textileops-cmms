@@ -144,7 +144,8 @@ describe('SettingsPage - Technician Sync Integration', () => {
         expect.arrayContaining([
           expect.objectContaining({ name: 'ช่างบอย', user_id: 'U123456789' }),
         ]),
-        'LINE'
+        'LINE',
+        expect.objectContaining({ previousNotificationTechs: expect.any(Array) })
       )
     })
   })
@@ -176,7 +177,8 @@ describe('SettingsPage - Technician Sync Integration', () => {
         expect.arrayContaining([
           expect.objectContaining({ name: 'ช่างเก่ง', chat_id: '998877' }),
         ]),
-        'TELEGRAM'
+        'TELEGRAM',
+        expect.objectContaining({ previousNotificationTechs: expect.any(Array) })
       )
     })
   })

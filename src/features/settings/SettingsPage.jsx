@@ -424,6 +424,7 @@ export default function SettingsPage() {
     }
     if (blockSaveWhenSettingsLoadFailed('tg')) return
     try {
+      const prevTgTechs = loadTelegramSettings()?.technicians || []
       await saveTelegramSettingsDB(tg)
       const persistedTg = loadTelegramSettings()
       setTg(persistedTg)
@@ -442,7 +443,9 @@ export default function SettingsPage() {
         // not a failed save.
         let syncResult = null
         try {
-          syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
+          syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM', {
+            previousNotificationTechs: prevTgTechs,
+          })
         } catch (syncErr) {
           console.warn('Technician registry sync warning (Telegram):', syncErr)
           toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
@@ -492,6 +495,7 @@ export default function SettingsPage() {
     }
     if (blockSaveWhenSettingsLoadFailed('line')) return
     try {
+      const prevLineTechs = loadLineSettings()?.technicians || []
       await saveLineSettingsDB(line)
       const persistedLine = loadLineSettings()
       setLine(persistedLine)
@@ -511,7 +515,9 @@ export default function SettingsPage() {
         // not a failed save.
         let syncResult = null
         try {
-          syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
+          syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE', {
+            previousNotificationTechs: prevLineTechs,
+          })
         } catch (syncErr) {
           console.warn('Technician registry sync warning (LINE):', syncErr)
           toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')

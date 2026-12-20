@@ -191,5 +191,45 @@ describe('technicianSync utility', () => {
       expect(TechnicianAPI.saveAll.mock.calls[0][1]).toEqual({ expectedUpdatedAt: 'U1' })
       expect(TechnicianAPI.saveAll.mock.calls[1][1]).toEqual({ expectedUpdatedAt: 'U2' })
     })
+
+    it('B18.3: clears registry Line_ID and sets Line_ID_Cleared tombstone when Settings clears a previously assigned ID', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list.mockResolvedValueOnce({
+        value: [
+          { id: 'T1', Name: 'ช่างA', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: '' },
+          { id: 'T2', Name: 'ช่างB', Line_ID: 'U-KEEP', line_id: 'U-KEEP', Telegram_ID: '' },
+        ],
+        updatedAt: 'V1',
+      })
+      TechnicianAPI.saveAll.mockResolvedValueOnce(undefined)
+
+      const res = await syncNotificationTechsToRegistry(
+        [
+          { name: 'ช่างA', user_id: '' },
+          { name: 'ช่างB', user_id: '' },
+        ],
+        'LINE',
+        {
+          previousNotificationTechs: [
+            { name: 'ช่างA', user_id: 'U-OLD' },
+            { name: 'ช่างB', user_id: '' },
+          ],
+        }
+      )
+
+      expect(res.updatedCount).toBe(1)
+      const saved = TechnicianAPI.saveAll.mock.calls[0][0]
+      expect(saved.find((t) => t.id === 'T1')).toMatchObject({
+        Line_ID: '',
+        line_id: '',
+        Line_ID_Cleared: true,
+      })
+      expect(saved.find((t) => t.id === 'T2')).toMatchObject({
+        Line_ID: 'U-KEEP',
+        line_id: 'U-KEEP',
+      })
+      expect(saved.find((t) => t.id === 'T2').Line_ID_Cleared).toBeUndefined()
+    })
   })
 })
