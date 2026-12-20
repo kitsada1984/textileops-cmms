@@ -1215,6 +1215,38 @@ describe('round 5 query fixes', () => {
     expect(changedRes.status).toBe(403)
   })
 
+  it('B18.2: mergeTechnicianPiiValue preserves Line_ID_Cleared/Telegram_ID_Cleared tombstones on non-admin edits with blank IDs', async () => {
+    const { mergeTechnicianPiiValue } = await import('./query.js')
+    const stored = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', line_id: '', Line_ID_Cleared: true, Telegram_ID: '', telegram_id: '', Telegram_ID_Cleared: true },
+    ])
+
+    // 1. Omitted tombstones & blank IDs -> preserve true
+    const preserved = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', Telegram_ID: '' }]),
+      stored
+    ))
+    expect(preserved[0].Line_ID_Cleared).toBe(true)
+    expect(preserved[0].Telegram_ID_Cleared).toBe(true)
+
+    // 2. Non-admin sends false tombstone with blank ID -> still preserve true
+    const forcedFalse = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', Line_ID_Cleared: false, Telegram_ID: '', Telegram_ID_Cleared: false }]),
+      stored
+    ))
+    expect(forcedFalse[0].Line_ID_Cleared).toBe(true)
+    expect(forcedFalse[0].Telegram_ID_Cleared).toBe(true)
+
+    // 3. New non-empty Line_ID -> clears Line_ID_Cleared tombstone while keeping Telegram_ID_Cleared
+    const reAdded = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-NEW', Telegram_ID: '' }]),
+      stored
+    ))
+    expect(reAdded[0].Line_ID).toBe('U-NEW')
+    expect(reAdded[0].Line_ID_Cleared).toBe(false)
+    expect(reAdded[0].Telegram_ID_Cleared).toBe(true)
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []

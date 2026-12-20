@@ -692,6 +692,20 @@ export function mergeTechnicianPiiValue(incoming, live) {
       if (isBlankPiiValue(stored[field])) continue
       out[field] = stored[field]
     }
+    // B18.2: preserve explicit cleared tombstones across non-admin edits unless
+    // a new non-empty channel ID is provided.
+    const hasLineId = !isBlankPiiValue(out.Line_ID) || !isBlankPiiValue(out.line_id)
+    if (hasLineId) {
+      if (stored.Line_ID_Cleared === true || out.Line_ID_Cleared === true) out.Line_ID_Cleared = false
+    } else if (stored.Line_ID_Cleared === true) {
+      out.Line_ID_Cleared = true
+    }
+    const hasTelegramId = !isBlankPiiValue(out.Telegram_ID) || !isBlankPiiValue(out.telegram_id)
+    if (hasTelegramId) {
+      if (stored.Telegram_ID_Cleared === true || out.Telegram_ID_Cleared === true) out.Telegram_ID_Cleared = false
+    } else if (stored.Telegram_ID_Cleared === true) {
+      out.Telegram_ID_Cleared = true
+    }
     merged.push(out)
   }
 
