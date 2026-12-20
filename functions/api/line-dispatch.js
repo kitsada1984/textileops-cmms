@@ -724,13 +724,15 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 1c. Check dbUsers (exact)
-  for (const u of dbUsers) {
-    const isExactUser = [u.full_name, u.username, u.line_display_name].some(
-      (n) => normalizeNameForExact(n) === normExactTarget
-    )
-    if (isExactUser && isValidLineTargetId(u.line_user_id)) {
-      return u.line_user_id.trim()
+  // 1c. Check dbUsers (exact) unless explicitly cleared via Line_ID_Cleared tombstone
+  if (!lineIdExplicitlyCleared) {
+    for (const u of dbUsers) {
+      const isExactUser = [u.full_name, u.username, u.line_display_name].some(
+        (n) => normalizeNameForExact(n) === normExactTarget
+      )
+      if (isExactUser && isValidLineTargetId(u.line_user_id)) {
+        return u.line_user_id.trim()
+      }
     }
   }
 
@@ -768,7 +770,8 @@ export async function resolveTechnicianLineIdServer(db, cfg = {}, technicianName
     }
   }
 
-  // 2c. Check dbUsers (fuzzy)
+  // 2c. Check dbUsers (fuzzy) unless explicitly cleared via Line_ID_Cleared tombstone
+  if (lineIdExplicitlyCleared) return null
   if (matchedTechUserId) {
     const matchById = dbUsers.find((u) => u.id === matchedTechUserId && isValidLineTargetId(u.line_user_id))
     if (matchById) return matchById.line_user_id.trim()
