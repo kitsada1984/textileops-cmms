@@ -55,6 +55,7 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
     }
   }
 
+  const seenIncomingNames = new Set()
   for (const item of notificationTechs) {
     const rawName = sanitizeNotificationTechName(item?.name)
     const rawId = String(item?.user_id || item?.chat_id || '').trim()
@@ -63,6 +64,7 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
     if (!rawName && !rawId) continue
 
     const normName = normalizeText(rawName)
+    if (normName) seenIncomingNames.add(normName)
     const normId = normalizeText(rawId)
 
     // 2. Find matching technician in registry
@@ -157,6 +159,27 @@ function mergeNotificationTechs(currentList, notificationTechs, channelType, pre
     }
   }
 
+  // B18-row-delete: if a previously assigned row was removed entirely from Settings
+  // (including deleting the last row), clear its channel ID and set a tombstone
+  // without deleting the technician row from the registry.
+  for (const removedName of previouslyAssignedNames) {
+    if (seenIncomingNames.has(removedName)) continue
+    const matchIndex = updatedList.findIndex((t) => normalizeText(t?.Name || t?.name) === removedName)
+    if (matchIndex < 0) continue
+    const existing = updatedList[matchIndex]
+    if (channelType === 'LINE') {
+      if (existing.Line_ID || existing.line_id || existing.Line_ID_Cleared !== true) {
+        updatedList[matchIndex] = { ...existing, Line_ID: '', line_id: '', Line_ID_Cleared: true }
+        updatedCount++
+      }
+    } else if (channelType === 'TELEGRAM') {
+      if (existing.Telegram_ID || existing.telegram_id || existing.Telegram_ID_Cleared !== true) {
+        updatedList[matchIndex] = { ...existing, Telegram_ID: '', telegram_id: '', Telegram_ID_Cleared: true }
+        updatedCount++
+      }
+    }
+  }
+
   return { updatedList, createdCount, updatedCount, createdNames }
 }
 
@@ -187,7 +210,9 @@ export async function syncNotificationTechsToRegistry(
   channelType = 'LINE',
   { previousNotificationTechs = [] } = {}
 ) {
-  if (!Array.isArray(notificationTechs) || notificationTechs.length === 0) {
+  const hasIncoming = Array.isArray(notificationTechs) && notificationTechs.length > 0
+  const hasPrevious = Array.isArray(previousNotificationTechs) && previousNotificationTechs.length > 0
+  if (!Array.isArray(notificationTechs) || (!hasIncoming && !hasPrevious)) {
     return { updatedCount: 0, createdCount: 0, createdNames: [], list: [] }
   }
 

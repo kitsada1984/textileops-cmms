@@ -231,5 +231,36 @@ describe('technicianSync utility', () => {
       })
       expect(saved.find((t) => t.id === 'T2').Line_ID_Cleared).toBeUndefined()
     })
+
+    it('B18-row-delete: clears channel ID and sets tombstone when a previously assigned row is deleted from Settings (including deleting the last row)', async () => {
+      TechnicianAPI.list.mockReset()
+      TechnicianAPI.saveAll.mockReset()
+      TechnicianAPI.list.mockResolvedValueOnce({
+        value: [
+          { id: 'T1', Name: 'ช่างA', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: '' },
+        ],
+        updatedAt: 'V1',
+      })
+      TechnicianAPI.saveAll.mockResolvedValueOnce(undefined)
+
+      const res = await syncNotificationTechsToRegistry(
+        [],
+        'LINE',
+        {
+          previousNotificationTechs: [{ name: 'ช่างA', user_id: 'U-OLD' }],
+        }
+      )
+
+      expect(res.updatedCount).toBe(1)
+      const saved = TechnicianAPI.saveAll.mock.calls[0][0]
+      expect(saved).toHaveLength(1)
+      expect(saved[0]).toMatchObject({
+        id: 'T1',
+        Name: 'ช่างA',
+        Line_ID: '',
+        line_id: '',
+        Line_ID_Cleared: true,
+      })
+    })
   })
 })
