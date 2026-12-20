@@ -698,6 +698,47 @@ export function mergeTechnicianPiiValue(incoming, live) {
   return returnsString ? JSON.stringify(merged) : merged
 }
 
+const NON_ADMIN_TECHNICIAN_RENAME_ERROR = 'ไม่อนุญาต: เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อช่างได้'
+
+export function hasTechnicianRename(incoming, live) {
+  let incomingList = incoming
+  if (typeof incomingList === 'string') {
+    try {
+      incomingList = JSON.parse(incomingList)
+    } catch {
+      return false
+    }
+  }
+  let liveList = live
+  if (typeof liveList === 'string') {
+    try {
+      liveList = JSON.parse(liveList)
+    } catch {
+      return false
+    }
+  }
+  if (!Array.isArray(incomingList) || !Array.isArray(liveList)) return false
+
+  const storedNameById = new Map()
+  for (const stored of liveList) {
+    const id = technicianEntryId(stored)
+    if (!id || storedNameById.has(id)) continue
+    storedNameById.set(id, String(stored?.Name ?? stored?.name ?? '').trim())
+  }
+  for (const entry of incomingList) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const id = technicianEntryId(entry)
+    if (!id || !storedNameById.has(id)) continue
+    const oldName = storedNameById.get(id)
+    if (!oldName) continue
+    const hasNameKey = Object.prototype.hasOwnProperty.call(entry, 'Name') || Object.prototype.hasOwnProperty.call(entry, 'name')
+    if (!hasNameKey) continue
+    const nextName = String(entry?.Name ?? entry?.name ?? '').trim()
+    if (nextName !== oldName) return true
+  }
+  return false
+}
+
 // C1: when the `appconfigs` row does not exist yet, the legacy workorders row
 // (WO_ID='SYS_TECHNICIANS') is the only place the full roster still lives. The
 // client's self-heal / first save carries the PII-redacted projection it read,
@@ -713,6 +754,9 @@ async function mergeLegacyTechnicianPiiForWrite(db, value) {
     return { ok: false, status: 503, error: TECHNICIAN_READ_FAILED_ERROR }
   }
   const stored = getFieldCaseInsensitive(legacyRow, 'Comment')
+  if (stored.has && hasTechnicianRename(value, stored.value)) {
+    return { ok: false, status: 403, error: NON_ADMIN_TECHNICIAN_RENAME_ERROR }
+  }
   const merged = stored.has ? mergeTechnicianPiiValue(value, stored.value) : value
   if (isEmptyRegistryWrite(merged)) {
     return { ok: false, status: 409, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }
@@ -1562,6 +1606,9 @@ export async function onRequestPost(context) {
                 return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
               }
               const storedValue = getFieldCaseInsensitive(technicianRow, 'value').value
+              if (hasTechnicianRename(valueField.value, storedValue)) {
+                return jr({ data: null, error: NON_ADMIN_TECHNICIAN_RENAME_ERROR }, 403)
+              }
               const mergedValue = mergeTechnicianPiiValue(valueField.value, storedValue)
               if (isEmptyRegistryWrite(mergedValue)) {
                 return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
@@ -1688,6 +1735,9 @@ export async function onRequestPost(context) {
             return jr({ data: null, error: 'Invalid technician registry payload' }, 400)
           }
           const storedValue = getFieldCaseInsensitive(existing, 'value').value
+          if (hasTechnicianRename(valueField.value, storedValue)) {
+            return jr({ data: null, error: NON_ADMIN_TECHNICIAN_RENAME_ERROR }, 403)
+          }
           const mergedValue = mergeTechnicianPiiValue(valueField.value, storedValue)
           if (isEmptyRegistryWrite(mergedValue)) {
             return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)
@@ -2306,6 +2356,9 @@ export async function onRequestPost(context) {
           const sysRow = oldRows.find((r) => resolveWorkOrderRowId(r) === SYS_TECHNICIANS_WO_ID)
           const storedComment = getFieldCaseInsensitive(sysRow, 'Comment')
           if (storedComment.has) {
+            if (hasTechnicianRename(commentField.value, storedComment.value)) {
+              return jr({ data: null, error: NON_ADMIN_TECHNICIAN_RENAME_ERROR }, 403)
+            }
             const mergedComment = mergeTechnicianPiiValue(commentField.value, storedComment.value)
             if (isEmptyRegistryWrite(mergedComment)) {
               return jr({ data: null, error: EMPTY_TECHNICIAN_REGISTRY_ERROR }, 409)

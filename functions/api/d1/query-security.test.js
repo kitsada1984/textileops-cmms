@@ -434,7 +434,7 @@ const TECH_LIVE_TWO = JSON.stringify([
 ])
 
 const TECH_INCOMING_ONE = JSON.stringify([
-  { id: 'T1', Technician_ID: 'T1', Name: 'A2', SkillLevel: 'Senior', Status: 'ACTIVE', Phone: '', Line_ID: '', Telegram_ID: '', User_ID: '' },
+  { id: 'T1', Technician_ID: 'T1', Name: 'A', SkillLevel: 'Senior', Status: 'ACTIVE', Phone: '', Line_ID: '', Telegram_ID: '', User_ID: '' },
   { id: 'T2', Technician_ID: 'T2', Name: 'B' },
 ])
 
@@ -497,7 +497,8 @@ describe('technician PII merge on non-admin writes (B1 server half)', () => {
   it('merges stored technician PII back into a non-admin technicians write', () => {
     const merged = JSON.parse(mergeTechnicianPiiValue(TECH_INCOMING_ONE, TECH_LIVE_ONE))
     const t1 = merged.find((t) => t.id === 'T1')
-    expect(t1.Name).toBe('A2')
+    expect(t1.Name).toBe('A')
+    expect(t1.SkillLevel).toBe('Senior')
     expect(t1.Phone).toBe('081')
     expect(t1.Line_ID).toBe('U1')
     expect(t1.line_id).toBe('U1')
@@ -553,7 +554,8 @@ describe('technician PII merge on non-admin writes (B1 server half)', () => {
     const updateStmt = statements.find((s) => s.sql.startsWith('UPDATE "appconfigs"'))
     expect(updateStmt).toBeTruthy()
     expect(updateStmt.args[0]).toContain('"Line_ID":"U1"')
-    expect(updateStmt.args[0]).toContain('"Name":"A2"')
+    expect(updateStmt.args[0]).toContain('"Name":"A"')
+    expect(updateStmt.args[0]).toContain('"SkillLevel":"Senior"')
   })
 
   it('rejects a non-admin empty technicians write so a failed read cannot wipe the registry', async () => {
@@ -586,7 +588,7 @@ const SYS_COMMENT_RAW = JSON.stringify([
 ])
 
 const SYS_COMMENT_INCOMING = JSON.stringify([
-  { id: 'T1', Technician_ID: 'T1', Name: 'A2', SkillLevel: 'Senior', Status: 'ACTIVE' },
+  { id: 'T1', Technician_ID: 'T1', Name: 'A', SkillLevel: 'Senior', Status: 'ACTIVE' },
 ])
 
 // Records every statement and delegates the actual answer to `handler`, so a
@@ -721,11 +723,13 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
     expect(res.status).toBe(200)
     const updateStmt = statements.find((s) => s.sql.startsWith('UPDATE "workorders"'))
     expect(updateStmt).toBeTruthy()
-    expect(updateStmt.args[0]).toContain('"Name":"A2"')
+    expect(updateStmt.args[0]).toContain('"Name":"A"')
+    expect(updateStmt.args[0]).toContain('"SkillLevel":"Senior"')
     expect(updateStmt.args[0]).toContain('"Phone":"081"')
     expect(updateStmt.args[0]).toContain('"Line_ID":"U1"')
     const [returned] = JSON.parse(json.data.Comment)
-    expect(returned.Name).toBe('A2')
+    expect(returned.Name).toBe('A')
+    expect(returned.SkillLevel).toBe('Senior')
     expect(returned.Phone).toBeUndefined()
   })
 
@@ -824,7 +828,8 @@ describe('technician PII guards — projected selects, upsert and fail-closed re
     expect(res.status).toBe(200)
     const upsertStmt = statements.find((s) => s.sql.startsWith('INSERT INTO "appconfigs"'))
     expect(upsertStmt).toBeTruthy()
-    expect(upsertStmt.args[1]).toContain('"Name":"A2"')
+    expect(upsertStmt.args[1]).toContain('"Name":"A"')
+    expect(upsertStmt.args[1]).toContain('"SkillLevel":"Senior"')
     expect(upsertStmt.args[1]).toContain('"Phone":"081"')
     expect(upsertStmt.args[1]).toContain('"Line_ID":"U1"')
   })
@@ -991,7 +996,8 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
     expect(upsertStmt).toBeTruthy()
     expect(upsertStmt.args[1]).toContain('"Line_ID":"U1"')
     expect(upsertStmt.args[1]).toContain('"Phone":"081"')
-    expect(upsertStmt.args[1]).toContain('"Name":"A2"')
+    expect(upsertStmt.args[1]).toContain('"Name":"A"')
+    expect(upsertStmt.args[1]).toContain('"SkillLevel":"Senior"')
   })
 
   it('merges the legacy SYS_TECHNICIANS roster into a non-admin first insert', async () => {
@@ -1018,7 +1024,8 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
     expect(insertStmt.args[1]).toContain('"Phone":"081"')
     // ...but the response must only echo the non-admin projection (like upsert).
     const returned = JSON.parse(json.data.value)
-    expect(returned[0].Name).toBe('A2')
+    expect(returned[0].Name).toBe('A')
+    expect(returned[0].SkillLevel).toBe('Senior')
     expect(returned[0].Line_ID).toBeUndefined()
     expect(returned[0].Phone).toBeUndefined()
     expect(json.data.value).not.toContain('Line_ID')
@@ -1193,14 +1200,15 @@ describe('technician PII guards — legacy self-heal insert and narrowed markers
         table: 'workorders',
         action: 'update',
         filters: [{ column: 'WO_ID', op: 'eq', value: 'SYS_TECHNICIANS' }],
-        data: { Comment: JSON.stringify([{ id: 'T1', Name: 'A2' }]) },
+        data: { Comment: JSON.stringify([{ id: 'T1', Name: 'A', SkillLevel: 'Senior' }]) },
       },
     })
     expect(merged.res.status).toBe(200)
     const updateStmt = statements.find((s) => s.sql.startsWith('UPDATE "workorders"'))
     expect(updateStmt.args[0]).toContain('"Phone":"081"')
     expect(updateStmt.args[0]).toContain('"Line_ID":"U1"')
-    expect(updateStmt.args[0]).toContain('"Name":"A2"')
+    expect(updateStmt.args[0]).toContain('"Name":"A"')
+    expect(updateStmt.args[0]).toContain('"SkillLevel":"Senior"')
   })
 
   it('fails closed on an empty-array Comment when the target row could not be read', async () => {
