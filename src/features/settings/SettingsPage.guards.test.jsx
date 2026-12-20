@@ -720,4 +720,35 @@ describe('SettingsPage guards', () => {
       )
     })
   })
+
+  it('B14 round6: warns instead of reporting full success when server preserves protected Telegram fields', async () => {
+    mockUser = { id: 'u-tech', username: 'tech1', role: 'technician' }
+    const serverTg = {
+      bot_token: 'db-tg-token',
+      admins: [{ name: 'Admin One', chat_id: '111' }],
+      supervisors: [],
+      technicians: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
+      needle_keepers: [],
+    }
+    mockAppConfigResponses.telegram_settings = {
+      data: { value: JSON.stringify(serverTg) },
+      error: null,
+    }
+    // Simulate server preserving the protected technicians array on save.
+    telegramUtils.loadTelegramSettings.mockReturnValue(serverTg)
+    mockToast.warning.mockClear()
+
+    render(<SettingsPage />)
+    const techInput = await screen.findByDisplayValue('old-tech-chat')
+    fireEvent.change(techInput, { target: { value: 'new-tech-chat' } })
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => {
+      expect(telegramUtils.saveTelegramSettingsDB).toHaveBeenCalled()
+    })
+    await waitFor(() => {
+      expect(mockToast.warning).toHaveBeenCalled()
+    })
+    expect(screen.queryByText('บันทึกแล้ว ✓')).not.toBeInTheDocument()
+  })
 })

@@ -408,6 +408,15 @@ export default function SettingsPage() {
     return true
   }
 
+  const findPreservedSettingsFields = (submitted, persisted, fields) => {
+    if (!submitted || !persisted) return []
+    return fields.filter((field) => {
+      if (!Object.prototype.hasOwnProperty.call(submitted, field)) return false
+      if (!Object.prototype.hasOwnProperty.call(persisted, field)) return false
+      return JSON.stringify(submitted[field] ?? null) !== JSON.stringify(persisted[field] ?? null)
+    })
+  }
+
   const saveTg = async () => {
     if (!canEdit) {
       toast.error('ไม่มีสิทธิ์ดำเนินการ', 'บัญชีของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ')
@@ -416,24 +425,36 @@ export default function SettingsPage() {
     if (blockSaveWhenSettingsLoadFailed('tg')) return
     try {
       await saveTelegramSettingsDB(tg)
-      setTg(loadTelegramSettings())
+      const persistedTg = loadTelegramSettings()
+      setTg(persistedTg)
       dirtySectionsRef.current.tg = false
-      // The settings are already saved; a registry-mirror failure is a warning,
-      // not a failed save.
-      let syncResult = null
-      try {
-        syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
-      } catch (syncErr) {
-        console.warn('Technician registry sync warning (Telegram):', syncErr)
-        toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
-      }
-      if (syncResult?.createdCount > 0) {
-        setTgMsg(`บันทึกแล้ว ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
-        toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
-      } else if (syncResult?.updatedCount > 0) {
-        setTgMsg('บันทึกแล้ว ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
+      const preservedFields = findPreservedSettingsFields(
+        tg,
+        persistedTg,
+        ['admins', 'supervisors', 'technicians', 'needle_keepers', 'technician_chat_id']
+      )
+      if (preservedFields.length > 0) {
+        const msg = `บันทึกบางส่วนแล้ว: ฟิลด์ที่ต้องใช้สิทธิ์ Admin ไม่ถูกเปลี่ยน (${preservedFields.join(', ')})`
+        setTgMsg(msg)
+        toast.warning('บันทึกบางส่วนแล้ว (ต้องใช้สิทธิ์ Admin)', `ไม่ได้เปลี่ยนแปลง: ${preservedFields.join(', ')}`)
       } else {
-        setTgMsg('บันทึกแล้ว ✓')
+        // The settings are already saved; a registry-mirror failure is a warning,
+        // not a failed save.
+        let syncResult = null
+        try {
+          syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM')
+        } catch (syncErr) {
+          console.warn('Technician registry sync warning (Telegram):', syncErr)
+          toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
+        }
+        if (syncResult?.createdCount > 0) {
+          setTgMsg(`บันทึกแล้ว ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
+          toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
+        } else if (syncResult?.updatedCount > 0) {
+          setTgMsg('บันทึกแล้ว ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
+        } else {
+          setTgMsg('บันทึกแล้ว ✓')
+        }
       }
     } catch (e) {
       setTgMsg(`ผิดพลาด: ${e.message}`)
@@ -472,25 +493,37 @@ export default function SettingsPage() {
     if (blockSaveWhenSettingsLoadFailed('line')) return
     try {
       await saveLineSettingsDB(line)
-      setLine(loadLineSettings())
+      const persistedLine = loadLineSettings()
+      setLine(persistedLine)
       dirtySectionsRef.current.line = false
       setLineIsOk(true)
-      // The settings are already saved; a registry-mirror failure is a warning,
-      // not a failed save.
-      let syncResult = null
-      try {
-        syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
-      } catch (syncErr) {
-        console.warn('Technician registry sync warning (LINE):', syncErr)
-        toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
-      }
-      if (syncResult?.createdCount > 0) {
-        setLineMsg(`บันทึกการตั้งค่า LINE สำเร็จ ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
-        toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
-      } else if (syncResult?.updatedCount > 0) {
-        setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
+      const preservedFields = findPreservedSettingsFields(
+        line,
+        persistedLine,
+        ['admins', 'supervisors', 'technicians', 'needle_keepers']
+      )
+      if (preservedFields.length > 0) {
+        const msg = `บันทึกบางส่วนแล้ว: ฟิลด์ที่ต้องใช้สิทธิ์ Admin ไม่ถูกเปลี่ยน (${preservedFields.join(', ')})`
+        setLineMsg(msg)
+        toast.warning('บันทึกบางส่วนแล้ว (ต้องใช้สิทธิ์ Admin)', `ไม่ได้เปลี่ยนแปลง: ${preservedFields.join(', ')}`)
       } else {
-        setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓')
+        // The settings are already saved; a registry-mirror failure is a warning,
+        // not a failed save.
+        let syncResult = null
+        try {
+          syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE')
+        } catch (syncErr) {
+          console.warn('Technician registry sync warning (LINE):', syncErr)
+          toast.warning('บันทึกการตั้งค่าแล้ว แต่ซิงค์ทะเบียนช่างไม่สำเร็จ', syncErr?.message || '')
+        }
+        if (syncResult?.createdCount > 0) {
+          setLineMsg(`บันทึกการตั้งค่า LINE สำเร็จ ✓ (เพิ่มเข้าทะเบียนช่าง ${syncResult.createdCount} ท่าน: ${syncResult.createdNames.join(', ')})`)
+          toast.success('บันทึกและซิงค์ทะเบียนช่างสำเร็จ', `เพิ่มช่างใหม่เข้าทะเบียนช่าง: ${syncResult.createdNames.join(', ')}`)
+        } else if (syncResult?.updatedCount > 0) {
+          setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓ (อัปเดตเชื่อมโยงทะเบียนช่างเรียบร้อย)')
+        } else {
+          setLineMsg('บันทึกการตั้งค่า LINE สำเร็จ ✓')
+        }
       }
     } catch (e) {
       setLineIsOk(false)
