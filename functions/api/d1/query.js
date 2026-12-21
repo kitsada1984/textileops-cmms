@@ -356,7 +356,7 @@ const STOCK_TXN_GENERIC_UPDATE_ERROR =
 const STOCK_TXN_GENERIC_DELETE_ERROR =
   'ไม่อนุญาต: ลบรายการเคลื่อนไหวสต็อกผ่าน generic API ไม่ได้ กรุณาใช้ endpoint สต็อกแบบ atomic'
 
-const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|login_bind|magic|exchange)_/i
+const SESSION_CONFIG_KEY_RE = /^(cfg_)?line_(login_session|login_bind|magic|exchange|oauth_cb)_/i
 const LINE_SECURITY_FIELDS = new Set([
   'channel_access_token',
   'channel_secret',

@@ -66,6 +66,7 @@ export function LineOauthActions({ canManageSecurityFields = true, line, setLine
                   value={line.login_channel_id || ''}
                   disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_channel_id: e.target.value }))}
+                  onBlur={(e) => setLine((p) => ({ ...p, login_channel_id: e.target.value.trim() }))}
                   placeholder="เช่น 2001234567"
                 />
               </div>
@@ -78,6 +79,7 @@ export function LineOauthActions({ canManageSecurityFields = true, line, setLine
                   value={line.login_channel_secret || ''}
                   disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_channel_secret: e.target.value }))}
+                  onBlur={(e) => setLine((p) => ({ ...p, login_channel_secret: e.target.value.trim() }))}
                   placeholder="••••••••••••••••••••••••••••••••"
                 />
               </div>
@@ -109,6 +111,7 @@ export function LineOauthActions({ canManageSecurityFields = true, line, setLine
                   value={line.login_callback_url || ''}
                   disabled={!canManageSecurityFields}
                   onChange={(e) => setLine((p) => ({ ...p, login_callback_url: e.target.value }))}
+                  onBlur={(e) => setLine((p) => ({ ...p, login_callback_url: e.target.value.trim() }))}
                   placeholder={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/auth/line/callback`}
                 />
               </div>

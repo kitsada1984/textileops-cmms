@@ -402,7 +402,7 @@ export async function cleanupExpiredLineAuthRows(db) {
   if (!db?.prepare) return
   try {
     await db
-      .prepare("DELETE FROM appconfigs WHERE (key LIKE 'line_magic_%' OR key LIKE 'line_login_session_%' OR key LIKE 'line_login_bind_%' OR key LIKE 'line_exchange_%') AND created_at < datetime('now', '-1 day')")
+      .prepare("DELETE FROM appconfigs WHERE (key LIKE 'line_magic_%' OR key LIKE 'line_login_session_%' OR key LIKE 'line_login_bind_%' OR key LIKE 'line_exchange_%' OR key LIKE 'line_oauth_cb_%') AND created_at < datetime('now', '-1 day')")
       .run()
   } catch {}
 }

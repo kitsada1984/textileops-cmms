@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { onRequestGet as loginGet } from './login.js'
+import { onRequestGet as callbackGet } from './callback.js'
+import { createAuthToken } from '../../_auth.js'
+
+const ENV = { AUTH_SECRET: 'line-oauth-token-err-test-secret' }
+
+function makeDb(lineSettings) {
+  return {
+    prepare: vi.fn((sql) => {
+      const respond = {
+        bind: (...args) => {
+          respond._args = args
+          return respond
+        },
+        first: async () => {
+          if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+            if (respond._args?.[0] === 'line_settings') {
+              return { value: JSON.stringify(lineSettings) }
+            }
+          }
+          if (sql.includes('FROM users WHERE line_user_id = ?')) {
+            return {
+              id: 'u1',
+              username: 'line_u1',
+              full_name: 'Line User',
+              role: 'viewer',
+              status: 'active',
+              permissions: '{}',
+              line_user_id: 'U1234',
+              line_display_name: 'Line User',
+              line_picture_url: null,
+            }
+          }
+          if (sql.includes('token_version')) return { token_version: 0 }
+          if (sql.includes('tokens_revoked_before')) return { tokens_revoked_before: 0 }
+          return null
+        },
+        all: async () => ({ results: [] }),
+        run: async () => ({ meta: { changes: 1 } }),
+      }
+      return respond
+    }),
+    batch: vi.fn(async () => []),
+  }
+}
+
+function makeState(nonce, returnTo = '/') {
+  return createAuthToken(ENV, { purpose: 'line_login_state', nonce, returnTo })
+}
+
+describe('LINE OAuth setup whitespace trimming & invalid authorization code handling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('trims whitespace around login_channel_id in login initiate and resume_state redirects', async () => {
+    const db = makeDb({
+      login_enabled: true,
+      login_mode: 'oauth_only',
+      login_channel_id: '  2009998888  ',
+      login_channel_secret: '  secret_abc  ',
+    })
+
+    const state = await makeState('nonce-trim-1')
+    const res = await loginGet({
+      request: new Request(`https://x.test/api/auth/line/login?resume_state=${encodeURIComponent(state)}`),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('Location'))
+    expect(location.searchParams.get('client_id')).toBe('2009998888')
+  })
+
+  it('trims whitespace around login_channel_id and login_channel_secret during token exchange', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/oauth2/v2.1/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok-ok' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ userId: 'U1234', displayName: 'Tester' }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const db = makeDb({
+      login_enabled: true,
+      login_channel_id: '  2009998888  ',
+      login_channel_secret: '  secret_abc  ',
+    })
+    const state = await makeState('nonce-trim-2')
+
+    const res = await callbackGet({
+      request: new Request(`https://x.test/api/auth/line/callback?code=CODE_OK&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: 'line_oauth_state=nonce-trim-2' },
+      }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    expect(res.headers.get('Location')).toContain('line_auth=success')
+    const tokenCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth2/v2.1/token'))
+    expect(tokenCall).toBeTruthy()
+    const body = new URLSearchParams(tokenCall[1].body)
+    expect(body.get('client_id')).toBe('2009998888')
+    expect(body.get('client_secret')).toBe('secret_abc')
+  })
+
+  it('clears line_oauth_state cookie and returns a clear Thai message on invalid authorization code', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ error: 'invalid_grant', error_description: 'invalid authorization code' }),
+        { status: 400 }
+      )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const db = makeDb({
+      login_enabled: true,
+      login_channel_id: '2009998888',
+      login_channel_secret: 'secret_abc',
+    })
+    const state = await makeState('nonce-invalid-code')
+
+    const res = await callbackGet({
+      request: new Request(`https://x.test/api/auth/line/callback?code=USED_CODE&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: 'line_oauth_state=nonce-invalid-code' },
+      }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('Location'))
+    const errMsg = location.searchParams.get('line_error') || ''
+    expect(errMsg).toContain('หมดอายุหรือถูกใช้งานไปแล้ว')
+    expect(errMsg).toContain('เข้าสู่ระบบด้วย LINE')
+    const setCookie = res.headers.get('set-cookie') || ''
+    expect(setCookie).toContain('line_oauth_state=;')
+  })
+
+  it('clears line_oauth_state cookie and preserves non-code LINE error descriptions', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ error: 'invalid_client', error_description: 'invalid client_secret' }),
+        { status: 401 }
+      )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const db = makeDb({
+      login_enabled: true,
+      login_channel_id: '2009998888',
+      login_channel_secret: 'wrong_secret',
+    })
+    const state = await makeState('nonce-invalid-client')
+
+    const res = await callbackGet({
+      request: new Request(`https://x.test/api/auth/line/callback?code=CODE_X&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: 'line_oauth_state=nonce-invalid-client' },
+      }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('Location'))
+    expect(location.searchParams.get('line_error')).toBe('LINE Login ล้มเหลว: invalid client_secret')
+    expect(res.headers.get('set-cookie') || '').toContain('line_oauth_state=;')
+  })
+
+  it('replays the first redirect without calling LINE token endpoint twice when callback is hit twice with the same code', async () => {
+    const store = new Map()
+    const lineSettings = {
+      login_enabled: true,
+      login_channel_id: '2009998888',
+      login_channel_secret: 'secret_abc',
+    }
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              const key = respond._args?.[0]
+              if (key === 'line_settings') return { value: JSON.stringify(lineSettings) }
+              if (store.has(key)) return { value: store.get(key) }
+              return null
+            }
+            if (sql.includes('FROM users WHERE line_user_id = ?')) {
+              return {
+                id: 'u1',
+                username: 'line_u1',
+                full_name: 'Line User',
+                role: 'viewer',
+                status: 'active',
+                permissions: '{}',
+                line_user_id: 'U1234',
+                line_display_name: 'Line User',
+                line_picture_url: null,
+              }
+            }
+            if (sql.includes('token_version')) return { token_version: 0 }
+            if (sql.includes('tokens_revoked_before')) return { tokens_revoked_before: 0 }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('INSERT INTO appconfigs') || sql.includes('REPLACE INTO appconfigs')) {
+              const key = respond._args?.[0] === 'line_oauth_cb_' || String(respond._args?.[1] || '').startsWith('line_')
+                ? respond._args?.[1]
+                : respond._args?.[0]
+              const val = key === respond._args?.[1] ? respond._args?.[2] : respond._args?.[1]
+              if (sql.includes('INSERT OR IGNORE') && store.has(key)) {
+                return { meta: { changes: 0 } }
+              }
+              if (key) store.set(key, val)
+              return { meta: { changes: 1 } }
+            }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return respond
+      }),
+      batch: vi.fn(async () => []),
+    }
+
+    let tokenCalls = 0
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/oauth2/v2.1/token')) {
+        tokenCalls += 1
+        if (tokenCalls > 1) {
+          return new Response(
+            JSON.stringify({ error: 'invalid_grant', error_description: 'invalid authorization code' }),
+            { status: 400 }
+          )
+        }
+        return new Response(JSON.stringify({ access_token: 'tok-ok' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ userId: 'U1234', displayName: 'Tester' }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const state = await makeState('nonce-double-hit')
+    const url = `https://x.test/api/auth/line/callback?code=SINGLE_USE_CODE&state=${encodeURIComponent(state)}`
+
+    const res1 = await callbackGet({
+      request: new Request(url, { headers: { Cookie: 'line_oauth_state=nonce-double-hit' } }),
+      env: { ...ENV, DB: db },
+    })
+    const res2 = await callbackGet({
+      request: new Request(url, { headers: { Cookie: 'line_oauth_state=nonce-double-hit' } }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res1.status).toBe(302)
+    expect(res2.status).toBe(302)
+    expect(res1.headers.get('Location')).toContain('line_auth=success')
+    expect(res2.headers.get('Location')).toBe(res1.headers.get('Location'))
+    expect(tokenCalls).toBe(1)
+  })
+})

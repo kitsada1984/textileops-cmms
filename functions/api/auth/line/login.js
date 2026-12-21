@@ -30,6 +30,14 @@ function generateShortCode(len = 6) {
   return out
 }
 
+function firstTrimmed(...values) {
+  for (const v of values) {
+    const trimmed = String(v ?? '').trim()
+    if (trimmed) return trimmed
+  }
+  return ''
+}
+
 function buildOAuthStateCookie(urlObj, nonce) {
   return `line_oauth_state=${encodeURIComponent(nonce)}; HttpOnly; SameSite=Lax; Path=/api/auth/line; Max-Age=600${urlObj.protocol === 'https:' ? '; Secure' : ''}`
 }
@@ -197,12 +205,12 @@ export async function onRequestGet(context) {
       errUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนหมดอายุหรือไม่ถูกต้อง (CSRF Failed) กรุณาลองใหม่อีกครั้ง')
       return Response.redirect(errUrl.toString(), 302)
     }
-    const resumeChannelId =
-      lineSettings.login_channel_id ||
-      lineSettings.channel_id ||
-      env?.LINE_LOGIN_CHANNEL_ID ||
-      env?.LINE_CHANNEL_ID ||
-      ''
+    const resumeChannelId = firstTrimmed(
+      lineSettings.login_channel_id,
+      lineSettings.channel_id,
+      env?.LINE_LOGIN_CHANNEL_ID,
+      env?.LINE_CHANNEL_ID
+    )
     if (!resumeChannelId) {
       const errUrl = new URL('/', urlObj.origin)
       errUrl.searchParams.set('line_error', 'ยังไม่ได้ตั้งค่า LINE Login Channel ID')
@@ -326,12 +334,12 @@ export async function onRequestGet(context) {
   }
 
   // 3. Retrieve LINE configuration from D1 appconfigs or Cloudflare Env
-  const channelId =
-    lineSettings.login_channel_id ||
-    lineSettings.channel_id ||
-    env?.LINE_LOGIN_CHANNEL_ID ||
-    env?.LINE_CHANNEL_ID ||
-    ''
+  const channelId = firstTrimmed(
+    lineSettings.login_channel_id,
+    lineSettings.channel_id,
+    env?.LINE_LOGIN_CHANNEL_ID,
+    env?.LINE_CHANNEL_ID
+  )
 
   const rawReturnTo = urlObj.searchParams.get('return_to') || '/'
   let returnTo = '/'
