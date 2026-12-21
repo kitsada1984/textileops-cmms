@@ -325,6 +325,7 @@ const PII_APP_CONFIG_KEYS = new Set(['technicians', 'line_contacts'])
 const TECHNICIAN_SAFE_FIELDS = new Set(['id', 'Technician_ID', 'Name', 'name', 'SkillLevel', 'Specialization', 'Status'])
 // Fields hidden from non-admins. A non-admin write echoes back only the safe
 // projection, so a merge restores these from the stored value by technician id.
+const TECHNICIAN_ROUTING_FIELDS = new Set(['Line_ID', 'line_id', 'Telegram_ID', 'telegram_id'])
 const TECHNICIAN_PII_FIELDS = [
   'Line_ID',
   'line_id',
@@ -687,31 +688,27 @@ export function mergeTechnicianPiiValue(incoming, live) {
       continue
     }
     const out = { ...entry }
-    // C12: non-admins cannot clear stored Line_ID/Telegram_ID via *_Cleared: true
-    // tombstones. Always restore blank PII fields from stored values, and only
-    // preserve tombstones that were already set by an admin (B18.2).
+    // C12 + C14 (Option A): non-admins cannot clear OR replace stored
+    // Line_ID/Telegram_ID routing IDs or their *_Cleared tombstones.
+    // Routing fields always revert to the stored values; other PII fields
+    // still restore only when blank.
     for (const field of TECHNICIAN_PII_FIELDS) {
+      if (TECHNICIAN_ROUTING_FIELDS.has(field)) {
+        if (Object.prototype.hasOwnProperty.call(stored, field)) out[field] = stored[field]
+        else delete out[field]
+        continue
+      }
       if (!isBlankPiiValue(out[field])) continue
       if (isBlankPiiValue(stored[field])) continue
       out[field] = stored[field]
     }
-    // B18.2: preserve existing cleared tombstones across non-admin edits unless
-    // a new non-empty channel ID is provided; reject new non-admin clear flags.
-    const hasLineId = !isBlankPiiValue(out.Line_ID) || !isBlankPiiValue(out.line_id)
-    if (hasLineId) {
-      if (stored.Line_ID_Cleared === true || out.Line_ID_Cleared === true) out.Line_ID_Cleared = false
-    } else if (stored.Line_ID_Cleared === true) {
-      out.Line_ID_Cleared = true
-    } else if (out.Line_ID_Cleared === true) {
-      out.Line_ID_Cleared = false
+    if (stored.Line_ID_Cleared === true) out.Line_ID_Cleared = true
+    else if (out.Line_ID_Cleared === true || Object.prototype.hasOwnProperty.call(stored, 'Line_ID_Cleared')) {
+      out.Line_ID_Cleared = Boolean(stored.Line_ID_Cleared)
     }
-    const hasTelegramId = !isBlankPiiValue(out.Telegram_ID) || !isBlankPiiValue(out.telegram_id)
-    if (hasTelegramId) {
-      if (stored.Telegram_ID_Cleared === true || out.Telegram_ID_Cleared === true) out.Telegram_ID_Cleared = false
-    } else if (stored.Telegram_ID_Cleared === true) {
-      out.Telegram_ID_Cleared = true
-    } else if (out.Telegram_ID_Cleared === true) {
-      out.Telegram_ID_Cleared = false
+    if (stored.Telegram_ID_Cleared === true) out.Telegram_ID_Cleared = true
+    else if (out.Telegram_ID_Cleared === true || Object.prototype.hasOwnProperty.call(stored, 'Telegram_ID_Cleared')) {
+      out.Telegram_ID_Cleared = Boolean(stored.Telegram_ID_Cleared)
     }
     merged.push(out)
   }

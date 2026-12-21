@@ -303,7 +303,7 @@ export async function saveTech({
       if (user && !isAdminUser(user) && oldName && oldName !== cleanName) {
         toast?.warning?.(
           'เฉพาะ Admin เท่านั้นที่เปลี่ยนชื่อช่างได้',
-          'เพื่อป้องกันชื่อช่างไม่ตรงกันในใบเบิกเข็มและแผน PM (ยังแก้ไขเบอร์โทร/LINE/Telegram/สถานะได้ตามปกติ)'
+          'เพื่อป้องกันชื่อช่างไม่ตรงกันในใบเบิกเข็มและแผน PM (ยังแก้ไขเบอร์โทร/สถานะได้ตามปกติ ส่วน LINE/Telegram ID ต้องให้ Admin แก้ไข)'
         )
         return
       }

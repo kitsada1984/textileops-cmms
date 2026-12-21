@@ -1237,14 +1237,32 @@ describe('round 5 query fixes', () => {
     expect(forcedFalse[0].Line_ID_Cleared).toBe(true)
     expect(forcedFalse[0].Telegram_ID_Cleared).toBe(true)
 
-    // 3. New non-empty Line_ID -> clears Line_ID_Cleared tombstone while keeping Telegram_ID_Cleared
-    const reAdded = JSON.parse(mergeTechnicianPiiValue(
-      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-NEW', Telegram_ID: '' }]),
+    // 3. C14 (Option A): non-admin sending non-empty Line_ID cannot replace/clear stored admin-only routing tombstone
+    const attemptedReplace = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-NEW', Telegram_ID: 'TG-NEW' }]),
       stored
     ))
-    expect(reAdded[0].Line_ID).toBe('U-NEW')
-    expect(reAdded[0].Line_ID_Cleared).toBe(false)
-    expect(reAdded[0].Telegram_ID_Cleared).toBe(true)
+    expect(attemptedReplace[0].Line_ID).toBe('')
+    expect(attemptedReplace[0].Telegram_ID).toBe('')
+    expect(attemptedReplace[0].Line_ID_Cleared).toBe(true)
+    expect(attemptedReplace[0].Telegram_ID_Cleared).toBe(true)
+  })
+
+  it('C14: prevents non-admin from replacing stored Line_ID/Telegram_ID with non-empty values', async () => {
+    const { mergeTechnicianPiiValue } = await import('./query.js')
+    const stored = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Phone: '081-111-1111', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: 'TG-OLD', telegram_id: 'TG-OLD' },
+    ])
+
+    const merged = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-HIJACK', line_id: 'U-HIJACK', Telegram_ID: 'TG-HIJACK', telegram_id: 'TG-HIJACK', Phone: '089-999-9999' }]),
+      stored
+    ))
+    expect(merged[0].Line_ID).toBe('U-OLD')
+    expect(merged[0].line_id).toBe('U-OLD')
+    expect(merged[0].Telegram_ID).toBe('TG-OLD')
+    expect(merged[0].telegram_id).toBe('TG-OLD')
+    expect(merged[0].Phone).toBe('089-999-9999')
   })
 
   it('C12: ignores non-admin Line_ID_Cleared/Telegram_ID_Cleared requests and restores stored routing IDs', async () => {
