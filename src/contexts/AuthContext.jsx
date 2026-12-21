@@ -22,8 +22,10 @@ function exchangeLineCode(code) {
       if (res.ok && result.ok && result.token && result.user) {
         return { token: result.token, user: result.user }
       }
-    } catch {}
-    return null
+      return { error: result.error || 'ไม่สามารถยืนยันการเข้าสู่ระบบด้วย LINE ได้ กรุณาลองใหม่อีกครั้ง' }
+    } catch {
+      return { error: 'เชื่อมต่อเซิร์ฟเวอร์เพื่อยืนยันการเข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' }
+    }
   })()
   lineExchangeRequests.set(code, request)
   request.then(
@@ -195,13 +197,14 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let cancelled = false
 
-    const cleanLineParams = () => {
+    const cleanLineParams = (lineError = '') => {
       if (typeof window === 'undefined' || !window.location.search) return
       const params = new URLSearchParams(window.location.search)
       params.delete('line_token')
       params.delete('line_user')
       params.delete('line_code')
       params.delete('line_auth')
+      if (lineError) params.set('line_error', lineError)
       try { sessionStorage.removeItem('textileops_return_to') } catch {}
       const cleanQuery = params.toString()
       const newUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '') + window.location.hash
@@ -222,11 +225,14 @@ export function AuthProvider({ children }) {
           if (hasLineParams) {
             let verifiedUser = null
             let verifiedToken = ''
+            let exchangeError = ''
             if (lineCode) {
               const exchanged = await exchangeLineCode(lineCode)
-              if (exchanged) {
+              if (exchanged?.token && exchanged?.user) {
                 verifiedUser = exchanged.user
                 verifiedToken = exchanged.token
+              } else if (exchanged?.error) {
+                exchangeError = exchanged.error
               }
             }
             if (!verifiedUser && lineToken) {
@@ -255,7 +261,7 @@ export function AuthProvider({ children }) {
             }
 
             // Invalid/expired code/token or an unsigned line_user payload: discard it.
-            cleanLineParams()
+            cleanLineParams(exchangeError)
           }
         }
 

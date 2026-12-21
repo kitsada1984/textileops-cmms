@@ -349,4 +349,35 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
     expect(localStorage.getItem('textileops_auth_token')).toBe('fresh-token')
     expect(window.location.search).not.toContain('line_code')
   })
+
+  it('surfaces exchange failure via line_error instead of silently bouncing back to login', async () => {
+    window.history.replaceState({}, '', '/?line_auth=success&line_code=EXPIRED123')
+    globalThis.fetch = vi.fn(async (url) => {
+      if (String(url) === '/api/auth/line/exchange') {
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({
+            ok: false,
+            error: 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={() => {}} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('logged-out')
+    })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('line_code')).toBeNull()
+    expect(params.get('line_auth')).toBeNull()
+    expect(params.get('line_error')).toBe('ลิงก์เข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
+  })
 })
