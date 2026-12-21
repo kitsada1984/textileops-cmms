@@ -65,4 +65,20 @@ describe('WorkOrderTechModal characterization', () => {
     fireEvent.click(screen.getByTitle('ปิดหน้าต่าง'))
     expect(h.setTechModalOpen).toHaveBeenCalledWith(false)
   })
+
+  it('C14/C8: disables LINE and Telegram routing ID inputs when canManageRoutingIds is false', () => {
+    renderModal({
+      techForm: {
+        Name: 'ช่างA',
+        Line_ID: 'U-LOCKED',
+        Telegram_ID: 'TG-LOCKED',
+      },
+      canManageRoutingIds: false,
+    })
+
+    expect(screen.getByDisplayValue('U-LOCKED')).toBeDisabled()
+    expect(screen.getByDisplayValue('TG-LOCKED')).toBeDisabled()
+    expect(screen.getByText(/เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง LINE User ID ได้/)).toBeInTheDocument()
+    expect(screen.getByText(/เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง Telegram Chat ID ได้/)).toBeInTheDocument()
+  })
 })

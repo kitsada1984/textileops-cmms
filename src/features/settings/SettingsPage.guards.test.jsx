@@ -799,4 +799,54 @@ describe('SettingsPage guards', () => {
       expect.anything()
     )
   })
+
+  it('C13/C8: still syncs LINE registry for admin when concurrent merge changes persisted technicians roster', async () => {
+    const lineModule = await import('../../utils/line')
+    const { syncNotificationTechsToRegistry } = await import('../../utils/technicianSync')
+    mockUser = { id: 'u1', username: 'admin', role: 'admin' }
+    const initialLine = {
+      provider: 'line_oa',
+      channel_access_token: 'db-line-tok',
+      supervisors: [],
+      technicians: [{ name: 'Line Tech One', user_id: 'U-OLD' }],
+      needle_keepers: [],
+    }
+    const mergedLine = {
+      ...initialLine,
+      technicians: [
+        { name: 'Line Tech One', user_id: '' },
+        { name: 'Line Tech Two', user_id: 'U-OTHER-ADMIN' },
+      ],
+    }
+    mockAppConfigResponses.line_settings = {
+      data: { value: JSON.stringify(initialLine) },
+      error: null,
+    }
+    lineModule.loadLineSettingsDB.mockResolvedValue(initialLine)
+    lineModule.loadLineSettings.mockReturnValue(initialLine)
+    lineModule.saveLineSettingsDB.mockImplementationOnce(async () => {
+      lineModule.loadLineSettings.mockReturnValue(mergedLine)
+    })
+    syncNotificationTechsToRegistry.mockClear()
+    mockToast.warning.mockClear()
+
+    render(<SettingsPage />)
+    const lineInput = await screen.findByDisplayValue('U-OLD')
+    fireEvent.change(lineInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    await waitFor(() => {
+      expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
+        [{ name: 'Line Tech One', user_id: '' }],
+        'LINE',
+        expect.objectContaining({
+          previousNotificationTechs: [{ name: 'Line Tech One', user_id: 'U-OLD' }],
+        })
+      )
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining('ต้องใช้สิทธิ์ Admin'),
+      expect.anything()
+    )
+  })
 })
