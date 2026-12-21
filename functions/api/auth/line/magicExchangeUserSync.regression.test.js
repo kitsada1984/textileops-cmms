@@ -146,4 +146,42 @@ describe('B21: magic link POST exchange auto-reprovisions deleted users and fail
     expect(body.ok).toBe(false)
     expect(body.token).toBeUndefined()
   })
+
+  it('B22: rejects magic link POST exchange with 403 when login_enabled is false', async () => {
+    let deleteCalled = false
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              if (respond._args?.[0] === 'line_settings') {
+                return { value: JSON.stringify({ login_enabled: false }) }
+              }
+              return null
+            }
+            if (sql.includes('DELETE FROM appconfigs')) {
+              deleteCalled = true
+              return { value: makeMagicRecord() }
+            }
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return respond
+      }),
+    }
+
+    const res = await exchangePost({ request: makeRequest(), env: { ...ENV, DB: db } })
+    const body = await res.json()
+
+    expect(res.status).toBe(403)
+    expect(body.ok).toBe(false)
+    expect(body.error).toContain('LINE Login ถูกปิดใช้งาน')
+    expect(body.token).toBeUndefined()
+    expect(deleteCalled).toBe(false)
+  })
 })
