@@ -28,7 +28,13 @@ async function handleMagicTokenExchange(db, env, magicToken, jr) {
   if (!/^[A-Za-z0-9_-]{6,120}$/.test(magicToken)) {
     return jr({ ok: false, error: 'Invalid magic token' }, 400)
   }
-  const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+  let lineSettings = {}
+  try {
+    lineSettings = (await getConfigValue(db, 'line_settings', { throwOnError: true })) || {}
+  } catch (err) {
+    console.warn('Magic link exchange line_settings read failed:', err?.message)
+    return jr({ ok: false, error: 'ไม่สามารถตรวจสอบสถานะ LINE Login ได้ชั่วคราว กรุณาลองใหม่อีกครั้ง' }, 503)
+  }
   if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
     return jr({ ok: false, error: 'LINE Login ถูกปิดใช้งานโดยผู้ดูแลระบบ' }, 403)
   }
