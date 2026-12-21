@@ -28,6 +28,10 @@ async function handleMagicTokenExchange(db, env, magicToken, jr) {
   if (!/^[A-Za-z0-9_-]{6,120}$/.test(magicToken)) {
     return jr({ ok: false, error: 'Invalid magic token' }, 400)
   }
+  const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+  if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
+    return jr({ ok: false, error: 'LINE Login ถูกปิดใช้งานโดยผู้ดูแลระบบ' }, 403)
+  }
   let magicData = null
   try {
     magicData = await consumeConfigKeyAtomic(db, `${MAGIC_KEY_PREFIX}${magicToken}`)
