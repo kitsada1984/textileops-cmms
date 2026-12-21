@@ -643,7 +643,7 @@ export async function onRequestPost({ request, env }) {
           const baseOrigin = resolveSpareAppBaseUrl(settings.app_base_url, fallbackOrigin) || fallbackOrigin
           const magicUrl = botConfirmToken
             ? `${baseOrigin.replace(/\/$/, '')}/api/auth/line/confirm?token=${encodeURIComponent(botConfirmToken)}`
-            : `${baseOrigin.replace(/\/$/, '')}/api/auth/line/login?magic_token=${magicCode}&openExternalBrowser=1`
+            : `${baseOrigin.replace(/\/$/, '')}/?line_magic=${encodeURIComponent(magicCode)}&openExternalBrowser=1`
 
           if (replyToken && channelToken && (event.type === 'follow' || event.type === 'message')) {
             const roleLabel =

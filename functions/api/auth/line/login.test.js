@@ -381,4 +381,65 @@ describe('bot redirect flow', () => {
     expect(data.url).toContain(encodeURIComponent(`#${data.session_code}`))
     expect(saves).toHaveLength(0)
   })
+
+  it('POST /api/auth/line/exchange consumes magic_token atomically and mints a fresh session token', async () => {
+    const { onRequestPost: exchangePost } = await import('./exchange.js')
+    const store = new Map([
+      [
+        'line_magic_MAGICPOST1',
+        JSON.stringify({
+          token: 'old-token',
+          user: { id: 'u1', username: 'line_u1', full_name: 'Mobile User', role: 'viewer', status: 'active', line_user_id: 'U123456' },
+          returnTo: '/',
+          created_at: Date.now(),
+        }),
+      ],
+    ])
+    const prepare = vi.fn((sql) => ({
+      bind: (...args) => ({
+        first: async () => {
+          if (sql.includes('DELETE FROM appconfigs') && String(args[0]).startsWith('line_magic_')) {
+            const key = args[0]
+            const value = store.get(key) || null
+            store.delete(key)
+            return value ? { value } : null
+          }
+          if (sql.includes('FROM users WHERE')) {
+            return {
+              id: 'u1',
+              username: 'line_u1',
+              full_name: 'Mobile User',
+              role: 'viewer',
+              status: 'active',
+              permissions: '{"dashboard":["view"]}',
+              line_user_id: 'U123456',
+            }
+          }
+          return null
+        },
+        run: async () => ({}),
+        all: async () => ({ results: [] }),
+      }),
+    }))
+    const env = { DB: { prepare }, AUTH_SECRET: 'test-secret' }
+    const makeReq = (body) => ({
+      json: async () => body,
+      url: 'https://x.test/api/auth/line/exchange',
+      headers: { get: () => null },
+    })
+
+    const res = await exchangePost({ request: makeReq({ magic_token: 'MAGICPOST1' }), env })
+    expect(res.status).toBe(200)
+    const data = await res.json()
+    expect(data.ok).toBe(true)
+    expect(typeof data.token).toBe('string')
+    expect(data.token).not.toBe('old-token')
+    expect(data.user.full_name).toBe('Mobile User')
+    expect(data.user.permissions).toEqual({ dashboard: ['view'] })
+    expect(store.has('line_magic_MAGICPOST1')).toBe(false)
+
+    // Strictly single-use
+    const replay = await exchangePost({ request: makeReq({ magic_token: 'MAGICPOST1' }), env })
+    expect(replay.status).toBe(401)
+  })
 })
