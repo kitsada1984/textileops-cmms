@@ -353,4 +353,28 @@ describe('bot redirect flow', () => {
     expect(res.status).toBe(302)
     expect(saves).toHaveLength(0)
   })
+
+  it('does not create a pollable session for mobile bot login when bind_session=0', async () => {
+    const saves = []
+    const db = {
+      prepare: () => ({
+        bind: (...args) => ({
+          first: async () => null,
+          run: async () => { saves.push(args); return {} },
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+    const res = await onRequestGet({
+      request: getRequest('format=json&bind_session=0'),
+      env: { DB: db },
+    })
+    expect(res.status).toBe(200)
+    const data = await res.json()
+    expect(data.ok).toBe(true)
+    expect(data.mode).toBe('bot_qr')
+    expect(data.poll_secret).toBe('')
+    expect(data.url).toContain(encodeURIComponent(`#${data.session_code}`))
+    expect(saves).toHaveLength(0)
+  })
 })

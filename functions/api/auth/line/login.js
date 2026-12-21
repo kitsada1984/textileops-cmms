@@ -355,10 +355,11 @@ export async function onRequestGet(context) {
     (channelId === '2010027205' || Boolean(lineSettings.channel_access_token) || !channelId)
 
   if (useBotLogin) {
-    const botPollSecret = formatJson ? generateOpaqueToken(24) : ''
-    // A redirect-only bot flow has no browser polling. Do not create a
-    // pollable session (and never store a reusable token) for it; the webhook
-    // still replies with the magic login link for the mobile device.
+    const bindQrSession = formatJson && urlObj.searchParams.get('bind_session') !== '0'
+    const botPollSecret = bindQrSession ? generateOpaqueToken(24) : ''
+    // Redirect-only and mobile direct bot flows have no desktop polling. Do not
+    // create a pollable session for them; the webhook replies with the magic
+    // login link so the mobile device signs in directly.
     if (botPollSecret) {
       await saveConfigValue(db, qrSessionKey(sessionCode), {
         code: sessionCode,
