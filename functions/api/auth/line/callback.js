@@ -20,6 +20,45 @@ import { getLineDb, getConfigValue, saveConfigValue } from './_lineStore.js'
 
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
+const OAUTH_CALLBACK_REPLAY_TTL_MS = 60 * 1000
+
+async function buildOAuthCallbackCacheKey(code, nonce) {
+  const input = new TextEncoder().encode(`${String(code)}:${String(nonce)}`)
+  const digest = await crypto.subtle.digest('SHA-256', input)
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+  return `line_oauth_cb_${hex.slice(0, 32)}`
+}
+
+async function readReplayRedirect(db, cacheKey, urlObj) {
+  if (!db || !cacheKey) return null
+  try {
+    const cached = await getConfigValue(db, cacheKey)
+    if (!cached || typeof cached !== 'object') return null
+    if (cached.status !== 'done' || typeof cached.redirect_url !== 'string' || !cached.redirect_url) return null
+    if (isSessionTimestampExpired(cached.created_at, OAUTH_CALLBACK_REPLAY_TTL_MS)) return null
+    const extraCookies = cached.confirm_token ? [buildQrConfirmCookie(urlObj, cached.confirm_token)] : []
+    return withClearedOAuthCookie(Response.redirect(cached.redirect_url, 302), urlObj, extraCookies)
+  } catch (err) {
+    console.warn('LINE OAuth replay cache read failed:', err?.message)
+    return null
+  }
+}
+
+async function saveReplayRedirect(db, cacheKey, { redirectUrl, confirmToken } = {}) {
+  if (!db || !cacheKey || !redirectUrl) return
+  try {
+    await saveConfigValue(db, cacheKey, {
+      status: 'done',
+      redirect_url: redirectUrl,
+      ...(confirmToken ? { confirm_token: confirmToken } : {}),
+      created_at: Date.now(),
+    })
+  } catch (err) {
+    console.warn('LINE OAuth replay cache save failed:', err?.message)
+  }
+}
 
 async function resolveBoundQrSession(db, stateData, now = Date.now()) {
   const bindId = String(stateData?.qrBindId || '').trim()
@@ -62,6 +101,14 @@ async function awaitQrSessionConfirmation(db, stateData, { user }) {
   )
   if (!updatedSession) return null
   return { confirmId, sessionCode: updatedSession.code }
+}
+
+function firstTrimmed(...values) {
+  for (const v of values) {
+    const trimmed = String(v ?? '').trim()
+    if (trimmed) return trimmed
+  }
+  return ''
 }
 
 function withClearedOAuthCookie(response, urlObj, extraCookies = []) {
@@ -134,6 +181,12 @@ export async function onRequestGet(context) {
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
+  // Android / standalone PWA can hit the callback URL twice with the same single-use
+  // LINE authorization code; replay the first completed redirect for this browser session.
+  const replayKey = db ? await buildOAuthCallbackCacheKey(code, stateData.nonce) : null
+  const replayed = await readReplayRedirect(db, replayKey, urlObj)
+  if (replayed) return replayed
+
   // Load LINE configuration
   const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
   if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
@@ -141,18 +194,18 @@ export async function onRequestGet(context) {
     redirectUrl.searchParams.set('line_error', 'LINE Login ถูกปิดใช้งานโดยผู้ดูแลระบบ')
     return Response.redirect(redirectUrl.toString(), 302)
   }
-  const channelId =
-    lineSettings.login_channel_id ||
-    lineSettings.channel_id ||
-    env?.LINE_LOGIN_CHANNEL_ID ||
-    env?.LINE_CHANNEL_ID ||
-    ''
-  const channelSecret =
-    lineSettings.login_channel_secret ||
-    lineSettings.channel_secret ||
-    env?.LINE_LOGIN_CHANNEL_SECRET ||
-    env?.LINE_CHANNEL_SECRET ||
-    ''
+  const channelId = firstTrimmed(
+    lineSettings.login_channel_id,
+    lineSettings.channel_id,
+    env?.LINE_LOGIN_CHANNEL_ID,
+    env?.LINE_CHANNEL_ID
+  )
+  const channelSecret = firstTrimmed(
+    lineSettings.login_channel_secret,
+    lineSettings.channel_secret,
+    env?.LINE_LOGIN_CHANNEL_SECRET,
+    env?.LINE_CHANNEL_SECRET
+  )
   const configuredCallback = lineSettings.login_callback_url?.trim()
   const redirectUri = configuredCallback || `${urlObj.origin}/api/auth/line/callback`
 
@@ -180,10 +233,16 @@ export async function onRequestGet(context) {
 
     const tokenData = await tokenRes.json().catch(() => ({}))
     if (!tokenRes.ok || !tokenData.access_token) {
-      const errMsg = tokenData.error_description || tokenData.error || 'แลกเปลี่ยน Token กับ LINE ไม่สำเร็จ'
+      const rawErr = String(tokenData.error_description || tokenData.error || '').trim()
+      const isInvalidCode =
+        tokenData.error === 'invalid_grant' ||
+        /invalid authorization code/i.test(rawErr)
+      const errMsg = isInvalidCode
+        ? 'รหัสยืนยันตัวตนจาก LINE หมดอายุหรือถูกใช้งานไปแล้ว กรุณากด "เข้าสู่ระบบด้วย LINE" ใหม่อีกครั้ง'
+        : rawErr || 'แลกเปลี่ยน Token กับ LINE ไม่สำเร็จ'
       const redirectUrl = new URL('/', urlObj.origin)
       redirectUrl.searchParams.set('line_error', `LINE Login ล้มเหลว: ${errMsg}`)
-      return Response.redirect(redirectUrl.toString(), 302)
+      return withClearedOAuthCookie(Response.redirect(redirectUrl.toString(), 302), urlObj)
     }
     accessToken = tokenData.access_token
   } catch (err) {
@@ -447,6 +506,10 @@ export async function onRequestGet(context) {
       confirmId: awaitingConfirm.confirmId,
     })
     const confirmUrl = new URL('/api/auth/line/confirm', urlObj.origin)
+    await saveReplayRedirect(db, replayKey, {
+      redirectUrl: confirmUrl.toString(),
+      confirmToken,
+    })
     return withClearedOAuthCookie(
       Response.redirect(confirmUrl.toString(), 302),
       urlObj,
@@ -499,6 +562,7 @@ export async function onRequestGet(context) {
   const targetUrl = new URL(returnTo, urlObj.origin)
   targetUrl.searchParams.set('line_auth', 'success')
   targetUrl.searchParams.set('line_code', exchangeCode)
+  await saveReplayRedirect(db, replayKey, { redirectUrl: targetUrl.toString() })
 
   return withClearedOAuthCookie(Response.redirect(targetUrl.toString(), 302), urlObj)
 }
