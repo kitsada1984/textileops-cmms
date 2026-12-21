@@ -184,4 +184,39 @@ describe('B21: magic link POST exchange auto-reprovisions deleted users and fail
     expect(body.token).toBeUndefined()
     expect(deleteCalled).toBe(false)
   })
+
+  it('B22 latent: fails closed with 503 when reading line_settings throws a DB error', async () => {
+    let deleteCalled = false
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              if (respond._args?.[0] === 'line_settings') throw new Error('D1 settings read error')
+              return null
+            }
+            if (sql.includes('DELETE FROM appconfigs')) {
+              deleteCalled = true
+              return { value: makeMagicRecord() }
+            }
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        }
+        return respond
+      }),
+    }
+
+    const res = await exchangePost({ request: makeRequest(), env: { ...ENV, DB: db } })
+    const body = await res.json()
+
+    expect(res.status).toBe(503)
+    expect(body.ok).toBe(false)
+    expect(body.token).toBeUndefined()
+    expect(deleteCalled).toBe(false)
+  })
 })
