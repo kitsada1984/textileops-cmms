@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import Reports from './Reports'
 
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -49,5 +49,51 @@ describe('Reports status normalization & PM KPI calculations', () => {
     expect(fiftyPercents.length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('รอดำเนินการ')).toBeInTheDocument()
     expect(screen.getByText('ยกเลิก')).toBeInTheDocument()
+  })
+})
+
+describe('REPORTS-2: handlePrint keeps PDF filename title until afterprint with 60s fallback', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the report filename as document.title until afterprint fires, then restores and clears fallback timer', async () => {
+    document.title = 'Original CMMS Title'
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
+
+    render(<Reports />)
+    await screen.findByText('rpt_title')
+
+    const printBtn = screen.getByRole('button', { name: /พิมพ์|PDF|print/i })
+    fireEvent.click(printBtn)
+
+    expect(printSpy).toHaveBeenCalledTimes(1)
+    expect(document.title).not.toBe('Original CMMS Title')
+
+    window.dispatchEvent(new Event('afterprint'))
+    expect(document.title).toBe('Original CMMS Title')
+    expect(clearTimeoutSpy).toHaveBeenCalled()
+  })
+
+  it('restores document.title after 60s fallback when afterprint never fires', async () => {
+    document.title = 'Original CMMS Title'
+    vi.spyOn(window, 'print').mockImplementation(() => {})
+
+    render(<Reports />)
+    await screen.findByText('rpt_title')
+
+    vi.useFakeTimers()
+    const printBtn = screen.getByRole('button', { name: /พิมพ์|PDF|print/i })
+    fireEvent.click(printBtn)
+
+    expect(document.title).not.toBe('Original CMMS Title')
+
+    vi.advanceTimersByTime(59999)
+    expect(document.title).not.toBe('Original CMMS Title')
+
+    vi.advanceTimersByTime(1)
+    expect(document.title).toBe('Original CMMS Title')
   })
 })
