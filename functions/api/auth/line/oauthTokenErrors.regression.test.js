@@ -369,4 +369,104 @@ describe('LINE OAuth setup whitespace trimming & invalid authorization code hand
     expect(res2.headers.get('Location')).toBe(res1.headers.get('Location'))
     expect(tokenCalls).toBe(1)
   })
+
+  it('B20 residual: releases pending claim on non-token error paths (e.g. login_enabled=false)', async () => {
+    const store = new Map()
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              const key = respond._args?.[0]
+              if (key === 'line_settings') return { value: JSON.stringify({ login_enabled: false }) }
+              if (store.has(key)) return { value: store.get(key) }
+              return null
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('DELETE FROM appconfigs')) {
+              store.delete(respond._args?.[0])
+              return { meta: { changes: 1 } }
+            }
+            if (sql.includes('INSERT OR IGNORE INTO appconfigs')) {
+              const key = respond._args?.[0]
+              const val = respond._args?.[1]
+              if (store.has(key)) return { meta: { changes: 0 } }
+              store.set(key, val)
+              return { meta: { changes: 1 } }
+            }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return respond
+      }),
+      batch: vi.fn(async () => []),
+    }
+
+    const state = await makeState('nonce-release-err')
+    const res = await callbackGet({
+      request: new Request(`https://x.test/api/auth/line/callback?code=ERR_PATH_CODE&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: 'line_oauth_state=nonce-release-err' },
+      }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    expect(new URL(res.headers.get('Location')).searchParams.get('line_error')).toContain('ถูกปิดใช้งาน')
+    expect([...store.keys()].filter((k) => k.startsWith('line_oauth_cb_'))).toHaveLength(0)
+  })
+
+  it('B20 residual: aborts instead of calling LINE token endpoint when existing pending claim does not resolve in time', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              const key = respond._args?.[0]
+              if (key === 'line_settings') {
+                return { value: JSON.stringify({ login_enabled: true, login_channel_id: '2009998888', login_channel_secret: 'secret_abc' }) }
+              }
+              if (String(key).startsWith('line_oauth_cb_')) {
+                return { value: JSON.stringify({ status: 'pending', created_at: Date.now() }) }
+              }
+              return null
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('INSERT OR IGNORE INTO appconfigs')) return { meta: { changes: 0 } }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return respond
+      }),
+      batch: vi.fn(async () => []),
+    }
+
+    const state = await makeState('nonce-pending-timeout')
+    const res = await callbackGet({
+      request: new Request(`https://x.test/api/auth/line/callback?code=SLOW_CODE&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: 'line_oauth_state=nonce-pending-timeout' },
+      }),
+      env: { ...ENV, DB: db },
+    })
+
+    expect(res.status).toBe(302)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(new URL(res.headers.get('Location')).searchParams.get('line_error')).toContain('เข้าสู่ระบบด้วย LINE')
+  })
 })
