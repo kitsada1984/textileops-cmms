@@ -263,4 +263,110 @@ describe('LINE OAuth setup whitespace trimming & invalid authorization code hand
     expect(res2.headers.get('Location')).toBe(res1.headers.get('Location'))
     expect(tokenCalls).toBe(1)
   })
+
+  it('B20: coordinates concurrent duplicate callbacks so only one calls LINE token endpoint', async () => {
+    const store = new Map()
+    const lineSettings = {
+      login_enabled: true,
+      login_channel_id: '2009998888',
+      login_channel_secret: 'secret_abc',
+    }
+    const db = {
+      prepare: vi.fn((sql) => {
+        const respond = {
+          bind: (...args) => {
+            respond._args = args
+            return respond
+          },
+          first: async () => {
+            if (sql.includes('FROM appconfigs') && sql.includes('SELECT value')) {
+              const key = respond._args?.[0]
+              if (key === 'line_settings') return { value: JSON.stringify(lineSettings) }
+              if (store.has(key)) return { value: store.get(key) }
+              return null
+            }
+            if (sql.includes('FROM users WHERE line_user_id = ?')) {
+              return {
+                id: 'u1',
+                username: 'line_u1',
+                full_name: 'Line User',
+                role: 'viewer',
+                status: 'active',
+                permissions: '{}',
+                line_user_id: 'U1234',
+                line_display_name: 'Line User',
+                line_picture_url: null,
+              }
+            }
+            if (sql.includes('token_version')) return { token_version: 0 }
+            if (sql.includes('tokens_revoked_before')) return { tokens_revoked_before: 0 }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.includes('DELETE FROM appconfigs')) {
+              store.delete(respond._args?.[0])
+              return { meta: { changes: 1 } }
+            }
+            if (sql.includes('INSERT OR IGNORE INTO appconfigs')) {
+              const key = respond._args?.[0]
+              const val = respond._args?.[1]
+              if (store.has(key)) return { meta: { changes: 0 } }
+              store.set(key, val)
+              return { meta: { changes: 1 } }
+            }
+            if (sql.includes('INSERT INTO appconfigs') || sql.includes('REPLACE INTO appconfigs')) {
+              const key = String(respond._args?.[1] || '').startsWith('line_')
+                ? respond._args?.[1]
+                : respond._args?.[0]
+              const val = key === respond._args?.[1] ? respond._args?.[2] : respond._args?.[1]
+              if (key) store.set(key, val)
+              return { meta: { changes: 1 } }
+            }
+            return { meta: { changes: 1 } }
+          },
+        }
+        return respond
+      }),
+      batch: vi.fn(async () => []),
+    }
+
+    let tokenCalls = 0
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/oauth2/v2.1/token')) {
+        tokenCalls += 1
+        const callNum = tokenCalls
+        await new Promise((r) => setTimeout(r, 40))
+        if (callNum > 1) {
+          return new Response(
+            JSON.stringify({ error: 'invalid_grant', error_description: 'invalid authorization code' }),
+            { status: 400 }
+          )
+        }
+        return new Response(JSON.stringify({ access_token: 'tok-ok' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ userId: 'U1234', displayName: 'Tester' }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const state = await makeState('nonce-concurrent-hit')
+    const url = `https://x.test/api/auth/line/callback?code=CONCURRENT_CODE&state=${encodeURIComponent(state)}`
+
+    const [res1, res2] = await Promise.all([
+      callbackGet({
+        request: new Request(url, { headers: { Cookie: 'line_oauth_state=nonce-concurrent-hit' } }),
+        env: { ...ENV, DB: db },
+      }),
+      callbackGet({
+        request: new Request(url, { headers: { Cookie: 'line_oauth_state=nonce-concurrent-hit' } }),
+        env: { ...ENV, DB: db },
+      }),
+    ])
+
+    expect(res1.status).toBe(302)
+    expect(res2.status).toBe(302)
+    expect(res1.headers.get('Location')).toContain('line_auth=success')
+    expect(res2.headers.get('Location')).toBe(res1.headers.get('Location'))
+    expect(tokenCalls).toBe(1)
+  })
 })

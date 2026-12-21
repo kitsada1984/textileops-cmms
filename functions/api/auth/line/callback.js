@@ -16,11 +16,13 @@ import {
   buildInactiveQrSession,
   buildQrConfirmCookie,
 } from './qrSession.js'
-import { getLineDb, getConfigValue, saveConfigValue } from './_lineStore.js'
+import { getLineDb, getConfigValue, saveConfigValue, deleteConfigValue } from './_lineStore.js'
 
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
 const OAUTH_CALLBACK_REPLAY_TTL_MS = 60 * 1000
+const OAUTH_CALLBACK_POLL_ATTEMPTS = 20
+const OAUTH_CALLBACK_POLL_DELAY_MS = 100
 
 async function buildOAuthCallbackCacheKey(code, nonce) {
   const input = new TextEncoder().encode(`${String(code)}:${String(nonce)}`)
@@ -29,6 +31,47 @@ async function buildOAuthCallbackCacheKey(code, nonce) {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
   return `line_oauth_cb_${hex.slice(0, 32)}`
+}
+
+async function claimReplaySlot(db, cacheKey) {
+  if (!db || !cacheKey || typeof db.prepare !== 'function') return 'skip'
+  try {
+    const res = await db
+      .prepare('INSERT OR IGNORE INTO appconfigs (key, value, updated_at) VALUES (?, ?, datetime(\'now\'))')
+      .bind(cacheKey, JSON.stringify({ status: 'pending', created_at: Date.now() }))
+      .run()
+    const changes = res?.meta?.changes ?? res?.changes
+    if (changes === 0) return 'exists'
+    return 'claimed'
+  } catch (err) {
+    console.warn('LINE OAuth replay claim failed:', err?.message)
+    return 'skip'
+  }
+}
+
+async function releaseReplayClaim(db, cacheKey) {
+  if (!db || !cacheKey) return
+  try {
+    await deleteConfigValue(db, cacheKey)
+  } catch (err) {
+    console.warn('LINE OAuth replay claim release failed:', err?.message)
+  }
+}
+
+async function waitForReplayRedirect(db, cacheKey, urlObj) {
+  for (let i = 0; i < OAUTH_CALLBACK_POLL_ATTEMPTS; i += 1) {
+    const replayed = await readReplayRedirect(db, cacheKey, urlObj)
+    if (replayed) return replayed
+    try {
+      const current = await getConfigValue(db, cacheKey)
+      if (!current || typeof current !== 'object' || current.status !== 'pending') break
+      if (isSessionTimestampExpired(current.created_at, OAUTH_CALLBACK_REPLAY_TTL_MS)) break
+    } catch {
+      break
+    }
+    await new Promise((resolve) => setTimeout(resolve, OAUTH_CALLBACK_POLL_DELAY_MS))
+  }
+  return null
 }
 
 async function readReplayRedirect(db, cacheKey, urlObj) {
@@ -182,10 +225,23 @@ export async function onRequestGet(context) {
   }
 
   // Android / standalone PWA can hit the callback URL twice with the same single-use
-  // LINE authorization code; replay the first completed redirect for this browser session.
+  // LINE authorization code; coordinate concurrent hits with an atomic pending claim
+  // and replay the first completed redirect for this browser session.
   const replayKey = db ? await buildOAuthCallbackCacheKey(code, stateData.nonce) : null
   const replayed = await readReplayRedirect(db, replayKey, urlObj)
   if (replayed) return replayed
+
+  const claimState = await claimReplaySlot(db, replayKey)
+  if (claimState === 'exists') {
+    const waited = await waitForReplayRedirect(db, replayKey, urlObj)
+    if (waited) return waited
+  }
+  let replaySaved = false
+  const releaseClaimIfUnsaved = async () => {
+    if (claimState === 'claimed' && !replaySaved) {
+      await releaseReplayClaim(db, replayKey)
+    }
+  }
 
   // Load LINE configuration
   const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
@@ -242,6 +298,7 @@ export async function onRequestGet(context) {
         : rawErr || 'แลกเปลี่ยน Token กับ LINE ไม่สำเร็จ'
       const redirectUrl = new URL('/', urlObj.origin)
       redirectUrl.searchParams.set('line_error', `LINE Login ล้มเหลว: ${errMsg}`)
+      await releaseClaimIfUnsaved()
       return withClearedOAuthCookie(Response.redirect(redirectUrl.toString(), 302), urlObj)
     }
     accessToken = tokenData.access_token
@@ -510,6 +567,7 @@ export async function onRequestGet(context) {
       redirectUrl: confirmUrl.toString(),
       confirmToken,
     })
+    replaySaved = true
     return withClearedOAuthCookie(
       Response.redirect(confirmUrl.toString(), 302),
       urlObj,
@@ -563,6 +621,7 @@ export async function onRequestGet(context) {
   targetUrl.searchParams.set('line_auth', 'success')
   targetUrl.searchParams.set('line_code', exchangeCode)
   await saveReplayRedirect(db, replayKey, { redirectUrl: targetUrl.toString() })
+  replaySaved = true
 
   return withClearedOAuthCookie(Response.redirect(targetUrl.toString(), 302), urlObj)
 }
