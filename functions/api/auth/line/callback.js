@@ -235,6 +235,12 @@ export async function onRequestGet(context) {
   if (claimState === 'exists') {
     const waited = await waitForReplayRedirect(db, replayKey, urlObj)
     if (waited) return waited
+    const retryUrl = new URL('/', urlObj.origin)
+    retryUrl.searchParams.set(
+      'line_error',
+      'กำลังดำเนินการเข้าสู่ระบบด้วย LINE อยู่หรือรหัสยืนยันตัวตนหมดเวลา กรุณากด "เข้าสู่ระบบด้วย LINE" ใหม่อีกครั้ง'
+    )
+    return withClearedOAuthCookie(Response.redirect(retryUrl.toString(), 302), urlObj)
   }
   let replaySaved = false
   const releaseClaimIfUnsaved = async () => {
@@ -243,6 +249,7 @@ export async function onRequestGet(context) {
     }
   }
 
+  try {
   // Load LINE configuration
   const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
   if (lineSettings.login_enabled === false || lineSettings.login_enabled === 'false') {
@@ -624,4 +631,7 @@ export async function onRequestGet(context) {
   replaySaved = true
 
   return withClearedOAuthCookie(Response.redirect(targetUrl.toString(), 302), urlObj)
+  } finally {
+    await releaseClaimIfUnsaved()
+  }
 }
