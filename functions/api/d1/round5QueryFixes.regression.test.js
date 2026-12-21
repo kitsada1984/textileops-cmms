@@ -1247,31 +1247,31 @@ describe('round 5 query fixes', () => {
     expect(reAdded[0].Telegram_ID_Cleared).toBe(true)
   })
 
-  it('B18-non-admin-clear: allows non-admin to clear Line_ID/Telegram_ID when explicit *_Cleared tombstone is true while preserving unflagged PII', async () => {
+  it('C12: ignores non-admin Line_ID_Cleared/Telegram_ID_Cleared requests and restores stored routing IDs', async () => {
     const { mergeTechnicianPiiValue } = await import('./query.js')
     const stored = JSON.stringify([
       { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Phone: '081-111-1111', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: 'TG-OLD', telegram_id: 'TG-OLD' },
     ])
 
-    // 1. Explicit Line_ID_Cleared: true with blank Line_ID clears Line_ID/line_id but still restores Phone & Telegram_ID
+    // 1. Non-admin sending Line_ID_Cleared: true with blank Line_ID must NOT clear stored Line_ID/line_id
     const clearedLine = JSON.parse(mergeTechnicianPiiValue(
       JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', line_id: '', Line_ID_Cleared: true, Telegram_ID: '', Phone: '' }]),
       stored
     ))
-    expect(clearedLine[0].Line_ID).toBe('')
-    expect(clearedLine[0].line_id).toBe('')
-    expect(clearedLine[0].Line_ID_Cleared).toBe(true)
+    expect(clearedLine[0].Line_ID).toBe('U-OLD')
+    expect(clearedLine[0].line_id).toBe('U-OLD')
+    expect(clearedLine[0].Line_ID_Cleared).toBe(false)
     expect(clearedLine[0].Telegram_ID).toBe('TG-OLD')
     expect(clearedLine[0].Phone).toBe('081-111-1111')
 
-    // 2. Explicit Telegram_ID_Cleared: true with blank Telegram_ID clears Telegram_ID/telegram_id but still restores Line_ID & Phone
+    // 2. Non-admin sending Telegram_ID_Cleared: true with blank Telegram_ID must NOT clear stored Telegram_ID/telegram_id
     const clearedTg = JSON.parse(mergeTechnicianPiiValue(
       JSON.stringify([{ id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: '', Telegram_ID: '', telegram_id: '', Telegram_ID_Cleared: true, Phone: '' }]),
       stored
     ))
-    expect(clearedTg[0].Telegram_ID).toBe('')
-    expect(clearedTg[0].telegram_id).toBe('')
-    expect(clearedTg[0].Telegram_ID_Cleared).toBe(true)
+    expect(clearedTg[0].Telegram_ID).toBe('TG-OLD')
+    expect(clearedTg[0].telegram_id).toBe('TG-OLD')
+    expect(clearedTg[0].Telegram_ID_Cleared).toBe(false)
     expect(clearedTg[0].Line_ID).toBe('U-OLD')
     expect(clearedTg[0].Phone).toBe('081-111-1111')
   })
