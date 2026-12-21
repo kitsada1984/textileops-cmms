@@ -429,11 +429,13 @@ export default function SettingsPage() {
       const persistedTg = loadTelegramSettings()
       setTg(persistedTg)
       dirtySectionsRef.current.tg = false
-      const preservedFields = findPreservedSettingsFields(
-        tg,
-        persistedTg,
-        ['admins', 'supervisors', 'technicians', 'needle_keepers', 'technician_chat_id']
-      )
+      const preservedFields = canManageSecurityFields
+        ? []
+        : findPreservedSettingsFields(
+            tg,
+            persistedTg,
+            ['admins', 'supervisors', 'technicians', 'needle_keepers', 'technician_chat_id']
+          )
       if (preservedFields.length > 0) {
         const msg = `บันทึกบางส่วนแล้ว: ฟิลด์ที่ต้องใช้สิทธิ์ Admin ไม่ถูกเปลี่ยน (${preservedFields.join(', ')})`
         setTgMsg(msg)
@@ -501,11 +503,13 @@ export default function SettingsPage() {
       setLine(persistedLine)
       dirtySectionsRef.current.line = false
       setLineIsOk(true)
-      const preservedFields = findPreservedSettingsFields(
-        line,
-        persistedLine,
-        ['admins', 'supervisors', 'technicians', 'needle_keepers']
-      )
+      const preservedFields = canManageSecurityFields
+        ? []
+        : findPreservedSettingsFields(
+            line,
+            persistedLine,
+            ['admins', 'supervisors', 'technicians', 'needle_keepers']
+          )
       if (preservedFields.length > 0) {
         const msg = `บันทึกบางส่วนแล้ว: ฟิลด์ที่ต้องใช้สิทธิ์ Admin ไม่ถูกเปลี่ยน (${preservedFields.join(', ')})`
         setLineMsg(msg)

@@ -751,4 +751,52 @@ describe('SettingsPage guards', () => {
     })
     expect(screen.queryByText('บันทึกแล้ว ✓')).not.toBeInTheDocument()
   })
+
+  it('C13: still syncs Telegram registry for admin when concurrent merge changes persisted technicians roster', async () => {
+    const { syncNotificationTechsToRegistry } = await import('../../utils/technicianSync')
+    mockUser = { id: 'u1', username: 'admin', role: 'admin' }
+    const initialTg = {
+      bot_token: 'db-tg-token',
+      admins: [{ name: 'Admin One', chat_id: '111' }],
+      supervisors: [],
+      technicians: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
+      needle_keepers: [],
+    }
+    const mergedTg = {
+      ...initialTg,
+      technicians: [
+        { name: 'Tech One', chat_id: '' },
+        { name: 'Tech Two', chat_id: 'added-by-other-admin' },
+      ],
+    }
+    mockAppConfigResponses.telegram_settings = {
+      data: { value: JSON.stringify(initialTg) },
+      error: null,
+    }
+    telegramUtils.loadTelegramSettings.mockReturnValue(initialTg)
+    telegramUtils.saveTelegramSettingsDB.mockImplementationOnce(async () => {
+      telegramUtils.loadTelegramSettings.mockReturnValue(mergedTg)
+    })
+    syncNotificationTechsToRegistry.mockClear()
+    mockToast.warning.mockClear()
+
+    render(<SettingsPage />)
+    const techInput = await screen.findByDisplayValue('old-tech-chat')
+    fireEvent.change(techInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => {
+      expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
+        [{ name: 'Tech One', chat_id: '' }],
+        'TELEGRAM',
+        expect.objectContaining({
+          previousNotificationTechs: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
+        })
+      )
+    })
+    expect(mockToast.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining('ต้องใช้สิทธิ์ Admin'),
+      expect.anything()
+    )
+  })
 })
