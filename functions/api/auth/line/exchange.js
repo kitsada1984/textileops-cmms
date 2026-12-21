@@ -4,6 +4,8 @@
 // short-lived code here and receives the session in the JSON response body.
 
 import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
+import { upsertLineUserInDb } from '../../line-webhook.js'
+import { getConfigValue } from './_lineStore.js'
 import { isSessionTimestampExpired } from './qrSession.js'
 
 const EXCHANGE_CODE_TTL_MS = 2 * 60 * 1000
@@ -45,10 +47,27 @@ async function handleMagicTokenExchange(db, env, magicToken, jr) {
     if (!activeUser && magicData.user.line_user_id) {
       activeUser = await db.prepare(`SELECT ${USER_COLS} FROM users WHERE line_user_id = ?`).bind(magicData.user.line_user_id).first()
     }
-  } catch {
-    activeUser = null
+    if (!activeUser && magicData.user.line_user_id) {
+      // Match the legacy GET magic-link path (and A-01 policy): auto re-provision deleted LINE users.
+      const lineSettings = (await getConfigValue(db, 'line_settings')) || {}
+      activeUser = await upsertLineUserInDb(
+        db,
+        {
+          userId: magicData.user.line_user_id,
+          displayName: magicData.user.full_name || magicData.user.line_display_name || magicData.user.username,
+          pictureUrl: magicData.user.line_picture_url || null,
+        },
+        lineSettings
+      )
+    }
+  } catch (err) {
+    console.warn('Magic link exchange user lookup/reprovision failed:', err?.message)
+    return jr({ ok: false, error: 'ไม่สามารถตรวจสอบข้อมูลผู้ใช้งานได้ชั่วคราว กรุณาลองใหม่อีกครั้ง' }, 503)
   }
-  const appUser = activeUser || magicData.user
+  if (!activeUser) {
+    return jr({ ok: false, error: 'ไม่พบบัญชีผู้ใช้งานนี้ในระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้ง' }, 401)
+  }
+  const appUser = activeUser
   if (appUser.status === 'inactive') {
     return jr({ ok: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }, 403)
   }
