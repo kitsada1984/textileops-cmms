@@ -164,33 +164,33 @@ export async function onRequestGet(context) {
   const urlObj = new URL(request.url)
   const cookieToken = readCookieValue(request, QR_CONFIRM_COOKIE)
   const queryToken = urlObj.searchParams.get('token')?.trim() || ''
-  const rawToken = cookieToken || queryToken
-  const tokenData = await readConfirmToken(env, rawToken)
-  if (!cookieToken && queryToken && (!tokenData || tokenData.flow !== 'bot')) {
-    return htmlResponse(
-      messagePage(
-        'ไม่สามารถยืนยันการเข้าสู่ระบบได้',
-        'ลิงก์ยืนยันไม่ถูกต้องหรือหมดอายุแล้ว กรุณาสร้าง QR Code ใหม่อีกครั้งบนคอมพิวเตอร์'
-      ),
-      400
-    )
+  if (queryToken) {
+    const queryTokenData = await readConfirmToken(env, queryToken)
+    if (queryTokenData && queryTokenData.flow === 'bot') {
+      // The bot-QR webhook can only reply with a URL (no Set-Cookie on the LINE
+      // side). Always exchange a valid bot URL token for a fresh HttpOnly cookie,
+      // replacing any stale cookie from a previous login attempt.
+      const redirectUrl = new URL('/api/auth/line/confirm', urlObj.origin)
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: redirectUrl.toString(),
+          'Set-Cookie': buildQrConfirmCookie(urlObj, queryToken),
+          'Cache-Control': 'no-store',
+        },
+      })
+    }
+    if (!cookieToken) {
+      return htmlResponse(
+        messagePage(
+          'ไม่สามารถยืนยันการเข้าสู่ระบบได้',
+          'ลิงก์ยืนยันไม่ถูกต้องหรือหมดอายุแล้ว กรุณาสร้าง QR Code ใหม่อีกครั้งบนคอมพิวเตอร์'
+        ),
+        400
+      )
+    }
   }
-  if (cookieToken && tokenData) {
-    // Normal page load with the HttpOnly cookie.
-  } else if (queryToken && tokenData && tokenData.flow === 'bot') {
-    // The bot-QR webhook can only reply with a URL (no Set-Cookie on the LINE
-    // side). Exchange the one-time URL token for the HttpOnly cookie before
-    // rendering, so the confirmation form never relies on a URL token.
-    const redirectUrl = new URL('/api/auth/line/confirm', urlObj.origin)
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: redirectUrl.toString(),
-        'Set-Cookie': buildQrConfirmCookie(urlObj, queryToken),
-        'Cache-Control': 'no-store',
-      },
-    })
-  }
+  const tokenData = await readConfirmToken(env, cookieToken)
   if (!tokenData) {
     return htmlResponse(
       messagePage(
@@ -216,7 +216,8 @@ export async function onRequestGet(context) {
         'ไม่สามารถยืนยันการเข้าสู่ระบบได้',
         'คำขอยืนยันนี้หมดอายุหรือถูกใช้งานไปแล้ว กรุณาสร้าง QR Code ใหม่อีกครั้งบนคอมพิวเตอร์'
       ),
-      410
+      410,
+      { 'Set-Cookie': clearQrConfirmCookie(urlObj) }
     )
   }
   return htmlResponse(renderConfirmPage(tokenData, found.session), 200)

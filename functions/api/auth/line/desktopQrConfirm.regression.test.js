@@ -583,4 +583,105 @@ describe('A-1 security: desktop LINE OAuth QR requires phone confirmation and se
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   })
+
+  it('replaces a stale confirm cookie when a fresh bot-flow URL token is opened', async () => {
+    const store = new Map()
+    const db = makeDb(store, [seedUser()])
+    const staleToken = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      flow: 'bot',
+      code: 'OLD001',
+      confirmId: 'confirm-old',
+    })
+    const freshCode = 'NEW002'
+    store.set(`line_login_session_${freshCode}`, JSON.stringify({
+      code: freshCode,
+      status: 'awaiting_confirm',
+      confirm_id: 'confirm-new',
+      user: { id: 'usr_1', username: 'line_u1', full_name: 'Fresh User' },
+      token: 'fresh-session-token',
+      poll_secret: 'poll-new',
+      created_at: Date.now(),
+    }))
+    const freshToken = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      flow: 'bot',
+      code: freshCode,
+      confirmId: 'confirm-new',
+    })
+
+    const res = await confirmGet({
+      request: new Request(`https://x.test/api/auth/line/confirm?token=${encodeURIComponent(freshToken)}`, {
+        headers: confirmCookieHeaders(staleToken),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(res.status).toBe(302)
+    const setCookie = res.headers.get('set-cookie') || ''
+    expect(setCookie).toContain(`${CONFIRM_COOKIE}=${encodeURIComponent(freshToken)}`)
+    expect(setCookie).not.toContain(encodeURIComponent(staleToken))
+  })
+
+  it('clears the confirm cookie on GET 410 when the session is missing or expired', async () => {
+    const store = new Map()
+    const db = makeDb(store, [seedUser()])
+    const staleToken = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      flow: 'bot',
+      code: 'GONE01',
+      confirmId: 'confirm-gone',
+    })
+
+    const res = await confirmGet({
+      request: new Request('https://x.test/api/auth/line/confirm', {
+        headers: confirmCookieHeaders(staleToken),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(res.status).toBe(410)
+    const setCookie = res.headers.get('set-cookie') || ''
+    expect(setCookie).toContain(`${CONFIRM_COOKIE}=;`)
+    expect(setCookie).toContain('Max-Age=0')
+  })
+
+  it('keeps a valid confirm cookie when query token is forged or non-bot', async () => {
+    const store = new Map()
+    const db = makeDb(store, [seedUser()])
+    const code = 'KEEP01'
+    store.set(`line_login_session_${code}`, JSON.stringify({
+      code,
+      status: 'awaiting_confirm',
+      confirm_id: 'confirm-keep',
+      user: { id: 'usr_1', username: 'line_u1', full_name: 'Keep User' },
+      created_at: Date.now(),
+      bind_id: 'bind-keep',
+      poll_secret: 'poll-keep',
+    }))
+    const validCookieToken = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      code,
+      confirmId: 'confirm-keep',
+    })
+    const oauthQueryToken = await createAuthToken(ENV, {
+      purpose: 'line_qr_confirm',
+      code: 'OTHER1',
+      confirmId: 'confirm-other',
+    })
+
+    const forgedRes = await confirmGet({
+      request: new Request('https://x.test/api/auth/line/confirm?token=forged', {
+        headers: confirmCookieHeaders(validCookieToken),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(forgedRes.status).toBe(200)
+
+    const oauthRes = await confirmGet({
+      request: new Request(`https://x.test/api/auth/line/confirm?token=${encodeURIComponent(oauthQueryToken)}`, {
+        headers: confirmCookieHeaders(validCookieToken),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(oauthRes.status).toBe(200)
+  })
 })
