@@ -16,7 +16,7 @@ const UI_SPECIALIZATIONS = [
   { value: 'ตั้งศูนย์เครื่อง', label: 'ตั้งศูนย์เครื่อง', icon: '📐' },
 ]
 
-export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTechId, techForm, setTechForm, selectedUserId, systemUsers, technicians, handleSaveTech, handleSelectUserForTech }) {
+export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTechId, techForm, setTechForm, selectedUserId, systemUsers, technicians, handleSaveTech, handleSelectUserForTech, canManageRoutingIds = true }) {
   return (
     <>
       {techModalOpen && (
@@ -187,11 +187,14 @@ export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTec
                   type="text"
                   placeholder="เช่น U66f2b207af94e739c10a3cf937af2965"
                   value={techForm.Line_ID || ''}
+                  disabled={!canManageRoutingIds}
                   onChange={(e) => setTechForm({ ...techForm, Line_ID: e.target.value })}
-                  className="input font-mono text-xs"
+                  className="input font-mono text-xs disabled:opacity-60"
                 />
                 <p className="text-[10.5px] text-slate-400 mt-1">
-                  ระบบจะยิงใบสั่งงานซ่อมตรงเข้า LINE ช่างคนนี้ทันทีเมื่อหัวหน้ากดมอบหมาย
+                  {canManageRoutingIds
+                    ? 'ระบบจะยิงใบสั่งงานซ่อมตรงเข้า LINE ช่างคนนี้ทันทีเมื่อหัวหน้ากดมอบหมาย'
+                    : 'เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง LINE User ID ได้'}
                 </p>
               </div>
 
@@ -205,11 +208,14 @@ export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTec
                   type="text"
                   placeholder="เช่น 8207474130"
                   value={techForm.Telegram_ID || ''}
+                  disabled={!canManageRoutingIds}
                   onChange={(e) => setTechForm({ ...techForm, Telegram_ID: e.target.value })}
-                  className="input font-mono text-xs"
+                  className="input font-mono text-xs disabled:opacity-60"
                 />
                 <p className="text-[10.5px] text-slate-400 mt-1">
-                  ระบบจะยิงใบสั่งงานซ่อมตรงเข้า Telegram ช่างคนนี้ทันทีเมื่อหัวหน้ากดมอบหมาย
+                  {canManageRoutingIds
+                    ? 'ระบบจะยิงใบสั่งงานซ่อมตรงเข้า Telegram ช่างคนนี้ทันทีเมื่อหัวหน้ากดมอบหมาย'
+                    : 'เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง Telegram Chat ID ได้'}
                 </p>
               </div>
             </div>

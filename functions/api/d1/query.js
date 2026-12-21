@@ -325,6 +325,7 @@ const PII_APP_CONFIG_KEYS = new Set(['technicians', 'line_contacts'])
 const TECHNICIAN_SAFE_FIELDS = new Set(['id', 'Technician_ID', 'Name', 'name', 'SkillLevel', 'Specialization', 'Status'])
 // Fields hidden from non-admins. A non-admin write echoes back only the safe
 // projection, so a merge restores these from the stored value by technician id.
+const TECHNICIAN_ROUTING_FIELDS = new Set(['Line_ID', 'line_id', 'Telegram_ID', 'telegram_id'])
 const TECHNICIAN_PII_FIELDS = [
   'Line_ID',
   'line_id',
@@ -670,14 +671,36 @@ export function mergeTechnicianPiiValue(incoming, live) {
     }
     const stored = id ? storedById.get(id) : undefined
     if (!stored) {
-      merged.push(entry)
+      // C14 residual: non-admins adding a new technician cannot set routing IDs or tombstones.
+      const sanitizedNew = { ...entry }
+      for (const field of TECHNICIAN_ROUTING_FIELDS) delete sanitizedNew[field]
+      delete sanitizedNew.Line_ID_Cleared
+      delete sanitizedNew.Telegram_ID_Cleared
+      merged.push(sanitizedNew)
       continue
     }
     const out = { ...entry }
+    // C12 + C14 (Option A): non-admins cannot clear OR replace stored
+    // Line_ID/Telegram_ID routing IDs or their *_Cleared tombstones.
+    // Routing fields always revert to the stored values; other PII fields
+    // still restore only when blank.
     for (const field of TECHNICIAN_PII_FIELDS) {
+      if (TECHNICIAN_ROUTING_FIELDS.has(field)) {
+        if (Object.prototype.hasOwnProperty.call(stored, field)) out[field] = stored[field]
+        else delete out[field]
+        continue
+      }
       if (!isBlankPiiValue(out[field])) continue
       if (isBlankPiiValue(stored[field])) continue
       out[field] = stored[field]
+    }
+    if (stored.Line_ID_Cleared === true) out.Line_ID_Cleared = true
+    else if (out.Line_ID_Cleared === true || Object.prototype.hasOwnProperty.call(stored, 'Line_ID_Cleared')) {
+      out.Line_ID_Cleared = Boolean(stored.Line_ID_Cleared)
+    }
+    if (stored.Telegram_ID_Cleared === true) out.Telegram_ID_Cleared = true
+    else if (out.Telegram_ID_Cleared === true || Object.prototype.hasOwnProperty.call(stored, 'Telegram_ID_Cleared')) {
+      out.Telegram_ID_Cleared = Boolean(stored.Telegram_ID_Cleared)
     }
     merged.push(out)
   }

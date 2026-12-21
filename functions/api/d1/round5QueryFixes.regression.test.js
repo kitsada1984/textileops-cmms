@@ -163,6 +163,33 @@ describe('round 5 query fixes', () => {
     expect(written.notify_token).toBe('stored-notify')
   })
 
+  it('C14: prevents non-admin from replacing stored Line_ID/Telegram_ID or adding them on new technicians', async () => {
+    const { mergeTechnicianPiiValue } = await import('./query.js')
+    const stored = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Phone: '081-111-1111', Line_ID: 'U-OLD', line_id: 'U-OLD', Telegram_ID: 'TG-OLD', telegram_id: 'TG-OLD' },
+    ])
+
+    const merged = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([
+        { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-HIJACK', line_id: 'U-HIJACK', Telegram_ID: 'TG-HIJACK', telegram_id: 'TG-HIJACK', Phone: '089-999-9999', Line_ID_Cleared: true, Telegram_ID_Cleared: true },
+        { id: 'T-NEW', Technician_ID: 'T-NEW', Name: 'ช่างใหม่', Phone: '082-222-2222', Line_ID: 'U-NEW', line_id: 'U-NEW', Telegram_ID: 'TG-NEW', telegram_id: 'TG-NEW', Line_ID_Cleared: true, Telegram_ID_Cleared: true },
+      ]),
+      stored
+    ))
+    expect(merged[0].Line_ID).toBe('U-OLD')
+    expect(merged[0].line_id).toBe('U-OLD')
+    expect(merged[0].Telegram_ID).toBe('TG-OLD')
+    expect(merged[0].telegram_id).toBe('TG-OLD')
+    expect(merged[0].Line_ID_Cleared).toBe(false)
+    expect(merged[0].Telegram_ID_Cleared).toBe(false)
+    expect(merged[0].Phone).toBe('089-999-9999')
+    expect(merged[1].Phone).toBe('082-222-2222')
+    expect(merged[1].Line_ID).toBeUndefined()
+    expect(merged[1].Telegram_ID).toBeUndefined()
+    expect(merged[1].Line_ID_Cleared).toBeUndefined()
+    expect(merged[1].Telegram_ID_Cleared).toBeUndefined()
+  })
+
   it('A-20: merges redacted secret fields on non-admin upsert of an existing settings row', async () => {
     const storedValue = JSON.stringify({ channel_access_token: 'stored-token', admins: ['old'] })
     let upsertBind = []
