@@ -3,13 +3,70 @@
 // never carries the bearer token or profile in the URL; the browser POSTs the
 // short-lived code here and receives the session in the JSON response body.
 
-import { corsHeaders, jsonResponse } from '../../_auth.js'
+import { corsHeaders, jsonResponse, createAuthToken, getLiveTokenVersion, getLiveTokenRevokedBefore } from '../../_auth.js'
+import { isSessionTimestampExpired } from './qrSession.js'
 
 const EXCHANGE_CODE_TTL_MS = 2 * 60 * 1000
+const MAGIC_TOKEN_TTL_MS = 15 * 60 * 1000
 const EXCHANGE_KEY_PREFIX = 'line_exchange_'
+const MAGIC_KEY_PREFIX = 'line_magic_'
+const USER_COLS = 'id, username, full_name, role, status, permissions, line_user_id, line_display_name, line_picture_url'
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
+}
+
+async function consumeConfigKeyAtomic(db, key) {
+  const deletedRow = await db.prepare('DELETE FROM appconfigs WHERE key = ? RETURNING value').bind(key).first()
+  if (!deletedRow?.value) return null
+  try { return JSON.parse(deletedRow.value) } catch { return null }
+}
+
+async function handleMagicTokenExchange(db, env, magicToken, jr) {
+  if (!/^[A-Za-z0-9_-]{6,120}$/.test(magicToken)) {
+    return jr({ ok: false, error: 'Invalid magic token' }, 400)
+  }
+  let magicData = null
+  try {
+    magicData = await consumeConfigKeyAtomic(db, `${MAGIC_KEY_PREFIX}${magicToken}`)
+  } catch {
+    return jr({ ok: false, error: 'ไม่สามารถยืนยันรหัสเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้ง' }, 503)
+  }
+  const isExpired = isSessionTimestampExpired(magicData?.created_at, MAGIC_TOKEN_TTL_MS)
+  if (!magicData || magicData.consumed || isExpired || !magicData.token || !magicData.user) {
+    return jr({ ok: false, error: 'ลิงก์เข้าสู่ระบบหมดอายุ กรุณาสแกน QR Code หรือกดเข้าสู่ระบบใหม่อีกครั้ง' }, 401)
+  }
+
+  let activeUser = null
+  try {
+    if (magicData.user.id) {
+      activeUser = await db.prepare(`SELECT ${USER_COLS} FROM users WHERE id = ?`).bind(magicData.user.id).first()
+    }
+    if (!activeUser && magicData.user.line_user_id) {
+      activeUser = await db.prepare(`SELECT ${USER_COLS} FROM users WHERE line_user_id = ?`).bind(magicData.user.line_user_id).first()
+    }
+  } catch {
+    activeUser = null
+  }
+  const appUser = activeUser || magicData.user
+  if (appUser.status === 'inactive') {
+    return jr({ ok: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }, 403)
+  }
+  if (typeof appUser.permissions === 'string') {
+    try { appUser.permissions = JSON.parse(appUser.permissions) } catch {}
+  }
+
+  const ver = await getLiveTokenVersion(db, appUser.id)
+  const revokedBefore = await getLiveTokenRevokedBefore(db, appUser.id)
+  const freshToken = await createAuthToken(env, {
+    uid: appUser.id,
+    username: appUser.username,
+    role: appUser.role,
+    line_user_id: appUser.line_user_id,
+    ver,
+  }, { minIssuedAt: revokedBefore })
+
+  return jr({ ok: true, token: freshToken, user: appUser }, 200)
 }
 
 export async function onRequestOptions(context) {
@@ -29,6 +86,11 @@ export async function onRequestPost(context) {
     return jr({ ok: false, error: 'Invalid JSON body' }, 400)
   }
 
+  const magicToken = String(body?.magic_token || '').trim()
+  if (magicToken) {
+    return handleMagicTokenExchange(db, env, magicToken, jr)
+  }
+
   const code = String(body?.code || '').trim()
   if (!code || !/^[A-Za-z0-9_-]{8,120}$/.test(code)) {
     return jr({ ok: false, error: 'Invalid exchange code' }, 400)
@@ -37,10 +99,7 @@ export async function onRequestPost(context) {
   const key = `${EXCHANGE_KEY_PREFIX}${code}`
   let exchangeData = null
   try {
-    const deletedRow = await db.prepare('DELETE FROM appconfigs WHERE key = ? RETURNING value').bind(key).first()
-    if (deletedRow?.value) {
-      try { exchangeData = JSON.parse(deletedRow.value) } catch { exchangeData = null }
-    }
+    exchangeData = await consumeConfigKeyAtomic(db, key)
   } catch {
     // The one-time code must be consumed atomically. A read-then-delete
     // fallback would allow concurrent replays and could report success even if

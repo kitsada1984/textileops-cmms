@@ -293,7 +293,8 @@ describe('webhook QR session flow', () => {
     const replyCall = fetchCalls.find((c) => String(c.url).includes('/message/reply'))
     const replyStr = JSON.stringify(replyCall.body)
     expect(replyStr).not.toContain('textileops-cmms.vercel.app')
-    expect(replyStr).toContain('https://x.test/api/auth/line/login?magic_token=')
+    expect(replyStr).toContain('https://x.test/?line_magic=')
+    expect(replyStr).toContain('openExternalBrowser=1')
   })
 })
 

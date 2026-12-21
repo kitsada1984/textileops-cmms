@@ -380,4 +380,39 @@ describe('AuthContext session integrity (logout cleanup & refresh race)', () => 
     expect(params.get('line_auth')).toBeNull()
     expect(params.get('line_error')).toBe('ลิงก์เข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
   })
+
+  it('exchanges a line_magic token via POST so Android openExternalBrowser=1 GET prefetch never burns it', async () => {
+    window.history.replaceState({}, '', '/?line_magic=MAGICPWA123&openExternalBrowser=1')
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url) === '/api/auth/line/exchange') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'pwa-fresh-token',
+            user: { id: 'u1', username: 'pwauser', role: 'viewer', permissions: {} },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    render(
+      <AuthProvider>
+        <AuthHarness onReady={() => {}} />
+      </AuthProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('pwauser')
+    })
+    const exchangeCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/auth/line/exchange')
+    expect(exchangeCall).toBeTruthy()
+    expect(exchangeCall[1].method).toBe('POST')
+    expect(JSON.parse(exchangeCall[1].body)).toEqual({ magic_token: 'MAGICPWA123' })
+    expect(localStorage.getItem('textileops_auth_token')).toBe('pwa-fresh-token')
+    expect(window.location.search).not.toContain('line_magic')
+  })
 })

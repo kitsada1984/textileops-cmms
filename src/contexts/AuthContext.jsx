@@ -9,14 +9,18 @@ import { clearGeminiConfigCache } from '../utils/geminiVision'
 const AuthContext = createContext(null)
 const lineExchangeRequests = new Map()
 
-function exchangeLineCode(code) {
-  if (lineExchangeRequests.has(code)) return lineExchangeRequests.get(code)
+function exchangeLineCode(payload) {
+  const key = typeof payload === 'string'
+    ? `code:${payload}`
+    : (payload?.magic_token ? `magic:${payload.magic_token}` : `code:${payload?.code || ''}`)
+  const body = typeof payload === 'string' ? { code: payload } : payload
+  if (lineExchangeRequests.has(key)) return lineExchangeRequests.get(key)
   const request = (async () => {
     try {
       const res = await fetch('/api/auth/line/exchange', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify(body),
       })
       const result = await res.json().catch(() => ({}))
       if (res.ok && result.ok && result.token && result.user) {
@@ -27,10 +31,10 @@ function exchangeLineCode(code) {
       return { error: 'เชื่อมต่อเซิร์ฟเวอร์เพื่อยืนยันการเข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' }
     }
   })()
-  lineExchangeRequests.set(code, request)
+  lineExchangeRequests.set(key, request)
   request.then(
-    () => { if (lineExchangeRequests.get(code) === request) lineExchangeRequests.delete(code) },
-    () => { if (lineExchangeRequests.get(code) === request) lineExchangeRequests.delete(code) }
+    () => { if (lineExchangeRequests.get(key) === request) lineExchangeRequests.delete(key) },
+    () => { if (lineExchangeRequests.get(key) === request) lineExchangeRequests.delete(key) }
   )
   return request
 }
@@ -203,7 +207,9 @@ export function AuthProvider({ children }) {
       params.delete('line_token')
       params.delete('line_user')
       params.delete('line_code')
+      params.delete('line_magic')
       params.delete('line_auth')
+      params.delete('openExternalBrowser')
       if (lineError) params.set('line_error', lineError)
       try { sessionStorage.removeItem('textileops_return_to') } catch {}
       const cleanQuery = params.toString()
@@ -219,8 +225,9 @@ export function AuthProvider({ children }) {
         if (typeof window !== 'undefined' && window.location.search) {
           const urlParams = new URLSearchParams(window.location.search)
           const lineCode = urlParams.get('line_code')
+          const lineMagic = urlParams.get('line_magic')
           const lineToken = urlParams.get('line_token')
-          const hasLineParams = Boolean(lineCode) || Boolean(lineToken) || urlParams.has('line_user') || urlParams.has('line_auth')
+          const hasLineParams = Boolean(lineCode) || Boolean(lineMagic) || Boolean(lineToken) || urlParams.has('line_user') || urlParams.has('line_auth')
 
           if (hasLineParams) {
             let verifiedUser = null
@@ -228,6 +235,15 @@ export function AuthProvider({ children }) {
             let exchangeError = ''
             if (lineCode) {
               const exchanged = await exchangeLineCode(lineCode)
+              if (exchanged?.token && exchanged?.user) {
+                verifiedUser = exchanged.user
+                verifiedToken = exchanged.token
+              } else if (exchanged?.error) {
+                exchangeError = exchanged.error
+              }
+            }
+            if (!verifiedUser && lineMagic) {
+              const exchanged = await exchangeLineCode({ magic_token: lineMagic })
               if (exchanged?.token && exchanged?.user) {
                 verifiedUser = exchanged.user
                 verifiedToken = exchanged.token
