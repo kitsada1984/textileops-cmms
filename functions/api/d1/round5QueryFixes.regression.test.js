@@ -1265,6 +1265,41 @@ describe('round 5 query fixes', () => {
     expect(merged[0].Phone).toBe('089-999-9999')
   })
 
+  it('C14 residual: strips Line_ID/Telegram_ID and *_Cleared flags when non-admin adds a new technician', async () => {
+    const { mergeTechnicianPiiValue } = await import('./query.js')
+    const stored = JSON.stringify([
+      { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง', Line_ID: 'U-OLD' },
+    ])
+
+    const merged = JSON.parse(mergeTechnicianPiiValue(
+      JSON.stringify([
+        { id: 'T1', Technician_ID: 'T1', Name: 'ช่างหนึ่ง' },
+        {
+          id: 'T-NEW',
+          Technician_ID: 'T-NEW',
+          Name: 'ช่างใหม่',
+          Phone: '082-222-2222',
+          Line_ID: 'U-ATTACKER',
+          line_id: 'U-ATTACKER',
+          Telegram_ID: 'TG-ATTACKER',
+          telegram_id: 'TG-ATTACKER',
+          Line_ID_Cleared: true,
+          Telegram_ID_Cleared: true,
+        },
+      ]),
+      stored
+    ))
+    const added = merged.find((t) => t.id === 'T-NEW')
+    expect(added).toBeDefined()
+    expect(added.Phone).toBe('082-222-2222')
+    expect(added.Line_ID).toBeUndefined()
+    expect(added.line_id).toBeUndefined()
+    expect(added.Telegram_ID).toBeUndefined()
+    expect(added.telegram_id).toBeUndefined()
+    expect(added.Line_ID_Cleared).toBeUndefined()
+    expect(added.Telegram_ID_Cleared).toBeUndefined()
+  })
+
   it('C12: ignores non-admin Line_ID_Cleared/Telegram_ID_Cleared requests and restores stored routing IDs', async () => {
     const { mergeTechnicianPiiValue } = await import('./query.js')
     const stored = JSON.stringify([

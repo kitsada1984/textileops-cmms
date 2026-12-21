@@ -684,7 +684,12 @@ export function mergeTechnicianPiiValue(incoming, live) {
     }
     const stored = id ? storedById.get(id) : undefined
     if (!stored) {
-      merged.push(entry)
+      // C14 residual: non-admins adding a new technician cannot set routing IDs or tombstones.
+      const sanitizedNew = { ...entry }
+      for (const field of TECHNICIAN_ROUTING_FIELDS) delete sanitizedNew[field]
+      delete sanitizedNew.Line_ID_Cleared
+      delete sanitizedNew.Telegram_ID_Cleared
+      merged.push(sanitizedNew)
       continue
     }
     const out = { ...entry }
