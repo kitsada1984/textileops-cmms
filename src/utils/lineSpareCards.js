@@ -3,7 +3,7 @@
  * LINE Flex Message cards for the Spare Needle flow (prepared / received),
  * matching the visual language of lineFlexBuilder cards.
  */
-import { buildPWALineUrl, ensureJson } from './lineFlexBuilder'
+import { buildPWALineUrl, clipLineAltText, ensureJson } from './lineFlexBuilder'
 
 /**
  * Card: Spare needle PREPARED (stock keeper finished preparing) — green theme,
@@ -33,7 +33,7 @@ export function buildSpareNeedlePreparedFlexMessage(snr = {}, cylinder = {}, app
 
   return {
     type: 'flex',
-    altText: `📦 เข็ม Spare จัดเตรียมแล้ว: เครื่อง ${machine} — กรุณากดรับทราบ`,
+    altText: clipLineAltText(`📦 เข็ม Spare จัดเตรียมแล้ว: เครื่อง ${machine} — กรุณากดรับทราบ`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -195,7 +195,7 @@ export function buildSpareNeedleReceivedFlexMessage(snr = {}, cylinder = {}, app
 
   return {
     type: 'flex',
-    altText: `🎉 รับเข็ม Spare เรียบร้อย — ปิดงาน ${reqNo} (เครื่อง ${machine})`,
+    altText: clipLineAltText(`🎉 รับเข็ม Spare เรียบร้อย — ปิดงาน ${reqNo} (เครื่อง ${machine})`),
     contents: {
       type: 'bubble',
       size: 'mega',

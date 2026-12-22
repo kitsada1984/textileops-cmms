@@ -475,4 +475,29 @@ describe('LINE dispatch Mode 1 ok status reflects delivery failures (A-08)', () 
     expect(result.skipped).toBe(true)
     expect(mockFetch).not.toHaveBeenCalled()
   })
+
+  it("truncates Flex altText to <= 400 chars when problem_description is very long (400-4000 chars)", () => {
+    const longProblem = "เข็มหักกระบอกติด".repeat(80)
+    const flex = buildServerRepairFlexMessage({
+      request_no: "RR202612-9999",
+      machine_mc: "MC-301",
+      cylinder_serial: "SN-1234",
+      problem_description: longProblem,
+      reported_by: "Tester",
+    })
+    expect(flex.altText.length).toBeLessThanOrEqual(400)
+    expect(flex.altText).toContain("MC-301")
+  })
+
+  it("truncates technician assigned Flex altText to <= 400 chars when fields are very long", () => {
+    const longTech = "ช.ต๋อง ".repeat(100)
+    const flex = buildServerTechnicianAssignedFlexMessage({
+      request_no: "RR202612-9998",
+      machine_mc: "MC-302",
+      cylinder_serial: "SN-5678",
+      technician_name: longTech,
+    })
+    expect(flex.altText.length).toBeLessThanOrEqual(400)
+    expect(flex.altText).toContain("MC-302")
+  })
 })

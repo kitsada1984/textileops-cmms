@@ -6,6 +6,15 @@
 
 const LINE_PUSH_API = 'https://api.line.me/v2/bot/message/push'
 const DEFAULT_SUPERVISOR_ID = 'U66f2b207af94e739c10a3cf937af2965'
+const LINE_ALT_TEXT_MAX = 400
+
+export function clipLineAltText(text, max = LINE_ALT_TEXT_MAX) {
+  const s = String(text ?? '')
+  if (s.length <= max) return s
+  // Avoid splitting a trailing UTF-16 surrogate pair when clipping emoji-heavy text.
+  const sliced = s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')
+  return `${sliced}…`
+}
 
 /**
  * Validates whether an ID is a valid LINE user, group, or room ID.
@@ -238,9 +247,11 @@ export function buildServerRepairFlexMessage(request = {}, cylinder = {}, appBas
 
   return {
     type: 'flex',
-    altText: isEasy
-      ? `⚡ แจ้งซ่อมทั่วไป (เลือกช่างตรง): ${machine} (${serial}) - ${problem}`
-      : `🚨 แจ้งซ่อมใหม่: ${machine} (${serial}) - ${problem}`,
+    altText: clipLineAltText(
+      isEasy
+        ? `⚡ แจ้งซ่อมทั่วไป (เลือกช่างตรง): ${machine} (${serial}) - ${problem}`
+        : `🚨 แจ้งซ่อมใหม่: ${machine} (${serial}) - ${problem}`
+    ),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -411,7 +422,7 @@ export function buildServerTechnicianAssignedFlexMessage(request = {}, appBaseUr
 
   return {
     type: 'flex',
-    altText: altTitle,
+    altText: clipLineAltText(altTitle),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -507,7 +518,7 @@ export function buildServerRepairCompletedFlexMessage(request = {}, appBaseUrl =
 
   return {
     type: 'flex',
-    altText: `🎉 ซ่อมเสร็จเรียบร้อย: ${machine} (${serial})`,
+    altText: clipLineAltText(`🎉 ซ่อมเสร็จเรียบร้อย: ${machine} (${serial})`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -1244,7 +1255,7 @@ export function buildServerSpareNeedleRequestFlexMessage(snr = {}, appBaseUrl = 
 
   return {
     type: 'flex',
-    altText: `🪡 ขอเบิกเข็ม Spare: เครื่อง ${machine} (${gauge}) โดย ${tech}`,
+    altText: clipLineAltText(`🪡 ขอเบิกเข็ม Spare: เครื่อง ${machine} (${gauge}) โดย ${tech}`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -1373,7 +1384,7 @@ export function buildServerSpareNeedlePreparedFlexMessage(snr = {}, appBaseUrl =
 
   return {
     type: 'flex',
-    altText: `📦 เข็ม Spare จัดเตรียมแล้ว: เครื่อง ${machine} — กรุณากดรับทราบ`,
+    altText: clipLineAltText(`📦 เข็ม Spare จัดเตรียมแล้ว: เครื่อง ${machine} — กรุณากดรับทราบ`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -1490,7 +1501,7 @@ export function buildServerSpareNeedleReceivedFlexMessage(snr = {}, appBaseUrl =
 
   return {
     type: 'flex',
-    altText: `🎉 รับเข็ม Spare เรียบร้อย — ปิดงาน ${reqNo} (เครื่อง ${machine})`,
+    altText: clipLineAltText(`🎉 รับเข็ม Spare เรียบร้อย — ปิดงาน ${reqNo} (เครื่อง ${machine})`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -1815,7 +1826,7 @@ export function buildServerPMFlexMessage(pmRecord = {}, appBaseUrl = '') {
   return [
     {
       type: 'flex',
-      altText: `⚙️ รายงานผลตรวจเช็คศูนย์เข็ม: ${mc} (${serial})`,
+      altText: clipLineAltText(`⚙️ รายงานผลตรวจเช็คศูนย์เข็ม: ${mc} (${serial})`),
       contents: {
         type: 'bubble',
         header: {
