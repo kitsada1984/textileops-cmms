@@ -105,58 +105,73 @@ function doGet(e) {
  * ── 3. GOOGLE SHEETS SYNC HANDLER ─────────────────────────────────────────────
  */
 function syncGoogleSheet(body) {
-  const props = PropertiesService.getScriptProperties();
-  let spreadsheetId = String(props.getProperty('SHEETS_SPREADSHEET_ID') || '').trim();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const props = PropertiesService.getScriptProperties();
+    let spreadsheetId = String(props.getProperty('SHEETS_SPREADSHEET_ID') || '').trim();
 
-  let spreadsheet;
-  if (spreadsheetId) {
-    try {
-      spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-    } catch (e) {
-      console.warn('Cannot open spreadsheet by ID, will find or create in backup folder:', e);
+    let spreadsheet;
+    if (spreadsheetId) {
+      try {
+        spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+      } catch (e) {
+        console.warn('Cannot open spreadsheet by ID, will find or create in backup folder:', e);
+      }
     }
-  }
 
-  if (!spreadsheet) {
-    const sheetsFolder = resolveSheetsBackupFolder();
-    const files = sheetsFolder.getFilesByType(MimeType.GOOGLE_SHEETS);
-    if (files.hasNext()) {
-      spreadsheet = SpreadsheetApp.open(files.next());
-    } else {
-      spreadsheet = SpreadsheetApp.create('TextileOps_Backup_Data');
-      const file = DriveApp.getFileById(spreadsheet.getId());
-      file.moveTo(sheetsFolder);
+    if (!spreadsheet) {
+      const sheetsFolder = resolveSheetsBackupFolder();
+      const files = sheetsFolder.getFilesByType(MimeType.GOOGLE_SHEETS);
+      if (files.hasNext()) {
+        spreadsheet = SpreadsheetApp.open(files.next());
+      } else {
+        spreadsheet = SpreadsheetApp.create('TextileOps_Backup_Data');
+        const file = DriveApp.getFileById(spreadsheet.getId());
+        file.moveTo(sheetsFolder);
+      }
+      props.setProperty('SHEETS_SPREADSHEET_ID', spreadsheet.getId());
     }
-    props.setProperty('SHEETS_SPREADSHEET_ID', spreadsheet.getId());
+
+    const sheetName = sanitizeSheetName(body.sheetName || 'Data');
+    const values = body.values;
+    if (!values.length || !Array.isArray(values[0]) || !values[0].length) {
+      throw new Error('ไม่มีข้อมูลสำหรับอัปเดต Google Sheet');
+    }
+
+    let sheet = spreadsheet.getSheetByName(sheetName);
+    if (!sheet) sheet = spreadsheet.insertSheet(sheetName);
+
+    const rowCount = values.length;
+    const columnCount = Math.max(...values.map((row) => Array.isArray(row) ? row.length : 0));
+    const normalizedValues = values.map((row) => {
+      const cells = Array.isArray(row) ? row : [];
+      return Array.from({ length: columnCount }, (_, index) => cells[index] === undefined || cells[index] === null ? '' : cells[index]);
+    });
+
+    // Write new values FIRST so a failed setValues() never wipes existing sheet data.
+    const prevLastRow = sheet.getLastRow();
+    const prevLastCol = sheet.getLastColumn();
+    sheet.getRange(1, 1, rowCount, columnCount).setValues(normalizedValues);
+    if (prevLastRow > rowCount) {
+      sheet.getRange(rowCount + 1, 1, prevLastRow - rowCount, Math.max(prevLastCol, columnCount)).clearContent();
+    }
+    if (prevLastCol > columnCount) {
+      sheet.getRange(1, columnCount + 1, rowCount, prevLastCol - columnCount).clearContent();
+    }
+
+    return jsonResponse({
+      ok: true,
+      provider: 'apps-script',
+      spreadsheetId: spreadsheet.getId(),
+      sheetName,
+      rowCount: Math.max(rowCount - 1, 0),
+      columnCount,
+      spreadsheetUrl: spreadsheet.getUrl(),
+    });
+  } finally {
+    lock.releaseLock();
   }
-
-  const sheetName = sanitizeSheetName(body.sheetName || 'Data');
-  const values = body.values;
-  if (!values.length || !Array.isArray(values[0]) || !values[0].length) {
-    throw new Error('ไม่มีข้อมูลสำหรับอัปเดต Google Sheet');
-  }
-
-  let sheet = spreadsheet.getSheetByName(sheetName);
-  if (!sheet) sheet = spreadsheet.insertSheet(sheetName);
-
-  sheet.clearContents();
-  const rowCount = values.length;
-  const columnCount = Math.max(...values.map((row) => Array.isArray(row) ? row.length : 0));
-  const normalizedValues = values.map((row) => {
-    const cells = Array.isArray(row) ? row : [];
-    return Array.from({ length: columnCount }, (_, index) => cells[index] === undefined || cells[index] === null ? '' : cells[index]);
-  });
-  sheet.getRange(1, 1, rowCount, columnCount).setValues(normalizedValues);
-
-  return jsonResponse({
-    ok: true,
-    provider: 'apps-script',
-    spreadsheetId: spreadsheet.getId(),
-    sheetName,
-    rowCount: Math.max(rowCount - 1, 0),
-    columnCount,
-    spreadsheetUrl: spreadsheet.getUrl(),
-  });
 }
 
 /**
