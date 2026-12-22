@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { printWithDocumentTitle } from '../../utils/printWithTitle'
 import { createPortal } from 'react-dom'
 import {
   Image as ImageIcon,
@@ -325,14 +326,7 @@ export default function PdfPreviewModal({
 
   const handlePrint = () => {
     // Spec filename (report_{date}.pdf): browsers suggest document.title.
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    const restore = () => {
-      document.title = prevTitle
-    }
-    window.addEventListener('afterprint', restore, { once: true })
-    window.print()
-    setTimeout(restore, 1000)
+    printWithDocumentTitle(buildReportFilename())
   }
 
   const { theme, currentDateStr, formattedDocDate, qrValue } = resolvePrintHeader({ docType, docDate, docNo })

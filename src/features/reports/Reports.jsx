@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
+import { printWithDocumentTitle } from '../../utils/printWithTitle'
 import { useNavigate } from 'react-router-dom'
 import {
   Cpu,
@@ -81,21 +82,21 @@ export default function Reports() {
       ])
 
       const failed = []
-      const resolveRows = (result, label, previous) => {
-        if (result.status === 'fulfilled') return result.value?.data || result.value || []
-        failed.push(label)
-        return previous
-      }
+      if (m.status !== 'fulfilled') failed.push('เครื่องจักร')
+      if (w.status !== 'fulfilled') failed.push('ใบสั่งงาน')
+      if (p.status !== 'fulfilled') failed.push('แผน PM')
+      if (s.status !== 'fulfilled') failed.push('อะไหล่')
 
-      const rawWO = resolveRows(w, 'ใบสั่งงาน', rawData.workorders)
-      setRawData({
-        machines: resolveRows(m, 'เครื่องจักร', rawData.machines),
-        workorders: rawWO
-          .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
-          .map(normalizeWorkOrderRow),
-        pmplans: resolveRows(p, 'แผน PM', rawData.pmplans),
-        spareparts: resolveRows(s, 'อะไหล่', rawData.spareparts),
-      })
+      setRawData((prev) => ({
+        machines: m.status === 'fulfilled' ? (m.value?.data || m.value || []) : prev.machines,
+        workorders: w.status === 'fulfilled'
+          ? (w.value?.data || w.value || [])
+            .filter((x) => !isSystemWorkOrder(x) && !isDeletedRecord(x))
+            .map(normalizeWorkOrderRow)
+          : prev.workorders,
+        pmplans: p.status === 'fulfilled' ? (p.value?.data || p.value || []) : prev.pmplans,
+        spareparts: s.status === 'fulfilled' ? (s.value?.data || s.value || []) : prev.spareparts,
+      }))
       setLoadError(failed.length ? `โหลดข้อมูลไม่สำเร็จ: ${failed.join(', ')}` : '')
     } catch (err) {
       console.error('Failed to load reports data:', err)
@@ -230,15 +231,7 @@ export default function Reports() {
 
   // Handle Print Action
   const handlePrint = () => {
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    window.addEventListener('afterprint', () => {
-      document.title = prevTitle
-    }, { once: true })
-    window.print()
-    setTimeout(() => {
-      document.title = prevTitle
-    }, 1000)
+    printWithDocumentTitle(buildReportFilename())
   }
 
   // Handle Open in Desktop View window
