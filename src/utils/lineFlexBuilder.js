@@ -5,6 +5,15 @@
 
 import { resolveAppBaseUrl } from './telegram'
 
+const LINE_ALT_TEXT_MAX = 400
+
+export function clipLineAltText(text, max = LINE_ALT_TEXT_MAX) {
+  const s = String(text ?? '')
+  if (s.length <= max) return s
+  const sliced = s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')
+  return `${sliced}…`
+}
+
 // D1 stores JSON columns as strings — normalize before reading nested fields.
 export function ensureJson(val, fallback) {
   if (val === null || val === undefined) return fallback
@@ -67,9 +76,11 @@ export function buildRepairRequestFlexMessage(request = {}, cylinder = {}, appBa
 
   return {
     type: 'flex',
-    altText: easy
-      ? `⚡ แจ้งซ่อมทั่วไป (เลือกช่างตรง): ${machine} (${serial}) - ${problem}`
-      : `🚨 แจ้งซ่อมใหม่: ${machine} (${serial}) - ${problem}`,
+    altText: clipLineAltText(
+      easy
+        ? `⚡ แจ้งซ่อมทั่วไป (เลือกช่างตรง): ${machine} (${serial}) - ${problem}`
+        : `🚨 แจ้งซ่อมใหม่: ${machine} (${serial}) - ${problem}`
+    ),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -280,7 +291,7 @@ export function buildTechnicianAssignedFlexMessage(request = {}, appBaseUrl) {
 
   return {
     type: 'flex',
-    altText: `✅ มอบหมายงานซ่อม: ${machine} (${serial}) ให้ ${tech}`,
+    altText: clipLineAltText(`✅ มอบหมายงานซ่อม: ${machine} (${serial}) ให้ ${tech}`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -489,7 +500,7 @@ export function buildRepairCompletedFlexMessage(request = {}, appBaseUrl) {
 
   return {
     type: 'flex',
-    altText: `🎉 ซ่อมเสร็จแล้ว: ${machine} (${serial}) โดย ${tech}`,
+    altText: clipLineAltText(`🎉 ซ่อมเสร็จแล้ว: ${machine} (${serial}) โดย ${tech}`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -717,7 +728,7 @@ export function buildSpareNeedleRequestFlexMessage(snr = {}, cylinder = {}, appB
 
   return {
     type: 'flex',
-    altText: `🪡 ขอเบิกเข็ม Spare: เครื่อง ${machine} (${gauge}) โดย ${tech}`,
+    altText: clipLineAltText(`🪡 ขอเบิกเข็ม Spare: เครื่อง ${machine} (${gauge}) โดย ${tech}`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -960,7 +971,7 @@ export function buildWorkOrderAssignedFlexMessage(job = {}, assignedTechs = [], 
 
   return {
     type: 'flex',
-    altText: `📋 ใบสั่งงานใหม่: ${machine} (${jobId}) มอบหมายช่าง: ${techStr}`,
+    altText: clipLineAltText(`📋 ใบสั่งงานใหม่: ${machine} (${jobId}) มอบหมายช่าง: ${techStr}`),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -1172,7 +1183,7 @@ export function buildInterruptionAssignedFlexMessage({
 
   return {
     type: 'flex',
-    altText: `⚡ งานแทรกด่วน: ดึงตัวช่าง ${techName || ''} ไปช่วย ${taskName}`,
+    altText: clipLineAltText(`⚡ งานแทรกด่วน: ดึงตัวช่าง ${techName || ''} ไปช่วย ${taskName}`),
     contents: {
       type: 'bubble',
       size: 'mega',
