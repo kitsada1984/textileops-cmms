@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
+import { printWithDocumentTitle } from '../../utils/printWithTitle'
 import { useNavigate } from 'react-router-dom'
 import {
   Cpu,
@@ -230,20 +231,7 @@ export default function Reports() {
 
   // Handle Print Action
   const handlePrint = () => {
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    let restored = false
-    const restoreTitle = () => {
-      if (restored) return
-      restored = true
-      document.title = prevTitle
-    }
-    const timerId = setTimeout(restoreTitle, 60000)
-    window.addEventListener('afterprint', () => {
-      clearTimeout(timerId)
-      restoreTitle()
-    }, { once: true })
-    window.print()
+    printWithDocumentTitle(buildReportFilename())
   }
 
   // Handle Open in Desktop View window

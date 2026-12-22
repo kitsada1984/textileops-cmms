@@ -1,4 +1,5 @@
 import { useRef, useState, useMemo, useEffect } from 'react'
+import { printWithDocumentTitle } from '../../utils/printWithTitle'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -124,17 +125,7 @@ export default function WorkOrdersReportModal({
   }, [safeItems, safeKpiTargets])
 
   const handlePrint = () => {
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    window.addEventListener('afterprint', () => {
-      document.title = prevTitle
-    }, { once: true })
-    window.print()
-    setTimeout(() => {
-      if (typeof document !== 'undefined') {
-        document.title = prevTitle
-      }
-    }, 1000)
+    printWithDocumentTitle(buildReportFilename())
   }
 
   const printDateStr = format(new Date(), 'dd/MM/yyyy HH:mm')

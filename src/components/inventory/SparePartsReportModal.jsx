@@ -1,4 +1,5 @@
 import { useRef, useState, useMemo, useEffect } from 'react'
+import { printWithDocumentTitle } from '../../utils/printWithTitle'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -117,15 +118,7 @@ export default function SparePartsReportModal({
   }, [items])
 
   const handlePrint = () => {
-    const prevTitle = document.title
-    document.title = buildReportFilename()
-    window.addEventListener('afterprint', () => {
-      document.title = prevTitle
-    }, { once: true })
-    window.print()
-    setTimeout(() => {
-      document.title = prevTitle
-    }, 1000)
+    printWithDocumentTitle(buildReportFilename())
   }
 
   const handleOpenDesktopWindow = () => {
