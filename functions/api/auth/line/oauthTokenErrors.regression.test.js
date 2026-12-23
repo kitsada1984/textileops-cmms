@@ -370,7 +370,7 @@ describe('LINE OAuth setup whitespace trimming & invalid authorization code hand
     expect(tokenCalls).toBe(1)
   })
 
-  it('BUG-003 (B20): replays completed redirect on sequential duplicate callback after cookie is cleared', async () => {
+  it('B24/B20: rejects cookie-less replay requests while replaying for the originating browser via replay cookie', async () => {
     const store = new Map()
     const lineSettings = {
       login_enabled: true,
@@ -449,32 +449,44 @@ describe('LINE OAuth setup whitespace trimming & invalid authorization code hand
     const state = await makeState('nonce-seq-cleared')
     const url = `https://x.test/api/auth/line/callback?code=SEQ_CODE&state=${encodeURIComponent(state)}`
 
-    // First callback includes the OAuth state cookie and clears it on response.
+    // First callback includes the OAuth state cookie, clears it, and sets a 60s replay cookie.
     const res1 = await callbackGet({
       request: new Request(url, { headers: { Cookie: 'line_oauth_state=nonce-seq-cleared' } }),
       env: { ...ENV, DB: db },
     })
     expect(res1.status).toBe(302)
     expect(res1.headers.get('Location')).toContain('line_auth=success')
+    expect(res1.headers.get('Set-Cookie')).toContain('line_oauth_state=; HttpOnly')
     expect(res1.headers.get('Set-Cookie')).toContain('Max-Age=0')
+    expect(res1.headers.get('Set-Cookie')).toContain('line_oauth_replay=nonce-seq-cleared')
 
-    // Sequential duplicate callback arrives WITHOUT the cleared cookie.
-    const res2 = await callbackGet({
+    // B24: A cookie-less attacker browser with leaked code+state MUST be rejected (CSRF Failed).
+    const cookieLessRes = await callbackGet({
       request: new Request(url),
       env: { ...ENV, DB: db },
     })
-    expect(res2.status).toBe(302)
-    expect(res2.headers.get('Location')).toBe(res1.headers.get('Location'))
-    expect(tokenCalls).toBe(1)
+    expect(cookieLessRes.status).toBe(302)
+    expect(cookieLessRes.headers.get('Location')).toContain('CSRF')
+    expect(cookieLessRes.headers.get('Location')).not.toContain('line_code=')
 
-    // A forged/uncached callback without cookie must still be rejected as CSRF.
-    const forgedUrl = `https://x.test/api/auth/line/callback?code=OTHER_CODE&state=${encodeURIComponent(state)}`
-    const res3 = await callbackGet({
-      request: new Request(forgedUrl),
+    // B20: Sequential duplicate on the SAME browser (carrying the replay cookie) still replays.
+    const sameBrowserReplay = await callbackGet({
+      request: new Request(url, { headers: { Cookie: 'line_oauth_replay=nonce-seq-cleared' } }),
       env: { ...ENV, DB: db },
     })
-    expect(res3.status).toBe(302)
-    expect(res3.headers.get('Location')).toContain('CSRF')
+    expect(sameBrowserReplay.status).toBe(302)
+    expect(sameBrowserReplay.headers.get('Location')).toBe(res1.headers.get('Location'))
+    expect(tokenCalls).toBe(1)
+
+    // Replay cookie alone cannot authorize a different/uncached authorization code.
+    const otherCodeUrl = `https://x.test/api/auth/line/callback?code=OTHER_CODE&state=${encodeURIComponent(state)}`
+    const otherCodeRes = await callbackGet({
+      request: new Request(otherCodeUrl, { headers: { Cookie: 'line_oauth_replay=nonce-seq-cleared' } }),
+      env: { ...ENV, DB: db },
+    })
+    expect(otherCodeRes.status).toBe(302)
+    expect(otherCodeRes.headers.get('Location')).toContain('CSRF')
+    expect(tokenCalls).toBe(1)
   })
 
   it('B20 residual: releases pending claim on non-token error paths (e.g. login_enabled=false)', async () => {

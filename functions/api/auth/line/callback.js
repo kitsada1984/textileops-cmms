@@ -19,6 +19,7 @@ import {
 import { getLineDb, getConfigValue, saveConfigValue, deleteConfigValue } from './_lineStore.js'
 
 const OAUTH_STATE_COOKIE = 'line_oauth_state'
+const OAUTH_REPLAY_COOKIE = 'line_oauth_replay'
 const OAUTH_STATE_COOKIE_PATH = '/api/auth/line'
 const OAUTH_CALLBACK_REPLAY_TTL_MS = 60 * 1000
 const OAUTH_CALLBACK_POLL_ATTEMPTS = 20
@@ -154,6 +155,11 @@ function firstTrimmed(...values) {
   return ''
 }
 
+function buildOAuthReplayCookie(urlObj, nonce) {
+  const maxAge = Math.max(1, Math.floor(OAUTH_CALLBACK_REPLAY_TTL_MS / 1000))
+  return `${OAUTH_REPLAY_COOKIE}=${encodeURIComponent(String(nonce || ''))}; HttpOnly; SameSite=Lax; Path=${OAUTH_STATE_COOKIE_PATH}; Max-Age=${maxAge}${urlObj.protocol === 'https:' ? '; Secure' : ''}`
+}
+
 function withClearedOAuthCookie(response, urlObj, extraCookies = []) {
   const headers = new Headers(response.headers)
   headers.append(
@@ -217,16 +223,26 @@ export async function onRequestGet(context) {
     redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนหมดอายุหรือไม่ถูกต้อง (CSRF Failed) กรุณาลองใหม่อีกครั้ง')
     return Response.redirect(redirectUrl.toString(), 302)
   }
-  // Android / standalone PWA can hit the callback URL twice sequentially with the same
-  // single-use LINE authorization code; because the first success response clears the
-  // line_oauth_state cookie, check completed replay cache right after verifying the
-  // HMAC-signed state (and before rejecting a missing/cleared cookie).
+  // B24/B20: always bind callback replay to the originating browser via either the
+  // active OAuth state cookie OR the short-lived HttpOnly replay cookie issued when
+  // the first success response cleared line_oauth_state. Cookie-less requests never
+  // reach the replay cache.
+  const browserNonce = readCookieValue(request, OAUTH_STATE_COOKIE)
+  const replayNonce = readCookieValue(request, OAUTH_REPLAY_COOKIE)
+  const matchesStateCookie = Boolean(stateData.nonce && browserNonce && browserNonce === String(stateData.nonce))
+  const matchesReplayCookie = Boolean(stateData.nonce && replayNonce && replayNonce === String(stateData.nonce))
+  if (!matchesStateCookie && !matchesReplayCookie) {
+    const redirectUrl = new URL('/', urlObj.origin)
+    redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนไม่ผูกกับเบราว์เซอร์นี้ (CSRF Failed) กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
+    return Response.redirect(redirectUrl.toString(), 302)
+  }
+
   const replayKey = db && stateData.nonce ? await buildOAuthCallbackCacheKey(code, stateData.nonce) : null
   const replayed = await readReplayRedirect(db, replayKey, urlObj)
   if (replayed) return replayed
 
-  const browserNonce = readCookieValue(request, OAUTH_STATE_COOKIE)
-  if (!stateData.nonce || !browserNonce || browserNonce !== String(stateData.nonce)) {
+  // Only the active state cookie may initiate a new token exchange.
+  if (!matchesStateCookie) {
     const redirectUrl = new URL('/', urlObj.origin)
     redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนไม่ผูกกับเบราว์เซอร์นี้ (CSRF Failed) กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
     return Response.redirect(redirectUrl.toString(), 302)
@@ -580,7 +596,7 @@ export async function onRequestGet(context) {
     return withClearedOAuthCookie(
       Response.redirect(confirmUrl.toString(), 302),
       urlObj,
-      [buildQrConfirmCookie(urlObj, confirmToken)]
+      [buildQrConfirmCookie(urlObj, confirmToken), buildOAuthReplayCookie(urlObj, stateData.nonce)]
     )
   }
   if (stateData.qrBindId) {
@@ -632,7 +648,11 @@ export async function onRequestGet(context) {
   await saveReplayRedirect(db, replayKey, { redirectUrl: targetUrl.toString() })
   replaySaved = true
 
-  return withClearedOAuthCookie(Response.redirect(targetUrl.toString(), 302), urlObj)
+  return withClearedOAuthCookie(
+    Response.redirect(targetUrl.toString(), 302),
+    urlObj,
+    [buildOAuthReplayCookie(urlObj, stateData.nonce)]
+  )
   } finally {
     await releaseClaimIfUnsaved()
   }
