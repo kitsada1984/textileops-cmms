@@ -123,7 +123,7 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
   const onClose = useCallback(() => {
     if (uploadedImagesRef.current.length > 0 && !submittingRef.current) {
       const ok = window.confirm(
-        `มีรูปที่อัปโหลดขึ้น Google Drive แล้ว ${uploadedImagesRef.current.length} รูป แต่ยังไม่ได้บันทึกเข้าระบบ
+        `มีรูปที่อัปโหลดขึ้น Cloud Storage แล้ว ${uploadedImagesRef.current.length} รูป แต่ยังไม่ได้บันทึกเข้าระบบ
 ` +
         'ถ้าปิดตอนนี้ รูปจะไม่ถูกบันทึกเข้าชุดเข็ม — ต้องการปิดโดยไม่บันทึกหรือไม่?'
       )
@@ -238,17 +238,17 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
           })
           if (uploadGenRef.current !== activeGen) return
           const url = res.imageUrl || res.url
-          if (!url) throw new Error('ไม่ได้รับ URL ตอบกลับจาก Google Drive')
+          if (!url) throw new Error('ไม่ได้รับ URL ตอบกลับจากระบบจัดเก็บรูป')
           setUploadedImages(prev => [...prev, { url, name: customFileName }])
           successCount++
         } catch (uploadErr) {
           if (uploadGenRef.current !== activeGen) return
           console.error('[NeedleStock] Upload failed for:', file.name, uploadErr)
-          toast.error('อัปโหลดรูปไม่สำเร็จ', `${file.name}: ${uploadErr?.message || 'เชื่อมต่อ Google Drive ขัดข้อง'}`)
+          toast.error('อัปโหลดรูปไม่สำเร็จ', `${file.name}: ${uploadErr?.message || 'เชื่อมต่อ Cloud Storage ขัดข้อง'}`)
         }
       }
       if (uploadGenRef.current === activeGen && successCount > 0) {
-        toast.success('อัปโหลดรูปขึ้น Google Drive สำเร็จ', 'อย่าลืมกดปุ่ม "ยืนยันทำรายการ" ด้านล่างเพื่อบันทึกข้อมูลเข้าระบบ')
+        toast.success('อัปโหลดรูปขึ้น Cloud Storage สำเร็จ', 'อย่าลืมกดปุ่ม "ยืนยันทำรายการ" ด้านล่างเพื่อบันทึกข้อมูลเข้าระบบ')
       }
     } finally {
       if (uploadGenRef.current === activeGen) {
@@ -678,10 +678,10 @@ export function StockTransactionModal({ isOpen, onClose: onCloseProp, currentSet
                   <span>แนบรูปถ่ายหลักฐาน (ถ้ามี)</span>
                   <span className="inline-flex items-center space-x-1 text-[11px] bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded-full font-normal">
                     <Cloud className="w-3 h-3" />
-                    <span>Google Drive: {NEEDLE_IMAGE_FOLDER}</span>
+                    <span>Cloud Storage: {NEEDLE_IMAGE_FOLDER}</span>
                   </span>
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">อัปโหลดตรงลง Google Drive ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">อัปโหลดตรงลง Cloud Storage ทันทีที่เลือกรูป โฟลเดอร์: {NEEDLE_IMAGE_FOLDER}</p>
               </div>
               <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center space-x-1 shadow-xs transition ${
                 uploadingImage ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-700 text-white'

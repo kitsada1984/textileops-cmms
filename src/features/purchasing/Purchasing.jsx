@@ -2595,7 +2595,7 @@ export default function Purchasing({ initialLocationState, onConsumeInitialState
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="label font-bold">อัปโหลดรูปเอกสาร PO เข้า Google Drive</label>
+                <label className="label font-bold">อัปโหลดรูปเอกสาร PO เข้า Cloud Storage</label>
                 <div className="flex items-center gap-2">
                   <label className="btn-primary text-xs py-2 px-3 cursor-pointer flex items-center gap-1.5 flex-1 justify-center">
                     {uploadingImage ? (

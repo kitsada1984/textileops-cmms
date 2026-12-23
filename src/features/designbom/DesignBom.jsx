@@ -861,7 +861,7 @@ export default function DesignBom() {
           <div className="space-y-4">
             <div className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 text-xs pb-1 border-b border-slate-200 dark:border-slate-800">
               <ImageIcon size={14} className="text-indigo-500" />
-              <span>รูปภาพเอกสาร Design/BOM (จัดเก็บแยกโฟลเดอร์ Google Drive)</span>
+              <span>รูปภาพเอกสาร Design/BOM (จัดเก็บแยกโฟลเดอร์ Cloud Storage)</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">

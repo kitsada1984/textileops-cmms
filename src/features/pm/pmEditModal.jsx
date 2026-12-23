@@ -126,7 +126,7 @@ export function PMEditModal({ modal, setModal, form, setForm, saving, uploadingI
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="label font-bold">อัปโหลดรูปเข้า Google Drive</label>
+                    <label className="label font-bold">อัปโหลดรูปเข้า Cloud Storage</label>
                     <label className="btn-primary text-xs py-2 px-3 cursor-pointer flex items-center gap-1.5 justify-center">
                       {uploadingImage ? (
                         <>
