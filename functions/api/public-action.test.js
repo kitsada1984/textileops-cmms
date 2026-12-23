@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { onRequestGet, onRequestPost } from './public-action.js'
+
+const ORIGIN = 'https://cmms.example'
+
+function createMockDb({ repair = null, spare = null, needleSets = [], rateCount = 1 } = {}) {
+  const state = {
+    repair: repair ? { ...repair } : null,
+    spare: spare ? { ...spare } : null,
+    needleSets: needleSets.map((s) => ({ ...s })),
+    logs: [],
+  }
+
+  const makeStmt = (sql, args = []) => ({
+    bind: (...b) => makeStmt(sql, b),
+    first: async () => {
+      if (sql.includes('FROM rate_limits')) {
+        return { count: rateCount, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+      }
+      if (sql.includes('INSERT INTO rate_limits')) {
+        return { count: rateCount + 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+      }
+      if (sql.includes('FROM repair_requests')) {
+        return state.repair && (state.repair.id === args[0] || state.repair.request_no === args[1])
+          ? { ...state.repair }
+          : null
+      }
+      if (sql.includes('FROM spare_needle_requests')) {
+        return state.spare && (state.spare.id === args[0] || state.spare.request_no === args[1])
+          ? { ...state.spare }
+          : null
+      }
+      if (sql.includes('FROM needle_sets')) {
+        return state.needleSets.find((s) => s.id === args[0] || s.Set_ID === args[1]) || null
+      }
+      if (sql.includes('FROM appconfigs')) return null
+      return null
+    },
+    all: async () => {
+      if (sql.includes('FROM needle_sets')) {
+        return { results: state.needleSets.filter((s) => Number(s.Quantity || 0) > 0) }
+      }
+      return { results: [] }
+    },
+    run: async () => {
+      if (sql.startsWith('UPDATE repair_requests') && sql.includes("status = 'APPROVED'")) {
+        if (!state.repair || state.repair.id !== args[5] || String(state.repair.status || '').toUpperCase() !== 'PENDING') {
+          return { meta: { changes: 0 } }
+        }
+        state.repair = {
+          ...state.repair,
+          status: 'APPROVED',
+          technician_name: args[0],
+          approval_notes: args[1],
+          approved_by: args[2],
+          approved_at: args[3],
+          updated_at: args[4],
+        }
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE repair_requests') && sql.includes("status = 'COMPLETED'")) {
+        const allowed = args.slice(6)
+        if (!state.repair || state.repair.id !== args[5] || !allowed.includes(String(state.repair.status || '').toUpperCase())) {
+          return { meta: { changes: 0 } }
+        }
+        state.repair = {
+          ...state.repair,
+          status: 'COMPLETED',
+          repair_details: args[0],
+          parts_used: args[1],
+          completed_by: args[2],
+          completed_at: args[3],
+          updated_at: args[4],
+        }
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE needle_sets') && sql.includes('Quantity = Quantity - ?')) {
+        const target = state.needleSets.find((s) => s.id === args[2])
+        if (!target || Number(target.Quantity || 0) < Number(args[3])) {
+          return { meta: { changes: 0 } }
+        }
+        target.Quantity -= Number(args[0])
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE needle_sets') && sql.includes('Quantity = Quantity + ?')) {
+        const target = state.needleSets.find((s) => s.id === args[2])
+        if (target) target.Quantity += Number(args[0])
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE spare_needle_requests') && sql.includes("status = 'PREPARED'")) {
+        if (!state.spare || state.spare.id !== args[5] || String(state.spare.status || '').toUpperCase() !== 'PENDING') {
+          return { meta: { changes: 0 } }
+        }
+        state.spare = {
+          ...state.spare,
+          status: 'PREPARED',
+          issued_items: args[0],
+          issuer_name: args[1],
+          issuer_comment: args[2],
+          prepared_at: args[3],
+          updated_at: args[4],
+        }
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE spare_needle_requests') && sql.includes("status = 'COMPLETED'")) {
+        if (!state.spare || state.spare.id !== args[2] || String(state.spare.status || '').toUpperCase() !== 'PREPARED') {
+          return { meta: { changes: 0 } }
+        }
+        state.spare = {
+          ...state.spare,
+          status: 'COMPLETED',
+          acknowledged_at: args[0],
+          updated_at: args[1],
+        }
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('INSERT INTO needle_history_logs')) {
+        state.logs.push({ sql, args })
+        return { meta: { changes: 1 } }
+      }
+      return { meta: { changes: 1 } }
+    },
+  })
+
+  return {
+    state,
+    prepare: (sql) => makeStmt(sql),
+  }
+}
+
+describe('functions/api/public-action.js (ADR-0018)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) })))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('loads minimized repair and spare records without login and returns 404 when missing', async () => {
+    const db = createMockDb({
+      repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING', machine_mc: 'MC-1', secret_field: 'hide' },
+      spare: { id: 'snr-1', request_no: 'SNR-1', status: 'PENDING', machine_mc: 'MC-2' },
+      needleSets: [{ id: 'ns-1', Set_ID: 'SET-1', Quantity: 100, Grade: 'B' }],
+    })
+
+    const resMissing = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=repair&id=nope`),
+      env: { DB: db },
+    })
+    expect(resMissing.status).toBe(404)
+
+    const resRepair = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=repair&id=rr-1`),
+      env: { DB: db },
+    })
+    expect(resRepair.status).toBe(200)
+    const repairJson = await resRepair.json()
+    expect(repairJson.data.id).toBe('rr-1')
+    expect(repairJson.data.secret_field).toBeUndefined()
+
+    const resSpare = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=spare&id=snr-1`),
+      env: { DB: db },
+    })
+    expect(resSpare.status).toBe(200)
+    const spareJson = await resSpare.json()
+    expect(spareJson.data.id).toBe('snr-1')
+    expect(spareJson.needleSets).toHaveLength(1)
+  })
+
+  it('requires actorName and enforces one-way atomic transitions for repair_approve and repair_complete', async () => {
+    const db = createMockDb({
+      repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING', machine_mc: 'MC-1' },
+    })
+    const post = (body) =>
+      onRequestPost({
+        request: new Request(`${ORIGIN}/api/public-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+          body: JSON.stringify(body),
+        }),
+        env: { DB: db },
+      })
+
+    // Missing actorName -> 400
+    expect((await post({ action: 'repair_approve', id: 'rr-1', technicianName: 'ช่างก' })).status).toBe(400)
+
+    // Valid approve -> 200 and tags public_link
+    const appRes = await post({ action: 'repair_approve', id: 'rr-1', actorName: 'หัวหน้าเอ', technicianName: 'ช่างก', approvalNotes: 'ด่วน' })
+    expect(appRes.status).toBe(200)
+    const appJson = await appRes.json()
+    expect(appJson.data.status).toBe('APPROVED')
+    expect(appJson.data.approved_by).toBe('หัวหน้าเอ (public_link)')
+
+    // Duplicate approve -> 409
+    expect((await post({ action: 'repair_approve', id: 'rr-1', actorName: 'หัวหน้าเอ', technicianName: 'ช่างข' })).status).toBe(409)
+
+    // Valid complete -> 200
+    const compRes = await post({ action: 'repair_complete', id: 'rr-1', actorName: 'ช่างก', repairDetails: 'เปลี่ยนเข็ม', partsUsed: 'NDL-1' })
+    expect(compRes.status).toBe(200)
+    expect((await compRes.json()).data.completed_by).toBe('ช่างก (public_link)')
+
+    // Duplicate complete -> 409
+    expect((await post({ action: 'repair_complete', id: 'rr-1', actorName: 'ช่างก', repairDetails: 'ซ้ำ' })).status).toBe(409)
+  })
+
+  it('deducts needle_sets stock atomically on spare_prepare, rolls back on insufficient stock, and completes on spare_ack', async () => {
+    const db = createMockDb({
+      spare: { id: 'snr-1', request_no: 'SNR-1', status: 'PENDING', machine_mc: 'MC-2' },
+      needleSets: [
+        { id: 'ns-1', Set_ID: 'SET-1', Quantity: 10, Grade: 'B' },
+        { id: 'ns-2', Set_ID: 'SET-2', Quantity: 2, Grade: 'B' },
+      ],
+    })
+    const post = (body) =>
+      onRequestPost({
+        request: new Request(`${ORIGIN}/api/public-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+          body: JSON.stringify(body),
+        }),
+        env: { DB: db },
+      })
+
+    // Insufficient stock on 2nd item -> 409 and rolls back 1st deduction
+    const badRes = await post({
+      action: 'spare_prepare',
+      id: 'snr-1',
+      actorName: 'สโตร์บี',
+      issuedItems: [
+        { setId: 'SET-1', quantity: 5, grade: 'B' },
+        { setId: 'SET-2', quantity: 99, grade: 'B' },
+      ],
+    })
+    expect(badRes.status).toBe(409)
+    expect(db.state.needleSets[0].Quantity).toBe(10)
+    expect(db.state.spare.status).toBe('PENDING')
+
+    // Valid prepare -> 200, deducts stock, logs history
+    const okPrep = await post({
+      action: 'spare_prepare',
+      id: 'snr-1',
+      actorName: 'สโตร์บี',
+      issuedItems: [{ setId: 'SET-1', quantity: 4, grade: 'B' }],
+      issuerComment: 'พร้อมจ่าย',
+    })
+    expect(okPrep.status).toBe(200)
+    expect(db.state.needleSets[0].Quantity).toBe(6)
+    expect(db.state.spare.status).toBe('PREPARED')
+    expect(db.state.spare.issuer_name).toBe('สโตร์บี (public_link)')
+    expect(db.state.logs).toHaveLength(1)
+
+    // Duplicate prepare -> 409
+    expect((await post({
+      action: 'spare_prepare',
+      id: 'snr-1',
+      actorName: 'สโตร์บี',
+      issuedItems: [{ setId: 'SET-1', quantity: 1, grade: 'B' }],
+    })).status).toBe(409)
+
+    // Valid ack -> 200
+    const ackRes = await post({ action: 'spare_ack', id: 'snr-1', actorName: 'ช่างก' })
+    expect(ackRes.status).toBe(200)
+    expect(db.state.spare.status).toBe('COMPLETED')
+  })
+
+  it('enforces IP rate limiting (429)', async () => {
+    const db = createMockDb({
+      repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING' },
+      rateCount: 999,
+    })
+    const res = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=repair&id=rr-1`, {
+        headers: { 'CF-Connecting-IP': '1.2.3.4' },
+      }),
+      env: { DB: db },
+    })
+    expect(res.status).toBe(429)
+  })
+})

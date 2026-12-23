@@ -1,0 +1,461 @@
+// functions/api/public-action.js
+// Dedicated server-side endpoint for Public Action Links on /repair/:serial (ADR-0018).
+// Keeps /api/d1/query locked down for anonymous SELECT/UPDATE on repair_requests,
+// spare_needle_requests, needle_sets, and needle_history_logs.
+
+import { corsHeaders, jsonResponse } from './_auth.js'
+import {
+  enforcePublicRepairRateLimit,
+  enforcePublicSpareRateLimit,
+} from './d1/rateLimit.js'
+import {
+  dispatchServerRepairNotification,
+  dispatchServerSpareNeedleNotification,
+} from './line-dispatch.js'
+
+const APPROVED_REPAIR_STATUSES = ['APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'อนุมัติแล้ว']
+
+function getDb(env) {
+  return env?.DB || env?.textileops_db
+}
+
+function formatPublicLinkActor(name) {
+  const clean = String(name || '').trim().slice(0, 120)
+  if (!clean) return ''
+  return clean.includes('public_link') ? clean : `${clean} (public_link)`
+}
+
+function minimizeRepairRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    request_no: row.request_no || row.id,
+    cylinder_serial: row.cylinder_serial || '',
+    cylinder_location: row.cylinder_location || '',
+    cylinder_standard: row.cylinder_standard || '',
+    problem_description: row.problem_description || '',
+    reported_by: row.reported_by || '',
+    status: row.status || '',
+    technician_name: row.technician_name || '',
+    approval_notes: row.approval_notes || '',
+    approved_at: row.approved_at || null,
+    approved_by: row.approved_by || '',
+    repair_details: row.repair_details || '',
+    parts_used: row.parts_used || '',
+    completed_at: row.completed_at || null,
+    completed_by: row.completed_by || '',
+    machine_mc: row.machine_mc || '',
+    created_at: row.created_at || null,
+    updated_at: row.updated_at || null,
+  }
+}
+
+function minimizeSpareRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    request_no: row.request_no || row.id,
+    machine_mc: row.machine_mc || '',
+    cylinder_serial: row.cylinder_serial || '',
+    gauge: row.gauge || '',
+    technician_name: row.technician_name || '',
+    shift: row.shift || '',
+    tracks_requested: row.tracks_requested || '{}',
+    request_comment: row.request_comment || '',
+    status: row.status || '',
+    issued_items: row.issued_items || '[]',
+    issuer_name: row.issuer_name || '',
+    issuer_comment: row.issuer_comment || '',
+    prepared_at: row.prepared_at || null,
+    acknowledged_at: row.acknowledged_at || null,
+    created_at: row.created_at || null,
+    updated_at: row.updated_at || null,
+  }
+}
+
+function isOffSystemItem(item) {
+  return Boolean(
+    item?.isOffSystem ||
+    item?.sourceType === 'OFF_SYSTEM' ||
+    item?.setId === 'OFF_SYSTEM' ||
+    !String(item?.setId || item?.set_id || '').trim()
+  )
+}
+
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: corsHeaders(context?.request) })
+}
+
+export async function onRequestGet(context) {
+  const { request, env } = context
+  const db = getDb(env)
+  const jr = (data, status) => jsonResponse(data, status, request)
+  if (!db) return jr({ ok: false, error: 'ไม่พบการเชื่อมต่อฐานข้อมูล D1' }, 500)
+
+  const url = new URL(request.url)
+  const kind = String(url.searchParams.get('kind') || '').trim().toLowerCase()
+  const id = String(url.searchParams.get('id') || '').trim()
+  if (!id || (kind !== 'repair' && kind !== 'spare')) {
+    return jr({ ok: false, error: 'ต้องระบุ kind (repair/spare) และ id' }, 400)
+  }
+
+  const limited = kind === 'repair'
+    ? await enforcePublicRepairRateLimit({
+        context,
+        request,
+        env,
+        db,
+        policy: { scope: 'public_repair_action', limit: 60, windowSeconds: 600 },
+      })
+    : await enforcePublicSpareRateLimit({
+        context,
+        request,
+        env,
+        db,
+        policy: { scope: 'public_spare_action', limit: 60, windowSeconds: 600 },
+      })
+  if (limited) return limited
+
+  if (kind === 'repair') {
+    const row = await db
+      .prepare('SELECT * FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+    if (!row) return jr({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }, 404)
+    return jr({ ok: true, data: minimizeRepairRow(row) }, 200)
+  }
+
+  const row = await db
+    .prepare('SELECT * FROM spare_needle_requests WHERE id = ? OR request_no = ? LIMIT 1')
+    .bind(id, id)
+    .first()
+  if (!row) return jr({ ok: false, error: 'ไม่พบใบเบิกเข็มในระบบ' }, 404)
+
+  let needleSets = []
+  if (String(row.status || '').trim().toUpperCase() === 'PENDING') {
+    const setsRes = await db
+      .prepare(
+        'SELECT id, Set_ID, Machine_Type, Gauge, Brand, Needle_Model, Grade, Status, Quantity, Location FROM needle_sets WHERE COALESCE(Quantity, 0) > 0 ORDER BY Gauge, Brand, Needle_Model'
+      )
+      .all()
+    needleSets = Array.isArray(setsRes?.results) ? setsRes.results : []
+  }
+
+  return jr({ ok: true, data: minimizeSpareRow(row), needleSets }, 200)
+}
+
+export async function onRequestPost(context) {
+  const { request, env } = context
+  const db = getDb(env)
+  const jr = (data, status) => jsonResponse(data, status, request)
+  if (!db) return jr({ ok: false, error: 'ไม่พบการเชื่อมต่อฐานข้อมูล D1' }, 500)
+
+  let body = {}
+  try {
+    body = await request.json()
+  } catch {
+    return jr({ ok: false, error: 'Invalid JSON body' }, 400)
+  }
+
+  const action = String(body?.action || '').trim().toLowerCase()
+  const id = String(body?.id || '').trim()
+  const actorName = String(body?.actorName || '').trim()
+
+  if (!action || !id) {
+    return jr({ ok: false, error: 'ต้องระบุ action และ id' }, 400)
+  }
+  if (!actorName) {
+    return jr({ ok: false, error: 'กรุณาระบุชื่อผู้ทำรายการก่อนกดบันทึก' }, 400)
+  }
+
+  const isRepair = action === 'repair_approve' || action === 'repair_complete'
+  const isSpare = action === 'spare_prepare' || action === 'spare_ack'
+  if (!isRepair && !isSpare) {
+    return jr({ ok: false, error: 'ไม่รู้จัก action ที่ระบุ' }, 400)
+  }
+
+  const limited = isRepair
+    ? await enforcePublicRepairRateLimit({
+        context,
+        request,
+        env,
+        db,
+        policy: { scope: 'public_repair_action', limit: 60, windowSeconds: 600 },
+      })
+    : await enforcePublicSpareRateLimit({
+        context,
+        request,
+        env,
+        db,
+        policy: { scope: 'public_spare_action', limit: 60, windowSeconds: 600 },
+      })
+  if (limited) return limited
+
+  const nowIso = new Date().toISOString()
+  const actorWithChannel = formatPublicLinkActor(actorName)
+  const origin = new URL(request.url).origin
+
+  // ── Repair: Approve (PENDING -> APPROVED) ──
+  if (action === 'repair_approve') {
+    const technicianName = String(body?.technicianName || '').trim().slice(0, 120)
+    const approvalNotes = String(body?.approvalNotes || '').trim().slice(0, 1000)
+    if (!technicianName) {
+      return jr({ ok: false, error: 'กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบ' }, 400)
+    }
+
+    const existing = await db
+      .prepare('SELECT * FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+    if (!existing) return jr({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }, 404)
+
+    const upd = await db
+      .prepare(
+        `UPDATE repair_requests
+         SET status = 'APPROVED',
+             technician_name = ?,
+             approval_notes = ?,
+             approved_by = ?,
+             approved_at = ?,
+             updated_at = ?
+         WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) = 'PENDING'`
+      )
+      .bind(technicianName, approvalNotes, actorWithChannel, nowIso, nowIso, existing.id)
+      .run()
+
+    if (!upd?.meta?.changes) {
+      return jr({ ok: false, error: 'ใบแจ้งซ่อมนี้ถูกอนุมัติหรือดำเนินการไปแล้ว' }, 409)
+    }
+
+    const updated = {
+      ...existing,
+      status: 'APPROVED',
+      technician_name: technicianName,
+      approval_notes: approvalNotes,
+      approved_by: actorWithChannel,
+      approved_at: nowIso,
+      updated_at: nowIso,
+    }
+    let serverNotified = false
+    try {
+      const notifyRes = await dispatchServerRepairNotification(db, env, 'approve', updated)
+      serverNotified = Boolean(notifyRes?.ok)
+    } catch {}
+    return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified } }, 200)
+  }
+
+  // ── Repair: Complete (APPROVED/active -> COMPLETED) ──
+  if (action === 'repair_complete') {
+    const repairDetails = String(body?.repairDetails || '').trim().slice(0, 2000)
+    const partsUsed = String(body?.partsUsed || '').trim().slice(0, 1000)
+    if (!repairDetails) {
+      return jr({ ok: false, error: 'กรุณาระบุรายละเอียดวิธีแก้ไข' }, 400)
+    }
+
+    const existing = await db
+      .prepare('SELECT * FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+    if (!existing) return jr({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }, 404)
+
+    const placeholders = APPROVED_REPAIR_STATUSES.map(() => '?').join(', ')
+    const upd = await db
+      .prepare(
+        `UPDATE repair_requests
+         SET status = 'COMPLETED',
+             repair_details = ?,
+             parts_used = ?,
+             completed_by = ?,
+             completed_at = ?,
+             updated_at = ?
+         WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) IN (${placeholders})`
+      )
+      .bind(repairDetails, partsUsed, actorWithChannel, nowIso, nowIso, existing.id, ...APPROVED_REPAIR_STATUSES)
+      .run()
+
+    if (!upd?.meta?.changes) {
+      return jr({ ok: false, error: 'ใบแจ้งซ่อมนี้ยังไม่ได้รับอนุมัติหรือปิดงานไปแล้ว' }, 409)
+    }
+
+    const updated = {
+      ...existing,
+      status: 'COMPLETED',
+      repair_details: repairDetails,
+      parts_used: partsUsed,
+      completed_by: actorWithChannel,
+      completed_at: nowIso,
+      updated_at: nowIso,
+    }
+    let serverNotified = false
+    try {
+      const notifyRes = await dispatchServerRepairNotification(db, env, 'complete', updated)
+      serverNotified = Boolean(notifyRes?.ok)
+    } catch {}
+    return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified } }, 200)
+  }
+
+  // ── Spare Needle: Prepare (PENDING -> PREPARED + atomic stock deduction) ──
+  if (action === 'spare_prepare') {
+    const rawItems = Array.isArray(body?.issuedItems) ? body.issuedItems : []
+    const issuerComment = String(body?.issuerComment || '').trim().slice(0, 1000)
+    const issuedItems = rawItems
+      .map((item) => ({
+        ...item,
+        quantity: Number(item?.quantity) || 0,
+      }))
+      .filter((item) => item.quantity > 0)
+
+    if (issuedItems.length === 0) {
+      return jr({ ok: false, error: 'กรุณาระบุรายการเข็มที่จัดเตรียมอย่างน้อย 1 รายการ' }, 400)
+    }
+
+    const existing = await db
+      .prepare('SELECT * FROM spare_needle_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+    if (!existing) return jr({ ok: false, error: 'ไม่พบใบเบิกเข็มในระบบ' }, 404)
+    if (String(existing.status || '').trim().toUpperCase() !== 'PENDING') {
+      return jr({ ok: false, error: 'ใบเบิกเข็มนี้ถูกจัดเตรียมหรือปิดงานไปแล้ว' }, 409)
+    }
+
+    const appliedDeductions = []
+    for (const item of issuedItems) {
+      if (isOffSystemItem(item)) continue
+      const setId = String(item.setId || item.set_id || '').trim()
+      const qty = Math.floor(Number(item.quantity) || 0)
+      if (!setId || qty <= 0) continue
+
+      const liveSet = await db
+        .prepare('SELECT id, Set_ID, Quantity, Grade FROM needle_sets WHERE id = ? OR Set_ID = ? LIMIT 1')
+        .bind(setId, setId)
+        .first()
+      if (!liveSet) {
+        return jr({ ok: false, error: `ไม่พบชุดเข็ม ${setId} ในสต็อก` }, 409)
+      }
+
+      const deduct = await db
+        .prepare(
+          `UPDATE needle_sets
+           SET Quantity = Quantity - ?, updated_at = ?
+           WHERE id = ? AND COALESCE(Quantity, 0) >= ?`
+        )
+        .bind(qty, nowIso, liveSet.id, qty)
+        .run()
+      if (!deduct?.meta?.changes) {
+        // Roll back any deductions already applied in this request
+        for (const prev of appliedDeductions) {
+          await db
+            .prepare('UPDATE needle_sets SET Quantity = Quantity + ?, updated_at = ? WHERE id = ?')
+            .bind(prev.qty, nowIso, prev.id)
+            .run()
+        }
+        return jr({ ok: false, error: `จำนวนเข็ม ${liveSet.Set_ID || setId} ในสต็อกไม่เพียงพอ` }, 409)
+      }
+      appliedDeductions.push({ id: liveSet.id, setId: liveSet.Set_ID || liveSet.id, qty, balanceAfter: Number(liveSet.Quantity || 0) - qty, grade: item.grade || liveSet.Grade || '' })
+    }
+
+    const issuedJson = JSON.stringify(issuedItems)
+    const upd = await db
+      .prepare(
+        `UPDATE spare_needle_requests
+         SET status = 'PREPARED',
+             issued_items = ?,
+             issuer_name = ?,
+             issuer_comment = ?,
+             prepared_at = ?,
+             updated_at = ?
+         WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) = 'PENDING'`
+      )
+      .bind(issuedJson, actorWithChannel, issuerComment, nowIso, nowIso, existing.id)
+      .run()
+
+    if (!upd?.meta?.changes) {
+      for (const prev of appliedDeductions) {
+        await db
+          .prepare('UPDATE needle_sets SET Quantity = Quantity + ?, updated_at = ? WHERE id = ?')
+          .bind(prev.qty, nowIso, prev.id)
+          .run()
+      }
+      return jr({ ok: false, error: 'ใบเบิกเข็มนี้ถูกจัดเตรียมไปแล้ว' }, 409)
+    }
+
+    for (const d of appliedDeductions) {
+      const logId = `NL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+      try {
+        await db
+          .prepare(
+            `INSERT INTO needle_history_logs
+             (id, Log_ID, Set_ID, Action_Type, Old_Grade, New_Grade, Quantity, Date_Action, Technician, Remarks, Target_Machine, Qty_Change, Balance_After, Stock_Detail, created_at)
+             VALUES (?, ?, ?, 'เบิกใช้ (Spare)', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SPARE_REQUEST', ?)`
+          )
+          .bind(
+            logId,
+            logId,
+            d.setId,
+            d.grade,
+            d.grade,
+            d.qty,
+            nowIso.slice(0, 10),
+            actorWithChannel,
+            `เบิกเข็ม Spare ใบเบิก ${existing.request_no || existing.id} (public_link)${issuerComment ? ` - ${issuerComment}` : ''}`,
+            existing.machine_mc || '',
+            `-${d.qty}`,
+            d.balanceAfter,
+            nowIso
+          )
+          .run()
+      } catch {}
+    }
+
+    const updated = {
+      ...existing,
+      status: 'PREPARED',
+      issued_items: issuedJson,
+      issuer_name: actorWithChannel,
+      issuer_comment: issuerComment,
+      prepared_at: nowIso,
+      updated_at: nowIso,
+    }
+    let serverNotified = false
+    try {
+      const notifyRes = await dispatchServerSpareNeedleNotification(db, env, 'spare_needle_prepared', updated, origin)
+      serverNotified = Boolean(notifyRes?.ok)
+    } catch {}
+    return jr({ ok: true, data: { ...minimizeSpareRow(updated), server_notified: serverNotified } }, 200)
+  }
+
+  // ── Spare Needle: Acknowledge / Receive (PREPARED -> COMPLETED) ──
+  const existing = await db
+    .prepare('SELECT * FROM spare_needle_requests WHERE id = ? OR request_no = ? LIMIT 1')
+    .bind(id, id)
+    .first()
+  if (!existing) return jr({ ok: false, error: 'ไม่พบใบเบิกเข็มในระบบ' }, 404)
+
+  const upd = await db
+    .prepare(
+      `UPDATE spare_needle_requests
+       SET status = 'COMPLETED',
+           acknowledged_at = ?,
+           updated_at = ?
+       WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) = 'PREPARED'`
+    )
+    .bind(nowIso, nowIso, existing.id)
+    .run()
+
+  if (!upd?.meta?.changes) {
+    return jr({ ok: false, error: 'ใบเบิกเข็มนี้ยังไม่ได้จัดเตรียมหรือกดรับไปแล้ว' }, 409)
+  }
+
+  const updated = {
+    ...existing,
+    status: 'COMPLETED',
+    acknowledged_at: nowIso,
+    updated_at: nowIso,
+  }
+  let serverNotified = false
+  try {
+    const notifyRes = await dispatchServerSpareNeedleNotification(db, env, 'spare_needle_received', updated, origin)
+    serverNotified = Boolean(notifyRes?.ok)
+  } catch {}
+  return jr({ ok: true, data: { ...minimizeSpareRow(updated), server_notified: serverNotified } }, 200)
+}
