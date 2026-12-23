@@ -29,6 +29,7 @@ import {
   MachineAPI,
 } from '../../api/entities'
 import { isActiveTechnician } from '../../features/workorders/workOrderNormalize.js'
+import { submitPublicAction } from '../../utils/publicActionClient'
 import { buildSpareNeedleRequestNo } from '../../modules/repair/repairNumbers'
 import {
   DEFAULT_TRACK_NEEDLE_RULES,
@@ -986,7 +987,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
 }
 
 /* ── 4. StepPrepareSpareNeedle (ผู้จ่ายเข็มจัดเตรียมแบบปุ่มเดียว - ดึงรหัสเข็มอัตโนมัติตาม Track) ─── */
-export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
+export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, publicLinkMode = false }) {
   const [machines, setMachines] = useState([])
   const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
   const [issuerName, setIssuerName] = useState('สโตร์เข็ม')
@@ -1122,6 +1123,20 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose }) {
             : []
 
       // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus + stored version read at open)
+      if (publicLinkMode) {
+        const pubRes = await submitPublicAction({
+          action: 'spare_prepare',
+          id: snr.id,
+          actorName: String(activeIssuer || '').trim() || 'สโตร์เข็ม',
+          issuedItems: itemsToRecord,
+          issuerComment: '',
+        })
+        if (!pubRes.ok) {
+          throw new Error(pubRes.error || 'บันทึกจัดเตรียมเข็มไม่สำเร็จ')
+        }
+        if (onPrepared) onPrepared(pubRes.data)
+        return
+      }
       const { version: expectedVersion, failed: prepareVersionFailed } = await prepareVersionRef.current
       const updated = await SpareNeedleRequestAPI.update(snr.id, {
         status: 'PREPARED',
@@ -1577,7 +1592,7 @@ export function canEditSpareNeedleRequest(user) {
   return Array.isArray(actions) && actions.includes('edit')
 }
 
-export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHome, canAcknowledge = false }) {
+export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHome, canAcknowledge = false, publicLinkMode = false }) {
   const [submitting, setSubmitting] = useState(false)
   const ackSubmitRef = useRef(false)
   const allowAcknowledge = Boolean(canAcknowledge)
@@ -1589,6 +1604,18 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
     ackSubmitRef.current = true
     setSubmitting(true)
     try {
+      if (publicLinkMode) {
+        const pubRes = await submitPublicAction({
+          action: 'spare_ack',
+          id: snr.id,
+          actorName: String(snr.technician_name || '').trim() || 'ช่างรับเข็ม',
+        })
+        if (!pubRes.ok) {
+          throw new Error(pubRes.error || 'บันทึกรับเข็มไม่สำเร็จ')
+        }
+        if (onAcknowledged) onAcknowledged(pubRes.data)
+        return
+      }
       let expectedVersion = null
       if (typeof SpareNeedleRequestAPI.getById === 'function') {
         try {

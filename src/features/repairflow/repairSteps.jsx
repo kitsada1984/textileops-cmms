@@ -5,6 +5,7 @@ import { StepReportTypeSelector } from './stepReportTypeSelector.jsx'
 import { DEFAULT_REPAIR_ISSUE_OPTIONS, loadRepairIssueOptions } from './repairIssueOptions.js'
 import { isActiveTechnician } from '../workorders/workOrderNormalize.js'
 import { getStepCompleteGate } from './stepCompleteStatus.jsx'
+import { submitPublicAction } from '../../utils/publicActionClient'
 import { StepCompleteParts } from './stepCompleteParts.jsx'
 import { StepCompleteDuration } from './stepCompleteDuration.jsx'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
@@ -914,14 +915,15 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 }
 
 /* ── Step 3: Complete (บันทึกผลงานช่าง & ปิดงาน) ──────────────────────────── */
-export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange, currentUser = null }) {
+export function StepComplete({ request, cylinder, machine, onUpdated, onRequestChange, currentUser = null, publicLinkMode = false }) {
   const toast = useToast()
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const activeUser = currentUser || auth?.user || null
+  const isPublicLink = Boolean(publicLinkMode && !activeUser)
   const canComplete = currentUser
     ? canUserCompleteJob(request, currentUser)
     : auth
-      ? (auth.user ? canUserCompleteJob(request, auth.user) : false)
+      ? (auth.user ? canUserCompleteJob(request, auth.user) : isPublicLink)
       : true
   const permissionNotice = activeUser ? getCompletionPermissionNotice(request, activeUser) : ''
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
@@ -1256,6 +1258,27 @@ export function StepComplete({ request, cylinder, machine, onUpdated, onRequestC
         return
       }
       const targetReqId = request.id || request._id || request.request_no
+      if (isPublicLink) {
+        if (closingStatus !== 'COMPLETED') {
+          setError('การเปลี่ยนสถานะอื่นนอกจากปิดงาน (ซ่อมเสร็จ) ต้องเข้าสู่ระบบก่อน')
+          setSaving(false)
+          return
+        }
+        const pubRes = await submitPublicAction({
+          action: 'repair_complete',
+          id: targetReqId,
+          actorName: tech.trim(),
+          repairDetails: details.trim(),
+          partsUsed: partsSummary,
+        })
+        if (!pubRes.ok) {
+          setError(pubRes.error || 'บันทึกปิดงานไม่สำเร็จ')
+          setSaving(false)
+          return
+        }
+        onUpdated(pubRes.data)
+        return
+      }
       const { data } = await completeRepairRequest(targetReqId, {
         status: closingStatus,
         repair_details: details.trim(),

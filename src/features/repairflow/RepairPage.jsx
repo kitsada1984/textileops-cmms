@@ -8,6 +8,8 @@ import {
 } from '../workorders/workOrderTechLock.js'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import { db } from '../../api/dbClient'
+import { getAuthToken } from '../../api/d1Client'
+import { fetchPublicAction, submitPublicAction } from '../../utils/publicActionClient'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 import {
   createRepairRequest,
@@ -135,13 +137,14 @@ function Card({ children, style, className = '' }) {
 
 
 /* ── Step 2: Approve & Assign (อนุมัติและมอบหมายช่าง) ─────────────────────── */
-export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null }) {
+export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null, publicLinkMode = false }) {
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const activeUser = currentUser || auth?.user || null
+  const isPublicLink = Boolean(publicLinkMode && !activeUser)
   const canApprove = currentUser
     ? isPrivilegedStaff(currentUser)
     : auth
-      ? (auth.user ? isPrivilegedStaff(auth.user) : false)
+      ? (auth.user ? isPrivilegedStaff(auth.user) : isPublicLink)
       : true
   const fallbackMc = request.machine_mc || cylinder?.NewMC || machine?.Mc || null
   const fallbackSerial = request.cylinder_serial || cylinder?.Serial_NOW || machine?.Serial_NEW || null
@@ -152,6 +155,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   const [allRepairsList, setAllRepairsList] = useState([])
   const [tech, setTech] = useState(request.technician_name || '')
   const [notes, setNotes] = useState(request.approval_notes || '')
+  const [publicActorName, setPublicActorName] = useState('')
   const [saving, setSaving] = useState('')
   const [error, setError] = useState('')
   const [isCustomMode, setIsCustomMode] = useState(false)
@@ -343,6 +347,35 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   const handle = async (action) => {
     if (saving || approveLockRef.current || !canApprove) return
     if (action === 'approve' && !tech.trim()) return setError('กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบ')
+    if (isPublicLink) {
+      if (action === 'reject') {
+        return setError('การไม่อนุมัติใบแจ้งซ่อมต้องเข้าสู่ระบบก่อน')
+      }
+      if (!publicActorName.trim()) {
+        return setError('กรุณาระบุชื่อผู้อนุมัติก่อนกดบันทึก')
+      }
+      approveLockRef.current = true
+      setSaving(action)
+      setError('')
+      try {
+        const res = await submitPublicAction({
+          action: 'repair_approve',
+          id: request.id || request.request_no,
+          actorName: publicActorName.trim(),
+          technicianName: tech.trim(),
+          approvalNotes: notes.trim(),
+        })
+        if (!res.ok) {
+          setError(res.error || 'อนุมัติไม่สำเร็จ')
+          return
+        }
+        onUpdated(res.data)
+      } finally {
+        setSaving('')
+        approveLockRef.current = false
+      }
+      return
+    }
     approveLockRef.current = true
     setSaving(action)
     setError('')
@@ -1193,6 +1226,29 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           </div>
         )}
 
+        {isPublicLink && (
+          <div style={{ marginTop: 4 }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#334155', marginBottom: 6 }}>
+              👤 ชื่อผู้อนุมัติ (บังคับระบุเมื่อใช้งานผ่านลิงก์โดยไม่ Login)
+            </label>
+            <input
+              type="text"
+              value={publicActorName}
+              onChange={(e) => setPublicActorName(e.target.value)}
+              placeholder="กรอกชื่อหัวหน้าช่าง / ผู้อนุมัติ"
+              style={{
+                width: '100%',
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1.5px solid #cbd5e1',
+                fontSize: 14,
+                fontWeight: 700,
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
           {isSelectedBusy ? (
             <Btn
@@ -1484,7 +1540,7 @@ export default function RepairPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const auth = typeof useAuth === 'function' ? useAuth() : null
-  const canAcknowledgeSpareNeedle = canEditSpareNeedleRequest(auth?.user)
+  const canAcknowledgeSpareNeedle = auth?.user ? canEditSpareNeedleRequest(auth.user) : true
   const canPrepareSpareNeedle = auth ? canEditSpareNeedleRequest(auth.user) : true
   const activeUserId = auth?.user?.id || null
   const reqId = searchParams.get('req')
@@ -1494,7 +1550,9 @@ export default function RepairPage() {
   const [cylinder, setCylinder] = useState(null)
   const [machine, setMachine] = useState(null)
   const [request, setRequest] = useState(null)
+  const [isPublicRepair, setIsPublicRepair] = useState(false)
   const [needleRequest, setNeedleRequest] = useState(null)
+  const [isPublicSpare, setIsPublicSpare] = useState(false)
   const [needleDone, setNeedleDone] = useState(false)
   const [authMissing, setAuthMissing] = useState(false)
   const [activeAction, setActiveAction] = useState(null) // null | 'repair' | 'spare_needle'
@@ -1640,6 +1698,16 @@ export default function RepairPage() {
             .maybeSingle()
           req = byNo
         }
+        if (!req && !activeUserId && !getAuthToken()) {
+          const pubRes = await fetchPublicAction('repair', reqId)
+          if (pubRes.ok && pubRes.data) {
+            req = pubRes.data
+            authFailed = false
+            if (mySeq === loadSeqRef.current) setIsPublicRepair(true)
+          }
+        } else if (req && mySeq === loadSeqRef.current) {
+          setIsPublicRepair(false)
+        }
         noteError(reqErr)
         if (mySeq !== loadSeqRef.current) return
         if (!doneRef.current) {
@@ -1676,8 +1744,34 @@ export default function RepairPage() {
 
       if (needleReqId) {
         try {
-          const snr = await SpareNeedleRequestAPI.getById(needleReqId)
+          let snr = null
+          let loadedPublicSpare = false
+          try {
+            snr = await SpareNeedleRequestAPI.getById(needleReqId)
+          } catch (err) {
+            if (!activeUserId && !getAuthToken()) {
+              const pubRes = await fetchPublicAction('spare', needleReqId)
+              if (pubRes.ok && pubRes.data) {
+                snr = pubRes.data
+                loadedPublicSpare = true
+                authFailed = false
+              } else {
+                noteError(err)
+              }
+            } else {
+              noteError(err)
+            }
+          }
+          if (!snr && !activeUserId && !getAuthToken()) {
+            const pubRes = await fetchPublicAction('spare', needleReqId)
+            if (pubRes.ok && pubRes.data) {
+              snr = pubRes.data
+              loadedPublicSpare = true
+              authFailed = false
+            }
+          }
           if (mySeq === loadSeqRef.current && !needleDoneRef.current) {
+            setIsPublicSpare(loadedPublicSpare)
             setNeedleRequest(snr)
           }
         } catch (err) {
@@ -1800,6 +1894,7 @@ export default function RepairPage() {
             snr={needleRequest}
             cylinder={cylinder}
             machine={machine}
+            publicLinkMode={isPublicSpare}
             onPrepared={markNeedleDone}
             onClose={() => navigate('/')}
           />
@@ -1831,6 +1926,7 @@ export default function RepairPage() {
           canAcknowledge={canAcknowledgeSpareNeedle}
           cylinder={cylinder}
           machine={machine}
+          publicLinkMode={isPublicSpare}
           onAcknowledged={markNeedleDone}
           onHome={() => navigate('/')}
         />
@@ -1892,13 +1988,14 @@ export default function RepairPage() {
       )
     }
 
-    if (step === 'approve' && request) return <StepApprove request={request} cylinder={cylinder} machine={machine} onUpdated={handleDone} />
+    if (step === 'approve' && request) return <StepApprove request={request} cylinder={cylinder} machine={machine} publicLinkMode={isPublicRepair} onUpdated={handleDone} />
     if ((step === 'complete' || step === 'repair') && request) {
       return (
         <StepComplete
           request={request}
           cylinder={cylinder}
           machine={machine}
+          publicLinkMode={isPublicRepair}
           onUpdated={handleDone}
           onRequestChange={(upd) => setRequest(upd ? normalizeRepairRecord(upd) : null)}
         />
