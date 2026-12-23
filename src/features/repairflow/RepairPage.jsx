@@ -155,7 +155,6 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   const [allRepairsList, setAllRepairsList] = useState([])
   const [tech, setTech] = useState(request.technician_name || '')
   const [notes, setNotes] = useState(request.approval_notes || '')
-  const [publicActorName, setPublicActorName] = useState('')
   const [saving, setSaving] = useState('')
   const [error, setError] = useState('')
   const [isCustomMode, setIsCustomMode] = useState(false)
@@ -348,25 +347,18 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
     if (saving || approveLockRef.current || !canApprove) return
     if (action === 'approve' && !tech.trim()) return setError('กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบ')
     if (isPublicLink) {
-      if (action === 'reject') {
-        return setError('การไม่อนุมัติใบแจ้งซ่อมต้องเข้าสู่ระบบก่อน')
-      }
-      if (!publicActorName.trim()) {
-        return setError('กรุณาระบุชื่อผู้อนุมัติก่อนกดบันทึก')
-      }
       approveLockRef.current = true
       setSaving(action)
       setError('')
       try {
         const res = await submitPublicAction({
-          action: 'repair_approve',
+          action: action === 'reject' ? 'repair_reject' : 'repair_approve',
           id: request.id || request.request_no,
-          actorName: publicActorName.trim(),
           technicianName: tech.trim(),
           approvalNotes: notes.trim(),
         })
         if (!res.ok) {
-          setError(res.error || 'อนุมัติไม่สำเร็จ')
+          setError(res.error || (action === 'reject' ? 'ปฏิเสธไม่สำเร็จ' : 'อนุมัติไม่สำเร็จ'))
           return
         }
         onUpdated(res.data)
@@ -1226,29 +1218,6 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           </div>
         )}
 
-        {isPublicLink && (
-          <div style={{ marginTop: 4 }}>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#334155', marginBottom: 6 }}>
-              👤 ชื่อผู้อนุมัติ (บังคับระบุเมื่อใช้งานผ่านลิงก์โดยไม่ Login)
-            </label>
-            <input
-              type="text"
-              value={publicActorName}
-              onChange={(e) => setPublicActorName(e.target.value)}
-              placeholder="กรอกชื่อหัวหน้าช่าง / ผู้อนุมัติ"
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: '1.5px solid #cbd5e1',
-                fontSize: 14,
-                fontWeight: 700,
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-        )}
-
         <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
           {isSelectedBusy ? (
             <Btn
@@ -1553,6 +1522,7 @@ export default function RepairPage() {
   const [isPublicRepair, setIsPublicRepair] = useState(false)
   const [needleRequest, setNeedleRequest] = useState(null)
   const [isPublicSpare, setIsPublicSpare] = useState(false)
+  const [publicTrackNeedleConfig, setPublicTrackNeedleConfig] = useState(null)
   const [needleDone, setNeedleDone] = useState(false)
   const [authMissing, setAuthMissing] = useState(false)
   const [activeAction, setActiveAction] = useState(null) // null | 'repair' | 'spare_needle'
@@ -1746,6 +1716,7 @@ export default function RepairPage() {
         try {
           let snr = null
           let loadedPublicSpare = false
+          let loadedTrackConfig = null
           try {
             snr = await SpareNeedleRequestAPI.getById(needleReqId)
           } catch (err) {
@@ -1754,6 +1725,7 @@ export default function RepairPage() {
               if (pubRes.ok && pubRes.data) {
                 snr = pubRes.data
                 loadedPublicSpare = true
+                loadedTrackConfig = pubRes.trackNeedleConfig || null
                 authFailed = false
               } else {
                 noteError(err)
@@ -1767,11 +1739,13 @@ export default function RepairPage() {
             if (pubRes.ok && pubRes.data) {
               snr = pubRes.data
               loadedPublicSpare = true
+              loadedTrackConfig = pubRes.trackNeedleConfig || null
               authFailed = false
             }
           }
           if (mySeq === loadSeqRef.current && !needleDoneRef.current) {
             setIsPublicSpare(loadedPublicSpare)
+            setPublicTrackNeedleConfig(loadedTrackConfig)
             setNeedleRequest(snr)
           }
         } catch (err) {
@@ -1895,6 +1869,7 @@ export default function RepairPage() {
             cylinder={cylinder}
             machine={machine}
             publicLinkMode={isPublicSpare}
+            publicTrackNeedleConfig={publicTrackNeedleConfig}
             onPrepared={markNeedleDone}
             onClose={() => navigate('/')}
           />

@@ -3,7 +3,7 @@ import { onRequestGet, onRequestPost } from './public-action.js'
 
 const ORIGIN = 'https://cmms.example'
 
-function createMockDb({ repair = null, spare = null, needleSets = [], rateCount = 1 } = {}) {
+function createMockDb({ repair = null, spare = null, needleSets = [], lineSettings = null, trackNeedleConfig = null, rateCount = 1 } = {}) {
   const state = {
     repair: repair ? { ...repair } : null,
     spare: spare ? { ...spare } : null,
@@ -33,7 +33,14 @@ function createMockDb({ repair = null, spare = null, needleSets = [], rateCount 
       if (sql.includes('FROM needle_sets')) {
         return state.needleSets.find((s) => s.id === args[0] || s.Set_ID === args[1]) || null
       }
-      if (sql.includes('FROM appconfigs')) return null
+      if (sql.includes('FROM appconfigs')) {
+        if (sql.includes('line_settings') || args[0] === 'line_settings') {
+          return lineSettings ? { value: JSON.stringify(lineSettings) } : null
+        }
+        if (sql.includes('track_needle_config') || args[0] === 'track_needle_config') {
+          return trackNeedleConfig ? { value: JSON.stringify(trackNeedleConfig) } : null
+        }
+      }
       return null
     },
     all: async () => {
@@ -50,6 +57,21 @@ function createMockDb({ repair = null, spare = null, needleSets = [], rateCount 
         state.repair = {
           ...state.repair,
           status: 'APPROVED',
+          technician_name: args[0],
+          approval_notes: args[1],
+          approved_by: args[2],
+          approved_at: args[3],
+          updated_at: args[4],
+        }
+        return { meta: { changes: 1 } }
+      }
+      if (sql.startsWith('UPDATE repair_requests') && sql.includes("status = 'REJECTED'")) {
+        if (!state.repair || state.repair.id !== args[5] || String(state.repair.status || '').toUpperCase() !== 'PENDING') {
+          return { meta: { changes: 0 } }
+        }
+        state.repair = {
+          ...state.repair,
+          status: 'REJECTED',
           technician_name: args[0],
           approval_notes: args[1],
           approved_by: args[2],
@@ -183,8 +205,8 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
         env: { DB: db },
       })
 
-    // Missing actorName -> 400
-    expect((await post({ action: 'repair_approve', id: 'rr-1', technicianName: 'ช่างก' })).status).toBe(400)
+    // Missing actorName on repair_complete -> 400
+    expect((await post({ action: 'repair_complete', id: 'rr-1', repairDetails: 'เปลี่ยนเข็ม' })).status).toBe(400)
 
     // Valid approve -> 200 and tags public_link
     const appRes = await post({ action: 'repair_approve', id: 'rr-1', actorName: 'หัวหน้าเอ', technicianName: 'ช่างก', approvalNotes: 'ด่วน' })
@@ -263,6 +285,58 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     const ackRes = await post({ action: 'spare_ack', id: 'snr-1', actorName: 'ช่างก' })
     expect(ackRes.status).toBe(200)
     expect(db.state.spare.status).toBe('COMPLETED')
+  })
+
+  it('allows repair_approve, repair_reject, and spare_prepare without actorName using configured LINE names and skips needle_sets for TRACK_AUTO', async () => {
+    const db = createMockDb({
+      repair: { id: 'rr-2', request_no: 'RR-2', status: 'PENDING', machine_mc: 'MC-1' },
+      spare: { id: 'snr-2', request_no: 'SNR-2', status: 'PENDING', machine_mc: 'MC-2' },
+      lineSettings: {
+        supervisors: [{ name: 'หัวหน้าสมชาย', user_id: 'U111' }],
+        needle_keepers: [{ name: 'สโตร์สมหญิง', user_id: 'U222' }],
+      },
+      trackNeedleConfig: { rules: [{ id: 'r1', gauge: '28', cyl_t1: 'VO-LS' }] },
+    })
+    const post = (body) =>
+      onRequestPost({
+        request: new Request(`${ORIGIN}/api/public-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+          body: JSON.stringify(body),
+        }),
+        env: { DB: db },
+      })
+
+    // GET spare returns trackNeedleConfig for public prepare
+    const getSpareRes = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=spare&id=snr-2`),
+      env: { DB: db },
+    })
+    expect(getSpareRes.status).toBe(200)
+    const getSpareJson = await getSpareRes.json()
+    expect(getSpareJson.trackNeedleConfig?.rules).toHaveLength(1)
+
+    // repair_reject works without actorName and resolves supervisor name
+    const rejRes = await post({ action: 'repair_reject', id: 'rr-2', approvalNotes: 'แจ้งผิดเครื่อง' })
+    expect(rejRes.status).toBe(200)
+    const rejJson = await rejRes.json()
+    expect(rejJson.data.status).toBe('REJECTED')
+    expect(rejJson.data.approved_by).toBe('หัวหน้าสมชาย (public_link)')
+
+    // duplicate reject -> 409
+    expect((await post({ action: 'repair_reject', id: 'rr-2' })).status).toBe(409)
+
+    // spare_prepare works without actorName, resolves needle_keeper name, skips TRACK_AUTO needle_sets lookup, logs history
+    const prepRes = await post({
+      action: 'spare_prepare',
+      id: 'snr-2',
+      issuedItems: [{ setId: 'TRACK_AUTO', sourceType: 'TRACK_AUTO', isTrackAuto: true, trackLabel: 'Cyl T1', needleCode: 'VO-LS', quantity: 10, grade: 'เกรด B' }],
+    })
+    expect(prepRes.status).toBe(200)
+    const prepJson = await prepRes.json()
+    expect(prepJson.data.status).toBe('PREPARED')
+    expect(prepJson.data.issuer_name).toBe('สโตร์สมหญิง (public_link)')
+    expect(db.state.logs).toHaveLength(1)
   })
 
   it('enforces IP rate limiting (429)', async () => {

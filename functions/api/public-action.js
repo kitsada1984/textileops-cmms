@@ -78,8 +78,31 @@ function isOffSystemItem(item) {
     item?.isOffSystem ||
     item?.sourceType === 'OFF_SYSTEM' ||
     item?.setId === 'OFF_SYSTEM' ||
+    item?.isTrackAuto ||
+    item?.sourceType === 'TRACK_AUTO' ||
+    item?.setId === 'TRACK_AUTO' ||
     !String(item?.setId || item?.set_id || '').trim()
   )
+}
+
+async function getAppConfigJson(db, key) {
+  try {
+    const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
+    if (!row?.value) return null
+    return typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+  } catch {
+    return null
+  }
+}
+
+async function resolvePublicActorName(db, role) {
+  const lineCfg = await getAppConfigJson(db, 'line_settings')
+  if (role === 'needle_keeper') {
+    const keeper = lineCfg?.needle_keepers?.find((e) => String(e?.name || '').trim())?.name
+    return keeper ? String(keeper).trim() : 'สโตร์เข็ม'
+  }
+  const sup = lineCfg?.supervisors?.find((e) => String(e?.name || '').trim())?.name
+  return sup ? String(sup).trim() : 'หัวหน้าช่าง'
 }
 
 export async function onRequestOptions(context) {
@@ -132,6 +155,7 @@ export async function onRequestGet(context) {
   if (!row) return jr({ ok: false, error: 'ไม่พบใบเบิกเข็มในระบบ' }, 404)
 
   let needleSets = []
+  let trackNeedleConfig = null
   if (String(row.status || '').trim().toUpperCase() === 'PENDING') {
     const setsRes = await db
       .prepare(
@@ -139,9 +163,10 @@ export async function onRequestGet(context) {
       )
       .all()
     needleSets = Array.isArray(setsRes?.results) ? setsRes.results : []
+    trackNeedleConfig = await getAppConfigJson(db, 'track_needle_config')
   }
 
-  return jr({ ok: true, data: minimizeSpareRow(row), needleSets }, 200)
+  return jr({ ok: true, data: minimizeSpareRow(row), needleSets, trackNeedleConfig }, 200)
 }
 
 export async function onRequestPost(context) {
@@ -159,19 +184,21 @@ export async function onRequestPost(context) {
 
   const action = String(body?.action || '').trim().toLowerCase()
   const id = String(body?.id || '').trim()
-  const actorName = String(body?.actorName || '').trim()
+  let actorName = String(body?.actorName || '').trim()
 
   if (!action || !id) {
     return jr({ ok: false, error: 'ต้องระบุ action และ id' }, 400)
   }
-  if (!actorName) {
-    return jr({ ok: false, error: 'กรุณาระบุชื่อผู้ทำรายการก่อนกดบันทึก' }, 400)
-  }
 
-  const isRepair = action === 'repair_approve' || action === 'repair_complete'
+  const isRepair = action === 'repair_approve' || action === 'repair_reject' || action === 'repair_complete'
   const isSpare = action === 'spare_prepare' || action === 'spare_ack'
   if (!isRepair && !isSpare) {
     return jr({ ok: false, error: 'ไม่รู้จัก action ที่ระบุ' }, 400)
+  }
+
+  const actorOptional = action === 'repair_approve' || action === 'repair_reject' || action === 'spare_prepare'
+  if (!actorName && !actorOptional) {
+    return jr({ ok: false, error: 'กรุณาระบุชื่อผู้ทำรายการก่อนกดบันทึก' }, 400)
   }
 
   const limited = isRepair
@@ -191,9 +218,54 @@ export async function onRequestPost(context) {
       })
   if (limited) return limited
 
+  if (!actorName) {
+    actorName = await resolvePublicActorName(db, action === 'spare_prepare' ? 'needle_keeper' : 'supervisor')
+  }
+
   const nowIso = new Date().toISOString()
   const actorWithChannel = formatPublicLinkActor(actorName)
   const origin = new URL(request.url).origin
+
+  // ── Repair: Reject (PENDING -> REJECTED) ──
+  if (action === 'repair_reject') {
+    const technicianName = String(body?.technicianName || '').trim().slice(0, 120)
+    const approvalNotes = String(body?.approvalNotes || '').trim().slice(0, 1000)
+
+    const existing = await db
+      .prepare('SELECT * FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+    if (!existing) return jr({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }, 404)
+
+    const upd = await db
+      .prepare(
+        `UPDATE repair_requests
+         SET status = 'REJECTED',
+             technician_name = ?,
+             approval_notes = ?,
+             approved_by = ?,
+             approved_at = ?,
+             updated_at = ?
+         WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) = 'PENDING'`
+      )
+      .bind(technicianName, approvalNotes, actorWithChannel, nowIso, nowIso, existing.id)
+      .run()
+
+    if (!upd?.meta?.changes) {
+      return jr({ ok: false, error: 'ใบแจ้งซ่อมนี้ถูกอนุมัติหรือดำเนินการไปแล้ว' }, 409)
+    }
+
+    const updated = {
+      ...existing,
+      status: 'REJECTED',
+      technician_name: technicianName,
+      approval_notes: approvalNotes,
+      approved_by: actorWithChannel,
+      approved_at: nowIso,
+      updated_at: nowIso,
+    }
+    return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: false } }, 200)
+  }
 
   // ── Repair: Approve (PENDING -> APPROVED) ──
   if (action === 'repair_approve') {
@@ -319,8 +391,19 @@ export async function onRequestPost(context) {
     }
 
     const appliedDeductions = []
+    const trackAutoLogs = []
     for (const item of issuedItems) {
-      if (isOffSystemItem(item)) continue
+      if (isOffSystemItem(item)) {
+        if (item?.isTrackAuto || item?.sourceType === 'TRACK_AUTO' || item?.setId === 'TRACK_AUTO') {
+          trackAutoLogs.push({
+            setId: String(item.needleCode || item.setId || 'TRACK_AUTO'),
+            qty: Math.floor(Number(item.quantity) || 0),
+            grade: item.grade || 'เกรด B',
+            trackLabel: item.trackLabel || 'Spare',
+          })
+        }
+        continue
+      }
       const setId = String(item.setId || item.set_id || '').trim()
       const qty = Math.floor(Number(item.quantity) || 0)
       if (!setId || qty <= 0) continue
@@ -379,7 +462,7 @@ export async function onRequestPost(context) {
       return jr({ ok: false, error: 'ใบเบิกเข็มนี้ถูกจัดเตรียมไปแล้ว' }, 409)
     }
 
-    for (const d of appliedDeductions) {
+    for (const d of [...appliedDeductions, ...trackAutoLogs.map((t) => ({ ...t, balanceAfter: 0 }))]) {
       const logId = `NL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
       try {
         await db

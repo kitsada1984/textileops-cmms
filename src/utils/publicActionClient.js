@@ -19,7 +19,13 @@ export async function fetchPublicAction(kind, id) {
     if (!res.ok || json?.ok !== true) {
       return { ok: false, status: res.status, error: json?.error || 'ไม่สามารถโหลดข้อมูลได้' }
     }
-    return { ok: true, status: res.status, data: json.data, needleSets: json.needleSets || [] }
+    return {
+      ok: true,
+      status: res.status,
+      data: json.data,
+      needleSets: json.needleSets || [],
+      trackNeedleConfig: json.trackNeedleConfig || null,
+    }
   } catch (err) {
     return { ok: false, status: 0, error: err?.message || 'เครือข่ายมีปัญหา กรุณาลองใหม่' }
   }

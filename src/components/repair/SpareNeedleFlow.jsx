@@ -987,7 +987,7 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
 }
 
 /* ── 4. StepPrepareSpareNeedle (ผู้จ่ายเข็มจัดเตรียมแบบปุ่มเดียว - ดึงรหัสเข็มอัตโนมัติตาม Track) ─── */
-export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, publicLinkMode = false }) {
+export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, publicLinkMode = false, publicTrackNeedleConfig = null }) {
   const [machines, setMachines] = useState([])
   const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
   const [issuerName, setIssuerName] = useState('สโตร์เข็ม')
@@ -1028,12 +1028,23 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
     let mounted = true
     const initPromise = Promise.all([
       MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
-      loadTrackNeedleConfigDB({ withMeta: true }).catch(() => ({
-        rules: DEFAULT_TRACK_NEEDLE_RULES,
-        updatedAt: null,
-        source: 'default',
-        failed: true,
-      })),
+      publicLinkMode && publicTrackNeedleConfig
+        ? Promise.resolve({
+            rules: Array.isArray(publicTrackNeedleConfig?.rules)
+              ? publicTrackNeedleConfig.rules
+              : Array.isArray(publicTrackNeedleConfig)
+                ? publicTrackNeedleConfig
+                : DEFAULT_TRACK_NEEDLE_RULES,
+            updatedAt: null,
+            source: 'public-action',
+            failed: false,
+          })
+        : loadTrackNeedleConfigDB({ withMeta: true }).catch(() => ({
+            rules: DEFAULT_TRACK_NEEDLE_RULES,
+            updatedAt: null,
+            source: 'default',
+            failed: true,
+          })),
       loadLineSettingsDB({ throwOnCloudError: true }).catch(() => null),
     ]).then(([mcList, loadedConfig, lineCfg]) => {
       const mcs = Array.isArray(mcList) ? mcList : mcList?.data || []
@@ -1127,7 +1138,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
         const pubRes = await submitPublicAction({
           action: 'spare_prepare',
           id: snr.id,
-          actorName: String(activeIssuer || '').trim() || 'สโตร์เข็ม',
+          actorName: '',
           issuedItems: itemsToRecord,
           issuerComment: '',
         })
