@@ -217,6 +217,14 @@ export async function onRequestGet(context) {
     redirectUrl.searchParams.set('line_error', 'เซสชันการยืนยันตัวตนหมดอายุหรือไม่ถูกต้อง (CSRF Failed) กรุณาลองใหม่อีกครั้ง')
     return Response.redirect(redirectUrl.toString(), 302)
   }
+  // Android / standalone PWA can hit the callback URL twice sequentially with the same
+  // single-use LINE authorization code; because the first success response clears the
+  // line_oauth_state cookie, check completed replay cache right after verifying the
+  // HMAC-signed state (and before rejecting a missing/cleared cookie).
+  const replayKey = db && stateData.nonce ? await buildOAuthCallbackCacheKey(code, stateData.nonce) : null
+  const replayed = await readReplayRedirect(db, replayKey, urlObj)
+  if (replayed) return replayed
+
   const browserNonce = readCookieValue(request, OAUTH_STATE_COOKIE)
   if (!stateData.nonce || !browserNonce || browserNonce !== String(stateData.nonce)) {
     const redirectUrl = new URL('/', urlObj.origin)
@@ -224,13 +232,7 @@ export async function onRequestGet(context) {
     return Response.redirect(redirectUrl.toString(), 302)
   }
 
-  // Android / standalone PWA can hit the callback URL twice with the same single-use
-  // LINE authorization code; coordinate concurrent hits with an atomic pending claim
-  // and replay the first completed redirect for this browser session.
-  const replayKey = db ? await buildOAuthCallbackCacheKey(code, stateData.nonce) : null
-  const replayed = await readReplayRedirect(db, replayKey, urlObj)
-  if (replayed) return replayed
-
+  // Coordinate concurrent duplicate hits with an atomic pending claim.
   const claimState = await claimReplaySlot(db, replayKey)
   if (claimState === 'exists') {
     const waited = await waitForReplayRedirect(db, replayKey, urlObj)
