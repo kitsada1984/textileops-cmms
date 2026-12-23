@@ -9,6 +9,7 @@ import {
   Activity, HardDrive, ShieldCheck, Key, X, AlertCircle, MessageCircle
 } from 'lucide-react'
 import { LineQuotaMonitor } from '../settings/LineQuotaMonitor'
+import { R2QuotaMonitor } from '../settings/R2QuotaMonitor'
 import { loadLineSettingsDB, saveLineSettingsDB } from '../../utils/line'
 import { d1 } from '../../api/d1Client'
 import { supabase } from '../../supabase'
@@ -735,6 +736,13 @@ export default function D1TestPage({ initialTab }) {
           </div>
         </div>
       </div>
+
+      {/* Cloudflare R2 Storage Quota (Zero-setup) */}
+      {activeTab === 'quota' && (
+        <div style={{ marginBottom: '20px' }}>
+          <R2QuotaMonitor isEnabled={true} />
+        </div>
+      )}
 
       {/* Edge Connectivity & Latency Cards (rendered in quota tab) */}
       {activeTab === 'quota' && renderConnectivityCards()}
