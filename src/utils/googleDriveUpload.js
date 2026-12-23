@@ -1,3 +1,5 @@
+import { checkLoopGuard } from './loopGuard'
+
 const DRIVE_UPLOAD_WEBHOOK = import.meta.env.VITE_DRIVE_UPLOAD_WEBHOOK || '/api/drive-upload'
 const AUTH_TOKEN_KEY = 'textileops_auth_token'
 let uploadConfigPromise = null
@@ -97,6 +99,11 @@ export async function uploadImageToGoogleDrive(file, options = {}) {
     mimeType: processedFile.type || file.type || 'image/jpeg',
     base64,
     ...(folderName ? { folderName } : {}),
+  }
+
+  const guardResult = checkLoopGuard('r2:upload:media', 'upload')
+  if (!guardResult.allowed) {
+    throw new Error(guardResult.message)
   }
 
   let res = null

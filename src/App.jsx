@@ -10,6 +10,7 @@ import ErrorBoundary from './components/common/ErrorBoundary'
 import RouteLoadingFallback from './components/common/RouteLoadingFallback'
 import PWAInstallPrompt from './components/ui/PWAInstallPrompt'
 import MobileBottomNav from './components/common/MobileBottomNav'
+import LoopGuardBanner from './components/common/LoopGuardBanner'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MotionConfig } from 'framer-motion'
 import { queryClient } from './lib/queryClient'
@@ -189,6 +190,7 @@ function AppInner() {
       <MobileBottomNav onOpenMenu={() => setSideOpen(true)} />
 
       <PWAInstallPrompt open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
+      <LoopGuardBanner />
     </div>
   )
 }

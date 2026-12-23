@@ -1,5 +1,6 @@
 // src/api/d1Client.js
 // Supabase-compatible client adapter for Cloudflare D1 + Realtime SSE
+import { checkLoopGuard } from '../utils/loopGuard'
 
 const AUTH_TOKEN_KEY = 'textileops_auth_token'
 
@@ -254,6 +255,12 @@ class D1QueryBuilder {
         data: this.mutationData,
         onConflict: this.onConflictCol,
         ...(this.mutationOptions?.skipNotification ? { skipNotification: true } : {}),
+      }
+
+      const guardMode = this.action === 'select' ? 'read' : 'write'
+      const guardResult = checkLoopGuard(`d1:${this.action}:${this.table}`, guardMode)
+      if (!guardResult.allowed) {
+        return { data: null, error: { message: guardResult.message, code: guardResult.code } }
       }
 
       // Supabase-style head count: only the number of rows is needed

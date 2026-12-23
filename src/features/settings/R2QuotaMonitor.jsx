@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { HardDrive, RefreshCw, AlertTriangle, CheckCircle, FolderOpen } from 'lucide-react'
 import { getAuthToken } from '../../api/d1Client'
+import { checkLoopGuard } from '../../utils/loopGuard'
 
 function formatBytes(bytes = 0) {
   const num = Number(bytes)
@@ -21,6 +22,11 @@ export function R2QuotaMonitor({ isEnabled = true }) {
     setLoading(true)
     setError(null)
     try {
+      const guardResult = checkLoopGuard('r2:quota:list', 'read')
+      if (!guardResult.allowed) {
+        setError(guardResult.message)
+        return
+      }
       const token = getAuthToken()
       const res = await fetch('/api/r2-quota', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
