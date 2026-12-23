@@ -230,16 +230,23 @@ export function escapeHtml(str) {
     .replace(/>/g, '&gt;')
 }
 
-async function sendTelegramRelay(kind, text, technicianName = '', details = null) {
+async function sendTelegramRelay(kind, text, technicianName = '', details = null, recordId = '') {
   try {
     const token = getAuthToken()
+    const payload = {
+      kind,
+      text,
+      technicianName,
+      ...(details ? { details } : {}),
+      ...(recordId ? { recordId: String(recordId) } : {}),
+    }
     const res = await fetch('/api/telegram-notify', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ kind, text, technicianName, ...(details ? { details } : {}) }),
+      body: JSON.stringify(payload),
       ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
         ? { signal: AbortSignal.timeout(10000) }
         : {}),
@@ -323,7 +330,7 @@ export async function notifySupervisor(request, cylinder, isEasyRepair = false) 
       : `🔗 <a href="${approveLink}">คลิกเพื่ออนุมัติและมอบหมายช่าง</a>`,
   ].filter(l => l !== null).join('\n')
 
-  if (!cfg.bot_token) return sendTelegramRelay('supervisor', text)
+  if (!cfg.bot_token) return sendTelegramRelay('supervisor', text, '', null, request.id || request._id || request.request_no || '')
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -347,7 +354,7 @@ export async function notifyTechnician(request) {
   ].filter(l => l !== null).join('\n')
 
   if (!cfg.bot_token) {
-    return sendTelegramRelay('technician', text, request.technician_name)
+    return sendTelegramRelay('technician', text, request.technician_name, null, request.id || request._id || request.request_no || '')
   }
   const chatId = getTechnicianChatId(cfg, request.technician_name)
   return sendMessage(cfg.bot_token, chatId, text)
@@ -366,7 +373,7 @@ export async function notifyCompleted(request) {
     `⏰ เสร็จ: ${new Date(request.completed_at || Date.now()).toLocaleString('th-TH')}`,
   ].filter(l => l !== null).join('\n')
 
-  if (!cfg.bot_token) return sendTelegramRelay('completed', text)
+  if (!cfg.bot_token) return sendTelegramRelay('completed', text, '', null, request.id || request._id || request.request_no || '')
   const ids = getSupervisorIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Supervisor Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -430,7 +437,7 @@ export async function notifySpareNeedleRequested(snr, cylinder) {
     `🔗 <a href="${prepareLink}">👉 คลิกที่นี่เพื่อจัดเตรียมเข็มและตัดสต็อก</a>`,
   ].filter(l => l !== null).join('\n')
 
-  if (!cfg.bot_token) return sendTelegramRelay('spare_requested', text)
+  if (!cfg.bot_token) return sendTelegramRelay('spare_requested', text, '', null, snr.id || snr.request_no || '')
   const ids = getNeedleKeeperIds(cfg)
   if (!ids.length) return { ok: false, error: 'ไม่มี Chat ID สำหรับผู้จ่ายเข็ม/หัวหน้างาน' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))
@@ -467,7 +474,7 @@ export async function notifySpareNeedlePrepared(snr, cylinder) {
   ].filter(l => l !== null).join('\n')
 
   if (!cfg.bot_token) {
-    return sendTelegramRelay('spare_prepared', text, snr.technician_name)
+    return sendTelegramRelay('spare_prepared', text, snr.technician_name, null, snr.id || snr.request_no || '')
   }
   const techChatId = getTechnicianChatId(cfg, snr.technician_name)
   const supervisorIds = getSupervisorIds(cfg)
@@ -491,7 +498,7 @@ export async function notifySpareNeedleReceived(snr, cylinder) {
     `✅ สถานะ: <b>ปิดงานเบิกเข็ม Spare สมบูรณ์</b>`,
   ].join('\n')
 
-  if (!cfg.bot_token) return sendTelegramRelay('spare_received', text)
+  if (!cfg.bot_token) return sendTelegramRelay('spare_received', text, '', null, snr.id || snr.request_no || '')
   const ids = Array.from(new Set([...getSupervisorIds(cfg), ...getNeedleKeeperIds(cfg)]))
   if (!ids.length) return { ok: false, error: 'ไม่มี Chat ID' }
   const results = await Promise.all(ids.map(id => sendMessage(cfg.bot_token, id, text)))

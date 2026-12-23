@@ -217,7 +217,7 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
     vi.unstubAllGlobals()
   })
 
-  it('allows configured technician, group, keeper, supervisor, and users-table targets for a technician', async () => {
+  it('A21 Option 1: blocks non-admin generic flex/messaging/text relays even for allowed org targets', async () => {
     const env = { AUTH_SECRET: 'sec', DB: makeAllowlistDb() }
     const token = await createAuthToken(env, { uid: 'u-tech', role: 'technician' })
 
@@ -229,17 +229,17 @@ describe('functions/api/line-notify.js generic relay target allowlist', () => {
       USERS_TABLE_LINE_ID,
     ]
 
-    for (const targetId of targets) {
-      const res = await onRequestPost({
-        request: genericRequest({ type: 'text', targetId, textMessage: 'สวัสดี' }, token),
-        env,
-      })
-      expect(res.status).toBe(200)
+    for (const type of ['flex', 'messaging', 'text']) {
+      for (const targetId of targets) {
+        const res = await onRequestPost({
+          request: genericRequest({ type, targetId, textMessage: 'spoof' }, token),
+          env,
+        })
+        expect(res.status, `${type} -> ${targetId}`).toBe(403)
+      }
     }
 
-    expect(lineFetch).toHaveBeenCalledTimes(targets.length)
-    const sentTargets = lineFetch.mock.calls.map(([, init]) => JSON.parse(init.body).to)
-    expect(sentTargets).toEqual(targets)
+    expect(lineFetch).not.toHaveBeenCalled()
   })
 
   it('denies an arbitrary U-target for a technician with 403 and no LINE push', async () => {

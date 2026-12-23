@@ -411,26 +411,15 @@ export async function onRequestPost(context) {
     let effectiveNotifyText = textMessage
 
     if (['flex', 'messaging', 'text'].includes(type) && auth.role !== 'admin') {
-      const target = String(targetId || '').trim()
-      const allowedTargets = await resolveAllowedLineTargets(db)
-      if (!target || !allowedTargets.has(target)) {
-        return new Response(JSON.stringify({
-          ok: false,
-          error: 'Forbidden: target is not an organization LINE recipient',
-        }), {
-          status: 403,
-          headers: jsonHeaders,
-        })
-      }
-      if (!hasMenuWritePermission(auth, ['workorders'])) {
-        return new Response(JSON.stringify({
-          ok: false,
-          error: 'Forbidden: work-order write permission required to relay LINE content',
-        }), {
-          status: 403,
-          headers: jsonHeaders,
-        })
-      }
+      // A21 Option 1: block arbitrary client-supplied LINE content for non-admins;
+      // non-admin flows must use server-validated event types.
+      return new Response(JSON.stringify({
+        ok: false,
+        error: 'Forbidden: arbitrary LINE content relay requires admin role',
+      }), {
+        status: 403,
+        headers: jsonHeaders,
+      })
     }
 
     // The org LINE Notify token is server-side only. Non-admins may use

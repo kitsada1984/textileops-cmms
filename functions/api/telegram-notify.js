@@ -29,6 +29,146 @@ const REQUIRED_MENUS_BY_KIND = {
 
 const FIXED_TEST_MESSAGE = '✅ ทดสอบการเชื่อมต่อ Telegram จากระบบ TextileOps CMMS'
 
+const REPAIR_KINDS = new Set(['supervisor', 'technician', 'completed'])
+const SPARE_KINDS = new Set(['spare_requested', 'spare_prepared', 'spare_received'])
+
+function parseJsonSafe(raw, fallback) {
+  if (!raw) return fallback
+  if (typeof raw === 'object') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+function formatTelegramTracksSummary(rawTracks) {
+  const tracks = parseJsonSafe(rawTracks, {}) || {}
+  const dial = tracks.dial || {}
+  const cyl = tracks.cylinder || {}
+  const lines = []
+  const dialParts = []
+  if (dial.single > 0) dialParts.push(`Single: <b>${Number(dial.single)}</b> ตัว`)
+  if (dial.t1 > 0) dialParts.push(`T1: <b>${Number(dial.t1)}</b> ตัว`)
+  if (dial.t2 > 0) dialParts.push(`T2: <b>${Number(dial.t2)}</b> ตัว`)
+  if (dial.singker > 0 || dial.sinker > 0) dialParts.push(`Singker: <b>${Number(dial.singker || dial.sinker)}</b> ตัว`)
+  if (dialParts.length > 0) lines.push(`🔘 <b>Dial:</b> ${dialParts.join(', ')}`)
+  const cylParts = []
+  if (cyl.t1 > 0) cylParts.push(`T1: <b>${Number(cyl.t1)}</b> ตัว`)
+  if (cyl.t2 > 0) cylParts.push(`T2: <b>${Number(cyl.t2)}</b> ตัว`)
+  if (cyl.t3 > 0) cylParts.push(`T3: <b>${Number(cyl.t3)}</b> ตัว`)
+  if (cyl.t4 > 0) cylParts.push(`T4: <b>${Number(cyl.t4)}</b> ตัว`)
+  if (cylParts.length > 0) lines.push(`⚙️ <b>Cylinder:</b> ${cylParts.join(', ')}`)
+  return lines.length > 0 ? lines.join('\n') : '— ไม่ได้ระบุ Track —'
+}
+
+function buildRepairTelegramText(kind, row) {
+  const baseLines = [
+    `📋 เลขที่: <b>${escapeHtml(row.request_no || row.id)}</b>`,
+    row.machine_mc ? `🏭 เครื่องจักร: <b>${escapeHtml(row.machine_mc)}</b>` : null,
+    row.cylinder_serial ? `🔩 กระบอก: <b>${escapeHtml(row.cylinder_serial)}</b>` : null,
+    row.problem_description ? `⚠️ ปัญหา: ${escapeHtml(row.problem_description)}` : null,
+    row.reported_by ? `👤 ผู้แจ้ง: ${escapeHtml(row.reported_by)}` : null,
+  ].filter(Boolean)
+
+  if (kind === 'supervisor') {
+    return [
+      row.status === 'APPROVED' && row.technician_name
+        ? `⚡ <b>แจ้งซ่อมทั่วไป (เลือกช่างตรง)</b>`
+        : `🔧 <b>แจ้งซ่อมกระบอก (รองานอนุมัติ)</b>`,
+      ``,
+      ...baseLines,
+      row.technician_name ? `👷 ช่างผู้รับผิดชอบ: <b>${escapeHtml(row.technician_name)}</b>` : null,
+    ].filter((l) => l !== null).join('\n')
+  }
+
+  if (kind === 'technician') {
+    return [
+      `✅ <b>ได้รับมอบหมายงานซ่อม</b>`,
+      ``,
+      ...baseLines,
+      row.approval_notes ? `📝 หมายเหตุจาก Supervisor: ${escapeHtml(row.approval_notes)}` : null,
+    ].filter((l) => l !== null).join('\n')
+  }
+
+  return [
+    `🎉 <b>ซ่อมเสร็จแล้ว</b>`,
+    ``,
+    ...baseLines,
+    ``,
+    row.repair_details ? `🔧 วิธีแก้ไข: ${escapeHtml(row.repair_details)}` : null,
+    row.parts_used ? `🔩 อะไหล่ที่ใช้: ${escapeHtml(row.parts_used)}` : null,
+    `👷 ช่าง: ${escapeHtml(row.completed_by || row.technician_name || '—')}`,
+    row.completed_at ? `⏰ เสร็จ: ${escapeHtml(new Date(row.completed_at).toLocaleString('th-TH'))}` : null,
+  ].filter((l) => l !== null).join('\n')
+}
+
+function buildSpareTelegramText(kind, row) {
+  if (kind === 'spare_requested') {
+    return [
+      `🪡 <b>[ขอเบิกเข็ม Spare] ประจำเครื่องจักร</b>`,
+      ``,
+      `📋 เลขที่ใบเบิก: <b>${escapeHtml(row.request_no || row.id)}</b>`,
+      `🏭 เครื่องจักร (MC): <b>${escapeHtml(row.machine_mc || '—')}</b>`,
+      `🔩 กระบอก (Serial): <b>${escapeHtml(row.cylinder_serial || '—')}</b>`,
+      `📐 Gauge: <b>${escapeHtml(row.gauge || '—')}</b>`,
+      `👷 ช่างผู้ขอเบิก: <b>${escapeHtml(row.technician_name || 'ช่างประจำกะ')}</b> (${escapeHtml(row.shift || 'กะเช้า')})`,
+      ``,
+      `📌 <b>รายการ Track ที่ต้องการ:</b>`,
+      formatTelegramTracksSummary(row.tracks_requested),
+      row.request_comment ? `💬 หมายเหตุ: <i>${escapeHtml(row.request_comment)}</i>` : null,
+    ].filter((l) => l !== null).join('\n')
+  }
+
+  if (kind === 'spare_prepared') {
+    const items = parseJsonSafe(row.issued_items, [])
+    const issuedList = (Array.isArray(items) ? items : []).map((item) => {
+      const isOff = item?.isOffSystem || item?.sourceType === 'OFF_SYSTEM' || item?.setId === 'OFF_SYSTEM'
+      const offTag = isOff ? ' [เข็มนอกระบบ]' : ''
+      return `• ${escapeHtml(item?.needleModel || item?.setId || 'เข็ม')}${offTag}: <b>${Number(item?.quantity) || 0}</b> ตัว (${escapeHtml(item?.grade || 'เกรด B')})`
+    }).join('\n')
+    return [
+      `📦 <b>[เข็ม Spare จัดเตรียมเรียบร้อยแล้ว]</b>`,
+      ``,
+      `📋 เลขที่ใบเบิก: <b>${escapeHtml(row.request_no || row.id)}</b>`,
+      `🏭 เครื่องจักร: <b>${escapeHtml(row.machine_mc || '—')}</b>`,
+      `👷 ช่างผู้ขอเบิก: <b>${escapeHtml(row.technician_name || '—')}</b>`,
+      `👨‍💼 ผู้จ่ายเข็ม/สโตร์: <b>${escapeHtml(row.issuer_name || 'สโตร์เข็ม')}</b>`,
+      ``,
+      `🎯 <b>รายการเข็มที่จัดเตรียมพร้อมจ่าย:</b>`,
+      issuedList || '— จัดเตรียมตามรายการที่ขอ —',
+      row.issuer_comment ? `💬 หมายเหตุผู้จ่าย: <i>${escapeHtml(row.issuer_comment)}</i>` : null,
+    ].filter((l) => l !== null).join('\n')
+  }
+
+  return [
+    `🎉 <b>[รับเข็ม Spare เรียบร้อย - ปิดงาน]</b>`,
+    ``,
+    `📋 เลขที่ใบเบิก: <b>${escapeHtml(row.request_no || row.id)}</b>`,
+    `🏭 เครื่องจักร: <b>${escapeHtml(row.machine_mc || '—')}</b>`,
+    `👷 ผู้รับเข็ม: <b>${escapeHtml(row.technician_name || '—')}</b>`,
+    `✅ สถานะ: <b>ปิดงานเบิกเข็ม Spare สมบูรณ์</b>`,
+  ].join('\n')
+}
+
+async function resolveRecordForTelegramKind(db, kind, recordId) {
+  const id = String(recordId || '').trim()
+  if (!id) return null
+  if (REPAIR_KINDS.has(kind)) {
+    return db
+      .prepare('SELECT * FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+  }
+  if (SPARE_KINDS.has(kind)) {
+    return db
+      .prepare('SELECT * FROM spare_needle_requests WHERE id = ? OR request_no = ? LIMIT 1')
+      .bind(id, id)
+      .first()
+  }
+  return null
+}
+
 function isAuthorizedForTelegramKind(auth, kind) {
   if (kind === 'crash') return true
   if (auth?.role === 'admin') return true
@@ -207,7 +347,14 @@ export async function onRequestPost(context) {
   if (!kind) {
     return jr({ ok: false, error: 'ต้องระบุ kind และ text' }, 400)
   }
+  // Crash alerts are best-effort for every signed-in role (a viewer screen can
+  // fail too); all other notification kinds require the matching menu write permission.
+  if (!isAuthorizedForTelegramKind(auth, kind)) {
+    return jr({ ok: false, error: 'Forbidden: insufficient permission for notification kind' }, 403)
+  }
+
   let text = String(body?.text || '')
+  let technicianName = body?.technicianName
   if (kind === 'crash') {
     if (!body?.details || typeof body.details !== 'object' || Array.isArray(body.details)) {
       return jr({ ok: false, error: 'ต้องระบุรายละเอียด crash' }, 400)
@@ -215,16 +362,26 @@ export async function onRequestPost(context) {
     text = buildCrashText(body.details)
   } else if (kind === 'test' && auth.role !== 'admin') {
     text = FIXED_TEST_MESSAGE
+  } else if (auth.role !== 'admin' && (REPAIR_KINDS.has(kind) || SPARE_KINDS.has(kind))) {
+    // A21 Option 1: never trust client-supplied HTML/text or technicianName for
+    // non-admin relays. Rebuild the message strictly from the live D1 record.
+    const recordId = String(body?.recordId || '').trim()
+    if (!recordId) {
+      return jr({ ok: false, error: 'ต้องระบุ recordId สำหรับการแจ้งเตือน' }, 400)
+    }
+    const row = await resolveRecordForTelegramKind(db, kind, recordId)
+    if (!row) {
+      return jr({ ok: false, error: 'ไม่พบข้อมูลอ้างอิงสำหรับการแจ้งเตือน' }, 404)
+    }
+    technicianName = row.technician_name || ''
+    text = REPAIR_KINDS.has(kind)
+      ? buildRepairTelegramText(kind, row)
+      : buildSpareTelegramText(kind, row)
   } else if (!text.trim()) {
     return jr({ ok: false, error: 'ต้องระบุ kind และ text' }, 400)
   }
   if (text.length > MAX_TEXT_LENGTH) {
     return jr({ ok: false, error: 'ข้อความแจ้งเตือนยาวเกินกำหนด' }, 400)
-  }
-  // Crash alerts are best-effort for every signed-in role (a viewer screen can
-  // fail too); all other notification kinds require the matching menu write permission.
-  if (!isAuthorizedForTelegramKind(auth, kind)) {
-    return jr({ ok: false, error: 'Forbidden: insufficient permission for notification kind' }, 403)
   }
 
   const cfg = await getConfigValue(db, 'telegram_settings') || {}
@@ -232,7 +389,7 @@ export async function onRequestPost(context) {
   if (!token) return jr({ ok: false, error: 'ยังไม่ได้ตั้งค่า Telegram Bot Token' }, 503)
 
   const registry = await getConfigValue(db, 'technicians')
-  const targets = targetIdsForKind(kind, cfg, registry, body?.technicianName)
+  const targets = targetIdsForKind(kind, cfg, registry, technicianName)
   if (targets.length === 0) {
     return jr({ ok: false, error: 'ไม่พบผู้รับการแจ้งเตือน Telegram' }, 400)
   }

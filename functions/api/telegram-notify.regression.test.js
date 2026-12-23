@@ -25,6 +25,25 @@ function makeDb(store) {
             const value = store.get(args[0])
             return value ? { value } : null
           }
+          if (sql.includes('FROM repair_requests')) {
+            return {
+              id: 'rr-default',
+              request_no: 'RR-DEFAULT',
+              machine_mc: 'MC-01',
+              cylinder_serial: 'CYL-01',
+              problem_description: 'Test repair',
+              technician_name: 'ช่างก',
+              status: 'APPROVED',
+            }
+          }
+          if (sql.includes('FROM spare_needle_requests')) {
+            return {
+              id: 'snr-default',
+              request_no: 'SNR-DEFAULT',
+              machine_mc: 'MC-01',
+              technician_name: 'ช่างก',
+            }
+          }
           return null
         },
         run: async () => ({ meta: { changes: 1 } }),
@@ -114,7 +133,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: await authHeader(),
-        body: JSON.stringify({ kind: 'technician', technicianName: 'ช่างก', text: '<b>hello</b>' }),
+        body: JSON.stringify({ kind: 'technician', recordId: 'rr-default', technicianName: 'ช่างก', text: '<b>hello</b>' }),
       }),
       env: { ...ENV, DB: db },
     })
@@ -126,7 +145,10 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, options] = fetchMock.mock.calls[0]
     expect(url).toContain('/botserver-bot-secret/sendMessage')
-    expect(JSON.parse(options.body)).toMatchObject({ chat_id: '222', text: '<b>hello</b>' })
+    const sentPayload = JSON.parse(options.body)
+    expect(sentPayload.chat_id).toBe('222')
+    expect(sentPayload.text).toContain('RR-DEFAULT')
+    expect(sentPayload.text).not.toContain('<b>hello</b>')
   })
 
   it('falls back to technician_chat_id like the client helper', async () => {
@@ -147,7 +169,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: await authHeader(),
-        body: JSON.stringify({ kind: 'technician', text: 'hi' }),
+        body: JSON.stringify({ kind: 'technician', recordId: 'rr-default', text: 'hi' }),
       }),
       env: { ...ENV, DB: makeDb(store) },
     })
@@ -228,7 +250,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: await authHeader(),
-        body: JSON.stringify({ kind: 'technician', technicianName: 'ช่างก', text: '<b>hello</b>' }),
+        body: JSON.stringify({ kind: 'technician', recordId: 'rr-default', technicianName: 'ช่างก', text: '<b>hello</b>' }),
       }),
       env: { ...ENV, DB: makeDb(store) },
     })
@@ -251,7 +273,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: await authHeader(),
-        body: JSON.stringify({ kind: 'technician', technicianName: 'ช่างก', text: '<b>hello</b>' }),
+        body: JSON.stringify({ kind: 'technician', recordId: 'rr-default', technicianName: 'ช่างก', text: '<b>hello</b>' }),
       }),
       env: { ...ENV, DB: makeDb(store) },
     })
@@ -274,7 +296,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: await authHeader(),
-        body: JSON.stringify({ kind: 'technician', technicianName: 'ช่างก', text: '<b>hello</b>' }),
+        body: JSON.stringify({ kind: 'technician', recordId: 'rr-default', technicianName: 'ช่างก', text: '<b>hello</b>' }),
       }),
       env: { ...ENV, DB: makeDb(store) },
     })
@@ -312,6 +334,12 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
             if (sql.includes('SELECT value FROM appconfigs WHERE key = ?')) {
               const value = store.get(args[0])
               return value ? { value } : null
+            }
+            if (sql.includes('FROM repair_requests')) {
+              return { id: 'rr-perm', request_no: 'RR-PERM', technician_name: 'ช่างก', status: 'PENDING' }
+            }
+            if (sql.includes('FROM spare_needle_requests')) {
+              return { id: 'snr-perm', request_no: 'SNR-PERM', technician_name: 'ช่างก' }
             }
             return null
           },
@@ -358,7 +386,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: woHeaders,
-        body: JSON.stringify({ kind: 'supervisor', text: 'ok' }),
+        body: JSON.stringify({ kind: 'supervisor', recordId: 'rr-perm', text: 'ok' }),
       }),
       env: { ...ENV, DB: woDb },
     })
@@ -370,7 +398,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: woHeaders,
-        body: JSON.stringify({ kind: 'supervisor', text: 'nope' }),
+        body: JSON.stringify({ kind: 'supervisor', recordId: 'rr-perm', text: 'nope' }),
       }),
       env: { ...ENV, DB: needleDb },
     })
@@ -379,7 +407,7 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
       request: new Request('https://x.test/api/telegram-notify', {
         method: 'POST',
         headers: woHeaders,
-        body: JSON.stringify({ kind: 'spare_requested', text: 'ok spare' }),
+        body: JSON.stringify({ kind: 'spare_requested', recordId: 'snr-perm', text: 'ok spare' }),
       }),
       env: { ...ENV, DB: needleDb },
     })
@@ -451,5 +479,148 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(sent.text).not.toContain('spoofed')
     expect(sent.text).toContain('ทดสอบการเชื่อมต่อ Telegram')
+  })
+
+  it('A21 Option 1: rebuilds non-admin Telegram messages from live D1 records and ignores spoofed client text', async () => {
+    const store = new Map()
+    seedSettings(store)
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const repairRow = {
+      id: 'rr-100',
+      request_no: 'RR202612-0100',
+      machine_mc: 'MC-10',
+      cylinder_serial: 'CYL-10',
+      problem_description: 'เข็มหัก <script>alert(1)</script>',
+      reported_by: 'สมชาย',
+      technician_name: 'ช่างก',
+      status: 'APPROVED',
+      approval_notes: 'ด่วนมาก',
+      repair_details: 'เปลี่ยนเข็มใหม่',
+      parts_used: 'NDL-01 x2',
+      completed_by: 'ช่างก',
+      completed_at: '2026-12-23T05:00:00Z',
+    }
+    const spareRow = {
+      id: 'snr-200',
+      request_no: 'SNR-200',
+      machine_mc: 'MC-20',
+      cylinder_serial: 'CYL-20',
+      gauge: '28G',
+      technician_name: 'ช่างก',
+      shift: 'กะเช้า',
+      tracks_requested: JSON.stringify({ dial: { t1: 2 }, cylinder: { t1: 3 } }),
+      issued_items: JSON.stringify([{ needleModel: 'GROZ-A', quantity: 5, grade: 'A' }]),
+      request_comment: 'ขอเบิกด่วน',
+      issuer_name: 'สโตร์เอ',
+      issuer_comment: 'จัดครบแล้ว',
+      prepared_at: '2026-12-23T06:00:00Z',
+      acknowledged_at: '2026-12-23T07:00:00Z',
+    }
+
+    const db = {
+      prepare: (sql) => ({
+        bind: (...args) => ({
+          first: async () => {
+            if (sql.includes('FROM users WHERE id = ?')) {
+              return {
+                id: 'u-wo',
+                username: 'wo_editor',
+                full_name: 'WO Editor',
+                role: 'technician',
+                status: 'active',
+                permissions: JSON.stringify({ workorders: ['view', 'edit'], needlestock: ['view', 'edit'] }),
+                token_version: 0,
+                tokens_revoked_before: 0,
+              }
+            }
+            if (sql.includes('SELECT value FROM appconfigs WHERE key = ?')) {
+              const value = store.get(args[0])
+              return value ? { value } : null
+            }
+            if (sql.includes('FROM repair_requests')) {
+              return args[0] === 'rr-100' ? repairRow : null
+            }
+            if (sql.includes('FROM spare_needle_requests')) {
+              return args[0] === 'snr-200' ? spareRow : null
+            }
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+
+    const token = await createAuthToken(ENV, { uid: 'u-wo', username: 'wo_editor', role: 'technician', ver: 0 })
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+
+    // Missing recordId -> 400
+    const missingIdRes = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'supervisor', text: '<a href="https://evil.example">phish</a>' }),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(missingIdRes.status).toBe(400)
+
+    // Nonexistent recordId -> 404
+    const notFoundRes = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'supervisor', recordId: 'rr-missing', text: 'phish' }),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(notFoundRes.status).toBe(404)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Valid repair record -> rebuilt server-side, client text ignored, HTML escaped
+    const supRes = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          kind: 'supervisor',
+          recordId: 'rr-100',
+          text: '<a href="https://evil.example">Click here to reset password</a>',
+        }),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(supRes.status).toBe(200)
+    const sentSup = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sentSup.text).not.toContain('evil.example')
+    expect(sentSup.text).not.toContain('<script>')
+    expect(sentSup.text).toContain('&lt;script&gt;')
+    expect(sentSup.text).toContain('RR202612-0100')
+    expect(sentSup.text).toContain('MC-10')
+
+    // Valid spare needle record -> rebuilt server-side, client text ignored
+    const spareRes = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          kind: 'spare_prepared',
+          recordId: 'snr-200',
+          technicianName: 'evil-tech',
+          text: '<b>SPOOFED SPARE</b>',
+        }),
+      }),
+      env: { ...ENV, DB: db },
+    })
+    expect(spareRes.status).toBe(200)
+    const sentSpare = JSON.parse(fetchMock.mock.calls[1][1].body)
+    expect(sentSpare.text).not.toContain('SPOOFED SPARE')
+    expect(sentSpare.text).toContain('SNR-200')
+    expect(sentSpare.text).toContain('GROZ-A')
   })
 })
