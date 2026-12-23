@@ -4,6 +4,17 @@ import { checkLoopGuard } from '../utils/loopGuard'
 
 const AUTH_TOKEN_KEY = 'textileops_auth_token'
 
+export function buildD1LoopGuardKey(action, table, filters = [], data = null) {
+  const base = `d1:${action}:${table}`
+  if (String(table || '').toLowerCase() !== 'appconfigs') return base
+  const keyFilter = Array.isArray(filters)
+    ? filters.find((f) => String(f?.column || '').toLowerCase() === 'key' && String(f?.op || 'eq').toLowerCase() === 'eq' && f?.value)
+    : null
+  const dataKey = !Array.isArray(data) && data && typeof data === 'object' ? data.key : null
+  const configKey = String(keyFilter?.value || dataKey || '').trim()
+  return configKey ? `${base}:${configKey}` : base
+}
+
 export function getAuthToken() {
   try {
     return localStorage.getItem(AUTH_TOKEN_KEY) || ''
@@ -258,7 +269,10 @@ class D1QueryBuilder {
       }
 
       const guardMode = this.action === 'select' ? 'read' : 'write'
-      const guardResult = checkLoopGuard(`d1:${this.action}:${this.table}`, guardMode)
+      const guardResult = checkLoopGuard(
+        buildD1LoopGuardKey(this.action, this.table, this.filters, this.mutationData),
+        guardMode
+      )
       if (!guardResult.allowed) {
         return { data: null, error: { message: guardResult.message, code: guardResult.code } }
       }

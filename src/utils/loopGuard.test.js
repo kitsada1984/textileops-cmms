@@ -7,6 +7,7 @@ import {
   subscribeLoopGuard,
   LOOP_GUARD_CONFIG,
 } from './loopGuard.js'
+import { buildD1LoopGuardKey } from '../api/d1Client.js'
 
 describe('loopGuard circuit breaker', () => {
   beforeEach(() => {
@@ -113,6 +114,17 @@ describe('loopGuard circuit breaker', () => {
       checkLoopGuard('d1:select:appconfigs', 'read', { enableInTests: true })
     }
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('scopes appconfigs loopGuard keys by config key so unrelated settings do not false-positive trip', () => {
+    expect(buildD1LoopGuardKey('select', 'appconfigs', [{ column: 'key', op: 'eq', value: 'line_settings' }]))
+      .toBe('d1:select:appconfigs:line_settings')
+    expect(buildD1LoopGuardKey('select', 'appconfigs', [{ column: 'key', op: 'eq', value: 'telegram_settings' }]))
+      .toBe('d1:select:appconfigs:telegram_settings')
+    expect(buildD1LoopGuardKey('upsert', 'appconfigs', [], { key: 'line_settings', value: '{}' }))
+      .toBe('d1:upsert:appconfigs:line_settings')
+    expect(buildD1LoopGuardKey('select', 'workorders', [{ column: 'id', op: 'eq', value: '1' }]))
+      .toBe('d1:select:workorders')
   })
 
   it('notifies subscribers when a breaker trips or resets', () => {
