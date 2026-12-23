@@ -341,13 +341,13 @@ export function buildCancelJobPayload(params = {}) {
 /**
  * Maps a system user (e.g. from LINE Login) into technician form fields.
  */
-export function buildTechFromUser(user = {}, currentForm = {}) {
+export function buildTechFromUser(user = {}, currentForm = {}, { canManageRoutingIds = true } = {}) {
   const lineId = user.line_user_id || ''
   const displayName = user.full_name || user.line_display_name || user.username || ''
   return {
     ...currentForm,
     Name: currentForm.Name?.trim() ? currentForm.Name : displayName,
-    Line_ID: lineId || currentForm.Line_ID || '',
+    Line_ID: canManageRoutingIds ? (lineId || currentForm.Line_ID || '') : (currentForm.Line_ID || ''),
     Avatar_URL: user.line_picture_url || currentForm.Avatar_URL || '',
     User_ID: user.id || currentForm.User_ID || '',
   }
@@ -1537,7 +1537,7 @@ export default function WorkOrders({ defaultTab = 'records' }) {
 
   // Add / Edit / Delete Technician
   const openAddTech = (userToPreFill = null) => {
-    const built = buildAddTechForm(technicians, userToPreFill)
+    const built = buildAddTechForm(technicians, userToPreFill, { canManageRoutingIds: user?.role === 'admin' })
     setEditingTechId(built.editingTechId)
     setSelectedUserId(built.selectedUserId)
     setTechForm(built.form)
@@ -1553,7 +1553,13 @@ export default function WorkOrders({ defaultTab = 'records' }) {
   }
 
   const handleSelectUserForTech = (userId) => {
-    selectUserForTech({ userId, systemUsers, setSelectedUserId, setTechForm })
+    selectUserForTech({
+      userId,
+      systemUsers,
+      setSelectedUserId,
+      setTechForm,
+      canManageRoutingIds: user?.role === 'admin',
+    })
   }
 
 

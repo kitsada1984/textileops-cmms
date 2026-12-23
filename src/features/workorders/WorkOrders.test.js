@@ -110,6 +110,21 @@ describe('WorkOrders utilities', () => {
       expect(result.Name).toBe('ช.วิชัย (หัวหน้ากะเช้า)')
       expect(result.Line_ID).toBe('U999888777')
     })
+
+    it('BUG-007 (D7): does not prefill Line_ID when canManageRoutingIds is false', () => {
+      const mockUser = {
+        id: 'usr_003',
+        username: 'line_user13',
+        full_name: 'สมศักดิ์',
+        line_user_id: 'U123456789',
+        line_picture_url: 'https://example.com/p.jpg',
+      }
+      const result = buildTechFromUser(mockUser, { Name: '', Line_ID: '' }, { canManageRoutingIds: false })
+      expect(result.Name).toBe('สมศักดิ์')
+      expect(result.User_ID).toBe('usr_003')
+      expect(result.Avatar_URL).toBe('https://example.com/p.jpg')
+      expect(result.Line_ID).toBe('')
+    })
   })
 
   describe('getUnregisteredLineUsers', () => {

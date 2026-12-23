@@ -32,9 +32,13 @@ export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTec
                 <div className="flex items-center justify-between">
                   <label className="label font-bold flex items-center gap-1.5 mb-0 text-slate-800 dark:text-slate-200">
                     <span className="text-emerald-500 font-bold">🟢</span>
-                    <span>เลือกจากรายชื่อผู้ใช้งาน (ดึงชื่อ & LINE User ID อัตโนมัติ)</span>
+                    <span>
+                      {canManageRoutingIds
+                        ? 'เลือกจากรายชื่อผู้ใช้งาน (ดึงชื่อ & LINE User ID อัตโนมัติ)'
+                        : 'เลือกจากรายชื่อผู้ใช้งาน (ดึงชื่อ & เชื่อม User_ID อัตโนมัติ)'}
+                    </span>
                   </label>
-                  {techForm.Line_ID && (
+                  {canManageRoutingIds && techForm.Line_ID && (
                     <span className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-800">
                       ✓ ผูก LINE ID แล้ว
                     </span>
@@ -64,7 +68,9 @@ export function WorkOrderTechModal({ techModalOpen, setTechModalOpen, editingTec
                   })}
                 </select>
                 <p className="text-[10px] text-slate-400">
-                  เมื่อเลือกผู้ใช้ ระบบจะดึงชื่อและ LINE User ID มากรอกให้อัตโนมัติทันที
+                  {canManageRoutingIds
+                    ? 'เมื่อเลือกผู้ใช้ ระบบจะดึงชื่อและ LINE User ID มากรอกให้อัตโนมัติทันที'
+                    : 'เมื่อเลือกผู้ใช้ ระบบจะเชื่อมบัญชีผ่าน User_ID ส่วนการตั้งค่า LINE User ID ต้องให้ Admin ดำเนินการ'}
                 </p>
               </div>
             )}

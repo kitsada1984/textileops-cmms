@@ -11,7 +11,7 @@ import { reportDataLoadError, clearDataLoadError } from '../../stores/dataLoadEr
 // explicit deps field; bodies run at call time exactly as before.
 
 // Was the form-building part of `const openAddTech = (userToPreFill = null) => {...}`.
-export function buildAddTechForm(technicians, userToPreFill = null) {
+export function buildAddTechForm(technicians, userToPreFill = null, { canManageRoutingIds = true } = {}) {
   const maxNum = technicians.reduce((max, t) => {
     const match = String(t.Technician_ID || t.id || '').match(/TECH-(\d+)/i)
     return match ? Math.max(max, parseInt(match[1], 10)) : max
@@ -33,7 +33,7 @@ export function buildAddTechForm(technicians, userToPreFill = null) {
   return {
     editingTechId: null,
     selectedUserId: userToPreFill?.id || '',
-    form: userToPreFill ? buildTechFromUser(userToPreFill, baseForm) : baseForm,
+    form: userToPreFill ? buildTechFromUser(userToPreFill, baseForm, { canManageRoutingIds }) : baseForm,
   }
 }
 
@@ -64,7 +64,7 @@ export function buildEditTechForm(tech, systemUsers) {
 }
 
 // Was `const handleSelectUserForTech = (userId) => {...}`.
-export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setTechForm }) {
+export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setTechForm, canManageRoutingIds = true }) {
   setSelectedUserId(userId)
   if (!userId) return
   const userObj = systemUsers.find((u) => u.id === userId)
@@ -73,7 +73,7 @@ export function selectUserForTech({ userId, systemUsers, setSelectedUserId, setT
     const base = prev?.User_ID && prev.User_ID !== userObj.id
       ? { ...prev, Name: '', Line_ID: '', Avatar_URL: '', User_ID: '' }
       : prev
-    return buildTechFromUser(userObj, base)
+    return buildTechFromUser(userObj, base, { canManageRoutingIds })
   })
 }
 

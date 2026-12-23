@@ -81,4 +81,21 @@ describe('WorkOrderTechModal characterization', () => {
     expect(screen.getByText(/เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง LINE User ID ได้/)).toBeInTheDocument()
     expect(screen.getByText(/เฉพาะ Admin เท่านั้นที่แก้ไขหรือล้าง Telegram Chat ID ได้/)).toBeInTheDocument()
   })
+
+  it('BUG-007 (D7): does not claim automatic LINE User ID binding for non-admin user quick-select', () => {
+    renderModal({
+      techForm: {
+        ...techForm,
+        Line_ID: 'U-PREFILLED',
+      },
+      systemUsers: [
+        { id: 'u-line', full_name: 'สมชาย', role: 'technician', line_user_id: 'U-PREFILLED' },
+      ],
+      canManageRoutingIds: false,
+    })
+
+    expect(screen.queryByText(/ดึงชื่อ & LINE User ID อัตโนมัติ/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/✓ ผูก LINE ID แล้ว/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/ดึงชื่อและ LINE User ID มากรอกให้อัตโนมัติทันที/)).not.toBeInTheDocument()
+  })
 })
