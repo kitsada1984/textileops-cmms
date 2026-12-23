@@ -9,11 +9,32 @@ import {
   verifyAuthToken,
   getBearerToken,
   resolveLiveAuthUser,
-  hasAnyMenuWritePermission,
+  hasMenuWritePermission,
 } from './_auth.js'
 
 const TELEGRAM_API = 'https://api.telegram.org'
 const MAX_TEXT_LENGTH = 4096
+
+// BUG-004 (A21): map each notification kind to the menu write permissions
+// that legitimately trigger it (mirroring line-notify.js).
+const REQUIRED_MENUS_BY_KIND = {
+  supervisor: ['workorders'],
+  completed: ['workorders'],
+  technician: ['workorders'],
+  spare_requested: ['needlestock', 'workorders'],
+  spare_prepared: ['needlestock', 'workorders'],
+  spare_received: ['needlestock', 'workorders'],
+}
+
+function isAuthorizedForTelegramKind(auth, kind) {
+  if (kind === 'crash') return true
+  if (auth?.role === 'admin') return true
+  if (auth?.role === 'viewer') return false
+  if (kind === 'test') return false
+  const requiredMenus = REQUIRED_MENUS_BY_KIND[kind]
+  if (!requiredMenus) return false
+  return hasMenuWritePermission(auth, requiredMenus)
+}
 
 function getDb(env) {
   return env?.DB || env?.textileops_db
@@ -197,9 +218,9 @@ export async function onRequestPost(context) {
     return jr({ ok: false, error: 'ข้อความแจ้งเตือนยาวเกินกำหนด' }, 400)
   }
   // Crash alerts are best-effort for every signed-in role (a viewer screen can
-  // fail too); all other notification kinds require a write permission.
-  if (kind !== 'crash' && (auth.role === 'viewer' || !hasAnyMenuWritePermission(auth))) {
-    return jr({ ok: false, error: 'Forbidden: notification write permission required' }, 403)
+  // fail too); all other notification kinds require the matching menu write permission.
+  if (!isAuthorizedForTelegramKind(auth, kind)) {
+    return jr({ ok: false, error: 'Forbidden: insufficient permission for notification kind' }, 403)
   }
 
   const cfg = await getConfigValue(db, 'telegram_settings') || {}
