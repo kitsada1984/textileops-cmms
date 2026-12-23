@@ -787,7 +787,7 @@ describe('SettingsPage guards', () => {
 
     await waitFor(() => {
       expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
-        [{ name: 'Tech One', chat_id: '' }],
+        mergedTg.technicians,
         'TELEGRAM',
         expect.objectContaining({
           previousNotificationTechs: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
@@ -837,7 +837,7 @@ describe('SettingsPage guards', () => {
 
     await waitFor(() => {
       expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
-        [{ name: 'Line Tech One', user_id: '' }],
+        mergedLine.technicians,
         'LINE',
         expect.objectContaining({
           previousNotificationTechs: [{ name: 'Line Tech One', user_id: 'U-OLD' }],
@@ -848,5 +848,85 @@ describe('SettingsPage guards', () => {
       expect.stringContaining('ต้องใช้สิทธิ์ Admin'),
       expect.anything()
     )
+  })
+
+  it('BUG-002 (B23): syncs Telegram registry from persisted merged roster so stale admin save cannot resurrect cleared ID', async () => {
+    const { syncNotificationTechsToRegistry } = await import('../../utils/technicianSync')
+    mockUser = { id: 'u1', username: 'admin', role: 'admin' }
+    const staleTg = {
+      bot_token: 'db-tg-token',
+      admins: [{ name: 'Admin One', chat_id: '111' }],
+      supervisors: [],
+      technicians: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
+      needle_keepers: [],
+    }
+    const mergedTgAfterOtherAdminClear = {
+      ...staleTg,
+      technicians: [{ name: 'Tech One', chat_id: '' }],
+    }
+    mockAppConfigResponses.telegram_settings = {
+      data: { value: JSON.stringify(staleTg) },
+      error: null,
+    }
+    telegramUtils.loadTelegramSettings.mockReturnValue(staleTg)
+    telegramUtils.saveTelegramSettingsDB.mockImplementationOnce(async () => {
+      telegramUtils.loadTelegramSettings.mockReturnValue(mergedTgAfterOtherAdminClear)
+    })
+    syncNotificationTechsToRegistry.mockClear()
+
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('old-tech-chat')
+    fireEvent.click(screen.getByRole('button', { name: /^บันทึก$/i }))
+
+    await waitFor(() => {
+      expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
+        mergedTgAfterOtherAdminClear.technicians,
+        'TELEGRAM',
+        expect.objectContaining({
+          previousNotificationTechs: [{ name: 'Tech One', chat_id: 'old-tech-chat' }],
+        })
+      )
+    })
+  })
+
+  it('BUG-002 (B23): syncs LINE registry from persisted merged roster so stale admin save cannot resurrect cleared ID', async () => {
+    const lineModule = await import('../../utils/line')
+    const { syncNotificationTechsToRegistry } = await import('../../utils/technicianSync')
+    mockUser = { id: 'u1', username: 'admin', role: 'admin' }
+    const staleLine = {
+      provider: 'line_oa',
+      channel_access_token: 'db-line-tok',
+      supervisors: [],
+      technicians: [{ name: 'Line Tech One', user_id: 'U-OLD' }],
+      needle_keepers: [],
+    }
+    const mergedLineAfterOtherAdminClear = {
+      ...staleLine,
+      technicians: [{ name: 'Line Tech One', user_id: '' }],
+    }
+    mockAppConfigResponses.line_settings = {
+      data: { value: JSON.stringify(staleLine) },
+      error: null,
+    }
+    lineModule.loadLineSettingsDB.mockResolvedValue(staleLine)
+    lineModule.loadLineSettings.mockReturnValue(staleLine)
+    lineModule.saveLineSettingsDB.mockImplementationOnce(async () => {
+      lineModule.loadLineSettings.mockReturnValue(mergedLineAfterOtherAdminClear)
+    })
+    syncNotificationTechsToRegistry.mockClear()
+
+    render(<SettingsPage />)
+    await screen.findByDisplayValue('U-OLD')
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการตั้งค่า LINE/i }))
+
+    await waitFor(() => {
+      expect(syncNotificationTechsToRegistry).toHaveBeenCalledWith(
+        mergedLineAfterOtherAdminClear.technicians,
+        'LINE',
+        expect.objectContaining({
+          previousNotificationTechs: [{ name: 'Line Tech One', user_id: 'U-OLD' }],
+        })
+      )
+    })
   })
 })

@@ -445,7 +445,7 @@ export default function SettingsPage() {
         // not a failed save.
         let syncResult = null
         try {
-          syncResult = await syncNotificationTechsToRegistry(tg.technicians, 'TELEGRAM', {
+          syncResult = await syncNotificationTechsToRegistry(persistedTg.technicians, 'TELEGRAM', {
             previousNotificationTechs: prevTgTechs,
           })
         } catch (syncErr) {
@@ -519,7 +519,7 @@ export default function SettingsPage() {
         // not a failed save.
         let syncResult = null
         try {
-          syncResult = await syncNotificationTechsToRegistry(line.technicians, 'LINE', {
+          syncResult = await syncNotificationTechsToRegistry(persistedLine.technicians, 'LINE', {
             previousNotificationTechs: prevLineTechs,
           })
         } catch (syncErr) {
