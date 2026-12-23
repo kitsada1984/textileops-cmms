@@ -24,13 +24,15 @@ const REQUIRED_MENUS_BY_KIND = {
   spare_requested: ['needlestock', 'workorders'],
   spare_prepared: ['needlestock', 'workorders'],
   spare_received: ['needlestock', 'workorders'],
+  test: ['settings'],
 }
+
+const FIXED_TEST_MESSAGE = '✅ ทดสอบการเชื่อมต่อ Telegram จากระบบ TextileOps CMMS'
 
 function isAuthorizedForTelegramKind(auth, kind) {
   if (kind === 'crash') return true
   if (auth?.role === 'admin') return true
   if (auth?.role === 'viewer') return false
-  if (kind === 'test') return false
   const requiredMenus = REQUIRED_MENUS_BY_KIND[kind]
   if (!requiredMenus) return false
   return hasMenuWritePermission(auth, requiredMenus)
@@ -211,6 +213,8 @@ export async function onRequestPost(context) {
       return jr({ ok: false, error: 'ต้องระบุรายละเอียด crash' }, 400)
     }
     text = buildCrashText(body.details)
+  } else if (kind === 'test' && auth.role !== 'admin') {
+    text = FIXED_TEST_MESSAGE
   } else if (!text.trim()) {
     return jr({ ok: false, error: 'ต้องระบุ kind และ text' }, 400)
   }

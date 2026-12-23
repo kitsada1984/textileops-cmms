@@ -398,4 +398,58 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     })
     expect(adminTestRes.status).toBe(200)
   })
+
+  it('B25: allows non-admin with settings write permission to send kind=test using fixed server message', async () => {
+    const store = new Map()
+    seedSettings(store)
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const settingsDb = {
+      prepare: (sql) => ({
+        bind: (...args) => ({
+          first: async () => {
+            if (sql.includes('FROM users WHERE id = ?')) {
+              return {
+                id: 'u-settings',
+                username: 'settings_editor',
+                full_name: 'Settings Editor',
+                role: 'technician',
+                status: 'active',
+                permissions: JSON.stringify({ settings: ['view', 'edit'] }),
+                token_version: 0,
+                tokens_revoked_before: 0,
+              }
+            }
+            if (sql.includes('SELECT value FROM appconfigs WHERE key = ?')) {
+              const value = store.get(args[0])
+              return value ? { value } : null
+            }
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+
+    const token = await createAuthToken(ENV, { uid: 'u-settings', username: 'settings_editor', role: 'technician', ver: 0 })
+    const res = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'test', text: '<b>spoofed test payload</b>' }),
+      }),
+      env: { ...ENV, DB: settingsDb },
+    })
+
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.text).not.toContain('spoofed')
+    expect(sent.text).toContain('ทดสอบการเชื่อมต่อ Telegram')
+  })
 })
