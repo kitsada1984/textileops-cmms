@@ -3,6 +3,7 @@ import { TelegramSettings } from './telegramSettings.jsx'
 import { LineSettings } from './lineSettings.jsx'
 import { AiVisionSettings } from './aiVisionSettings.jsx'
 import { RepairIssueSettings } from './repairIssueSettings.jsx'
+import { R2QuotaMonitor } from './R2QuotaMonitor.jsx'
 import { AdminSecurityModal } from './adminSecurityModal.jsx'
 import { db, getActiveDbProvider } from '../../api/dbClient'
 import { getAuthToken, setAuthToken } from '../../api/d1Client'
@@ -916,6 +917,9 @@ export default function SettingsPage() {
 
       {/* ── GOOGLE GEMINI AI VISION SETTINGS ─────────────────────── */}
       <AiVisionSettings canManageSecurityFields={canManageSecurityFields} geminiKey={geminiKey} setGeminiKey={updateGeminiKey} geminiModel={geminiModel} setGeminiModel={updateGeminiModel} showGeminiKey={showGeminiKey} setShowGeminiKey={setShowGeminiKey} geminiTesting={geminiTesting} geminiStatus={geminiStatus} setGeminiStatus={setGeminiStatus} geminiSaving={geminiSaving} handleSaveGemini={handleSaveGemini} handleTestGemini={handleTestGemini} />
+
+      {/* ── CLOUDFLARE R2 STORAGE QUOTA MONITOR ─────────────────── */}
+      <R2QuotaMonitor isEnabled={canEdit} />
 
       {/* ── REPAIR ISSUE OPTIONS SETTINGS (EASY vs COMPLEX) ───────── */}
       <RepairIssueSettings canEdit={canEdit} />
