@@ -387,12 +387,12 @@ export default function D1TestPage({ initialTab }) {
   const renderConnectivityCards = () => (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '24px' }}>
       {/* Realtime Status */}
-      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+      <div style={{ padding: '16px', backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>REALTIME SSE STATUS</span>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-500)' }}>REALTIME SSE STATUS</span>
           <Radio size={18} style={{ color: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b' }} />
         </div>
-        <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: 'var(--text-900)', display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{
             display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%',
             backgroundColor: realtimeStatus === 'SUBSCRIBED' ? '#10b981' : realtimeStatus === 'PAUSED_IDLE' ? '#94a3b8' : '#f59e0b',
@@ -412,9 +412,9 @@ export default function D1TestPage({ initialTab }) {
       </div>
 
       {/* Cloudflare D1 Latency */}
-      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+      <div style={{ padding: '16px', backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>CLOUDFLARE D1 LATENCY</span>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-500)' }}>CLOUDFLARE D1 LATENCY</span>
           <Zap size={18} style={{ color: '#f97316' }} />
         </div>
         <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#f97316' }}>
@@ -426,9 +426,9 @@ export default function D1TestPage({ initialTab }) {
       </div>
 
       {/* Supabase Latency */}
-      <div style={{ padding: '16px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+      <div style={{ padding: '16px', backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '13px', fontWeight: '600', color: '#64748b' }}>SUPABASE LATENCY</span>
+          <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-500)' }}>SUPABASE LATENCY</span>
           <Database size={18} style={{ color: '#3b82f6' }} />
         </div>
         <div style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '8px', color: '#3b82f6' }}>
@@ -490,7 +490,7 @@ export default function D1TestPage({ initialTab }) {
 
       {/* Cloudflare Quotas & Resource Usage Section */}
       <div style={{
-        backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0',
+        backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)',
         padding: '20px', marginBottom: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
       }}>
         {/* Section Header */}
@@ -498,14 +498,14 @@ export default function D1TestPage({ initialTab }) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Activity size={20} style={{ color: '#f97316' }} />
-              <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: '#0f172a' }}>
+              <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: 'var(--text-900)' }}>
                 สถานะโควต้า Cloudflare (Cloudflare Quota & Resource Usage)
               </h2>
-              <span style={{ fontSize: '12px', fontWeight: '600', backgroundColor: '#f1f5f9', color: '#475569', padding: '2px 8px', borderRadius: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: '600', backgroundColor: 'var(--bg-thead)', color: 'var(--text-600)', padding: '2px 8px', borderRadius: '6px' }}>
                 {quotaData?.plan || 'Cloudflare Free Plan'}
               </span>
             </div>
-            <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '13px' }}>
+            <p style={{ margin: '4px 0 0 0', color: 'var(--text-500)', fontSize: '13px' }}>
               ตรวจสอบปริมาณการใช้งานจริงในรอบ 24 ชั่วโมง ป้องกันการติดลิมิตขีดจำกัด (Rate Limit) ของระบบ
             </p>
           </div>
@@ -521,8 +521,8 @@ export default function D1TestPage({ initialTab }) {
               disabled={quotaLoading}
               style={{
                 display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px',
-                backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px',
-                cursor: 'pointer', fontSize: '13px', fontWeight: '500', color: '#334155'
+                backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)', borderRadius: '8px',
+                cursor: 'pointer', fontSize: '13px', fontWeight: '500', color: 'var(--text-700)'
               }}
               title="รีเฟรชข้อมูลโควต้าสด"
             >
@@ -549,10 +549,10 @@ export default function D1TestPage({ initialTab }) {
         {quotaData?.source !== 'cloudflare_api' && quotaData?.source !== 'd1_direct' ? (
           <div style={{
             display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '14px 16px',
-            backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
-            marginBottom: '16px', color: '#475569'
+            backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)', borderRadius: '10px',
+            marginBottom: '16px', color: 'var(--text-600)'
           }}>
-            <AlertCircle size={20} style={{ color: '#64748b', flexShrink: 0, marginTop: '2px' }} />
+            <AlertCircle size={20} style={{ color: 'var(--text-500)', flexShrink: 0, marginTop: '2px' }} />
             <div style={{ fontSize: '13px', lineHeight: '1.5' }}>
               <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>
                 ยังไม่เชื่อมต่อข้อมูลโควต้าสด
@@ -563,8 +563,8 @@ export default function D1TestPage({ initialTab }) {
         ) : quotaData?.has_warning ? (
           <div style={{
             display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '14px 16px',
-            backgroundColor: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '10px',
-            marginBottom: '16px', color: '#be123c'
+            backgroundColor: 'rgba(244, 63, 94, 0.08)', border: '1px solid #fecdd3', borderRadius: '10px',
+            marginBottom: '16px', color: '#f43f5e'
           }}>
             <AlertTriangle size={20} style={{ color: '#e11d48', flexShrink: 0, marginTop: '2px' }} />
             <div style={{ fontSize: '13px', lineHeight: '1.5' }}>
@@ -590,11 +590,11 @@ export default function D1TestPage({ initialTab }) {
           {/* Card 1: Rows Read */}
           <div style={{
             padding: '16px', borderRadius: '10px',
-            backgroundColor: quotas.rows_read.level === 'critical' ? '#fff1f2' : quotas.rows_read.level === 'warning' ? '#fffbeb' : '#f8fafc',
-            border: `1px solid ${quotas.rows_read.level === 'critical' ? '#fecdd3' : quotas.rows_read.level === 'warning' ? '#fde68a' : '#e2e8f0'}`
+            backgroundColor: quotas.rows_read.level === 'critical' ? 'rgba(244, 63, 94, 0.08)' : quotas.rows_read.level === 'warning' ? 'rgba(245, 158, 11, 0.08)' : 'var(--bg-page)',
+            border: `1px solid ${quotas.rows_read.level === 'critical' ? 'rgba(244, 63, 94, 0.35)' : quotas.rows_read.level === 'warning' ? 'rgba(245, 158, 11, 0.35)' : 'var(--border)'}`
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', fontWeight: '600', color: '#475569' }}>D1 ROWS READ (24H)</span>
+              <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-600)' }}>D1 ROWS READ (24H)</span>
               <span style={{
                 fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '12px',
                 backgroundColor: quotas.rows_read.level === 'critical' ? '#ffe4e6' : quotas.rows_read.level === 'warning' ? '#fef3c7' : '#dcfce7',
@@ -603,11 +603,11 @@ export default function D1TestPage({ initialTab }) {
                 {quotas.rows_read.level === 'critical' ? '⚠️ ใกล้ติดลิมิต' : quotas.rows_read.level === 'warning' ? 'เฝ้าระวัง' : 'ปกติ'}
               </span>
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 'bold', color: quotas.rows_read.level === 'critical' ? '#be123c' : '#0f172a' }}>
-              {quotas.rows_read.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: '#64748b' }}>/ {quotas.rows_read.readable_limit}</span>
+            <div style={{ fontSize: '22px', fontWeight: 'bold', color: quotas.rows_read.level === 'critical' ? '#f43f5e' : 'var(--text-900)' }}>
+              {quotas.rows_read.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: 'var(--text-500)' }}>/ {quotas.rows_read.readable_limit}</span>
             </div>
             {/* Progress Bar */}
-            <div style={{ width: '100%', height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
+            <div style={{ width: '100%', height: '8px', backgroundColor: 'var(--bg-thead)', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
               <div style={{
                 width: `${Math.min(100, quotas.rows_read.percent)}%`,
                 height: '100%',
@@ -616,7 +616,7 @@ export default function D1TestPage({ initialTab }) {
                 transition: 'width 0.5s ease-in-out'
               }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#64748b' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-500)' }}>
               <span>ใช้งาน {quotas.rows_read.percent}%</span>
               <span>จำกัด 5,000,000 แถว/วัน</span>
             </div>
@@ -625,11 +625,11 @@ export default function D1TestPage({ initialTab }) {
           {/* Card 2: Rows Written */}
           <div style={{
             padding: '16px', borderRadius: '10px',
-            backgroundColor: quotas.rows_written.level === 'critical' ? '#fff1f2' : '#f8fafc',
-            border: `1px solid ${quotas.rows_written.level === 'critical' ? '#fecdd3' : '#e2e8f0'}`
+            backgroundColor: quotas.rows_written.level === 'critical' ? 'rgba(244, 63, 94, 0.08)' : 'var(--bg-page)',
+            border: `1px solid ${quotas.rows_written.level === 'critical' ? 'rgba(244, 63, 94, 0.35)' : 'var(--border)'}`
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', fontWeight: '600', color: '#475569' }}>D1 ROWS WRITTEN (24H)</span>
+              <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-600)' }}>D1 ROWS WRITTEN (24H)</span>
               <span style={{
                 fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '12px',
                 backgroundColor: '#dcfce7', color: '#15803d'
@@ -637,11 +637,11 @@ export default function D1TestPage({ initialTab }) {
                 ปกติ (ปลอดภัย)
               </span>
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 'bold', color: '#0f172a' }}>
-              {quotas.rows_written.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: '#64748b' }}>/ {quotas.rows_written.readable_limit}</span>
+            <div style={{ fontSize: '22px', fontWeight: 'bold', color: 'var(--text-900)' }}>
+              {quotas.rows_written.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: 'var(--text-500)' }}>/ {quotas.rows_written.readable_limit}</span>
             </div>
             {/* Progress Bar */}
-            <div style={{ width: '100%', height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
+            <div style={{ width: '100%', height: '8px', backgroundColor: 'var(--bg-thead)', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
               <div style={{
                 width: `${Math.min(100, quotas.rows_written.percent)}%`,
                 height: '100%',
@@ -649,7 +649,7 @@ export default function D1TestPage({ initialTab }) {
                 borderRadius: '4px'
               }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#64748b' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-500)' }}>
               <span>ใช้งาน {quotas.rows_written.percent}%</span>
               <span>จำกัด 100,000 แถว/วัน</span>
             </div>
@@ -658,10 +658,10 @@ export default function D1TestPage({ initialTab }) {
           {/* Card 3: Storage */}
           <div style={{
             padding: '16px', borderRadius: '10px',
-            backgroundColor: '#f8fafc', border: '1px solid #e2e8f0'
+            backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', fontWeight: '600', color: '#475569' }}>D1 STORAGE SIZE</span>
+              <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-600)' }}>D1 STORAGE SIZE</span>
               <span style={{
                 fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '12px',
                 backgroundColor: '#dcfce7', color: '#15803d'
@@ -669,11 +669,11 @@ export default function D1TestPage({ initialTab }) {
                 ปกติ (เหลือ 99.9%)
               </span>
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 'bold', color: '#0f172a' }}>
-              {quotas.storage.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: '#64748b' }}>/ {quotas.storage.readable_limit}</span>
+            <div style={{ fontSize: '22px', fontWeight: 'bold', color: 'var(--text-900)' }}>
+              {quotas.storage.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: 'var(--text-500)' }}>/ {quotas.storage.readable_limit}</span>
             </div>
             {/* Progress Bar */}
-            <div style={{ width: '100%', height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
+            <div style={{ width: '100%', height: '8px', backgroundColor: 'var(--bg-thead)', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
               <div style={{
                 width: `${Math.max(1, Math.min(100, quotas.storage.percent))}%`,
                 height: '100%',
@@ -681,7 +681,7 @@ export default function D1TestPage({ initialTab }) {
                 borderRadius: '4px'
               }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#64748b' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-500)' }}>
               <span>ใช้งาน {quotas.storage.percent}%</span>
               <span>ขีดจำกัดฟรี 5 GB</span>
             </div>
@@ -690,10 +690,10 @@ export default function D1TestPage({ initialTab }) {
           {/* Card 4: Functions Requests */}
           <div style={{
             padding: '16px', borderRadius: '10px',
-            backgroundColor: '#f8fafc', border: '1px solid #e2e8f0'
+            backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '13px', fontWeight: '600', color: '#475569' }}>PAGES FUNCTIONS (24H)</span>
+              <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-600)' }}>PAGES FUNCTIONS (24H)</span>
               <span style={{
                 fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '12px',
                 backgroundColor: '#dcfce7', color: '#15803d'
@@ -701,11 +701,11 @@ export default function D1TestPage({ initialTab }) {
                 ปกติ (ปลอดภัย)
               </span>
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 'bold', color: '#0f172a' }}>
-              {quotas.functions_requests.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: '#64748b' }}>/ {quotas.functions_requests.readable_limit}</span>
+            <div style={{ fontSize: '22px', fontWeight: 'bold', color: 'var(--text-900)' }}>
+              {quotas.functions_requests.readable_current} <span style={{ fontSize: '14px', fontWeight: 'normal', color: 'var(--text-500)' }}>/ {quotas.functions_requests.readable_limit}</span>
             </div>
             {/* Progress Bar */}
-            <div style={{ width: '100%', height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
+            <div style={{ width: '100%', height: '8px', backgroundColor: 'var(--bg-thead)', borderRadius: '4px', marginTop: '10px', overflow: 'hidden' }}>
               <div style={{
                 width: `${Math.min(100, quotas.functions_requests.percent)}%`,
                 height: '100%',
@@ -713,7 +713,7 @@ export default function D1TestPage({ initialTab }) {
                 borderRadius: '4px'
               }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#64748b' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-500)' }}>
               <span>ใช้งาน {quotas.functions_requests.percent}%</span>
               <span>จำกัด 100,000 ครั้ง/วัน</span>
             </div>
@@ -723,14 +723,14 @@ export default function D1TestPage({ initialTab }) {
         {/* 24-Hour Activity Footer */}
         <div style={{
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          padding: '12px 16px', backgroundColor: '#f8fafc', borderRadius: '8px',
-          border: '1px solid #f1f5f9', fontSize: '12px', color: '#64748b', flexWrap: 'wrap', gap: '8px'
+          padding: '12px 16px', backgroundColor: 'var(--bg-page)', borderRadius: '8px',
+          border: '1px solid var(--border-subtle)', fontSize: '12px', color: 'var(--text-500)', flexWrap: 'wrap', gap: '8px'
         }}>
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-            <span>📖 อ่านคำสั่ง (Read Queries): <strong style={{ color: '#0f172a' }}>{activity.read_queries.toLocaleString()}</strong> ครั้ง</span>
-            <span>✍️ เขียนคำสั่ง (Write Queries): <strong style={{ color: '#0f172a' }}>{activity.write_queries.toLocaleString()}</strong> ครั้ง</span>
-            <span>⚡ รวมคำสั่งทั้งหมด: <strong style={{ color: '#0f172a' }}>{activity.total_queries.toLocaleString()}</strong> ครั้ง</span>
-            <span>📂 จำนวนตาราง: <strong style={{ color: '#0f172a' }}>{activity.num_tables}</strong> ตาราง</span>
+            <span>📖 อ่านคำสั่ง (Read Queries): <strong style={{ color: 'var(--text-900)' }}>{activity.read_queries.toLocaleString()}</strong> ครั้ง</span>
+            <span>✍️ เขียนคำสั่ง (Write Queries): <strong style={{ color: 'var(--text-900)' }}>{activity.write_queries.toLocaleString()}</strong> ครั้ง</span>
+            <span>⚡ รวมคำสั่งทั้งหมด: <strong style={{ color: 'var(--text-900)' }}>{activity.total_queries.toLocaleString()}</strong> ครั้ง</span>
+            <span>📂 จำนวนตาราง: <strong style={{ color: 'var(--text-900)' }}>{activity.num_tables}</strong> ตาราง</span>
           </div>
           <div>
             <span>⏰ รีเซ็ตโควต้า: <strong style={{ color: '#0284c7' }}>07:00 น. (00:00 UTC)</strong></span>
@@ -765,11 +765,11 @@ export default function D1TestPage({ initialTab }) {
       {/* Sandbox Controls Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <h2 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: 'var(--text-900)', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Database size={20} style={{ color: '#f97316' }} />
             ระบบทดสอบคู่ขนาน Cloudflare D1 & Realtime
           </h2>
-          <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '13px' }}>
+          <p style={{ margin: '4px 0 0 0', color: 'var(--text-500)', fontSize: '13px' }}>
             ข้อมูลจริงแยกอิสระ ทดสอบวัด Latency และ Event เรียลไทม์ โดยไม่กระทบ Production
           </p>
         </div>
@@ -779,8 +779,8 @@ export default function D1TestPage({ initialTab }) {
             onClick={runBenchmark}
             style={{
               display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-              backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px',
-              cursor: 'pointer', fontWeight: '500', color: '#334155'
+              backgroundColor: 'var(--bg-thead)', border: '1px solid var(--border)', borderRadius: '8px',
+              cursor: 'pointer', fontWeight: '500', color: 'var(--text-700)'
             }}
           >
             <Clock size={16} />
@@ -807,11 +807,11 @@ export default function D1TestPage({ initialTab }) {
       {/* Main Grid: Data Inspector & Realtime Events */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5" style={{ marginBottom: '24px' }}>
         {/* Left: Table Data Inspector */}
-        <div className="lg:col-span-2" style={{ backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px' }}>
+        <div className="lg:col-span-2" style={{ backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)', padding: '20px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Layers size={18} style={{ color: '#0ea5e9' }} />
-              <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: '#0f172a' }}>
+              <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: 'var(--text-900)' }}>
                 ตรวจสอบข้อมูลในตาราง D1
               </h2>
             </div>
@@ -820,7 +820,7 @@ export default function D1TestPage({ initialTab }) {
               <select
                 value={selectedTable}
                 onChange={(e) => setSelectedTable(e.target.value)}
-                style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px' }}
+                style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid var(--border)', fontSize: '14px' }}
               >
                 {TABLES.map(t => (
                   <option key={t} value={t}>{t}</option>
@@ -832,8 +832,8 @@ export default function D1TestPage({ initialTab }) {
                 onClick={() => setTableDensity(tableDensity === 'compact' ? 'comfortable' : 'compact')}
                 style={{
                   display: 'flex', alignItems: 'center', gap: '5px', padding: '6px 12px',
-                  backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px',
-                  cursor: 'pointer', fontSize: '13px', color: '#475569'
+                  backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)', borderRadius: '6px',
+                  cursor: 'pointer', fontSize: '13px', color: 'var(--text-600)'
                 }}
                 title="สลับโหมดความแน่นของตาราง (Comfortable / Compact)"
               >
@@ -846,7 +846,7 @@ export default function D1TestPage({ initialTab }) {
                 disabled={loading}
                 style={{
                   display: 'flex', alignItems: 'center', gap: '4px', padding: '6px 12px',
-                  backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px',
+                  backgroundColor: 'var(--bg-page)', border: '1px solid var(--border)', borderRadius: '6px',
                   cursor: 'pointer', fontSize: '13px'
                 }}
               >
@@ -867,15 +867,15 @@ export default function D1TestPage({ initialTab }) {
               pageSizeOptions={[10, 20, 50]}
             />
           </div>
-          <div style={{ marginTop: '10px', fontSize: '12px', color: '#64748b', textAlign: 'right' }}>
+          <div style={{ marginTop: '10px', fontSize: '12px', color: 'var(--text-500)', textAlign: 'right' }}>
             โหลด {tableData.length} แถวแรกจาก D1 (รองรับ Sorting, Pagination, และ Dynamic Density)
           </div>
         </div>
 
         {/* Right: Live Realtime Events Log */}
-        <div style={{ backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ backgroundColor: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)', padding: '20px', display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: 'var(--text-900)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Radio size={16} style={{ color: '#10b981' }} />
               Live Realtime Events
             </h2>
@@ -892,7 +892,7 @@ export default function D1TestPage({ initialTab }) {
               </div>
             ) : (
               events.map((ev, i) => (
-                <div key={i} style={{ padding: '10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc', fontSize: '12px' }}>
+                <div key={i} style={{ padding: '10px', borderRadius: '8px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-page)', fontSize: '12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '600', marginBottom: '4px' }}>
                     <span style={{
                       color: ev.eventType === 'INSERT' ? '#10b981' : ev.eventType === 'UPDATE' ? '#0284c7' : '#ef4444'
@@ -901,7 +901,7 @@ export default function D1TestPage({ initialTab }) {
                     </span>
                     <span style={{ color: '#94a3b8', fontSize: '11px' }}>{ev.receivedAt}</span>
                   </div>
-                  <div style={{ color: '#475569', wordBreak: 'break-all', fontFamily: 'monospace', fontSize: '11px' }}>
+                  <div style={{ color: 'var(--text-600)', wordBreak: 'break-all', fontFamily: 'monospace', fontSize: '11px' }}>
                     {ev.new ? (typeof ev.new === 'object' ? JSON.stringify(ev.new).slice(0, 100) : String(ev.new)) : `ID: ${ev.recordId}`}
                   </div>
                 </div>
@@ -935,13 +935,13 @@ export default function D1TestPage({ initialTab }) {
           display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px'
         }}>
           <div style={{
-            backgroundColor: '#fff', borderRadius: '16px', maxWidth: '480px', width: '100%',
+            backgroundColor: 'var(--bg-card)', borderRadius: '16px', maxWidth: '480px', width: '100%',
             padding: '24px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Key size={20} style={{ color: '#0284c7' }} />
-                <h3 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: '#0f172a' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0, color: 'var(--text-900)' }}>
                   ตั้งค่า Cloudflare API Token
                 </h3>
               </div>
@@ -953,13 +953,13 @@ export default function D1TestPage({ initialTab }) {
               </button>
             </div>
 
-            <p style={{ fontSize: '13px', color: '#64748b', lineHeight: '1.5', margin: '0 0 16px 0' }}>
+            <p style={{ fontSize: '13px', color: 'var(--text-500)', lineHeight: '1.5', margin: '0 0 16px 0' }}>
               ป้อน Cloudflare API Token เพื่อให้ระบบดึงสถิติกราฟและตัวเลขโควต้าสดจาก Cloudflare Analytics API (ต้องมีสิทธิ์ <code>Account:Analytics:Read</code> และ <code>D1:Read</code>)
             </p>
 
             <form onSubmit={handleSaveToken}>
               <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#334155', marginBottom: '6px' }}>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-700)', marginBottom: '6px' }}>
                   Cloudflare API Token
                 </label>
                 <input
@@ -969,7 +969,7 @@ export default function D1TestPage({ initialTab }) {
                   onChange={(e) => setApiTokenInput(e.target.value)}
                   style={{
                     width: '100%', padding: '10px 12px', borderRadius: '8px',
-                    border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box'
+                    border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box'
                   }}
                   required
                 />
@@ -980,8 +980,8 @@ export default function D1TestPage({ initialTab }) {
                   type="button"
                   onClick={() => setShowTokenModal(false)}
                   style={{
-                    padding: '8px 16px', borderRadius: '8px', border: '1px solid #cbd5e1',
-                    backgroundColor: '#f8fafc', color: '#475569', fontSize: '13px', cursor: 'pointer'
+                    padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border)',
+                    backgroundColor: 'var(--bg-page)', color: 'var(--text-600)', fontSize: '13px', cursor: 'pointer'
                   }}
                 >
                   ยกเลิก
