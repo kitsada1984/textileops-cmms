@@ -126,4 +126,26 @@ describe('sheets-sync auth gate (TDD)', () => {
     expect(forwarded.values[1][0]).toBe("'=SUM(1,2)")
     expect(forwarded.rows).toBeUndefined()
   })
+
+  it('BUG-001 (A20): forwards GOOGLE_WEBHOOK_SECRET in body and header on sheets-sync and drive-upload fallback', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, webViewLink: 'https://x.test/a.jpg' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const secretEnv = { ...ENV, GOOGLE_WEBHOOK_SECRET: 'shared-secret-123' }
+    const editorToken = await createAuthToken(secretEnv, { uid: 'u-editor', role: 'technician', permissions: { workorders: ['view', 'edit'] } })
+
+    const syncRes = await onRequestPost({ request: makeRequest(goodBody, editorToken), env: secretEnv })
+    expect(syncRes.status).toBe(200)
+    const syncInit = fetchMock.mock.calls[0][1]
+    expect(syncInit.headers['x-webhook-secret']).toBe('shared-secret-123')
+    expect(JSON.parse(syncInit.body).webhookSecret).toBe('shared-secret-123')
+
+    const uploadRes = await onDriveUploadPost({
+      request: makeRequest({ base64: 'YWJj', filename: 'a.jpg' }, editorToken),
+      env: secretEnv,
+    })
+    expect(uploadRes.status).toBe(200)
+    const uploadInit = fetchMock.mock.calls[1][1]
+    expect(uploadInit.headers['x-webhook-secret']).toBe('shared-secret-123')
+    expect(JSON.parse(uploadInit.body).webhookSecret).toBe('shared-secret-123')
+  })
 })

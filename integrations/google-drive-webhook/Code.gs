@@ -32,11 +32,44 @@ const IMAGE_SUB_FOLDERS = [
 ];
 
 /**
+ * ── 0. SHARED SECRET AUTH (BUG-001 / A20) ─────────────────────────────────────
+ * Set Script Property `WEBHOOK_SHARED_SECRET` in Apps Script Project Settings
+ * to match Cloudflare env `GOOGLE_WEBHOOK_SECRET`. Fails closed when missing.
+ */
+function safeEqualString(a, b) {
+  const s1 = String(a || '');
+  const s2 = String(b || '');
+  if (s1.length !== s2.length || s1.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < s1.length; i++) {
+    diff |= s1.charCodeAt(i) ^ s2.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function verifyWebhookSecret(supplied) {
+  const expected = String(
+    PropertiesService.getScriptProperties().getProperty('WEBHOOK_SHARED_SECRET') || ''
+  ).trim();
+  if (!expected) {
+    return { ok: false, error: 'Server misconfigured: WEBHOOK_SHARED_SECRET is not set' };
+  }
+  if (!safeEqualString(String(supplied || '').trim(), expected)) {
+    return { ok: false, error: 'Unauthorized: invalid webhook secret' };
+  }
+  return { ok: true };
+}
+
+/**
  * ── 1. WEBHOOK POST HANDLER (UPLOAD & SYNC) ───────────────────────────────────
  */
 function doPost(e) {
   try {
     const body = parseRequestBody(e);
+    const auth = verifyWebhookSecret(body.webhookSecret || e?.parameter?.webhookSecret || '');
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error, status: 401 });
+    }
     if (Array.isArray(body.values)) {
       return syncGoogleSheet(body);
     }
@@ -88,6 +121,10 @@ function doGet(e) {
   const action = e?.parameter?.action || '';
 
   if (action === 'organize') {
+    const auth = verifyWebhookSecret(e?.parameter?.webhookSecret || '');
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error, status: 401 });
+    }
     const report = organizeTextileOpsDrive();
     return jsonResponse({ ok: true, action: 'organize', report });
   }

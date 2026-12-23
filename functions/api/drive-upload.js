@@ -154,10 +154,19 @@ export async function onRequestPost({ request, env }) {
     }
 
     const webhook = (env?.GOOGLE_DRIVE_UPLOAD_WEBHOOK || env?.VITE_DRIVE_UPLOAD_WEBHOOK || DEFAULT_WEBHOOK_URL).trim()
-    const payload = { filename, mimeType, base64, folderName }
+    const webhookSecret = String(env?.GOOGLE_WEBHOOK_SECRET || '').trim()
+    const headers = { 'Content-Type': 'application/json' }
+    if (webhookSecret) headers['x-webhook-secret'] = webhookSecret
+    const payload = {
+      filename,
+      mimeType,
+      base64,
+      folderName,
+      ...(webhookSecret ? { webhookSecret } : {}),
+    }
     const response = await fetch(webhook, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     })
 

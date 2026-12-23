@@ -101,19 +101,23 @@ export async function onRequestPost({ request, env }) {
     })
   }
   const webhook = (env?.GOOGLE_SHEETS_SYNC_WEBHOOK || env?.VITE_SHEETS_SYNC_WEBHOOK || DEFAULT_WEBHOOK_URL).trim()
+  const webhookSecret = String(env?.GOOGLE_WEBHOOK_SECRET || '').trim()
 
   try {
     const body = await request.json().catch(() => ({}))
     const payload = normalizePayload(body)
 
+    const headers = { 'Content-Type': 'application/json' }
+    if (webhookSecret) headers['x-webhook-secret'] = webhookSecret
     const response = await fetch(webhook, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         sheetName: payload.sheetName,
         values: payload.values,
         rowCount: payload.rowCount,
         columnCount: payload.columnCount,
+        ...(webhookSecret ? { webhookSecret } : {}),
       }),
     })
     const text = await response.text()
