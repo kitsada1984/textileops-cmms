@@ -5,6 +5,8 @@ import {
   notifyLineSpareNeedleRequested,
   notifyLineSpareNeedlePrepared,
   notifyLineSpareNeedleReceived,
+  notifyLineTechnician,
+  notifyLineCompleted,
 } from './line'
 
 const snr = {
@@ -117,6 +119,45 @@ describe('spare needle LINE relay', () => {
     const res = await notifyLineSpareNeedleRequested(snr, null)
     expect(res.ok).toBe(true)
     expect(relayBodies(fetchMock)).toContainEqual({ type: 'spare_needle_new', request: { id: snr.id } })
+  })
+
+  it('falls back to server event relay when cached token gets 403/401 on prepared, received, approve, and complete', async () => {
+    saveLineSettings({
+      ...DEFAULT_LINE_SETTINGS,
+      channel_access_token: 'stale-admin-tok',
+      supervisors: [{ name: 'หัวหน้า', user_id: 'U22222222222222222222222222222222' }],
+      technicians: [{ name: 'ช่างหนึ่ง', user_id: 'U11111111111111111111111111111111' }],
+      needle_keeper_user_id: 'U33333333333333333333333333333333',
+      notify_token: '',
+      needle_keeper_notify_token: '',
+      notify_on_approve: true,
+      notify_on_complete: true,
+    })
+    const fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes('/api/d1/query')) {
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }
+      }
+      const body = JSON.parse(init.body)
+      if (body.type === 'flex' || body.type === 'text') {
+        return { ok: false, status: 403, json: async () => ({ ok: false, error: 'Forbidden' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    globalThis.fetch = fetchMock
+
+    const repairReq = { id: 'rr-1', cylinder_serial: '11574', machine_mc: 'SA-306W', technician_name: 'ช่างหนึ่ง', status: 'APPROVED' }
+    expect((await notifyLineSpareNeedleRequested(snr, null)).ok).toBe(true)
+    expect((await notifyLineSpareNeedlePrepared(snr, null)).ok).toBe(true)
+    expect((await notifyLineSpareNeedleReceived(snr, null)).ok).toBe(true)
+    expect((await notifyLineTechnician(repairReq)).ok).toBe(true)
+    expect((await notifyLineCompleted({ ...repairReq, status: 'COMPLETED' })).ok).toBe(true)
+
+    const types = relayBodies(fetchMock).map((b) => b.type)
+    expect(types).toContain('spare_needle_new')
+    expect(types).toContain('spare_needle_prepared')
+    expect(types).toContain('spare_needle_received')
+    expect(types).toContain('repair_approve')
+    expect(types).toContain('repair_complete')
   })
 
   it('A-15: does not duplicate OA and LINE Notify messages when both tokens are configured', async () => {

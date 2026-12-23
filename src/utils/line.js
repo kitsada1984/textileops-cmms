@@ -368,7 +368,7 @@ export async function notifyLineNewRepair(request, cylinder, isEasyRepair = fals
             targetId,
             messages: [flexMsg],
           })
-          if (directRes?.status !== 401) return directRes
+          if (directRes?.status !== 401 && directRes?.status !== 403) return directRes
         }
         return await sendLineNotification({
           type: 'repair_new',
@@ -464,12 +464,13 @@ export async function notifyLineTechnician(request) {
           ))
         )
         const flexMsg = buildTechnicianAssignedFlexMessage(request, cfg.app_base_url, isEasy)
-        return await sendLineNotification({
+        const directRes = await sendLineNotification({
           type: 'flex',
           token: cfg.channel_access_token,
           targetId,
           messages: [flexMsg],
         })
+        if (directRes?.status !== 401 && directRes?.status !== 403) return directRes
       }
 
       // Relay to serverless proxy: server resolves technician LINE ID from D1 users table
@@ -539,6 +540,12 @@ export async function notifyLineCompleted(request) {
           })
         )
       )
+      if (results.length > 0 && results.every((r) => r?.status === 401 || r?.status === 403)) {
+        return await sendLineNotification({
+          type: 'repair_complete',
+          request,
+        })
+      }
 
       return results[0] || { ok: true }
     } else {
@@ -753,7 +760,7 @@ export async function notifyLineSpareNeedleRequested(snr, cylinder) {
       if (oaResults.some((r) => Boolean(r?.ok))) {
         return { ok: true, results: oaResults }
       }
-      if (oaResults.every((r) => r?.status === 401)) {
+      if (oaResults.every((r) => r?.status === 401 || r?.status === 403)) {
         return await sendLineNotification({ type: 'spare_needle_new', request: { id: snr.id } })
       }
       if (notifyToken) {
@@ -831,6 +838,7 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
           messages: [flexMsg],
         })
         if (!res.ok) {
+          if (res.status === 401 || res.status === 403) return res
           // LINE Notify cannot render flex - fall back to plain text
           return await sendLineNotification({
             type: 'text',
@@ -841,6 +849,9 @@ export async function notifyLineSpareNeedlePrepared(snr, cylinder) {
         }
         return res
       }))
+      if (results.every((r) => r?.status === 401 || r?.status === 403)) {
+        return await sendLineNotification({ type: 'spare_needle_prepared', request: { id: snr.id } })
+      }
       return { ok: results.some((r) => Boolean(r?.ok)), results }
     } else if (cfg.notify_token || cfg.needle_keeper_notify_token) {
       return await sendLineNotification({
@@ -891,6 +902,7 @@ export async function notifyLineSpareNeedleReceived(snr, cylinder) {
           messages: [flexMsg],
         })
         if (!res.ok) {
+          if (res.status === 401 || res.status === 403) return res
           return await sendLineNotification({
             type: 'text',
             token: cfg.channel_access_token,
@@ -900,6 +912,9 @@ export async function notifyLineSpareNeedleReceived(snr, cylinder) {
         }
         return res
       }))
+      if (results.every((r) => r?.status === 401 || r?.status === 403)) {
+        return await sendLineNotification({ type: 'spare_needle_received', request: { id: snr.id } })
+      }
       return { ok: results.some((r) => Boolean(r?.ok)), results }
     } else if (cfg.notify_token || cfg.needle_keeper_notify_token) {
       return await sendLineNotification({
