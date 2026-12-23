@@ -11,6 +11,10 @@ import {
   resolveLiveAuthUser,
   hasMenuWritePermission,
 } from './_auth.js'
+import {
+  enforcePublicRepairRateLimit,
+  enforcePublicSpareRateLimit,
+} from './d1/rateLimit.js'
 
 const TELEGRAM_API = 'https://api.telegram.org'
 const MAX_TEXT_LENGTH = 4096
@@ -31,6 +35,8 @@ const FIXED_TEST_MESSAGE = '✅ ทดสอบการเชื่อมต่
 
 const REPAIR_KINDS = new Set(['supervisor', 'technician', 'completed'])
 const SPARE_KINDS = new Set(['spare_requested', 'spare_prepared', 'spare_received'])
+const APPROVED_REPAIR_STATUSES = new Set(['APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'อนุมัติแล้ว'])
+const COMPLETED_REPAIR_STATUSES = new Set(['COMPLETED', 'เสร็จสิ้น', 'ซ่อมเสร็จ'])
 
 function parseJsonSafe(raw, fallback) {
   if (!raw) return fallback
@@ -332,7 +338,7 @@ export async function onRequestPost(context) {
   if (!db) return jr({ ok: false, error: 'ไม่พบการเชื่อมต่อฐานข้อมูล D1' }, 500)
 
   const auth = await resolveLiveAuthUser(db, await verifyAuthToken(env, getBearerToken(request)))
-  if (!auth || auth._inactive) {
+  if (auth?._inactive) {
     return jr({ ok: false, error: 'Unauthorized: missing, invalid, or inactive token' }, 401)
   }
 
@@ -347,9 +353,27 @@ export async function onRequestPost(context) {
   if (!kind) {
     return jr({ ok: false, error: 'ต้องระบุ kind และ text' }, 400)
   }
-  // Crash alerts are best-effort for every signed-in role (a viewer screen can
-  // fail too); all other notification kinds require the matching menu write permission.
-  if (!isAuthorizedForTelegramKind(auth, kind)) {
+
+  const isEventKind = REPAIR_KINDS.has(kind) || SPARE_KINDS.has(kind)
+  if (!auth) {
+    // Allow unauthenticated callers ONLY for D1-verified repair/spare event notifications
+    // (rate-limited, live row required, status matched, server-rebuilt text only).
+    if (!isEventKind) {
+      return jr({ ok: false, error: 'Unauthorized: missing, invalid, or inactive token' }, 401)
+    }
+    const limited = REPAIR_KINDS.has(kind)
+      ? await enforcePublicRepairRateLimit({
+          context,
+          request,
+          env,
+          db,
+          policy: { scope: 'public_repair_notify', limit: 30, windowSeconds: 600 },
+        })
+      : await enforcePublicSpareRateLimit({ context, request, env, db })
+    if (limited) return limited
+  } else if (!isAuthorizedForTelegramKind(auth, kind)) {
+    // Crash alerts are best-effort for every signed-in role (a viewer screen can
+    // fail too); all other notification kinds require the matching menu write permission.
     return jr({ ok: false, error: 'Forbidden: insufficient permission for notification kind' }, 403)
   }
 
@@ -362,9 +386,9 @@ export async function onRequestPost(context) {
     text = buildCrashText(body.details)
   } else if (kind === 'test' && auth.role !== 'admin') {
     text = FIXED_TEST_MESSAGE
-  } else if (auth.role !== 'admin' && (REPAIR_KINDS.has(kind) || SPARE_KINDS.has(kind))) {
+  } else if ((!auth || auth.role !== 'admin') && isEventKind) {
     // A21 Option 1: never trust client-supplied HTML/text or technicianName for
-    // non-admin relays. Rebuild the message strictly from the live D1 record.
+    // unauthenticated or non-admin relays. Rebuild the message strictly from the live D1 record.
     const recordId = String(body?.recordId || '').trim()
     if (!recordId) {
       return jr({ ok: false, error: 'ต้องระบุ recordId สำหรับการแจ้งเตือน' }, 400)
@@ -372,6 +396,22 @@ export async function onRequestPost(context) {
     const row = await resolveRecordForTelegramKind(db, kind, recordId)
     if (!row) {
       return jr({ ok: false, error: 'ไม่พบข้อมูลอ้างอิงสำหรับการแจ้งเตือน' }, 404)
+    }
+    if (!auth) {
+      const rawStatus = String(row.status || '').trim()
+      const upperStatus = rawStatus.toUpperCase()
+      if (kind === 'completed' && !COMPLETED_REPAIR_STATUSES.has(upperStatus) && !COMPLETED_REPAIR_STATUSES.has(rawStatus)) {
+        return jr({ ok: false, error: 'ใบแจ้งซ่อมยังไม่เสร็จสิ้น' }, 400)
+      }
+      if (kind === 'technician' && !APPROVED_REPAIR_STATUSES.has(upperStatus) && !APPROVED_REPAIR_STATUSES.has(rawStatus)) {
+        return jr({ ok: false, error: 'ใบแจ้งซ่อมยังไม่อยู่ในสถานะที่อนุมัติได้' }, 400)
+      }
+      if (kind === 'spare_prepared' && upperStatus !== 'PREPARED') {
+        return jr({ ok: false, error: 'ใบเบิกเข็มยังไม่อยู่ในสถานะจัดเตรียมเสร็จสิ้น' }, 400)
+      }
+      if (kind === 'spare_received' && upperStatus !== 'COMPLETED') {
+        return jr({ ok: false, error: 'ใบเบิกเข็มยังไม่อยู่ในสถานะรับเข็มเสร็จสิ้น' }, 400)
+      }
     }
     technicianName = row.technician_name || ''
     text = REPAIR_KINDS.has(kind)

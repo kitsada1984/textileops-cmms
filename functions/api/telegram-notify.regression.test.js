@@ -623,4 +623,128 @@ describe('A2: server-side Telegram relay for redacted non-admin clients', () => 
     expect(sentSpare.text).toContain('SNR-200')
     expect(sentSpare.text).toContain('GROZ-A')
   })
+
+  it('allows unauthenticated D1-verified repair/spare Telegram notifications with status checks and rate limit', async () => {
+    const store = new Map()
+    seedSettings(store)
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const repairRows = {
+      'rr-pending': { id: 'rr-pending', request_no: 'RR-PEND', machine_mc: 'MC-1', technician_name: 'ช่างก', status: 'PENDING' },
+      'rr-approved': { id: 'rr-approved', request_no: 'RR-APP', machine_mc: 'MC-2', technician_name: 'ช่างก', status: 'APPROVED' },
+      'rr-done': { id: 'rr-done', request_no: 'RR-DONE', machine_mc: 'MC-3', technician_name: 'ช่างก', status: 'COMPLETED', completed_by: 'ช่างก' },
+    }
+    const spareRows = {
+      'snr-pending': { id: 'snr-pending', request_no: 'SNR-PEND', machine_mc: 'MC-4', technician_name: 'ช่างก', status: 'PENDING' },
+      'snr-prepared': { id: 'snr-prepared', request_no: 'SNR-PREP', machine_mc: 'MC-5', technician_name: 'ช่างก', status: 'PREPARED' },
+      'snr-done': { id: 'snr-done', request_no: 'SNR-DONE', machine_mc: 'MC-6', technician_name: 'ช่างก', status: 'COMPLETED', acknowledged_at: '2026-12-23T07:00:00Z' },
+    }
+
+    const makePublicDb = (rateCount = 1) => ({
+      prepare: (sql) => ({
+        bind: (...args) => ({
+          first: async () => {
+            if (sql.includes('FROM rate_limits')) {
+              return { count: rateCount, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            }
+            if (sql.includes('INSERT INTO rate_limits')) {
+              return { count: rateCount + 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            }
+            if (sql.includes('FROM users WHERE id = ?')) return null
+            if (sql.includes('SELECT value FROM appconfigs WHERE key = ?')) {
+              const value = store.get(args[0])
+              return value ? { value } : null
+            }
+            if (sql.includes('FROM repair_requests')) return repairRows[args[0]] || null
+            if (sql.includes('FROM spare_needle_requests')) return spareRows[args[0]] || null
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    })
+
+    const postAnon = (body, db = makePublicDb()) =>
+      telegramPost({
+        request: new Request('https://x.test/api/telegram-notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+          body: JSON.stringify(body),
+        }),
+        env: { ...ENV, DB: db },
+      })
+
+    // test & crash still require login -> 401
+    expect((await postAnon({ kind: 'test', text: 'hi' })).status).toBe(401)
+    expect((await postAnon({ kind: 'crash', details: { message: 'boom' } })).status).toBe(401)
+
+    // Missing recordId -> 400; nonexistent -> 404
+    expect((await postAnon({ kind: 'supervisor', text: 'spoof' })).status).toBe(400)
+    expect((await postAnon({ kind: 'supervisor', recordId: 'rr-404' })).status).toBe(404)
+
+    // Mismatched statuses -> 400
+    expect((await postAnon({ kind: 'completed', recordId: 'rr-pending' })).status).toBe(400)
+    expect((await postAnon({ kind: 'technician', recordId: 'rr-pending' })).status).toBe(400)
+    expect((await postAnon({ kind: 'spare_prepared', recordId: 'snr-pending' })).status).toBe(400)
+    expect((await postAnon({ kind: 'spare_received', recordId: 'snr-prepared' })).status).toBe(400)
+
+    // Rate limit exceeded -> 429
+    expect((await postAnon({ kind: 'supervisor', recordId: 'rr-pending' }, makePublicDb(999))).status).toBe(429)
+
+    // Valid unauthenticated calls succeed and ignore spoofed text/technicianName
+    const cases = [
+      { kind: 'supervisor', recordId: 'rr-pending', expectText: 'RR-PEND' },
+      { kind: 'technician', recordId: 'rr-approved', expectText: 'RR-APP' },
+      { kind: 'completed', recordId: 'rr-done', expectText: 'RR-DONE' },
+      { kind: 'spare_requested', recordId: 'snr-pending', expectText: 'SNR-PEND' },
+      { kind: 'spare_prepared', recordId: 'snr-prepared', expectText: 'SNR-PREP' },
+      { kind: 'spare_received', recordId: 'snr-done', expectText: 'SNR-DONE' },
+    ]
+    for (const c of cases) {
+      const res = await postAnon({
+        kind: c.kind,
+        recordId: c.recordId,
+        technicianName: 'evil-tech',
+        text: '<a href="https://evil.example">phish</a>',
+      })
+      expect(res.status, `anon ${c.kind}`).toBe(200)
+      const sent = JSON.parse(fetchMock.mock.calls.at(-1)[1].body)
+      expect(sent.text).toContain(c.expectText)
+      expect(sent.text).not.toContain('evil.example')
+    }
+  })
+
+  it('still rejects inactive JWT on repair/spare Telegram notifications with 401', async () => {
+    const store = new Map()
+    seedSettings(store)
+    const inactiveDb = {
+      prepare: (sql) => ({
+        bind: () => ({
+          first: async () => {
+            if (sql.includes('FROM users WHERE id = ?')) {
+              return { id: 'u-dead', role: 'technician', status: 'inactive', token_version: 0, tokens_revoked_before: 0 }
+            }
+            return null
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    }
+    const token = await createAuthToken(ENV, { uid: 'u-dead', role: 'technician', ver: 0 })
+    const res = await telegramPost({
+      request: new Request('https://x.test/api/telegram-notify', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'supervisor', recordId: 'rr-default' }),
+      }),
+      env: { ...ENV, DB: inactiveDb },
+    })
+    expect(res.status).toBe(401)
+  })
 })

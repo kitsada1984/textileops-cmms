@@ -191,8 +191,7 @@ export async function onRequestPost(context) {
     ) {
       let auth = await verifyAuthToken(env, getBearerToken(request))
       if (auth) auth = await resolveLiveAuthUser(db, auth)
-      const requiresAuth = body.type !== 'spare_needle_new'
-      if ((requiresAuth && !auth) || auth?._inactive) {
+      if (auth?._inactive) {
         return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
           status: 401,
           headers: jsonHeaders,
@@ -317,25 +316,32 @@ export async function onRequestPost(context) {
       })
     }
 
-    // All internal notification modes require an authenticated non-viewer token
-    let auth = await verifyAuthToken(env, getBearerToken(request))
-    if (auth) {
-      auth = await resolveLiveAuthUser(db, auth)
-    }
-    if (!auth || auth._inactive) {
-      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
-        status: 401,
-        headers: jsonHeaders,
-      })
-    }
-    if (auth.role === 'viewer') {
-      return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
-        status: 403,
-        headers: jsonHeaders,
-      })
-    }
-
     if (body.type === 'repair_approve' || body.type === 'repair_complete') {
+      let auth = await verifyAuthToken(env, getBearerToken(request))
+      if (auth) auth = await resolveLiveAuthUser(db, auth)
+      if (auth?._inactive) {
+        return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+          status: 401,
+          headers: jsonHeaders,
+        })
+      }
+      if (!auth) {
+        if (db) {
+          const limited = await enforcePublicRepairRateLimit({
+            context,
+            request,
+            env,
+            db,
+            policy: { scope: 'public_repair_notify', limit: 30, windowSeconds: 600 },
+          })
+          if (limited) return limited
+        }
+      } else if (auth.role === 'viewer') {
+        return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
+          status: 403,
+          headers: jsonHeaders,
+        })
+      }
       const verifiedRecord = await resolveRepairRecord(db, body.request || body.record)
       if (!verifiedRecord) {
         return new Response(JSON.stringify({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }), {
@@ -359,7 +365,7 @@ export async function onRequestPost(context) {
           headers: jsonHeaders,
         })
       }
-      if (!hasMenuWritePermission(auth, ['workorders'])) {
+      if (auth && !hasMenuWritePermission(auth, ['workorders'])) {
         return new Response(JSON.stringify({ ok: false, error: 'Forbidden: work-order write permission required' }), {
           status: 403,
           headers: jsonHeaders,
@@ -373,6 +379,24 @@ export async function onRequestPost(context) {
       )
       return new Response(JSON.stringify(sanitizeLineNotifyResult(res)), {
         status: res.ok ? 200 : (res.skipped ? 200 : 400),
+        headers: jsonHeaders,
+      })
+    }
+
+    // All internal notification modes require an authenticated non-viewer token
+    let auth = await verifyAuthToken(env, getBearerToken(request))
+    if (auth) {
+      auth = await resolveLiveAuthUser(db, auth)
+    }
+    if (!auth || auth._inactive) {
+      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid token' }), {
+        status: 401,
+        headers: jsonHeaders,
+      })
+    }
+    if (auth.role === 'viewer') {
+      return new Response(JSON.stringify({ ok: false, error: 'Forbidden: viewer role cannot send notifications' }), {
+        status: 403,
         headers: jsonHeaders,
       })
     }

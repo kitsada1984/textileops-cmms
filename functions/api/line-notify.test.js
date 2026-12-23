@@ -140,6 +140,73 @@ describe('functions/api/line-notify.js repair_new public guards', () => {
     })
     expect(resViewerRepair.status).toBe(403)
   })
+
+  it('allows unauthenticated D1-verified repair_approve and repair_complete with rate limit and status checks', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) })))
+    const lineSettings = {
+      channel_access_token: 'org-tok',
+      supervisors: [{ name: 'หัวหน้า', user_id: 'U22222222222222222222222222222222' }],
+      technicians: [{ name: 'ช่างก', user_id: 'U11111111111111111111111111111111' }],
+    }
+    const makeRepairDb = (repairRow, rateCount = 1) => ({
+      prepare: vi.fn((sql) => {
+        const first = vi.fn(async () => {
+          if (sql.includes('FROM rate_limits')) {
+            return { count: rateCount, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+          }
+          if (sql.includes('INSERT INTO rate_limits')) {
+            return { count: rateCount + 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+          }
+          if (sql.includes('FROM "repair_requests"') || sql.includes('FROM repair_requests')) return repairRow
+          if (sql.includes('FROM appconfigs')) return { value: JSON.stringify(lineSettings) }
+          return null
+        })
+        const all = vi.fn(async () => ({ results: [] }))
+        const run = vi.fn(async () => ({}))
+        return { first, all, run, bind: vi.fn(() => ({ first, all, run })) }
+      }),
+    })
+
+    // Nonexistent -> 404
+    const res404 = await onRequestPost({
+      request: makeRequest({ type: 'repair_approve', request: { id: 'missing' } }),
+      env: { DB: makeRepairDb(null), AUTH_SECRET: 'sec' },
+    })
+    expect(res404.status).toBe(404)
+
+    // Mismatched status -> 400
+    const resBadApprove = await onRequestPost({
+      request: makeRequest({ type: 'repair_approve', request: { id: 'rr-pend' } }),
+      env: { DB: makeRepairDb({ id: 'rr-pend', status: 'PENDING' }), AUTH_SECRET: 'sec' },
+    })
+    expect(resBadApprove.status).toBe(400)
+
+    const resBadComplete = await onRequestPost({
+      request: makeRequest({ type: 'repair_complete', request: { id: 'rr-app' } }),
+      env: { DB: makeRepairDb({ id: 'rr-app', status: 'APPROVED' }), AUTH_SECRET: 'sec' },
+    })
+    expect(resBadComplete.status).toBe(400)
+
+    // Rate limited -> 429
+    const res429 = await onRequestPost({
+      request: makeRequest({ type: 'repair_approve', request: { id: 'rr-app' } }),
+      env: { DB: makeRepairDb({ id: 'rr-app', status: 'APPROVED', technician_name: 'ช่างก' }, 999), AUTH_SECRET: 'sec' },
+    })
+    expect(res429.status).toBe(429)
+
+    // Valid unauthenticated repair_approve & repair_complete -> 200
+    const resApprove = await onRequestPost({
+      request: makeRequest({ type: 'repair_approve', request: { id: 'rr-app' } }),
+      env: { DB: makeRepairDb({ id: 'rr-app', request_no: 'RR-APP', status: 'APPROVED', technician_name: 'ช่างก' }), AUTH_SECRET: 'sec' },
+    })
+    expect(resApprove.status).toBe(200)
+
+    const resComplete = await onRequestPost({
+      request: makeRequest({ type: 'repair_complete', request: { id: 'rr-done' } }),
+      env: { DB: makeRepairDb({ id: 'rr-done', request_no: 'RR-DONE', status: 'COMPLETED', technician_name: 'ช่างก' }), AUTH_SECRET: 'sec' },
+    })
+    expect(resComplete.status).toBe(200)
+  })
 })
 
 // ── Generic relay target allowlist (organization-configured recipients only) ──

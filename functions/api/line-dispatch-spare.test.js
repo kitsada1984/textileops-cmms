@@ -240,7 +240,7 @@ describe('dispatchServerSpareNeedleNotification', () => {
 })
 
 describe('/api/line-notify spare needle routing', () => {
-  it('answers 401 when a relayed prepared event is unauthenticated', async () => {
+  it('allows unauthenticated D1-verified spare_needle_prepared only when the DB row exists (404 when missing)', async () => {
     const mockFetch = vi.fn()
     globalThis.fetch = mockFetch
     const request = new Request(`${ORIGIN}/api/line-notify`, {
@@ -253,8 +253,33 @@ describe('/api/line-notify spare needle routing', () => {
       env: { DB: mockSpareDb({ lineSettings: { channel_access_token: 'tok-1' }, request: null }) },
     })
 
-    expect(res.status).toBe(401)
+    expect(res.status).toBe(404)
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('answers 200 when an unauthenticated spare_needle_prepared matches a PREPARED DB row', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(lineOk())
+    const request = new Request(`${ORIGIN}/api/line-notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'spare_needle_prepared', request: { id: snrRow.id } }),
+    })
+    const res = await lineNotifyPost({
+      request,
+      env: {
+        DB: mockSpareDb({
+          lineSettings: {
+            channel_access_token: 'tok-1',
+            supervisors: [{ user_id: SUPERVISOR }],
+            needle_keepers: [{ user_id: KEEPER }],
+          },
+          request: { ...snrRow, status: 'PREPARED' },
+        }),
+      },
+    })
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
   })
 
   it('answers 200 when a relayed new requisition is dispatched', async () => {
