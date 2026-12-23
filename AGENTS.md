@@ -48,3 +48,17 @@ If surfaced in future `/bug-hunt` runs, report them as **บัคเก่า (
 - **C5 (`src/api/entities.js` — `TechnicianAPI.update` & `src/features/workorders/workOrderTechHandlers.js` — `saveTech`):** Editing a technician concurrently deleted by another admin results in a silent no-op on `appconfigs.technicians` followed by `reloadFn()` removing the row from UI. Accepted as harmless UX edge case without DB corruption.
 - **A-01 (`functions/api/line-webhook.js` — `upsertLineUserInDb` & `functions/api/auth/line/login.js`):** Auto-provisioning LINE OA followers/senders as active `viewer` (and restoring configured `isSupervisorId` as `admin`) with instant magic login link is intentionally kept per owner policy so staff can sign in seamlessly via LINE QR.
 - **A-22 (`src/modules/systemConfig/systemConfigRepository.js` — `saveSystemConfigVersioned`):** Unguarded update when a legacy `appconfigs` row has `updated_at = NULL` is intentionally kept because `systemConfigRepository.test.js` explicitly locks `.eq('id', ...)` for unversioned legacy rows (and subsequent writes populate `updated_at` for CAS).
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `kitsada1984/textileops-cmms` (via `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical defaults (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`CONTEXT.md` + `docs/adr/`). See `docs/agents/domain.md`.
