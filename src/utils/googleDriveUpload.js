@@ -130,11 +130,14 @@ export async function uploadImageToGoogleDrive(file, options = {}) {
   const imageUrl = json?.webViewLink || json?.webContentLink || json?.url || ''
   if (!imageUrl) throw new Error('Webhook ไม่ได้ส่งลิงก์ไฟล์กลับมา')
 
-  return {
+  const result = {
     imageUrl,
     fileId: json?.fileId || json?.id || '',
     folderId: json?.folderId || '',
   }
+  if (json?.provider) result.provider = json.provider
+  if (json?.key) result.key = json.key
+  return result
 }
 
 // Re-exported from deep media module

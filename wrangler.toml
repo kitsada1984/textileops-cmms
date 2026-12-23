@@ -7,6 +7,10 @@ binding = "DB"
 database_name = "textileops-db"
 database_id = "b54a2924-8238-408b-ab82-b329dcc6e16d"
 
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "textileops-media"
+
 [vars]
 # NOTE: secrets must be set in Cloudflare Dashboard (Pages > Settings > Environment variables).
 # Never commit real keys here - placeholders only.

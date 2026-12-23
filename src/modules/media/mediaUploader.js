@@ -62,7 +62,7 @@ export async function uploadMedia(file, options = {}) {
       fileId: uploadRes.fileId || '',
       folderId: uploadRes.folderId || '',
       dataUrl: localDataUrl,
-      source: 'drive',
+      source: uploadRes.provider === 'r2' ? 'r2' : 'drive',
     }
     if (uploadRes.name || options.fileName || options.filename) {
       returnVal.name = uploadRes.name || options.fileName || options.filename
