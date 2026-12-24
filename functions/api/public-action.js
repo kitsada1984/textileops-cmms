@@ -601,6 +601,14 @@ export async function onRequestPost(context) {
     }
 
     const appliedDeductions = []
+    const rollbackDeductions = async () => {
+      for (const prev of appliedDeductions) {
+        await db
+          .prepare('UPDATE needle_sets SET Quantity = Quantity + ?, updated_at = ? WHERE id = ?')
+          .bind(prev.qty, nowIso, prev.id)
+          .run()
+      }
+    }
     const trackAutoLogs = []
     for (const item of issuedItems) {
       if (isOffSystemItem(item)) {
@@ -623,6 +631,7 @@ export async function onRequestPost(context) {
         .bind(setId, setId)
         .first()
       if (!liveSet) {
+        await rollbackDeductions()
         return jr({ ok: false, error: `ไม่พบชุดเข็ม ${setId} ในสต็อก` }, 409)
       }
 
@@ -635,13 +644,7 @@ export async function onRequestPost(context) {
         .bind(qty, nowIso, liveSet.id, qty)
         .run()
       if (!deduct?.meta?.changes) {
-        // Roll back any deductions already applied in this request
-        for (const prev of appliedDeductions) {
-          await db
-            .prepare('UPDATE needle_sets SET Quantity = Quantity + ?, updated_at = ? WHERE id = ?')
-            .bind(prev.qty, nowIso, prev.id)
-            .run()
-        }
+        await rollbackDeductions()
         return jr({ ok: false, error: `จำนวนเข็ม ${liveSet.Set_ID || setId} ในสต็อกไม่เพียงพอ` }, 409)
       }
       appliedDeductions.push({ id: liveSet.id, setId: liveSet.Set_ID || liveSet.id, qty, balanceAfter: Number(liveSet.Quantity || 0) - qty, grade: item.grade || liveSet.Grade || '' })
@@ -663,12 +666,7 @@ export async function onRequestPost(context) {
       .run()
 
     if (!upd?.meta?.changes) {
-      for (const prev of appliedDeductions) {
-        await db
-          .prepare('UPDATE needle_sets SET Quantity = Quantity + ?, updated_at = ? WHERE id = ?')
-          .bind(prev.qty, nowIso, prev.id)
-          .run()
-      }
+      await rollbackDeductions()
       return jr({ ok: false, error: 'ใบเบิกเข็มนี้ถูกจัดเตรียมไปแล้ว' }, 409)
     }
 

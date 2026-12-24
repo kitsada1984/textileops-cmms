@@ -254,6 +254,20 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
         env: { DB: db },
       })
 
+    // Missing setId on 2nd item -> 409 and rolls back 1st deduction (BH-2)
+    const missingSetRes = await post({
+      action: 'spare_prepare',
+      id: 'snr-1',
+      actorName: 'สโตร์บี',
+      issuedItems: [
+        { setId: 'SET-1', quantity: 5, grade: 'B' },
+        { setId: 'SET-MISSING', quantity: 1, grade: 'B' },
+      ],
+    })
+    expect(missingSetRes.status).toBe(409)
+    expect(db.state.needleSets[0].Quantity).toBe(10)
+    expect(db.state.spare.status).toBe('PENDING')
+
     // Insufficient stock on 2nd item -> 409 and rolls back 1st deduction
     const badRes = await post({
       action: 'spare_prepare',
