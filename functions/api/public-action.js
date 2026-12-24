@@ -100,7 +100,8 @@ async function getAppConfigJson(db, key) {
     const row = await db.prepare('SELECT value FROM appconfigs WHERE key = ? LIMIT 1').bind(key).first()
     if (!row?.value) return null
     return typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-  } catch {
+  } catch (err) {
+    console.warn(`[public-action] Failed to load appconfig "${key}":`, err?.message || err)
     return null
   }
 }
@@ -143,14 +144,18 @@ async function computePublicTechnicians(db, excludeRepairId = '') {
         if (isActiveTechEntry(t)) addName(t.Name || t.name)
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[public-action] Failed to load technicians registry:', err?.message || err)
+  }
   for (const cfgKey of ['telegram_settings', 'line_settings']) {
     try {
       const cfg = await getAppConfigJson(db, cfgKey)
       if (Array.isArray(cfg?.technicians)) {
         for (const t of cfg.technicians) addName(t?.name || t?.Name)
       }
-    } catch {}
+    } catch (err) {
+      console.warn(`[public-action] Failed to read technicians from "${cfgKey}":`, err?.message || err)
+    }
   }
 
   const busyMap = new Map()
@@ -178,7 +183,9 @@ async function computePublicTechnicians(db, excludeRepairId = '') {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[public-action] Failed to query active workorders:', err?.message || err)
+  }
 
   try {
     const rrRes = await db
@@ -205,7 +212,9 @@ async function computePublicTechnicians(db, excludeRepairId = '') {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[public-action] Failed to query active repair_requests:', err?.message || err)
+  }
 
   return Array.from(names)
     .map((name) => {
@@ -522,7 +531,9 @@ export async function onRequestPost(context) {
     try {
       const notifyRes = await dispatchServerRepairNotification(db, env, 'approve', updated)
       serverNotified = Boolean(notifyRes?.ok)
-    } catch {}
+    } catch (err) {
+      console.warn('[public-action] repair_approve LINE notify failed:', err?.message || err)
+    }
     return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified }, interrupted }, 200)
   }
 
@@ -572,7 +583,9 @@ export async function onRequestPost(context) {
     try {
       const notifyRes = await dispatchServerRepairNotification(db, env, 'complete', updated)
       serverNotified = Boolean(notifyRes?.ok)
-    } catch {}
+    } catch (err) {
+      console.warn('[public-action] repair_complete LINE notify failed:', err?.message || err)
+    }
     return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified } }, 200)
   }
 
@@ -695,7 +708,9 @@ export async function onRequestPost(context) {
             nowIso
           )
           .run()
-      } catch {}
+      } catch (err) {
+        console.warn('[public-action] spare_prepare needle_history_logs insert failed:', err?.message || err)
+      }
     }
 
     const updated = {
@@ -711,7 +726,9 @@ export async function onRequestPost(context) {
     try {
       const notifyRes = await dispatchServerSpareNeedleNotification(db, env, 'spare_needle_prepared', updated, origin)
       serverNotified = Boolean(notifyRes?.ok)
-    } catch {}
+    } catch (err) {
+      console.warn('[public-action] spare_prepare LINE notify failed:', err?.message || err)
+    }
     return jr({ ok: true, data: { ...minimizeSpareRow(updated), server_notified: serverNotified } }, 200)
   }
 
@@ -747,6 +764,8 @@ export async function onRequestPost(context) {
   try {
     const notifyRes = await dispatchServerSpareNeedleNotification(db, env, 'spare_needle_received', updated, origin)
     serverNotified = Boolean(notifyRes?.ok)
-  } catch {}
+  } catch (err) {
+    console.warn('[public-action] spare_ack LINE notify failed:', err?.message || err)
+  }
   return jr({ ok: true, data: { ...minimizeSpareRow(updated), server_notified: serverNotified } }, 200)
 }
