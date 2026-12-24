@@ -677,7 +677,7 @@ export async function onRequestPost(context) {
           .prepare(
             `INSERT INTO needle_history_logs
              (id, Log_ID, Set_ID, Action_Type, Old_Grade, New_Grade, Quantity, Date_Action, Technician, Remarks, Target_Machine, Qty_Change, Balance_After, Stock_Detail, created_at)
-             VALUES (?, ?, ?, 'เบิกใช้ (Spare)', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SPARE_REQUEST', ?)`
+             VALUES (?, ?, ?, 'ISSUE_SPARE', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SPARE', ?)`
           )
           .bind(
             logId,

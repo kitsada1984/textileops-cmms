@@ -295,6 +295,9 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     expect(db.state.spare.status).toBe('PREPARED')
     expect(db.state.spare.issuer_name).toBe('สโตร์บี (public_link)')
     expect(db.state.logs).toHaveLength(1)
+    expect(db.state.logs[0].sql).toContain("'ISSUE_SPARE'")
+    expect(db.state.logs[0].sql).toContain("'SPARE'")
+    expect(db.state.logs[0].sql).not.toContain("'SPARE_REQUEST'")
 
     // Duplicate prepare -> 409
     expect((await post({
