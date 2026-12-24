@@ -986,6 +986,10 @@ export function StepSpareNeedleRequest({ cylinder, machine, serial, onSubmitted,
   )
 }
 
+function formatTrackDisplayLabel(label) {
+  return String(label || '').replace(/\bT([1-4])\b/g, 'Track $1')
+}
+
 /* ── 4. StepPrepareSpareNeedle (ผู้จ่ายเข็มจัดเตรียมแบบปุ่มเดียว - ดึงรหัสเข็มอัตโนมัติตาม Track) ─── */
 export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, publicLinkMode = false, publicTrackNeedleConfig = null }) {
   const [machines, setMachines] = useState([])
@@ -1483,7 +1487,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
                         fontWeight: 800,
                       }}
                     >
-                      {item.trackLabel}
+                      {formatTrackDisplayLabel(item.trackLabel)}
                     </span>
                     <span
                       style={{
@@ -1704,13 +1708,13 @@ export function StepAcknowledgeSpareNeedle({ snr, cylinder, onAcknowledged, onHo
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {dial.single > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Single: {dial.single} ตัว</span>}
-            {dial.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial T1: {dial.t1} ตัว</span>}
-            {dial.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial T2: {dial.t2} ตัว</span>}
+            {dial.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Track 1: {dial.t1} ตัว</span>}
+            {dial.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Track 2: {dial.t2} ตัว</span>}
             {(dial.singker > 0 || dial.sinker > 0) && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#dbeafe', color: '#1d4ed8', fontSize: 12, fontWeight: 700 }}>Dial Singker: {dial.singker || dial.sinker} ตัว</span>}
-            {cyl.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T1: {cyl.t1} ตัว</span>}
-            {cyl.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T2: {cyl.t2} ตัว</span>}
-            {cyl.t3 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T3: {cyl.t3} ตัว</span>}
-            {cyl.t4 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl T4: {cyl.t4} ตัว</span>}
+            {cyl.t1 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl Track 1: {cyl.t1} ตัว</span>}
+            {cyl.t2 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl Track 2: {cyl.t2} ตัว</span>}
+            {cyl.t3 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl Track 3: {cyl.t3} ตัว</span>}
+            {cyl.t4 > 0 && <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ede9fe', color: '#6d28d9', fontSize: 12, fontWeight: 700 }}>Cyl Track 4: {cyl.t4} ตัว</span>}
           </div>
         </div>
 
