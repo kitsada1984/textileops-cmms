@@ -157,14 +157,14 @@ async function computePublicTechnicians(db, excludeRepairId = '') {
   try {
     const woRes = await db
       .prepare(
-        `SELECT id, WO_ID, MC, Tech, Technicians, Status
+        `SELECT id, WO_ID, MC, Tech, Status
          FROM workorders
-         WHERE UPPER(TRIM(COALESCE(Status, ''))) NOT IN ('COMPLETED', 'CANCELLED', 'เสร็จสิ้น', 'ยกเลิก')
+         WHERE UPPER(TRIM(COALESCE(Status, ''))) NOT IN ('COMPLETED', 'CANCELLED', 'เสร็จสิ้น', 'ยกเลิก', 'DELETED')
          LIMIT 200`
       )
       .all()
     for (const w of Array.isArray(woRes?.results) ? woRes.results : []) {
-      const techNames = [...new Set([...parseTechNameList(w.Technicians), ...parseTechNameList(w.Tech)])]
+      const techNames = [...new Set(parseTechNameList(w.Tech))]
       for (const name of techNames) {
         addName(name)
         if (!busyMap.has(name)) {
