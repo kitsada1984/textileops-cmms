@@ -8,7 +8,6 @@ import {
 } from '../workorders/workOrderTechLock.js'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import { db } from '../../api/dbClient'
-import { getAuthToken } from '../../api/d1Client'
 import { fetchPublicAction, submitPublicAction } from '../../utils/publicActionClient'
 import { loadTelegramSettingsDB } from '../../utils/telegram'
 import {
@@ -1562,8 +1561,9 @@ export default function RepairPage() {
       let cyl = null
       let mch = null
       let authFailed = false
+      const isAuthError = (error) => Boolean(error && /unauthor|401/i.test(String(error.message || '')))
       const noteError = (error) => {
-        if (error && /unauthor|401/i.test(String(error.message || ''))) authFailed = true
+        if (isAuthError(error)) authFailed = true
       }
       const normSerial = (v) => String(v || '').trim()
       const stripSuffix = (v) => normSerial(v).replace(/\s*\(.*\)\s*$/, '')
@@ -1673,7 +1673,7 @@ export default function RepairPage() {
             .maybeSingle()
           req = byNo
         }
-        if (!req && !activeUserId && !getAuthToken()) {
+        if (!req && (!activeUserId || isAuthError(reqErr))) {
           const pubRes = await fetchPublicAction('repair', reqId)
           if (pubRes.ok && pubRes.data) {
             req = pubRes.data
@@ -1687,7 +1687,7 @@ export default function RepairPage() {
           setIsPublicRepair(false)
           setPublicTechnicians([])
         }
-        noteError(reqErr)
+        if (!req) noteError(reqErr)
         if (mySeq !== loadSeqRef.current) return
         if (!doneRef.current) {
           const normalized = req ? normalizeRepairRecord(req) : null
@@ -1729,7 +1729,7 @@ export default function RepairPage() {
           try {
             snr = await SpareNeedleRequestAPI.getById(needleReqId)
           } catch (err) {
-            if (!activeUserId && !getAuthToken()) {
+            if (!activeUserId || isAuthError(err)) {
               const pubRes = await fetchPublicAction('spare', needleReqId)
               if (pubRes.ok && pubRes.data) {
                 snr = pubRes.data
@@ -1743,7 +1743,7 @@ export default function RepairPage() {
               noteError(err)
             }
           }
-          if (!snr && !activeUserId && !getAuthToken()) {
+          if (!snr && !activeUserId) {
             const pubRes = await fetchPublicAction('spare', needleReqId)
             if (pubRes.ok && pubRes.data) {
               snr = pubRes.data
