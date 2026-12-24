@@ -25,6 +25,7 @@ export async function fetchPublicAction(kind, id) {
       data: json.data,
       needleSets: json.needleSets || [],
       trackNeedleConfig: json.trackNeedleConfig || null,
+      technicians: json.technicians || [],
     }
   } catch (err) {
     return { ok: false, status: 0, error: err?.message || 'เครือข่ายมีปัญหา กรุณาลองใหม่' }

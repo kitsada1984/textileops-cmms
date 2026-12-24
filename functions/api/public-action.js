@@ -105,6 +105,128 @@ async function getAppConfigJson(db, key) {
   }
 }
 
+function parseTechNameList(raw) {
+  if (!raw) return []
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v?.name || v?.Name || v || '').trim()).filter(Boolean)
+  }
+  const str = String(raw).trim()
+  if (!str) return []
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str)
+      if (Array.isArray(parsed)) {
+        return parsed.map((v) => String(v?.name || v?.Name || v || '').trim()).filter(Boolean)
+      }
+    } catch {}
+  }
+  return str.split(/[,;/]+/).map((s) => s.trim()).filter(Boolean)
+}
+
+function isActiveTechEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  const st = String(entry.Status || entry.status || 'active').trim().toLowerCase()
+  return st !== 'inactive' && st !== 'disabled' && st !== 'resigned' && st !== 'ลาออก' && entry.is_active !== false
+}
+
+async function computePublicTechnicians(db, excludeRepairId = '') {
+  const names = new Set()
+  const addName = (raw) => {
+    const clean = String(raw || '').trim()
+    if (clean) names.add(clean)
+  }
+
+  try {
+    const reg = await getAppConfigJson(db, 'technicians')
+    if (Array.isArray(reg)) {
+      for (const t of reg) {
+        if (isActiveTechEntry(t)) addName(t.Name || t.name)
+      }
+    }
+  } catch {}
+  for (const cfgKey of ['telegram_settings', 'line_settings']) {
+    try {
+      const cfg = await getAppConfigJson(db, cfgKey)
+      if (Array.isArray(cfg?.technicians)) {
+        for (const t of cfg.technicians) addName(t?.name || t?.Name)
+      }
+    } catch {}
+  }
+
+  const busyMap = new Map()
+  try {
+    const woRes = await db
+      .prepare(
+        `SELECT id, WO_ID, MC, Tech, Technicians, Status
+         FROM workorders
+         WHERE UPPER(TRIM(COALESCE(Status, ''))) NOT IN ('COMPLETED', 'CANCELLED', 'เสร็จสิ้น', 'ยกเลิก')
+         LIMIT 200`
+      )
+      .all()
+    for (const w of Array.isArray(woRes?.results) ? woRes.results : []) {
+      const techNames = [...new Set([...parseTechNameList(w.Technicians), ...parseTechNameList(w.Tech)])]
+      for (const name of techNames) {
+        addName(name)
+        if (!busyMap.has(name)) {
+          busyMap.set(name, {
+            isBusy: true,
+            machineMc: w.MC || null,
+            jobId: w.WO_ID || w.id || null,
+            refId: w.id || w.WO_ID || null,
+            source: 'WORK_ORDER',
+          })
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    const rrRes = await db
+      .prepare(
+        `SELECT id, request_no, machine_mc, technician_name, status
+         FROM repair_requests
+         WHERE id != ?
+           AND UPPER(TRIM(COALESCE(status, ''))) IN ('APPROVED', 'IN_PROGRESS', 'WAITING_TECH', 'WAIT_PARTS', 'WAITING_PARTS', 'อนุมัติแล้ว')
+         LIMIT 200`
+      )
+      .bind(String(excludeRepairId || ''))
+      .all()
+    for (const r of Array.isArray(rrRes?.results) ? rrRes.results : []) {
+      for (const name of parseTechNameList(r.technician_name)) {
+        addName(name)
+        if (!busyMap.has(name)) {
+          busyMap.set(name, {
+            isBusy: true,
+            machineMc: r.machine_mc || null,
+            jobId: r.request_no || r.id || null,
+            refId: r.id || r.request_no || null,
+            source: 'REPAIR_REQUEST',
+          })
+        }
+      }
+    }
+  } catch {}
+
+  return Array.from(names)
+    .map((name) => {
+      const info = busyMap.get(name)
+      return {
+        name,
+        chat_id: '',
+        isBusy: Boolean(info?.isBusy),
+        machineMc: info?.machineMc || null,
+        jobId: info?.jobId || null,
+        refId: info?.refId || null,
+        source: info?.source || null,
+      }
+    })
+    .sort((a, b) => {
+      if (a.isBusy && !b.isBusy) return -1
+      if (!a.isBusy && b.isBusy) return 1
+      return a.name.localeCompare(b.name, 'th')
+    })
+}
+
 async function resolvePublicActorName(db, role) {
   const lineCfg = await getAppConfigJson(db, 'line_settings')
   if (role === 'needle_keeper') {
@@ -155,7 +277,11 @@ export async function onRequestGet(context) {
       .bind(id, id)
       .first()
     if (!row) return jr({ ok: false, error: 'ไม่พบใบแจ้งซ่อมในระบบ' }, 404)
-    return jr({ ok: true, data: minimizeRepairRow(row) }, 200)
+    let technicians = []
+    if (String(row.status || '').trim().toUpperCase() === 'PENDING') {
+      technicians = await computePublicTechnicians(db, row.id)
+    }
+    return jr({ ok: true, data: minimizeRepairRow(row), technicians }, 200)
   }
 
   const row = await db

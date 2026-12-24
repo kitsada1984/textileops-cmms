@@ -137,7 +137,7 @@ function Card({ children, style, className = '' }) {
 
 
 /* ── Step 2: Approve & Assign (อนุมัติและมอบหมายช่าง) ─────────────────────── */
-export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null, publicLinkMode = false }) {
+export function StepApprove({ request, cylinder, machine, onUpdated, currentUser = null, publicLinkMode = false, publicTechnicians = null }) {
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const activeUser = currentUser || auth?.user || null
   const isPublicLink = Boolean(publicLinkMode && !activeUser)
@@ -172,6 +172,10 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
   const isSelectedBusy = Boolean(selectedTechInfo?.isBusy)
 
   useEffect(() => {
+    if (publicLinkMode && Array.isArray(publicTechnicians)) {
+      setTechList(publicTechnicians)
+      return
+    }
     Promise.allSettled([
       loadTelegramSettingsDB({ throwOnCloudError: true }),
       TechnicianAPI.list(),
@@ -280,7 +284,7 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
 
       setTechList(merged)
     })
-  }, [request.id, request.request_no])
+  }, [request.id, request.request_no, publicLinkMode, publicTechnicians])
 
   if (request.status === 'REJECTED' || request.status === 'CANCELLED') {
     const isRejected = request.status === 'REJECTED'
@@ -1520,6 +1524,7 @@ export default function RepairPage() {
   const [machine, setMachine] = useState(null)
   const [request, setRequest] = useState(null)
   const [isPublicRepair, setIsPublicRepair] = useState(false)
+  const [publicTechnicians, setPublicTechnicians] = useState([])
   const [needleRequest, setNeedleRequest] = useState(null)
   const [isPublicSpare, setIsPublicSpare] = useState(false)
   const [publicTrackNeedleConfig, setPublicTrackNeedleConfig] = useState(null)
@@ -1673,10 +1678,14 @@ export default function RepairPage() {
           if (pubRes.ok && pubRes.data) {
             req = pubRes.data
             authFailed = false
-            if (mySeq === loadSeqRef.current) setIsPublicRepair(true)
+            if (mySeq === loadSeqRef.current) {
+              setIsPublicRepair(true)
+              setPublicTechnicians(Array.isArray(pubRes.technicians) ? pubRes.technicians : [])
+            }
           }
         } else if (req && mySeq === loadSeqRef.current) {
           setIsPublicRepair(false)
+          setPublicTechnicians([])
         }
         noteError(reqErr)
         if (mySeq !== loadSeqRef.current) return
@@ -1963,7 +1972,7 @@ export default function RepairPage() {
       )
     }
 
-    if (step === 'approve' && request) return <StepApprove request={request} cylinder={cylinder} machine={machine} publicLinkMode={isPublicRepair} onUpdated={handleDone} />
+    if (step === 'approve' && request) return <StepApprove request={request} cylinder={cylinder} machine={machine} publicLinkMode={isPublicRepair} publicTechnicians={publicTechnicians} onUpdated={handleDone} />
     if ((step === 'complete' || step === 'repair') && request) {
       return (
         <StepComplete

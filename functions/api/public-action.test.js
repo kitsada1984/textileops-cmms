@@ -348,6 +348,55 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     expect(db.state.logs).toHaveLength(1)
   })
 
+  it('returns minimized free and busy technician availability on GET ?kind=repair (no PII)', async () => {
+    const db = {
+      prepare: (sql) => {
+        const makeStmt = (args = []) => ({
+          bind: (...b) => makeStmt(b),
+          first: async () => {
+            if (sql.includes('FROM rate_limits')) return { count: 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('INSERT INTO rate_limits')) return { count: 2, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('FROM repair_requests')) return { id: 'rr-curr', request_no: 'RR-CURR', status: 'PENDING', machine_mc: 'DP-345W' }
+            if (sql.includes('FROM appconfigs') && args[0] === 'technicians') {
+              return {
+                value: JSON.stringify([
+                  { Name: 'ช่างว่าง', Status: 'active', Phone: '0891111111', Line_ID: 'U-secret' },
+                  { Name: 'ช่างติดงาน', Status: 'active', Phone: '0892222222' },
+                  { Name: 'ช่างลาออก', Status: 'inactive' },
+                ]),
+              }
+            }
+            return null
+          },
+          all: async () => {
+            if (sql.includes('FROM workorders')) {
+              return { results: [{ id: 'wo-1', WO_ID: 'WO-100', MC: 'MC-99', Tech: 'ช่างติดงาน', Status: 'IN_PROGRESS' }] }
+            }
+            if (sql.includes('FROM repair_requests')) {
+              return { results: [] }
+            }
+            return { results: [] }
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        })
+        return makeStmt()
+      },
+    }
+
+    const res = await onRequestGet({
+      request: new Request(`${ORIGIN}/api/public-action?kind=repair&id=rr-curr`),
+      env: { DB: db },
+    })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.technicians).toHaveLength(2)
+    expect(json.technicians[0]).toMatchObject({ name: 'ช่างติดงาน', isBusy: true, machineMc: 'MC-99', jobId: 'WO-100', source: 'WORK_ORDER' })
+    expect(json.technicians[1]).toMatchObject({ name: 'ช่างว่าง', isBusy: false, machineMc: null })
+    expect(JSON.stringify(json.technicians)).not.toContain('0891111111')
+    expect(JSON.stringify(json.technicians)).not.toContain('U-secret')
+    expect(JSON.stringify(json.technicians)).not.toContain('ช่างลาออก')
+  })
+
   it('enforces IP rate limiting (429)', async () => {
     const db = createMockDb({
       repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING' },
