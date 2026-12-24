@@ -397,6 +397,116 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     expect(JSON.stringify(json.technicians)).not.toContain('ช่างลาออก')
   })
 
+  it('BH-1: pauses source workorder/repair as WAITING_TECH when pulling the last technician on public repair_approve', async () => {
+    const workorders = [
+      { id: 'wo-solo', WO_ID: 'WO-SOLO', MC: 'MC-10', Tech: 'ช่างเอ', Status: 'IN_PROGRESS', Comment: JSON.stringify({ interruption_logs: [] }) },
+      { id: 'wo-duo', WO_ID: 'WO-DUO', MC: 'MC-20', Tech: 'ช่างบี, ช่างซี', Status: 'IN_PROGRESS', Comment: JSON.stringify({ interruption_logs: [] }) },
+    ]
+    const repairs = [
+      { id: 'rr-new-1', request_no: 'RR-NEW-1', status: 'PENDING', machine_mc: 'MC-30', problem_description: 'เข็มหัก' },
+      { id: 'rr-new-2', request_no: 'RR-NEW-2', status: 'PENDING', machine_mc: 'MC-31', problem_description: 'ด้ายขาด' },
+      { id: 'rr-new-3', request_no: 'RR-NEW-3', status: 'PENDING', machine_mc: 'MC-32', problem_description: 'เสียงดัง' },
+      { id: 'rr-busy-solo', request_no: 'RR-BUSY', status: 'APPROVED', machine_mc: 'MC-40', technician_name: 'ช่างดี' },
+    ]
+
+    const db = {
+      prepare: (sql) => {
+        const makeStmt = (args = []) => ({
+          bind: (...b) => makeStmt(b),
+          first: async () => {
+            if (sql.includes('FROM rate_limits')) return { count: 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('INSERT INTO rate_limits')) return { count: 2, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('FROM repair_requests')) {
+              return repairs.find((r) => r.id === args[0] || r.request_no === args[1]) || null
+            }
+            if (sql.includes('FROM workorders')) {
+              return workorders.find((w) => w.id === args[0] || w.WO_ID === args[1]) || null
+            }
+            return null
+          },
+          all: async () => ({ results: [] }),
+          run: async () => {
+            if (sql.startsWith('UPDATE repair_requests') && sql.includes("status = 'APPROVED'")) {
+              const target = repairs.find((r) => r.id === args[5])
+              if (!target || target.status !== 'PENDING') return { meta: { changes: 0 } }
+              target.status = 'APPROVED'
+              target.technician_name = args[0]
+              return { meta: { changes: 1 } }
+            }
+            if (sql.startsWith('UPDATE workorders') && sql.includes('SET Status = ?')) {
+              const target = workorders.find((w) => w.id === args[4])
+              if (!target) return { meta: { changes: 0 } }
+              target.Status = args[0]
+              target.Tech = args[1]
+              target.Comment = args[2]
+              target.updated_at = args[3]
+              return { meta: { changes: 1 } }
+            }
+            if (sql.startsWith('UPDATE repair_requests') && sql.includes('SET status = ?, technician_name = ?')) {
+              const target = repairs.find((r) => r.id === args[3])
+              if (!target) return { meta: { changes: 0 } }
+              target.status = args[0]
+              target.technician_name = args[1]
+              target.updated_at = args[2]
+              return { meta: { changes: 1 } }
+            }
+            return { meta: { changes: 1 } }
+          },
+        })
+        return makeStmt()
+      },
+    }
+
+    const post = (body) =>
+      onRequestPost({
+        request: new Request(`${ORIGIN}/api/public-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+          body: JSON.stringify(body),
+        }),
+        env: { DB: db },
+      })
+
+    // 1. Pull sole technician from WORK_ORDER -> WAITING_TECH + empty Tech + active interruption log
+    const res1 = await post({
+      action: 'repair_approve',
+      id: 'rr-new-1',
+      technicianName: 'ช่างเอ',
+      interrupt: { source: 'WORK_ORDER', jobId: 'WO-SOLO', refId: 'wo-solo' },
+    })
+    expect(res1.status).toBe(200)
+    expect(workorders[0].Status).toBe('WAITING_TECH')
+    expect(workorders[0].Tech).toBe('')
+    const comment0 = JSON.parse(workorders[0].Comment)
+    expect(comment0.interruption_logs).toHaveLength(1)
+    expect(comment0.interruption_logs[0]).toMatchObject({ is_active: true, no_tech_remaining: true, pulled_techs: ['ช่างเอ'] })
+
+    // 2. Pull 1 of 2 technicians from WORK_ORDER -> stays IN_PROGRESS with remaining technician
+    const res2 = await post({
+      action: 'repair_approve',
+      id: 'rr-new-2',
+      technicianName: 'ช่างบี',
+      interrupt: { source: 'WORK_ORDER', jobId: 'WO-DUO', refId: 'wo-duo' },
+    })
+    expect(res2.status).toBe(200)
+    expect(workorders[1].Status).toBe('IN_PROGRESS')
+    expect(workorders[1].Tech).toBe('ช่างซี')
+    const comment1 = JSON.parse(workorders[1].Comment)
+    expect(comment1.interruption_logs[0]).toMatchObject({ is_active: true, no_tech_remaining: false, remaining_technicians: ['ช่างซี'] })
+
+    // 3. Pull sole technician from REPAIR_REQUEST -> WAITING_TECH + empty technician_name
+    const res3 = await post({
+      action: 'repair_approve',
+      id: 'rr-new-3',
+      technicianName: 'ช่างดี',
+      interrupt: { source: 'REPAIR_REQUEST', jobId: 'RR-BUSY', refId: 'rr-busy-solo' },
+    })
+    expect(res3.status).toBe(200)
+    const busyRepair = repairs.find((r) => r.id === 'rr-busy-solo')
+    expect(busyRepair.status).toBe('WAITING_TECH')
+    expect(busyRepair.technician_name).toBe('')
+  })
+
   it('enforces IP rate limiting (429)', async () => {
     const db = createMockDb({
       repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING' },

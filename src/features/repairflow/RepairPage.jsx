@@ -359,6 +359,15 @@ export function StepApprove({ request, cylinder, machine, onUpdated, currentUser
           id: request.id || request.request_no,
           technicianName: tech.trim(),
           approvalNotes: notes.trim(),
+          ...(action === 'approve' && isSelectedBusy && selectedTechInfo
+            ? {
+                interrupt: {
+                  source: selectedTechInfo.source || 'WORK_ORDER',
+                  jobId: selectedTechInfo.jobId || null,
+                  refId: selectedTechInfo.refId || null,
+                },
+              }
+            : {}),
         })
         if (!res.ok) {
           setError(res.error || (action === 'reject' ? 'ปฏิเสธไม่สำเร็จ' : 'อนุมัติไม่สำเร็จ'))

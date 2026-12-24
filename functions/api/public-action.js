@@ -444,12 +444,86 @@ export async function onRequestPost(context) {
       approved_at: nowIso,
       updated_at: nowIso,
     }
+
+    // BH-1: When approving by pulling a busy technician, remove them from their
+    // active source job and pause that job as WAITING_TECH ("รอช่าง") automatically
+    // if no technicians remain assigned.
+    let interrupted = null
+    const intInfo = body?.interrupt && typeof body.interrupt === 'object' ? body.interrupt : null
+    const intSource = String(intInfo?.source || '').trim().toUpperCase()
+    const intTargetId = String(intInfo?.refId || intInfo?.jobId || '').trim()
+    if (intTargetId && (intSource === 'WORK_ORDER' || intSource === 'REPAIR_REQUEST')) {
+      const taskTitle = `[งานแทรก] ${existing.machine_mc ? `${existing.machine_mc}: ` : ''}แจ้งซ่อม ${existing.request_no || existing.id}`
+      if (intSource === 'WORK_ORDER') {
+        const liveWo = await db
+          .prepare('SELECT id, WO_ID, MC, Tech, Status, Comment FROM workorders WHERE id = ? OR WO_ID = ? LIMIT 1')
+          .bind(intTargetId, String(intInfo?.jobId || intTargetId))
+          .first()
+        const woStatus = String(liveWo?.Status || '').trim().toUpperCase()
+        const isWoActive = liveWo && !['COMPLETED', 'CANCELLED', 'เสร็จสิ้น', 'ยกเลิก', 'DELETED'].includes(woStatus)
+        if (isWoActive) {
+          const originalTechs = parseTechNameList(liveWo.Tech)
+          if (originalTechs.includes(technicianName)) {
+            const remainingTechs = originalTechs.filter((n) => n !== technicianName)
+            const noTechRemaining = remainingTechs.length === 0
+            const nextStatus = noTechRemaining ? 'WAITING_TECH' : (liveWo.Status || 'IN_PROGRESS')
+            const meta = parseJsonSafe(liveWo.Comment, {})
+            const safeMeta = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {}
+            const prevLogs = Array.isArray(safeMeta.interruption_logs) ? safeMeta.interruption_logs : []
+            const entry = {
+              id: `INT-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+              task_name: taskTitle,
+              technicians: [technicianName],
+              pulled_techs: [technicianName],
+              original_technicians: originalTechs,
+              remaining_technicians: remainingTechs,
+              no_tech_remaining: noTechRemaining,
+              start_time: nowIso,
+              end_time: null,
+              is_active: true,
+              status: 'PENDING_ACCEPT',
+              created_by: actorWithChannel,
+              target_req_id: existing.id || existing.request_no || null,
+              target_mc: existing.machine_mc || null,
+              target_job_type: 'REPAIR',
+            }
+            const nextComment = JSON.stringify({ ...safeMeta, interruption_logs: [...prevLogs, entry] })
+            await db
+              .prepare('UPDATE workorders SET Status = ?, Tech = ?, Comment = ?, updated_at = ? WHERE id = ?')
+              .bind(nextStatus, remainingTechs.join(', '), nextComment, nowIso, liveWo.id)
+              .run()
+            interrupted = { source: 'WORK_ORDER', id: liveWo.id, status: nextStatus, no_tech_remaining: noTechRemaining }
+          }
+        }
+      } else {
+        const liveRr = await db
+          .prepare('SELECT id, request_no, machine_mc, technician_name, status FROM repair_requests WHERE id = ? OR request_no = ? LIMIT 1')
+          .bind(intTargetId, String(intInfo?.jobId || intTargetId))
+          .first()
+        const rrStatus = String(liveRr?.status || '').trim().toUpperCase()
+        const isRrActive = liveRr && liveRr.id !== existing.id && !['COMPLETED', 'CANCELLED', 'REJECTED', 'PENDING', 'เสร็จสิ้น', 'ยกเลิก'].includes(rrStatus)
+        if (isRrActive) {
+          const originalTechs = parseTechNameList(liveRr.technician_name)
+          if (originalTechs.includes(technicianName)) {
+            const remainingTechs = originalTechs.filter((n) => n !== technicianName)
+            const noTechRemaining = remainingTechs.length === 0
+            const nextStatus = noTechRemaining ? 'WAITING_TECH' : (liveRr.status || 'APPROVED')
+            await db
+              .prepare('UPDATE repair_requests SET status = ?, technician_name = ?, updated_at = ? WHERE id = ?')
+              .bind(nextStatus, remainingTechs.join(', '), nowIso, liveRr.id)
+              .run()
+            interrupted = { source: 'REPAIR_REQUEST', id: liveRr.id, status: nextStatus, no_tech_remaining: noTechRemaining }
+          }
+        }
+      }
+    }
+
     let serverNotified = false
     try {
       const notifyRes = await dispatchServerRepairNotification(db, env, 'approve', updated)
       serverNotified = Boolean(notifyRes?.ok)
     } catch {}
-    return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified } }, 200)
+    return jr({ ok: true, data: { ...minimizeRepairRow(updated), server_notified: serverNotified }, interrupted }, 200)
   }
 
   // ── Repair: Complete (APPROVED/active -> COMPLETED) ──
