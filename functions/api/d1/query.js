@@ -6,6 +6,7 @@
 import { corsHeaders, jsonResponse, verifyAuthToken, getBearerToken, resolveLiveAuthUser } from '../_auth.js'
 import { enforcePublicRepairRateLimit, enforcePublicSpareRateLimit } from './rateLimit.js'
 import { dispatchServerRepairNotification } from '../line-dispatch.js'
+import { autoCloseInterruptionsForCompletedRepair } from '../_interruptionAutoClose.js'
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const BLOCKED_TABLES = new Set(['_d1_change_log', 'rate_limits'])
@@ -2518,6 +2519,14 @@ export async function onRequestPost(context) {
           Object.keys(newDiff).length > 0 ? newDiff : row,
           null
         )
+
+        if (
+          normTable === 'repair_requests' &&
+          String(row.status || '').trim().toUpperCase() === 'COMPLETED' &&
+          String(oldRow.status || '').trim().toUpperCase() !== 'COMPLETED'
+        ) {
+          await autoCloseInterruptionsForCompletedRepair(db, row, new Date().toISOString())
+        }
 
         if (normTable === 'repair_requests' && !body.skipNotification && row.status === 'APPROVED' && row.technician_name && oldRow.status !== 'APPROVED') {
           try {
