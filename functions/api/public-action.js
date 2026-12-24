@@ -50,6 +50,16 @@ function minimizeRepairRow(row) {
   }
 }
 
+function parseJsonSafe(raw, fallback) {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  if (typeof raw === 'object') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
 function minimizeSpareRow(row) {
   if (!row) return null
   return {
@@ -60,10 +70,10 @@ function minimizeSpareRow(row) {
     gauge: row.gauge || '',
     technician_name: row.technician_name || '',
     shift: row.shift || '',
-    tracks_requested: row.tracks_requested || '{}',
+    tracks_requested: parseJsonSafe(row.tracks_requested, {}),
     request_comment: row.request_comment || '',
     status: row.status || '',
-    issued_items: row.issued_items || '[]',
+    issued_items: parseJsonSafe(row.issued_items, []),
     issuer_name: row.issuer_name || '',
     issuer_comment: row.issuer_comment || '',
     prepared_at: row.prepared_at || null,

@@ -162,7 +162,14 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
   it('loads minimized repair and spare records without login and returns 404 when missing', async () => {
     const db = createMockDb({
       repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING', machine_mc: 'MC-1', secret_field: 'hide' },
-      spare: { id: 'snr-1', request_no: 'SNR-1', status: 'PENDING', machine_mc: 'MC-2' },
+      spare: {
+        id: 'snr-1',
+        request_no: 'SNR-1',
+        status: 'PENDING',
+        machine_mc: 'MC-2',
+        tracks_requested: JSON.stringify({ dial: { t1: 10 }, cylinder: { t2: 20 } }),
+        issued_items: JSON.stringify([{ setId: 'SET-1', quantity: 5 }]),
+      },
       needleSets: [{ id: 'ns-1', Set_ID: 'SET-1', Quantity: 100, Grade: 'B' }],
     })
 
@@ -188,6 +195,8 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     expect(resSpare.status).toBe(200)
     const spareJson = await resSpare.json()
     expect(spareJson.data.id).toBe('snr-1')
+    expect(spareJson.data.tracks_requested).toEqual({ dial: { t1: 10 }, cylinder: { t2: 20 } })
+    expect(spareJson.data.issued_items).toEqual([{ setId: 'SET-1', quantity: 5 }])
     expect(spareJson.needleSets).toHaveLength(1)
   })
 

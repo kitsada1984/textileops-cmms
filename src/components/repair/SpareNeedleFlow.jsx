@@ -1028,7 +1028,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
     let mounted = true
     const initPromise = Promise.all([
       MachineAPI?.list ? MachineAPI.list().catch(() => []) : Promise.resolve([]),
-      publicLinkMode && publicTrackNeedleConfig
+      publicLinkMode
         ? Promise.resolve({
             rules: Array.isArray(publicTrackNeedleConfig?.rules)
               ? publicTrackNeedleConfig.rules
