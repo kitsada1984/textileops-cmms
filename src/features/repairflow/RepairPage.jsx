@@ -1510,7 +1510,7 @@ export default function RepairPage() {
   const navigate = useNavigate()
   const auth = typeof useAuth === 'function' ? useAuth() : null
   const canAcknowledgeSpareNeedle = auth?.user ? canEditSpareNeedleRequest(auth.user) : true
-  const canPrepareSpareNeedle = auth ? canEditSpareNeedleRequest(auth.user) : true
+  const canPrepareSpareNeedle = auth?.user ? canEditSpareNeedleRequest(auth.user) : true
   const activeUserId = auth?.user?.id || null
   const reqId = searchParams.get('req')
   const step = searchParams.get('step') // approve | complete | view | prepare | ack
