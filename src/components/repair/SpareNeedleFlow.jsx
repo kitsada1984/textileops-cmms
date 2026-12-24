@@ -995,6 +995,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
   const [machines, setMachines] = useState([])
   const [rules, setRules] = useState(DEFAULT_TRACK_NEEDLE_RULES)
   const [issuerName, setIssuerName] = useState('สโตร์เข็ม')
+  const [issuerComment, setIssuerComment] = useState(snr?.issuer_comment || '')
   const [configModalOpen, setConfigModalOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
@@ -1138,13 +1139,14 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
             : []
 
       // 1. Update Spare Needle Request status to PREPARED first (guarded by expectedStatus + stored version read at open)
+      const cleanComment = String(issuerComment || '').trim()
       if (publicLinkMode) {
         const pubRes = await submitPublicAction({
           action: 'spare_prepare',
           id: snr.id,
           actorName: '',
           issuedItems: itemsToRecord,
-          issuerComment: '',
+          issuerComment: cleanComment,
         })
         if (!pubRes.ok) {
           throw new Error(pubRes.error || 'บันทึกจัดเตรียมเข็มไม่สำเร็จ')
@@ -1160,7 +1162,7 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
         ...(prepareVersionFailed ? { __versionReadFailed: true } : {}),
         issued_items: itemsToRecord,
         issuer_name: activeIssuer,
-        issuer_comment: '',
+        issuer_comment: cleanComment,
         prepared_at: new Date().toISOString(),
       })
 
@@ -1560,6 +1562,54 @@ export function StepPrepareSpareNeedle({ snr, cylinder, onPrepared, onClose, pub
           <AlertCircle size={16} /> {errorMsg}
         </div>
       )}
+
+      {/* หมายเหตุผู้จัดเตรียม (ไม่บังคับ) */}
+      <div
+        style={{
+          background: '#f8fafc',
+          borderRadius: 14,
+          padding: '12px 14px',
+          border: '1.5px solid #e2e8f0',
+          marginBottom: 16,
+        }}
+      >
+        <label
+          htmlFor="spare-prepare-issuer-comment"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 13,
+            fontWeight: 800,
+            color: '#0f172a',
+            marginBottom: 8,
+          }}
+        >
+          <MessageSquare size={15} style={{ color: '#2563eb' }} />
+          <span>หมายเหตุจากผู้จัดเตรียม / สโตร์เข็ม (ไม่บังคับ)</span>
+        </label>
+        <textarea
+          id="spare-prepare-issuer-comment"
+          data-testid="prepare-issuer-comment-input"
+          value={issuerComment}
+          onChange={(e) => setIssuerComment(e.target.value)}
+          placeholder="เช่น เข็มครบตามรายการ, ใช้เข็มล็อตใหม่, ส่งวางที่โต๊ะช่างแล้ว..."
+          rows={2}
+          style={{
+            width: '100%',
+            padding: '10px 12px',
+            borderRadius: 10,
+            border: '1.5px solid #cbd5e1',
+            background: '#ffffff',
+            color: '#0f172a',
+            fontSize: 13,
+            fontWeight: 600,
+            resize: 'vertical',
+            boxSizing: 'border-box',
+            fontFamily: 'inherit',
+          }}
+        />
+      </div>
 
       {/* 3) ปุ่มยืนยันแค่ปุ่มเดียวจบขั้นตอน */}
       <Btn
