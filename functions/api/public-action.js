@@ -579,6 +579,50 @@ export async function onRequestPost(context) {
       completed_at: nowIso,
       updated_at: nowIso,
     }
+
+    // Automatically close active interruption entries linked to this completed
+    // repair and return the pulled technician(s) to the central pool (do NOT
+    // re-attach them to the paused source workorder).
+    try {
+      const targetIds = new Set([existing.id, existing.request_no].filter(Boolean).map((v) => String(v)))
+      const woRes = await db
+        .prepare("SELECT id, Comment FROM workorders WHERE Comment LIKE '%interruption_logs%' LIMIT 200")
+        .all()
+      for (const wo of Array.isArray(woRes?.results) ? woRes.results : []) {
+        const meta = parseJsonSafe(wo?.Comment, null)
+        if (!meta || typeof meta !== 'object' || !Array.isArray(meta.interruption_logs)) continue
+        let changed = false
+        const nextLogs = meta.interruption_logs.map((entry) => {
+          if (!entry || !entry.is_active || entry.end_time) return entry
+          if (!entry.target_req_id || !targetIds.has(String(entry.target_req_id))) return entry
+          changed = true
+          const startMs = Date.parse(entry.start_time || '')
+          const endMs = Date.parse(nowIso)
+          const durationMinutes = Number.isFinite(startMs) && Number.isFinite(endMs)
+            ? Math.max(0, Math.round((endMs - startMs) / 60_000))
+            : 0
+          return {
+            ...entry,
+            is_active: false,
+            end_time: nowIso,
+            duration_minutes: durationMinutes,
+            duration_hours: Math.round((durationMinutes / 60) * 100) / 100,
+            return_mode: 'POOL',
+            returned_to_pool: true,
+            auto_closed_by_repair: existing.request_no || existing.id,
+          }
+        })
+        if (changed) {
+          await db
+            .prepare('UPDATE workorders SET Comment = ?, updated_at = ? WHERE id = ?')
+            .bind(JSON.stringify({ ...meta, interruption_logs: nextLogs }), nowIso, wo.id)
+            .run()
+        }
+      }
+    } catch (err) {
+      console.warn('[public-action] auto-close interruption to pool failed:', err?.message || err)
+    }
+
     let serverNotified = false
     try {
       const notifyRes = await dispatchServerRepairNotification(db, env, 'complete', updated)

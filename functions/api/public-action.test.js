@@ -524,6 +524,97 @@ describe('functions/api/public-action.js (ADR-0018)', () => {
     expect(busyRepair.technician_name).toBe('')
   })
 
+  it('auto-closes active interruption log on source workorder and returns technician to central pool on repair_complete', async () => {
+    const startTime = new Date(Date.now() - 30 * 60_000).toISOString()
+    const workorders = [
+      {
+        id: 'wo-int',
+        WO_ID: 'WO-INT',
+        MC: 'MC-50',
+        Tech: '',
+        Status: 'WAITING_TECH',
+        Comment: JSON.stringify({
+          interruption_logs: [
+            {
+              id: 'INT-1',
+              task_name: '[งานแทรก] DP-344M: แจ้งซ่อม RR-INT-1',
+              pulled_techs: ['ช่างเอ'],
+              start_time: startTime,
+              end_time: null,
+              is_active: true,
+              target_req_id: 'rr-int-1',
+              target_job_type: 'REPAIR',
+            },
+          ],
+        }),
+      },
+    ]
+    const repairs = [
+      { id: 'rr-int-1', request_no: 'RR-INT-1', status: 'APPROVED', machine_mc: 'DP-344M', technician_name: 'ช่างเอ' },
+    ]
+    const db = {
+      prepare: (sql) => {
+        const makeStmt = (args = []) => ({
+          bind: (...b) => makeStmt(b),
+          first: async () => {
+            if (sql.includes('FROM rate_limits')) return { count: 1, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('INSERT INTO rate_limits')) return { count: 2, window_start: Math.floor(Date.now() / 1000 / 600) * 600 }
+            if (sql.includes('FROM repair_requests')) {
+              return repairs.find((r) => r.id === args[0] || r.request_no === args[1]) || null
+            }
+            return null
+          },
+          all: async () => {
+            if (sql.includes('FROM workorders')) return { results: workorders.map((w) => ({ ...w })) }
+            return { results: [] }
+          },
+          run: async () => {
+            if (sql.startsWith('UPDATE repair_requests') && sql.includes("status = 'COMPLETED'")) {
+              const target = repairs.find((r) => r.id === args[5])
+              if (!target) return { meta: { changes: 0 } }
+              target.status = 'COMPLETED'
+              target.completed_by = args[2]
+              return { meta: { changes: 1 } }
+            }
+            if (sql.startsWith('UPDATE workorders') && sql.includes('SET Comment = ?')) {
+              const target = workorders.find((w) => w.id === args[2])
+              if (!target) return { meta: { changes: 0 } }
+              target.Comment = args[0]
+              target.updated_at = args[1]
+              return { meta: { changes: 1 } }
+            }
+            return { meta: { changes: 1 } }
+          },
+        })
+        return makeStmt()
+      },
+    }
+
+    const res = await onRequestPost({
+      request: new Request(`${ORIGIN}/api/public-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+        body: JSON.stringify({
+          action: 'repair_complete',
+          id: 'rr-int-1',
+          actorName: 'ช่างเอ',
+          repairDetails: 'เปลี่ยนอะไหล่เสร็จแล้ว',
+        }),
+      }),
+      env: { DB: db },
+    })
+    expect(res.status).toBe(200)
+    const comment = JSON.parse(workorders[0].Comment)
+    const closedLog = comment.interruption_logs[0]
+    expect(closedLog.is_active).toBe(false)
+    expect(closedLog.end_time).toBeTruthy()
+    expect(closedLog.duration_minutes).toBeGreaterThanOrEqual(29)
+    expect(closedLog.returned_to_pool).toBe(true)
+    // Returned to central pool (NOT pushed back into the paused workorder)
+    expect(workorders[0].Tech).toBe('')
+    expect(workorders[0].Status).toBe('WAITING_TECH')
+  })
+
   it('enforces IP rate limiting (429)', async () => {
     const db = createMockDb({
       repair: { id: 'rr-1', request_no: 'RR-1', status: 'PENDING' },
