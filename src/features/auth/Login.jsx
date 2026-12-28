@@ -478,14 +478,14 @@ export default function Login() {
         )}
 
         {/* Footer */}
-        <div className="mt-6 flex items-center justify-between" style={{borderTop:'1px solid rgba(51,65,85,0.6)', paddingTop:'14px'}}>
-          <div className="text-[11px] tracking-wide" style={{color:'rgba(248,250,252,0.45)'}}>
+        <div className="mt-6 flex flex-wrap items-center justify-center sm:justify-between gap-x-3 gap-y-1.5" style={{borderTop:'1px solid rgba(51,65,85,0.6)', paddingTop:'14px'}}>
+          <div className="text-[11px] tracking-wide whitespace-nowrap" style={{color:'rgba(248,250,252,0.45)'}}>
             Gemma Knits CMMS {APP_VERSION}
           </div>
-          <a href="/manual/" target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 hover:underline flex items-center gap-1" style={{textDecoration:'none'}}>
+          <a href="/manual/" target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 hover:underline flex items-center gap-1 whitespace-nowrap" style={{textDecoration:'none'}}>
             <span>📖 คู่มือการใช้งาน</span>
           </a>
-          <div className="text-[11px] font-semibold" style={{color:'#60a5fa'}}>
+          <div className="text-[11px] font-semibold whitespace-nowrap" style={{color:'#60a5fa'}}>
             {getActiveDbProvider() === 'd1' ? 'Cloudflare D1' : 'Supabase DB'}
           </div>
         </div>

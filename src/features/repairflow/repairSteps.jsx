@@ -452,7 +452,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
 
   const submit = async ({ bypassKiConfirm = false } = {}) => {
     if (saving || submitReportLockRef.current || cooldown > 0) return
-    const validationError = validateStepReportInput({ problem, reporter, repairType, assignedTech })
+    const validationError = validateStepReportInput({ problem, reporter, repairType, assignedTech, ki, rollNo })
     if (validationError) return setError(validationError)
     if (!bypassKiConfirm && kiIntegrity.hasAlert && !pendingKiConfirm) {
       setPendingKiConfirm(true)
@@ -567,7 +567,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
       )}
       <StepHeader
         activeStep={1}
-        title="📝 ใบแจ้งซ่อมเครื่องจักร / กระบอกสูบ"
+        title="📝 ใบแจ้งซ่อมเครื่องจักร / กระบอกเข็ม"
         subtitle={
           repairType === 'EASY'
             ? '⚡ งานทั่วไป (เลือกช่างตรง): ระบบอนุมัติอัตโนมัติ แจ้งเตือนเข้าช่างทันที ไม่ต้องรอหัวหน้าอนุมัติ'
@@ -604,7 +604,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
               }}
             >
               <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>
-                🎯 เครื่องจักรและกระบอกสูบเป้าหมาย (Target Asset)
+                🎯 เครื่องจักรและกระบอกเข็มเป้าหมาย (Target Asset)
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
@@ -704,6 +704,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
                     </label>
                     <input
                       type="number"
+                      min="0"
                       inputMode="numeric"
                       value={ki}
                       onChange={(e) => handleKiChange(e.target.value)}
@@ -718,6 +719,7 @@ export function StepReport({ serial, cylinder, machine, onSubmitted, onBack }) {
                     </label>
                     <input
                       type="number"
+                      min="0"
                       inputMode="numeric"
                       value={rollNo}
                       onChange={(e) => setRollNo(e.target.value)}

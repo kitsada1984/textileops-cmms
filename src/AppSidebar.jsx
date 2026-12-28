@@ -72,7 +72,11 @@ export function AppSidebar({ dark, sideOpen, setSideOpen, setPwaModalOpen, user,
         <AppSideNav dark={dark} user={user} t={t} setSideOpen={setSideOpen} />
 
         {/* User Manual Link in Sidebar */}
-        <div style={{ padding: '0 12px 6px', flexShrink: 0 }}>
+        <div style={{
+          padding: '10px 12px 6px',
+          borderTop: dark ? '1px solid #1e293b' : '1px solid #f1f5f9',
+          flexShrink: 0,
+        }}>
           <a
             href="/manual/"
             target="_blank"

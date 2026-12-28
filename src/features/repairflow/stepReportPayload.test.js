@@ -109,4 +109,19 @@ describe('stepReportPayload characterization', () => {
     })
     expect(p.machine_mc).toBe('KI-MC')
   })
+
+  it('rejects negative KI or rollNo values while allowing empty or non-negative values', () => {
+    expect(
+      validateStepReportInput({ problem: 'เข็มหัก', reporter: 'ช่างเอ', repairType: 'COMPLEX', ki: '-999' })
+    ).toBe('หมายเลข KI ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป')
+    expect(
+      validateStepReportInput({ problem: 'เข็มหัก', reporter: 'ช่างเอ', repairType: 'COMPLEX', rollNo: '-5' })
+    ).toBe('เลขม้วนต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป')
+    expect(
+      validateStepReportInput({ problem: 'เข็มหัก', reporter: 'ช่างเอ', repairType: 'COMPLEX', ki: '0', rollNo: '0' })
+    ).toBeNull()
+    expect(
+      validateStepReportInput({ problem: 'เข็มหัก', reporter: 'ช่างเอ', repairType: 'COMPLEX', ki: '', rollNo: '' })
+    ).toBeNull()
+  })
 })

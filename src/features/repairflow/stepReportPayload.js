@@ -3,16 +3,24 @@
  * Adheres to Clean Code principles: defensive defaults, single responsibility, pure logic.
  */
 
-export function validateStepReportInput({ problem = '', reporter = '', repairType = 'EASY', assignedTech = '' } = {}) {
+export function validateStepReportInput({ problem = '', reporter = '', repairType = 'EASY', assignedTech = '', ki = '', rollNo = '' } = {}) {
   const safeProblem = String(problem || '').trim()
   const safeReporter = String(reporter || '').trim()
   const rawTech = String(assignedTech || '').trim()
   const safeTech = rawTech === '__custom__' ? '' : rawTech
+  const safeKi = String(ki ?? '').trim()
+  const safeRollNo = String(rollNo ?? '').trim()
 
   if (!safeProblem) return 'กรุณาระบุรายละเอียดอาการเสียที่พบ'
   if (!safeReporter) return 'กรุณาระบุชื่อผู้แจ้งซ่อม'
   if (repairType === 'EASY' && !safeTech) {
     return 'กรุณาเลือกหรือระบุชื่อช่างผู้รับผิดชอบสำหรับงานง่าย'
+  }
+  if (safeKi && Number.isFinite(Number(safeKi)) && Number(safeKi) < 0) {
+    return 'หมายเลข KI ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป'
+  }
+  if (safeRollNo && Number.isFinite(Number(safeRollNo)) && Number(safeRollNo) < 0) {
+    return 'เลขม้วนต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป'
   }
   return null
 }
